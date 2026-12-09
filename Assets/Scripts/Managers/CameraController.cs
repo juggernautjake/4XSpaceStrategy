@@ -178,10 +178,12 @@ public class CameraController : MonoBehaviour
     /// The highest height that is still system mode, with a margin off the boundary.
     float SystemModeCeiling()
     {
-        float frame = HeightToFrame(GalaxyRadius());
-        // Mirrors GalaxyLOD's GalaxyEnterFrac (0.40). Kept as a fraction of the same framing height so
-        // the two move together if the galaxy is resized.
-        return Mathf.Max(50f, frame * 0.40f * 0.85f);
+        // Read from GalaxyLOD rather than mirrored here: the swap is ONE band (GalaxyLOD.SystemSwapHeight)
+        // and a copy of its formula is how the two drifted apart before. Aimed under the RETURN edge, so
+        // "System" lands in system view whichever side of the band the camera started on.
+        float floor = GalaxyLOD.SystemViewFloor;
+        if (floor <= 0f) return Mathf.Max(50f, HeightToFrame(GalaxyRadius()) * 0.40f * 0.85f);   // no galaxy built yet
+        return Mathf.Max(50f, floor * 0.95f);
     }
 
     /// Pull all the way back so the entire generated galaxy is on screen at once.
@@ -381,147 +383,21 @@ public class CameraController : MonoBehaviour
             }
         }
 
-        EnforceFogFloor();        // an unexplored system is seen from galaxy zoom only (player mode)
         SmoothHeightMovement();   // identical zoom smoothing whether following or not
         KeepCameraAngle();
         UpdateClipPlanes();       // the view volume has to keep up with the zoom, or the galaxy vanishes
     }
 
     // ============================================================================================
-    // THE SYSTEM FOG OF WAR, FOR THE CAMERA (2026-10-11)
+    // THE SYSTEM FOG OF WAR, FOR THE CAMERA — REMOVED (2026-12-09)
     //
-    // In the player's game a system nobody has been to is only ever seen as its galaxy-view star. Its
-    // worlds are concealed (VisibilityService.Unexplored), and the camera may not drop into system view
-    // over it: while the point the camera is looking at lies inside an unexplored system's detection
-    // circle, the zoom is held just above GalaxyLOD's system/galaxy boundary.
-    //
-    // ONE GATE, HERE, rather than one per way in. Double-clicks, Focus buttons, F, the zoom lock, the
-    // summary window's Go-to, ViewSystem, notifications and save/load all end up as a target height and
-    // a look-at point on this rig, so enforcing it once per frame covers every one of them, including
-    // ones added later. JumpTo also applies it up front so a jump does not dip in and climb back out.
-    //
-    // The home system and every visited system are never gated, and Dev Mode is never gated.
+    // This used to hold the zoom just above system view while the camera looked into an unexplored
+    // system, and soften pans into its circle, so the camera could never centre that system's star. The
+    // owner asked for the barrier to go: any system may be zoomed into, and an unexplored one is simply
+    // drawn as its fogged version — the star and its name, at most a giant's black silhouette
+    // (VisibilityService.Apply). The fog is now purely a question of what is DRAWN, so nothing on this
+    // rig knows about it any more.
     // ============================================================================================
-
-    /// The unexplored system whose detection circle holds this point, or null. One definition, shared
-    /// with the ship and comet fog — see VisibilityService.UnexploredSystemAt.
-    public static StarSystemData UnexploredSystemAt(Vector3 point) => VisibilityService.UnexploredSystemAt(point);
-
-    /// The lowest height the camera may take while looking at this point: just above the height at which
-    /// GalaxyLOD leaves system view, if the point is in an unexplored system; otherwise 0 (no limit).
-    float FogFloorAt(Vector3 point)
-    {
-        float boundary = GalaxyLOD.SystemViewCeiling;
-        if (boundary <= 0f) return 0f;
-        return UnexploredSystemAt(point) != null ? boundary * FogFloorMargin : 0f;
-    }
-
-    /// How far above the system/galaxy boundary the gate holds the camera — clear of the switch, so the
-    /// ease settling onto it cannot flicker the map back into system view.
-    const float FogFloorMargin = 1.04f;
-
-    float lastFogHint = -999f;
-    StarSystemData lastFogHintSystem;
-
-    void EnforceFogFloor()
-    {
-        if (GameMode.DevMode || SystemContext.Galaxy == null) return;
-
-        // A followed PLAYER ship is never gated. It crossing a detection circle is exactly what reveals
-        // the system, and SystemPresence's short memo could otherwise report the old answer for a
-        // fraction of a second and yank the camera off the ship at the moment of arrival.
-        if (following && followUnit != null && followUnit.owner == FactionManager.Player) return;
-
-        // The point being looked at — or about to be: a followed subject, else where the eased move is
-        // heading (the zoom anchor), else the ground under the middle of the screen.
-        Vector3 look;
-        if (following && followTarget != null) look = followTarget.position;
-        else if (haveAnchor)
-        {
-            Vector3 f = transform.forward;
-            if (f.y > -0.0001f) look = GroundAtScreenCentre();
-            else look = new Vector3(anchorXZ.x - targetHeight * (f.x / f.y), 0f, anchorXZ.y - targetHeight * (f.z / f.y));
-        }
-        else look = GroundAtScreenCentre();
-
-        float floor = FogFloorAt(look);
-        if (floor <= 0f || targetHeight >= floor) return;
-
-        // Riding along with something inside an unexplored system means riding along with something the
-        // player is not shown; let go of it, carrying the zoom over the usual way.
-        if (following) ClearFocus();
-
-        targetHeight = Mathf.Min(Mathf.Max(targetHeight, floor), ZoomCeiling());
-        // Keep the same point centred at the new height rather than letting a stale anchor drift the view.
-        AnchorOnCentre(look, targetHeight);
-
-        // Say why the wheel stopped.
-        FogHint(UnexploredSystemAt(look));
-    }
-
-    /// "That system is unexplored" — once per system per stretch, not on every frame of a held scroll or
-    /// a held pan key.
-    void FogHint(StarSystemData sys)
-    {
-        if (sys == null) return;
-        if (sys == lastFogHintSystem && Time.unscaledTime - lastFogHint <= 30f) return;
-        lastFogHint = Time.unscaledTime;
-        lastFogHintSystem = sys;
-        NotificationManager.Instance?.Push($"{sys.name} is unexplored",
-            "Nobody has been there yet, so only its star can be seen. Send a ship inside the system to reveal it.",
-            null, NotifKind.Info);
-    }
-
-    // ---- Panning into an unexplored system: soft resistance at its edge ----------------------------
-    //
-    // Panning at close zoom from an explored system toward an unexplored neighbour used to cross the
-    // circle and then have the gate above yank the camera up to galaxy height — an abrupt lift the player
-    // did not ask for. Now the pan itself meets the circle: the part of the move heading INTO it is scaled
-    // down smoothly over a band outside the edge and reaches zero on the edge, while the part running
-    // ALONG the edge is untouched, so the view slides round the system rather than sticking to it. The
-    // hint says why. Zoomed out at galaxy height there is no gate to meet, so no resistance either.
-
-    /// The resistance band outside the edge, as a fraction of the circle's radius (with a floor).
-    const float PanResistBandFrac = 0.18f;
-    const float PanResistBandMin = 6f;
-
-    Vector3 ResistPanIntoFog(Vector3 move)
-    {
-        if (GameMode.DevMode) return move;
-        float ceiling = GalaxyLOD.SystemViewCeiling;
-        // Only where the gate would bite: above it, the camera is already seeing the galaxy view.
-        if (ceiling <= 0f || targetHeight >= ceiling * FogFloorMargin) return move;
-        var g = SystemContext.Galaxy;
-        if (g == null || g.systems == null) return move;
-
-        Vector3 g0 = GroundAtScreenCentre();
-        StarSystemData hit = null;
-        foreach (var sys in g.systems)
-        {
-            if (sys == null || !VisibilityService.Unexplored(sys)) continue;
-            float r = SystemPresence.DetectionRadius(sys);
-            if (r <= 0f) continue;
-            float band = Mathf.Max(PanResistBandMin, r * PanResistBandFrac);
-
-            Vector3 c = sys.pivot != null ? sys.pivot.position : sys.galaxyPosition;
-            Vector3 off = new Vector3(g0.x - c.x, 0f, g0.z - c.z);
-            float d0 = off.magnitude;
-            // Already inside (a jump or a load put the view there): the gate handles that case, and
-            // resisting here would only trap the player in the circle they are trying to leave.
-            if (d0 <= r || d0 >= r + band + move.magnitude) continue;
-
-            Vector3 outward = off / d0;
-            float inward = -Vector3.Dot(move, outward);       // > 0: heading toward the centre
-            if (inward <= 0f) continue;
-
-            float room = d0 - r;                              // distance left to the edge
-            float allowed = Mathf.Min(inward * Mathf.Clamp01(room / band), room);
-            move += outward * (inward - allowed);              // take away the blocked part
-            hit = sys;
-        }
-        if (hit != null) FogHint(hit);
-        return move;
-    }
 
     // ---- Following a SHIP -----------------------------------------------------------------------
     //
@@ -855,9 +731,6 @@ public class CameraController : MonoBehaviour
     public void JumpTo(Vector3 worldPos, float height)
     {
         ClearFocus();
-        // The fog gate, up front: jumping to an unexplored system lands in galaxy view rather than
-        // dropping into system view for a frame and climbing back out. See EnforceFogFloor.
-        height = Mathf.Max(height, FogFloorAt(worldPos));
         RebaseZoom(height);
         var p = transform.position; p.y = targetHeight; transform.position = p;
         FocusOn(worldPos);
@@ -971,9 +844,6 @@ public class CameraController : MonoBehaviour
         // which reads as broken controls rather than as a different heading.
         Vector3 move = Quaternion.Euler(0f, yaw, 0f) * new Vector3(h, 0f, v);
         move *= panSpeed * heightFactor * Time.unscaledDeltaTime;
-        // Close to an unexplored system the pan meets its edge softly rather than crossing it and being
-        // lifted out to galaxy view (see ResistPanIntoFog).
-        move = ResistPanIntoFog(move);
         transform.Translate(move, Space.World);
     }
 
@@ -1084,6 +954,8 @@ public class CameraController : MonoBehaviour
         // a camera riding along with something invisible points straight at it.
         var bind = host.visualObject.GetComponent<ConcealBinding>();
         if (bind != null && bind.Concealed) return false;
+        // ...nor onto a giant's fog silhouette: it is drawn, but it is not a place the player knows yet.
+        if (VisibilityService.Unexplored(host)) return false;
         float lockAt = ZoomFieldRules.Radius(host) * LockHeightPerFieldRadius;
         if (newHeight > lockAt) return false;
         BeginAutoLock(host.visualObject.transform, null, newHeight, lockAt);

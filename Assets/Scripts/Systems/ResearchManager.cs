@@ -211,20 +211,33 @@ public static class ResearchManager
     // exactly what ColonyManager.TickColony accrues) plus deployed stations' and Science Vessels'
     // research auras (StationEffects), all times the empire's research-rate technologies. Memoised for
     // a second of real time: it walks the galaxy, and it is read whenever the bank changes.
-    static float incomeMemo, incomeAt = -10f;
+    // Split since 2026-12-09: GENERAL income (labs, centres, cities, stations — shared by focus) and
+    // each field's DEDICATED income (the specialised research buildings, SurfaceBuilding.researchMix).
+    static float incomeMemo, incomeGeneral, incomeAt = -10f;
+    static readonly float[] incomeDedicated = new float[3];
 
-    public static float IncomePerSecond()
+    static void RefreshIncome()
     {
         float now = Time.unscaledTime;
-        if (now - incomeAt < 1f) return incomeMemo;
+        if (now - incomeAt < 1f) return;
         incomeAt = now;
-        float sum = 0f;
+        for (int i = 0; i < 3; i++) incomeDedicated[i] = 0f;
+        float general = 0f;
         if (SystemContext.Galaxy != null)
             foreach (var b in SystemContext.AllBodies())
                 if (b != null && b.owner == FactionManager.Player && b.settled)
-                    sum += SurfaceBuildManager.ResearchPerSec(b);
-        sum += StationEffects.ResearchAuraTotal();
-        incomeMemo = sum * TechEffects.ResearchRateMult;
+                    general += SurfaceBuildManager.ResearchSplit(b, incomeDedicated);
+        general += StationEffects.ResearchAuraTotal();
+        float mult = TechEffects.ResearchRateMult;
+        incomeGeneral = general * mult;
+        for (int i = 0; i < 3; i++) incomeDedicated[i] *= mult;
+        incomeMemo = incomeGeneral + incomeDedicated[0] + incomeDedicated[1] + incomeDedicated[2];
+    }
+
+    /// Total research per second across all three fields.
+    public static float IncomePerSecond()
+    {
+        RefreshIncome();
         return incomeMemo;
     }
 
@@ -251,7 +264,12 @@ public static class ResearchManager
 
     /// Income per second, per pool, as the HUD's hover breakdown shows it: general income shared by
     /// focus (the same split AddPoints applies). Survey and debris points are lumps, not a rate.
-    public static float IncomePerSecond(ResearchPool p) => IncomePerSecond() * focus[(int)p];
+    /// Includes that field's DEDICATED income from the specialised research buildings.
+    public static float IncomePerSecond(ResearchPool p)
+    {
+        RefreshIncome();
+        return incomeGeneral * focus[(int)p] + incomeDedicated[(int)p];
+    }
 
     // ---- Save/Load bridge ----
     public static List<int> ExportDiscovered() { var l = new List<int>(); foreach (var o in discovered) l.Add((int)o); return l; }

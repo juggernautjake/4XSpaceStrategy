@@ -413,7 +413,8 @@ public static class GameStateSerializer
                 {
                     id = dd.id, systemIndex = dd.systemIndex, orbit = (Derelict.Orbit)dd.orbit,
                     deadSpacePos = new Vector3(dd.dsX, dd.dsY, dd.dsZ),
-                    orbitRadius = dd.orbitRadius, orbitPhase = dd.orbitPhase, orbitSpeed = dd.orbitSpeed,
+                    orbitRadius = dd.orbitRadius, orbitPhase = dd.orbitPhase,
+                    orbitSpeed = game.formatVersion < 4 ? dd.orbitSpeed * OrbitalMechanics.LegacySpeedFix : dd.orbitSpeed,
                     clueIndex = dd.clueIndex,
                     rewardMetal = dd.rewardMetal, rewardEnergy = dd.rewardEnergy, rewardResearch = dd.rewardResearch,
                     studied = dd.studied
@@ -529,6 +530,7 @@ public static class GameStateSerializer
         GameCalendar.SetTotalDays(game.calendarDays);
         // The calendar just jumped: the daily systems must start counting from here, not simulate the jump.
         CoreSystemsTicker.ResetClock();
+        FogOwnerRings.Reset();
     }
 
     static CelestialBody FromDTO(BodyDTO dto, CelestialBody parent)
@@ -537,7 +539,9 @@ public static class GameStateSerializer
         {
             id = dto.id, name = dto.name, surfaceSize = dto.surfaceSize,
             terrainSeed = dto.terrainSeed, continentFrequency = dto.continentFrequency,
-            orbitRadius = dto.orbitRadius, orbitSpeed = dto.orbitSpeed, orbitPhase = dto.orbitPhase,
+            orbitRadius = dto.orbitRadius, orbitPhase = dto.orbitPhase,
+            // Format < 4 saves were written before orbits were halved (OrbitalMechanics.GlobalSpeedScale).
+            orbitSpeed = loadingFormat < 4 ? dto.orbitSpeed * OrbitalMechanics.LegacySpeedFix : dto.orbitSpeed,
             orbitDirection = dto.orbitDirection == 0 ? 1 : dto.orbitDirection,
             inclination = dto.inclination, eccentricity = dto.eccentricity,
             verticalOffset = dto.verticalOffset, spinSpeed = dto.spinSpeed, showRing = dto.showRing,
@@ -623,6 +627,8 @@ public static class GameStateSerializer
         // find out. Losing the odd unknown structure is the honest outcome: we cannot place, draw, or
         // cost something we have no definition for.
         b.placedBuildings.RemoveAll(pb => pb == null || pb.type < 0 || pb.type >= SurfaceBuildingDatabase.All.Length);
+        // Retired types (the Storage Depot) become their replacements before anything reads the list.
+        SurfaceBuildingDatabase.MigrateRetired(b.placedBuildings);
 
         // JsonUtility fills MISSING fields with 0, so a save written before tech levels and health
         // existed comes back with every structure at level 0 and 0 HP — a dead, non-existent tier.

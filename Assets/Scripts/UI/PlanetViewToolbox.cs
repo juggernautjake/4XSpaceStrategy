@@ -175,7 +175,6 @@ public partial class PlanetViewWindow
         if (!HasHoverCell) return;
 
         string firstWhy = null;
-        bool queued = false;
         var firstAt = hoverCell;
         int w = body.surface.width, h = body.surface.height;
         foreach (var c in BrushCells(hoverCell))
@@ -184,8 +183,7 @@ public partial class PlanetViewWindow
             if (!strokeCells.Add(c)) continue;
             if (SurfaceBuildManager.At(body, c.x, c.y) != null) continue;
             var job = SurfaceBuildQueue.EnqueueFixed(body, paintTool.Value, c.x, c.y, 0, out string why);
-            if (job != null) queued = true;
-            else if (firstWhy == null) { firstWhy = why; firstAt = c; }
+            if (job == null && firstWhy == null) { firstWhy = why; firstAt = c; }
         }
         // Said where the player is looking, once per press — a drag along a coast must not chatter.
         if (press && firstWhy != null)
@@ -193,6 +191,8 @@ public partial class PlanetViewWindow
             BuildPlacement.Flash(firstAt, firstWhy);
             SimpleAudio.Instance?.PlayTick();
         }
-        if (queued) lastSig = null;   // the queue changed: let the panel redraw its construction list
+        // A queued tile needs nothing from here: the queue's shape is watched every frame (QueueSig), which
+        // redraws just the construction list and the ghosts. Forcing a full rebuild per tile painted, as
+        // this used to, rebuilt the entire side panel — and the map — once per tile of every road drag.
     }
 }

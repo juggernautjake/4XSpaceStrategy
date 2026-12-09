@@ -394,7 +394,9 @@ public partial class InspectorWindow : MonoBehaviour
         {
             sb.Append('|').Append(target.star.name).Append('|').Append((int)target.star.type).Append('|');
             sb.Append(target.system != null ? target.system.name : "").Append('|');
-            sb.Append(SystemBodies().Count);
+            sb.Append(SystemBodies().Count).Append('|');
+            // The star tabs read Unknown for an unexplored system (InspectorStarTabs) — rebuild on discovery.
+            sb.Append(VisibilityService.Unexplored(target.system) ? 1 : 0);
         }
         if (target.kind == InspectorKind.Fleet)
         {

@@ -27,7 +27,9 @@ public enum SurfaceBuildingType
     // 2026-12-08 core-systems outline. Road is painted from the toolbox only (toolboxOnly); the Storage
     // Facility is the 1x1 storage tile; the Logistics Hub extends capital range; the Deep Core Mine
     // harvests World Material; the last three are the limited (one per empire) high-tier buildings.
-    Road, StorageFacility, LogisticsHub, DeepCoreMine, PlanetaryAdministration, OrbitalFoundry, DeepSpaceArray
+    Road, StorageFacility, LogisticsHub, DeepCoreMine, PlanetaryAdministration, OrbitalFoundry, DeepSpaceArray,
+    // 2026-12-09: the specialised research buildings, one per research field (see researchMix).
+    ParticleAccelerator, ProvingGrounds, CulturalInstitute
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -207,9 +209,20 @@ public class SurfaceBuildingInfo
     // Hit points at level 1. Bigger, heavier structures are tougher.
     public int baseHealth = 100;
 
+    /// WHICH research fields this building's research goes to, as weights (x Physics, y Society,
+    /// z Engineering; normalised when used). ZERO means GENERAL research, shared out by the empire's focus
+    /// sliders — what the Research Lab, Research Centre and cities make, i.e. "some of each". The
+    /// specialised buildings (Particle Accelerator, Proving Grounds, Cultural Institute) set it, so where
+    /// a player builds them decides which field grows. See SurfaceOutput.ResearchSplit.
+    public Vector3 researchMix = Vector3.zero;
+
     /// Placed from the surface toolbox, never from the Build tray (roads — outline §1: "placed from a
     /// dedicated toolbox button, not civic buildings").
     public bool toolboxOnly = false;
+    /// No longer built (2026-12-09: the Storage Depot, replaced by the Storage Facility). The ordinal
+    /// stays because saves hold it; old ones are converted on load (MigrateRetired) and the type is
+    /// never offered in the Build tray.
+    public bool retired = false;
     /// Limited: one per EMPIRE, not per world (the outline's high-tier research buildings).
     public bool empireUnique = false;
 
@@ -423,7 +436,7 @@ public static class SurfaceBuildingDatabase
 
         // 3x2 block.
         _all[(int)SurfaceBuildingType.Factory] = new SurfaceBuildingInfo(SurfaceBuildingType.Factory, SurfaceBuildingCategory.Industry, "Factory",
-            "Manufacturing. Turns metal and power into INDUSTRY, which speeds up every construction project on this world (+15% per point, up to double speed). Eats metal only while something is being built. Runs best fed by an adjacent Refinery, Storage Depot and housing. Indifferent to terrain.",
+            "Manufacturing. Turns metal and power into INDUSTRY, which speeds up every construction project on this world (+15% per point, up to double speed). Eats metal only while something is being built. Runs best fed by an adjacent Refinery, Storage Facility and housing. Indifferent to terrain.",
             S(0, 0, 1, 0, 2, 0, 0, 1, 1, 1, 2, 1), SurfaceIndexKind.None, 110, 70, 24f, new Color(0.75f, 0.55f, 0.85f));
         // No metalPerSec since 2026-10-11: a factory's product is Industry (see Industry.cs), not metal.
 
@@ -467,14 +480,16 @@ public static class SurfaceBuildingDatabase
         { metalPerSec = 0.4f };
 
         // ================= INDUSTRY =================
-        // Storage is what lets you SAVE for something. Without depots your stockpile tops out and any
-        // income above the ceiling is simply wasted — the megaprojects are unaffordable by design until
-        // you have somewhere to put the materials.
+        // RETIRED 2026-12-09. The drawn Storage Depot and the 1x1 Storage Facility were two buildings for
+        // one job; the Facility won (it is what the storage, Labor and import rules were written around)
+        // and inherited the depot's warehouse art. The entry stays so the ordinal still resolves, and so
+        // MigrateRetired can read an old depot's footprint; it is never offered in the tray.
         var depot = new SurfaceBuildingInfo(SurfaceBuildingType.StorageDepot, SurfaceBuildingCategory.Civil,
-            "Storage Depot",
-            "Warehousing. Raises how much metal, energy and water your empire can hold at once — anything you produce above that ceiling is thrown away. Build these before you try to bank for a terraformer or a mega-station.",
+            "Storage Depot (retired)",
+            "Replaced by the Storage Facility. Depots in older saves become one Storage Facility per tile when the game is loaded.",
             S(0, 0, 1, 0, 2, 0, 0, 1, 1, 1, 2, 1), SurfaceIndexKind.None, 70, 40, 16f, new Color(0.60f, 0.62f, 0.70f));
         depot.storageCapacity = 2500f;
+        depot.retired = true;
         _all[(int)SurfaceBuildingType.StorageDepot] = depot;
 
         // T-tetromino. The payoff for packing tightly rather than sprawling.
@@ -715,7 +730,7 @@ public static class SurfaceBuildingDatabase
         // a dead one. That keeps the feedback loop the paragraph above worries about from closing: a
         // colony whose grid collapses grows slowly, and can still grow its way back out.
         //
-        // StorageDepot is left out for a different reason: its only output is storageCapacity, which
+        // Storage (the Facility now; the retired Depot before it) is left out for a different reason: its only output is storageCapacity, which
         // PlayerEconomy sums straight off the building and PowerFactor never touches. Giving it a draw
         // would be a tax with no mechanism behind it — an unpowered depot would still hold exactly as
         // much, so the only thing the player could observe is the bill.
@@ -889,6 +904,37 @@ public static class SurfaceBuildingDatabase
         array.requiredTech = "PH_DEEPARRAY"; array.powerDraw = 1.5f; array.empireUnique = true; array.aquaticWater = true;
         _all[(int)SurfaceBuildingType.DeepSpaceArray] = array;
 
+        // ---- The specialised research buildings (2026-12-09) ----
+        // Fixed 2x2s: a facility you site, not a district you paint. Each makes MORE research than a
+        // Research Lab, but most of it in one field (researchMix) rather than shared by focus.
+        var accel = new SurfaceBuildingInfo(SurfaceBuildingType.ParticleAccelerator, SurfaceBuildingCategory.Science, "Particle Accelerator",
+            "A collider ring. Makes Physics research, with a little Engineering from the hardware it wears out. Power-hungry.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 220, 200, 32f, new Color(0.40f, 0.65f, 1.00f))
+        { researchPerSec = 1.6f };
+        accel.researchMix = new Vector3(0.8f, 0f, 0.2f);
+        accel.requiredTech = "PH_ACCEL"; accel.powerDraw = 2.0f; accel.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.ParticleAccelerator] = accel;
+
+        var proving = new SurfaceBuildingInfo(SurfaceBuildingType.ProvingGrounds, SurfaceBuildingCategory.Science, "Proving Grounds",
+            "Test ranges and crash halls. Makes Engineering research, with a little Physics from the instruments.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 220, 160, 32f, new Color(1.00f, 0.62f, 0.25f))
+        { researchPerSec = 1.6f };
+        proving.researchMix = new Vector3(0.2f, 0f, 0.8f);
+        proving.requiredTech = "EN_PROVING"; proving.powerDraw = 1.5f;
+        _all[(int)SurfaceBuildingType.ProvingGrounds] = proving;
+
+        var institute = new SurfaceBuildingInfo(SurfaceBuildingType.CulturalInstitute, SurfaceBuildingCategory.Science, "Cultural Institute",
+            "Archives, lecture halls and think-tanks. Makes Society research. Light on power; it runs on people.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 180, 140, 28f, new Color(0.40f, 0.85f, 0.45f))
+        { researchPerSec = 1.4f };
+        institute.researchMix = new Vector3(0f, 1f, 0f);
+        institute.requiredTech = "SO_INSTITUTE"; institute.powerDraw = 0.8f; institute.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.CulturalInstitute] = institute;
+
+        Drawn(SurfaceBuildingType.ParticleAccelerator, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.ProvingGrounds, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.CulturalInstitute, BuildDrawMode.Fixed, 4);
+
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.LogisticsHub, BuildDrawMode.Fixed, 4);
@@ -965,6 +1011,27 @@ public static class SurfaceBuildingDatabase
         var list = new List<Vector2Int>();
         foreach (var c in CellsOf(t, rotation)) list.Add(new Vector2Int(x + c.x, y + c.y));
         return list;
+    }
+
+    /// Converts structures of a RETIRED type in a loaded world's list. Today that is only the Storage
+    /// Depot: each of its tiles becomes a 1x1 Storage Facility on the same cell, keeping its level and
+    /// condition, so a save keeps its warehouses (and its occupied tiles) and nothing has to be rebuilt.
+    /// The capacity changes to the Facility's per-tile figure, which is the point of the swap.
+    public static void MigrateRetired(List<PlacedBuilding> list)
+    {
+        if (list == null) return;
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            var p = list[i];
+            if (p == null || p.Type != SurfaceBuildingType.StorageDepot) continue;
+            list.RemoveAt(i);
+            foreach (var c in Footprint(p))
+                list.Add(new PlacedBuilding
+                {
+                    type = (int)SurfaceBuildingType.StorageFacility, x = c.x, y = c.y, rotation = 0,
+                    efficiency = p.efficiency > 0f ? p.efficiency : 1f, level = p.level, health = p.health,
+                });
+        }
     }
 
     /// The cells a PLACED building actually occupies.

@@ -10,7 +10,7 @@ using TMPro;
 // discovered and not have to search for them." Two kinds:
 //
 //   BODY PLATES   — over every SURVEYED planet, moon and asteroid, riding along as it orbits.
-//   SYSTEM PLATES — over every DISCOVERED system (a ship has been there; SystemPresence.Known), pinned to
+//   SYSTEM PLATES — over every system (an unexplored one without its owner's colours), pinned to
 //                   the system's pivot. The pivot IS the barycentre, so a binary's plate stays still
 //                   while its suns circle underneath it rather than chasing one of them.
 //
@@ -108,7 +108,9 @@ public class NameplateManager : MonoBehaviour
             foreach (var sys in galaxy.systems)
             {
                 if (sys == null) continue;
-                if (sys.pivot != null && SystemPresence.Known(sys)) wantSystems.Add(sys);
+                // Every system, discovered or not (2026-12-09): an unexplored system shows its star and
+                // the star's NAME — the plate just carries no owner (see LateUpdate).
+                if (sys.pivot != null) wantSystems.Add(sys);
                 foreach (var b in sys.AllBodies())
                     // A REAL survey, not CelestialBody.Surveyed — that is true of everything in Dev Mode, and
                     // a plate over every rock in the galaxy would bury the ones that mean something.
@@ -216,7 +218,7 @@ public class NameplateManager : MonoBehaviour
             float lift = sys.combinedStar != null ? OrbitSafety.StarRadius(sys.combinedStar) : 2f;
             if (show) show = Place(p, sys.pivot.position, lift);
             p.rt.gameObject.SetActive(show);
-            if (show) SetContent(p, sys.name, sys.owner);
+            if (show) SetContent(p, sys.name, VisibilityService.Unexplored(sys) ? null : sys.owner);
         }
 
         foreach (var kv in bodyPlates)

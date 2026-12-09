@@ -40,9 +40,10 @@ public class StarCluster
 
     // Visual angular speeds (deg/sec) — tuned for appeal, not real Kepler: an inner pair whirls quickly,
     // an outer orbit drifts slowly.
-    const float BinarySpeed = 12f;
-    const float InnerPairSpeed = 18f;
-    const float OuterSpeed = 6f;
+    // Halved 2026-12-09 with the planets (OrbitalMechanics.GlobalSpeedScale): everything was too quick.
+    const float BinarySpeed = 6f;
+    const float InnerPairSpeed = 9f;
+    const float OuterSpeed = 3f;
 
     // Separation between two suns of render size (diameter) a and b: their two radii plus a gap.
     static float Separation(float a, float b) => (a + b) * 0.5f + PairGap;

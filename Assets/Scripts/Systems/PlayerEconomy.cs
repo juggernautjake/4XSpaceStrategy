@@ -12,7 +12,7 @@ public static class PlayerEconomy
 
     public static float Get(ResourceType t) => stock.TryGetValue(t, out var v) ? v : 0f;
 
-    // How much of each resource the empire can hold at once. Storage Depots (and a world's capitol)
+    // How much of each resource the empire can hold at once. Storage Facilities (and a world's capitol)
     // raise this; income above the ceiling is thrown away. That's what makes warehousing a real
     // decision rather than decoration — you cannot bank for a mega-station without somewhere to put it.
     //

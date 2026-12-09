@@ -218,6 +218,21 @@ public static class TechContent
         all.Add(N("PH_SCIENCE", "Science Modules", TechBranch.Sensors, 1, 60, new[] { "PH_SENS1" },
             "Shipboard laboratories.", "Designer: Science Lab (survey speed, anomaly discovery chance)."));
 
+        // ================= SPECIALISED RESEARCH (2026-12-09) =================
+        // One building per field. Labs and Research Centres still make GENERAL research, shared out by
+        // the empire's focus; these make most of their output in ONE field, which is how a player leans
+        // an empire toward a field with buildings rather than only with the focus sliders. Two of them
+        // need a second field's groundwork, so they sit on the boundary between wedges in the tree.
+        all.Add(N("PH_ACCEL", "Particle Accelerators", TechBranch.Science, 2, 160, new[] { "S2" },
+            "Collider rings miles across, for the physics a bench lab cannot reach.",
+            "Unlocks the Particle Accelerator: Physics research (with some Engineering).").InPool(ResearchPool.Physics));
+        all.Add(N("EN_PROVING", "Proving Grounds", TechBranch.Industry, 2, 160, new[] { "F1", "S2" },
+            "Test ranges, wind tunnels and crash halls where prototypes are broken on purpose.",
+            "Unlocks the Proving Grounds: Engineering research (with some Physics).").InPool(ResearchPool.Engineering));
+        all.Add(N("SO_INSTITUTE", "Cultural Institutes", TechBranch.Logistics, 2, 160, new[] { "SO_CIVIC1", "S2" },
+            "Archives, universities and think-tanks that study how a civilisation runs itself.",
+            "Unlocks the Cultural Institute: Society research.").InPool(ResearchPool.Society));
+
         // ================= HIDDEN RARE TECHNOLOGIES =================
         Hidden(all, "HID_CRYSTAL", "Crystalline Armor", ResearchPool.Engineering,
             "Lattice armour grown, not forged. Shrugs off energy weapons.",

@@ -364,7 +364,7 @@ public class ExplosionRenderer : MonoBehaviour
                 Detonate(e.pos, e.size, true);
                 // A second, wider ring a beat behind the first: a station is a bigger thing letting go.
                 Spawn(Look.Ring, e.pos, Vector3.zero, 1.1f, e.size * 0.6f, e.size * 9f, 34f, new Color(1.2f, 1f, 0.8f), new Color(0.3f, 0.2f, 0.1f), 0.7f, false, 0f, 0f, true);
-                { var a = SimpleAudio.Instance; if (a != null) a.PlayShipDestroyed(e.size); }
+                { var a = SimpleAudio.Instance; if (a != null) a.PlayShipDestroyed(e.size, e.pos); }
             }
             else
             {

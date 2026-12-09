@@ -24,6 +24,7 @@ public static class CoreSystems
         AnomalyResurvey.Reset();
         RivalFleets.Reset();
         TradeRoutes.Reset();
+        FogOwnerRings.Reset();
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -216,6 +217,7 @@ public class CoreSystemsTicker : MonoBehaviour
         TradeRoutes.Tick(dt);
         AnomalyResurvey.Tick(dt);
         ShipRepair.Tick(dt);
+        FogOwnerRings.Tick();
     }
 }
 

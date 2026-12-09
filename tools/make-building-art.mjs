@@ -836,14 +836,14 @@ for (const [type, vs] of Object.entries(TILE))
 for (const [type, fn] of Object.entries(SITE)) await emit(`${type}_site`, render(fn, SITE_SIZE[type] ?? 32));
 {
   const slice = render(depotSlice, 48);
-  await emit('StorageDepot_slice', slice);
+  await emit('StorageFacility_slice', slice);
   const card = new Cv(32, 32);
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++)
     for (const [dx, dy, sx, sy] of [[0, 0, 0, 0], [16, 0, 32, 0], [0, 16, 0, 32], [16, 16, 32, 32]]) {
       const i = ((sy + y) * 48 + sx + x) * 4, j = ((dy + y) * 32 + dx + x) * 4;
       for (let k = 0; k < 4; k++) card.d[j + k] = slice.d[i + k];
     }
-  await emit('StorageDepot_card', card);
+  await emit('StorageFacility_card', card);
 }
 console.log(`${written.length} sprites -> ${path.relative(PROJ, OUT)}`);
 
@@ -934,7 +934,7 @@ async function makeSheets(dir) {
 
   // ---- sites ----
   {
-    const sites = [...Object.keys(SITE).map(k => `${k}_site`), 'StorageDepot_card'];
+    const sites = [...Object.keys(SITE).map(k => `${k}_site`), 'StorageFacility_card'];
     const S4 = 4, GAP = 10, LW = 150;
     let y = 30; const rows = [];
     for (const s of sites) { rows.push([s, y]); y += ART[s].h * S4 + GAP; }
@@ -996,7 +996,7 @@ async function makeSheets(dir) {
     put('ResearchOutpost', [[11, 2]]);
     put('ResearchCenter', [[16, 6]]);
     put('FusionReactor', [[14, 8], [15, 8], [14, 9], [15, 9]], 'site');
-    put('StorageDepot', [[1, 5], [2, 5], [3, 5], [1, 6], [2, 6], [3, 6]], 'slice');
+    put('StorageFacility', [[1, 5], [2, 5], [3, 5], [1, 6], [2, 6], [3, 6]], 'slice');
     put('Capacitor', [[13, 7]]);
     put('FissionReactor', [[16, 9]]);
     const hover = [3, 7];          // empty grass
@@ -1019,7 +1019,7 @@ async function makeSheets(dir) {
       }
       const l = set.has([cx - 1, cy].join()), r = set.has([cx + 1, cy].join());
       const u = set.has([cx, cy - 1].join()), d = set.has([cx, cy + 1].join());
-      return { src: ART.StorageDepot_slice, sx: (!l ? 0 : !r ? 2 : 1) * 16, sy: (!u ? 0 : !d ? 2 : 1) * 16 };
+      return { src: ART.StorageFacility_slice, sx: (!l ? 0 : !r ? 2 : 1) * 16, sy: (!u ? 0 : !d ? 2 : 1) * 16 };
     };
     const owner = [89, 255, 115];
     const livery = new Map();

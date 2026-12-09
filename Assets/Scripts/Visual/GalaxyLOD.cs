@@ -73,8 +73,31 @@ public class GalaxyLOD : MonoBehaviour
 
     const float BodyMaxHeight = 8f;      // below this you are looking at one body, not a system
 
-    const float GalaxyEnterFrac = 0.40f; // detailed systems -> star proxies
+    const float GalaxyEnterFrac = 0.40f; // the OLD galaxy-relative switch; now only the proxies' size reference
     const float MinGalaxyEnter = 200f;
+
+    // ---- THE GALAXY <-> SYSTEM SWAP (2026-12-09) ----------------------------------------------------
+    //
+    // "There should be a clear cutoff/transition zoom range that swaps between the galaxy view of solar
+    // systems and the solar-system view of solar systems."
+    //
+    // The swap used to sit at 40% of the height that frames the whole galaxy — about 2,700 units on a
+    // twelve-system map — so between a one-system view (~300) and that height every system on screen was
+    // drawn at true scale: a field of tiny orbit rings with planet specks, neither one view nor the other.
+    // Now it is tied to the size of a SYSTEM instead, and is one fixed band:
+    //
+    //   climbing past SystemSwapHeight (900)          -> galaxy view (star proxies)
+    //   descending below 0.88 x that (792)            -> system view (suns, worlds, orbits, ships)
+    //
+    // 900 is a little over three times the height that frames the largest generated system (ring 9 at
+    // ~204 units, detection circle ~255, framed at ~285), so the whole system and its neighbours' edges
+    // fit with room before the swap. A Dev-enlarged system raises it (SwapSystemFrames x the largest
+    // detection circle's framing height); a small galaxy lowers it, because framing the whole galaxy must
+    // still land in galaxy view (see RecomputeBoundaries).
+    const float SystemSwapHeight = 900f;
+    const float SwapSystemFrames = 1.5f;
+    /// Coming back down, system view returns at this fraction of the swap height (the hysteresis band).
+    public const float SystemSwapReturnFrac = 0.88f;
 
     // The deep view opens PAST the height that frames the whole galaxy. That ordering is deliberate: the
     // "Galaxy" HUD button and the Home key both jump to exactly `frame`, and they should land you in the
@@ -195,19 +218,37 @@ public class GalaxyLOD : MonoBehaviour
     // frame in this class alone (Update called two accessors, one of which called the other plus Frame()
     // again). CameraController.UpdateClipPlanes still makes its own call every frame; that one is not
     // ours to cache from here.
-    float cFrame, cB1, cB2;
+    // cProxyRef is the old galaxy-relative switch height, kept as the height at which a proxy is drawn at
+    // its base size, so the galaxy overview looks exactly as it did; only WHERE it takes over moved.
+    float cFrame, cB1, cB2, cProxyRef;
 
     /// The camera height at which system view gives way to galaxy view (climbing). 0 before the first
-    /// galaxy is built. The system fog of war holds the camera just above this over an unexplored system
-    /// (CameraController.EnforceFogFloor), so it reads the same number this class switches on.
+    /// galaxy is built.
     public static float SystemViewCeiling => Instance != null ? Instance.cB1 : 0f;
+
+    /// The camera height below which galaxy view gives way to system view again (descending). Anything
+    /// that wants to LAND in system view (CameraController.ViewSystem) should aim below this.
+    public static float SystemViewFloor => SystemViewCeiling * SystemSwapReturnFrac;
 
     void RecomputeBoundaries()
     {
         var cc = CameraController.Instance;
         cFrame = cc != null ? cc.HeightToFrame(CameraController.GalaxyRadius()) : 0f;
 
-        float b1 = Mathf.Max(MinGalaxyEnter, cFrame * GalaxyEnterFrac);
+        // The old galaxy-relative height: no longer the switch, but still the proxies' size reference and
+        // the deep view's spacing below, so neither the overview nor the spiral changes look.
+        cProxyRef = Mathf.Min(Mathf.Max(MinGalaxyEnter, cFrame * GalaxyEnterFrac),
+                              Mathf.Max(1f, cFrame / (1f + BlendFrac) * 0.999f));
+
+        // The switch: one system-scale height (see SystemSwapHeight), raised only for an unusually large
+        // system so that one is never cut off before it fits on screen.
+        float largestSystem = 0f;
+        var gal = SystemContext.Galaxy;
+        if (gal != null && gal.systems != null)
+            foreach (var sys in gal.systems)
+                if (sys != null) largestSystem = Mathf.Max(largestSystem, SystemPresence.DetectionRadius(sys));
+        float systemFit = cc != null && largestSystem > 0f ? cc.HeightToFrame(largestSystem) * SwapSystemFrames : 0f;
+        float b1 = Mathf.Max(MinGalaxyEnter, Mathf.Max(SystemSwapHeight, systemFit));
         // The floor must never push the boundary so high that framing the whole galaxy (h == frame) lands
         // mid-transition. A small galaxy can frame below MinGalaxyEnter, which would leave Home sitting
         // inside the switch band with a half-faded proxy on top of the still-rendered star — and its
@@ -224,7 +265,7 @@ public class GalaxyLOD : MonoBehaviour
         // `DeepEnterFrac` (1.6) is what actually keeps `cFrame` below the deep band: the band opens at
         // 1.6 * 0.7 = 1.12 * cFrame. The third term is a belt-and-braces floor that would take over if
         // DeepEnterFrac were ever tuned below 1/(1-BlendFrac) = 1.43; at 1.6 it never binds.
-        cB2 = Mathf.Max(Mathf.Max(cB1 * 3f, cFrame * DeepEnterFrac),
+        cB2 = Mathf.Max(Mathf.Max(cProxyRef * 3f, cFrame * DeepEnterFrac),
                         cFrame / (1f - BlendFrac) * 1.08f);
 
         // ...but never so high that the deep view cannot finish arriving before the wheel stops.
@@ -303,7 +344,7 @@ public class GalaxyLOD : MonoBehaviour
     // to come back. Zooming out is the deliberate gesture, so it gets the tighter edge.
     void ApplyDetail(float h, float b1)
     {
-        bool want = detailOn ? h < b1 : h < b1 * 0.88f;
+        bool want = detailOn ? h < b1 : h < b1 * SystemSwapReturnFrac;
         if (want == detailOn) return;
         detailOn = want;
         SystemMode = want;
@@ -550,11 +591,13 @@ public class GalaxyLOD : MonoBehaviour
         // leaving it frozen at scale 1 in a galaxy that has a centre but no systems.
         if (proxyBaseSize <= 0.0001f) return;
 
-        // Anchored at the mode boundary, which is exactly where the proxies come into existence. World
-        // size then tracks camera height, so SCREEN size is constant: a system's star is the same size to
-        // the eye the moment galaxy mode opens and at the zoom ceiling, and never shrinks away.
-        float refH = Mathf.Max(1f, b1);
-        float f = Mathf.Clamp(Mathf.Max(1f, h) / refH, 1f, proxyMaxScale);
+        // Anchored at the OLD galaxy-relative boundary (cProxyRef), not at the swap. World size tracks
+        // camera height, so SCREEN size is constant: a system's star is the same size to the eye the
+        // moment galaxy mode opens and at the zoom ceiling, and never shrinks away. Since the swap moved
+        // down to system scale (2026-12-09) the proxies open below that reference, so the scale is allowed
+        // under 1 there — otherwise they would arrive three times their usual on-screen size.
+        float refH = Mathf.Max(1f, cProxyRef > 0f ? cProxyRef : b1);
+        float f = Mathf.Clamp(Mathf.Max(1f, h) / refH, 0.05f, proxyMaxScale);
         foreach (var m in proxies) if (m != null) m.SetScale(f);
         if (coreProxy != null) coreProxy.localScale = Vector3.one * Mathf.Min(f, coreMaxScale);
     }
@@ -625,6 +668,11 @@ public class GalaxyStarProxy : MonoBehaviour
     // from combinedStar and has no per-member art.
     public readonly List<Transform> sunArt = new List<Transform>();
     public readonly List<StarData> sunData = new List<StarData>();
+
+    // The empire ring (and crest on it). Shown only once the system is DISCOVERED: whose system an
+    // unexplored star is, is exactly what the fog exists to withhold. The player's own systems are
+    // always discovered (SystemPresence.Known), so their rings never hide.
+    Transform ownerRing;
 
     SphereCollider pick;
     float baseColliderRadius = 1f;
@@ -772,6 +820,7 @@ public class GalaxyStarProxy : MonoBehaviour
             // swept out past several neighbouring systems and encircled the galactic core — it read as a
             // boundary around a region rather than a marker on one system.
             var ring = SpaceMaterials.MakeRing(art, "OwnerRing", size * 1.3f, rc, size * 0.12f, 72);
+            proxy.ownerRing = ring.transform;
 
             // Hold a minimum on-screen thickness. Which empire holds a system is INFORMATION, and at the
             // widest zoom these rings were thinning to a shimmering hairline — technically drawn, and
@@ -825,6 +874,12 @@ public class GalaxyStarProxy : MonoBehaviour
 
         bool concealed = Concealed;
         if (concealed) a = 0f;
+
+        if (ownerRing != null)
+        {
+            bool known = SystemPresence.Known(system);
+            if (ownerRing.gameObject.activeSelf != known) ownerRing.gameObject.SetActive(known);
+        }
 
         // ...and it must not be clickable while it is invisible, or the hidden system still answers the
         // cursor and opens its overview.
@@ -972,15 +1027,18 @@ public class GalaxyStarProxy : MonoBehaviour
         else if (star != null)
             sb.Append($"\n<color=#9FB4C8>Mass:</color> {star.mass:F2} solar");
 
-        string own = system.owner == FactionManager.Player ? "<color=#4DFF6E>Your empire</color>"
+        // Who holds an unexplored system is one of the things the fog withholds — only the star is known.
+        bool fogged = VisibilityService.Unexplored(system);
+        string own = fogged ? "<color=#7F8C9B>Unknown</color>"
+                   : system.owner == FactionManager.Player ? "<color=#4DFF6E>Your empire</color>"
                    : system.owner != null ? FactionManager.OwnerName(system.owner)
                    : "Unclaimed";
         sb.Append($"\n<color=#9FB4C8>Owner:</color> {own}");
-        string civ = FactionAI.Describe(system.owner);
+        string civ = fogged ? null : FactionAI.Describe(system.owner);
         if (civ != null) sb.Append($"\n<size=10><color=#9FB4C8>{civ}</color></size>");
-        // System fog of war: say why zooming in on it will not open it up.
+        // System fog of war: zooming in shows only the star, so say why.
         if (VisibilityService.Unexplored(system))
-            sb.Append("\n<color=#C8A060>Unexplored</color> <size=10><color=#7F8C9B>- send a ship to reveal it</color></size>");
+            sb.Append("\n<color=#C8A060>Unexplored</color> <size=10><color=#7F8C9B>- send a ship to reveal its worlds</color></size>");
         sb.Append("\n<size=10><color=#7F8C9B>Double-click for full overview</color></size>");
         return sb.ToString();
     }

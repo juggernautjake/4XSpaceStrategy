@@ -483,7 +483,22 @@ public class SurfaceFx : MonoBehaviour
     PlacedBuilding builtTarget;
     readonly List<RawImage> aoeTiles = new List<RawImage>();
     readonly List<Vector2Int> aoeCells = new List<Vector2Int>();
+    readonly HashSet<Vector2Int> aoeSet = new HashSet<Vector2Int>();      // scratch for AreaOf, reused
+    readonly Stack<RawImage> aoePool = new Stack<RawImage>();             // parked area tiles (see TickArea)
     Color aoeColor;
+
+    /// An area tile from the pool, or a new one when the pool is dry.
+    RawImage PooledSquare(Color c)
+    {
+        while (aoePool.Count > 0)
+        {
+            var r = aoePool.Pop();
+            if (r == null) continue;
+            r.color = c; r.enabled = true;
+            return r;
+        }
+        return Sprite(aoeLayer, Square(), c);
+    }
 
     static readonly Color PowerReach = new Color(0.25f, 0.72f, 1f, 1f);     // the power overlay's electric blue
     static readonly Color HubReach = new Color(0.45f, 0.85f, 1f, 1f);
@@ -580,23 +595,48 @@ public class SurfaceFx : MonoBehaviour
                 footprint = SurfaceBuildingDatabase.Footprint(aoeTarget);
             }
 
-            foreach (var q in aoeTiles) if (q != null) Destroy(q.gameObject);
+            // Pooled like the particles. A held plant's reach is a disc of a couple of hundred tiles, and it
+            // is rebuilt every time the cursor crosses a cell — destroying and recreating that many images
+            // per cell crossed made sweeping a generator across the map visibly stutter.
+            foreach (var q in aoeTiles) Recycle(q, aoePool);
             aoeTiles.Clear(); aoeCells.Clear();
             if (type.HasValue && footprint != null)
             {
-                var set = new HashSet<Vector2Int>();
-                if (AreaOf(type.Value, footprint, placed, set, out aoeColor))
-                    foreach (var c in set)
+                aoeSet.Clear();
+                // Each tile at FULL alpha in the area's colour; the pulse is carried by the layer's
+                // CanvasGroup below, which multiplies it in exactly as the per-tile alpha used to.
+                if (AreaOf(type.Value, footprint, placed, aoeSet, out aoeColor))
+                    foreach (var c in aoeSet)
                     {
                         aoeCells.Add(c);
-                        aoeTiles.Add(Sprite(aoeLayer, Square(), aoeColor));
+                        aoeTiles.Add(PooledSquare(new Color(aoeColor.r, aoeColor.g, aoeColor.b, 1f)));
                     }
             }
+            aoeLaidKey = 0;   // new tiles: lay them out below
         }
 
         if (aoeTiles.Count == 0) return;
+
         // A slow breathing pulse, so the area reads as an influence rather than a painted region.
+        //
+        // ONE ALPHA FOR THE WHOLE AREA. The pulse used to be a colour write on every tile every frame —
+        // a couple of hundred graphics re-meshed sixty times a second for as long as a plant was hovered
+        // or held, and the seam pass copied every one of those colours again. A CanvasGroup's alpha is
+        // applied when the canvas batches, so the tiles' meshes stay as they are; the seam copies sit
+        // under a group of their own that is given the same alpha (see TickSeam).
         float a = 0.13f + 0.07f * Mathf.Sin(t * 3f);
+        EnsureAoeGroup();
+        aoeGroup.alpha = a;
+
+        // Laid out only when the map's scale or the tile set changed — not every frame. A pan moves the
+        // whole layer and the tiles with it.
+        var r = root.rect;
+        long laid = ((long)Mathf.RoundToInt(r.width * 16f) * 73856093L) ^ ((long)Mathf.RoundToInt(r.height * 16f) * 19349663L)
+                  ^ ((long)W * 83492791L) ^ ((long)H * 2654435761L);
+        if (laid == 0) laid = 1;
+        if (laid == aoeLaidKey) return;
+        aoeLaidKey = laid;
+
         float px = TilePx;
         for (int i = 0; i < aoeTiles.Count; i++)
         {
@@ -604,8 +644,19 @@ public class SurfaceFx : MonoBehaviour
             var c = aoeCells[i];
             q.rectTransform.anchoredPosition = Local(c.x + 0.5f, c.y + 0.5f);
             q.rectTransform.sizeDelta = new Vector2(px - 1f, px - 1f);
-            q.color = new Color(aoeColor.r, aoeColor.g, aoeColor.b, a);
         }
+    }
+
+    CanvasGroup aoeGroup;
+    long aoeLaidKey;
+
+    void EnsureAoeGroup()
+    {
+        if (aoeGroup != null) return;
+        aoeGroup = aoeLayer.gameObject.GetComponent<CanvasGroup>();
+        if (aoeGroup == null) aoeGroup = aoeLayer.gameObject.AddComponent<CanvasGroup>();
+        aoeGroup.interactable = false;
+        aoeGroup.blocksRaycasts = false;   // the tiles were never raycast targets; nor is the group
     }
 
     // ==============================================================================================
@@ -826,6 +877,14 @@ public class SurfaceFx : MonoBehaviour
     RectTransform seamLayer;
     readonly List<Graphic> seamTwins = new List<Graphic>();
 
+    // The area-of-effect twins have a holder of their own, first under the seam layer (so below the
+    // other twins, as the area layer is below the others on the map), carrying a CanvasGroup that is
+    // given the area's pulse each frame — the twins copy the tiles' full-alpha colour, and the group
+    // supplies the breath, exactly as it does for the originals (see TickArea).
+    RectTransform seamAoeLayer;
+    CanvasGroup seamAoeGroup;
+    readonly List<Graphic> seamAoeTwins = new List<Graphic>();
+
     void TickSeam()
     {
         bool on = Wraps != null && Wraps();
@@ -834,19 +893,32 @@ public class SurfaceFx : MonoBehaviour
             if (!on) return;
             seamLayer = Layer("SeamTwins");
         }
-        int used = 0;
+        if (seamAoeLayer == null)
+        {
+            seamAoeLayer = UIFactory.NewUI(seamLayer, "AreaTwins").GetComponent<RectTransform>();
+            UIFactory.Stretch(seamAoeLayer);
+            seamAoeLayer.SetAsFirstSibling();
+            seamAoeGroup = seamAoeLayer.gameObject.AddComponent<CanvasGroup>();
+            seamAoeGroup.interactable = false;
+            seamAoeGroup.blocksRaycasts = false;
+        }
+        if (aoeGroup != null && seamAoeGroup.alpha != aoeGroup.alpha) seamAoeGroup.alpha = aoeGroup.alpha;
+
+        int used = 0, usedAoe = 0;
         if (on)
         {
             float w = root.rect.width;
-            used = TwinLayer(aoeLayer, w, used);
-            used = TwinLayer(flowLayer, w, used);
-            used = TwinLayer(animLayer, w, used);
+            usedAoe = TwinLayer(aoeLayer, w, usedAoe, seamAoeTwins, seamAoeLayer);
+            used = TwinLayer(flowLayer, w, used, seamTwins, seamLayer);
+            used = TwinLayer(animLayer, w, used, seamTwins, seamLayer);
         }
         for (int i = used; i < seamTwins.Count; i++)
             if (seamTwins[i] != null && seamTwins[i].gameObject.activeSelf) seamTwins[i].gameObject.SetActive(false);
+        for (int i = usedAoe; i < seamAoeTwins.Count; i++)
+            if (seamAoeTwins[i] != null && seamAoeTwins[i].gameObject.activeSelf) seamAoeTwins[i].gameObject.SetActive(false);
     }
 
-    int TwinLayer(RectTransform layer, float mapW, int used)
+    int TwinLayer(RectTransform layer, float mapW, int used, List<Graphic> pool, RectTransform parent)
     {
         if (layer == null) return used;
         for (int i = 0; i < layer.childCount; i++)
@@ -859,7 +931,7 @@ public class SurfaceFx : MonoBehaviour
             // per effect covers every seam that can be on screen.
             float dx = srt.anchoredPosition.x < 0f ? mapW : -mapW;
 
-            var twin = TwinAt(used, src);
+            var twin = TwinAt(used, src, pool, parent);
             if (twin == null) continue;
             used++;
             var trt = twin.rectTransform;
@@ -875,20 +947,20 @@ public class SurfaceFx : MonoBehaviour
     }
 
     /// The pooled twin in slot `i`, of the same graphic type as `src` (rebuilt if the slot holds the other).
-    Graphic TwinAt(int i, Graphic src)
+    Graphic TwinAt(int i, Graphic src, List<Graphic> pool, RectTransform parent)
     {
         bool raw = src is RawImage;
-        while (seamTwins.Count <= i) seamTwins.Add(null);
-        var g = seamTwins[i];
+        while (pool.Count <= i) pool.Add(null);
+        var g = pool[i];
         if (g != null && (g is RawImage) != raw) { Destroy(g.gameObject); g = null; }
         if (g == null)
         {
-            var go = UIFactory.NewUI(seamLayer, "twin");
+            var go = UIFactory.NewUI(parent, "twin");
             g = raw ? (Graphic)go.AddComponent<RawImage>() : go.AddComponent<Image>();
             g.raycastTarget = false;
             var rt = g.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            seamTwins[i] = g;
+            pool[i] = g;
         }
         if (!g.gameObject.activeSelf) g.gameObject.SetActive(true);
         return g;

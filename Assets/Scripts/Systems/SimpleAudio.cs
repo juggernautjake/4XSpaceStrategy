@@ -679,40 +679,99 @@ public class SimpleAudio : MonoBehaviour
     AudioClip cShieldHit, cShieldDown;
     float shieldSoundNext;
 
+    // ============================================================================================
+    // WHERE A SOUND CAN BE HEARD (2026-12-09)
+    //
+    // Combat sounds HAPPEN somewhere, and you should only hear them when you are looking there. Before
+    // this the mix was flat 2D: with Dev Mode revealing everything, a skirmish between two rival worlds
+    // in one system was audible from the galaxy view, from across the galaxy. Now a positional cue is
+    // scaled by Audibility(at):
+    //   - GALAXY VIEW (GalaxyLOD.SystemMode false): silent. Systems are markers there; nothing in one is
+    //     close enough to hear.
+    //   - ZOOM: full volume once the camera is down at "looking at a few planets" height, fading out
+    //     as it climbs toward the galaxy boundary (HearFullHeight / HearNoneHeight, as shares of that
+    //     boundary so they hold at any galaxy size).
+    //   - DISTANCE: full inside the middle of the screen, fading to nothing a little past its edge, so a
+    //     battle at the far side of a system is quiet while you watch the near side.
+    // Not true 3D audio: the cues are generated one-shots on a single 2D source, and a volume scale is
+    // all the "where" a strategy camera needs. UI, notifications and selection cues stay unscaled.
+    // ============================================================================================
+    const float HearFullHeight = 0.20f;   // share of the system-view ceiling: full volume below this
+    const float HearNoneHeight = 0.50f;   // silent above this
+    const float HearFullRadius = 0.8f;    // in camera heights from the point the camera looks at
+    const float HearNoneRadius = 1.6f;
+
+    /// 0..1: how loud an event at `at` should be from where the camera is now.
+    public static float Audibility(Vector3 at)
+    {
+        if (!GalaxyLOD.SystemMode) return 0f;
+        var cam = Camera.main;
+        if (cam == null) return 1f;
+        var t = cam.transform;
+        float h = Mathf.Max(1f, t.position.y);
+
+        float k = 1f;
+        float ceiling = GalaxyLOD.SystemViewCeiling;
+        if (ceiling > 0f)
+            k *= 1f - Mathf.InverseLerp(ceiling * HearFullHeight, ceiling * HearNoneHeight, h);
+        if (k <= 0f) return 0f;
+
+        // Where the camera is looking: its view ray met with the map plane (y = 0). A camera looking at
+        // or above the horizon has no such point; fall back to straight below it.
+        Vector3 look = new Vector3(t.position.x, 0f, t.position.z);
+        Vector3 f = t.forward;
+        if (f.y < -0.05f)
+        {
+            float s = -t.position.y / f.y;
+            look = t.position + f * s;
+        }
+        float dx = at.x - look.x, dz = at.z - look.z;
+        float d = Mathf.Sqrt(dx * dx + dz * dz) / h;
+        k *= 1f - Mathf.InverseLerp(HearFullRadius, HearNoneRadius, d);
+        return Mathf.Clamp01(k);
+    }
+
     /// A round stopped by a shield. Rate-limited like impacts; `strength` is the share of the screen it
     /// took, which lowers and weights the shimmer for a heavy hit.
-    public void PlayShieldHit(float strength)
+    public void PlayShieldHit(float strength) => PlayShieldHit(strength, 1f);
+    public void PlayShieldHit(float strength, Vector3 at) => PlayShieldHit(strength, Audibility(at));
+
+    void PlayShieldHit(float strength, float gain)
     {
-        if (cShieldHit == null || Time.unscaledTime < shieldSoundNext) return;
+        if (cShieldHit == null || gain <= 0.01f || Time.unscaledTime < shieldSoundNext) return;
         shieldSoundNext = Time.unscaledTime + 0.07f;
         float k = Mathf.Clamp01(strength * 5f);
         sfx.pitch = Mathf.Lerp(1.2f, 0.85f, k) * Random.Range(0.96f, 1.04f);
-        sfx.PlayOneShot(cShieldHit, Mathf.Lerp(0.10f, 0.26f, k));
+        sfx.PlayOneShot(cShieldHit, Mathf.Lerp(0.10f, 0.26f, k) * gain);
         sfx.pitch = 1f;
     }
 
     /// A shield collapsing.
-    public void PlayShieldDown()
+    public void PlayShieldDown() => PlayShieldDownAt(1f);
+    public void PlayShieldDown(Vector3 at) => PlayShieldDownAt(Audibility(at));
+
+    void PlayShieldDownAt(float gain)
     {
-        if (cShieldDown == null) return;
+        if (cShieldDown == null || gain <= 0.01f) return;
         sfx.pitch = Random.Range(0.92f, 1.05f);
-        sfx.PlayOneShot(cShieldDown, 0.42f);
+        sfx.PlayOneShot(cShieldDown, 0.42f * gain);
         sfx.pitch = 1f;
     }
 
-    /// Fire cue for one shot. `at` is where it happened — unused for now (the mix is 2D), but taken so
-    /// the call sites do not have to change the day this becomes positional.
+    /// Fire cue for one shot, scaled by how audible `at` is from the camera (see Audibility).
     public void PlayWeapon(WeaponClass cls, Vector3 at)
     {
         if (cWeapon == null) return;
         int i = (int)cls;
         if (i < 0 || i >= cWeapon.Length || cWeapon[i] == null) return;
+        float gain = Audibility(at);
+        if (gain <= 0.01f) return;                               // inaudible: don't spend the slot
         if (Time.unscaledTime < weaponSoundNext[i]) return;      // see WeaponSoundGap
         weaponSoundNext[i] = Time.unscaledTime + WeaponSoundGap;
 
         // A little pitch scatter so a burst from one mount does not sound like a looped sample.
         sfx.pitch = Random.Range(0.93f, 1.08f);
-        sfx.PlayOneShot(cWeapon[i], cls == WeaponClass.PointDefence ? 0.22f : 0.40f);
+        sfx.PlayOneShot(cWeapon[i], (cls == WeaponClass.PointDefence ? 0.22f : 0.40f) * gain);
         sfx.pitch = 1f;
     }
 
@@ -727,20 +786,26 @@ public class SimpleAudio : MonoBehaviour
     public void PlayImpact(Vector3 at, float damage)
     {
         if (cImpact == null) return;
+        float gain = Audibility(at);
+        if (gain <= 0.01f) return;
         const float ImpactGap = 0.05f;
         if (Time.unscaledTime < impactSoundNext) return;
         impactSoundNext = Time.unscaledTime + ImpactGap;
 
         float heavy = Mathf.Clamp01(damage / 60f);
         sfx.pitch = Mathf.Lerp(1.25f, 0.82f, heavy) * Random.Range(0.95f, 1.05f);
-        sfx.PlayOneShot(cImpact[Random.Range(0, cImpact.Length)], Mathf.Lerp(0.14f, 0.34f, heavy));
+        sfx.PlayOneShot(cImpact[Random.Range(0, cImpact.Length)], Mathf.Lerp(0.14f, 0.34f, heavy) * gain);
         sfx.pitch = 1f;
     }
 
     /// A ship coming apart. `hullScale` is the drawn size the explosion was sized by, so the sound and
     /// the fireball agree about how big the thing that died was.
-    public void PlayShipDestroyed(float hullScale)
+    public void PlayShipDestroyed(float hullScale) => PlayShipDestroyedAt(hullScale, 1f);
+    public void PlayShipDestroyed(float hullScale, Vector3 at) => PlayShipDestroyedAt(hullScale, Audibility(at));
+
+    void PlayShipDestroyedAt(float hullScale, float gain)
     {
+        if (gain <= 0.01f) return;
         if (cBoom == null) { PlayUnitDestroyed(); return; }
         int i = hullScale >= 2.2f ? 2 : hullScale >= 1.0f ? 1 : 0;
         // Bigger things are also LOWER, not merely louder — pitching the same boom down is most of what
@@ -748,7 +813,7 @@ public class SimpleAudio : MonoBehaviour
         sfx.pitch = i == 2 ? Random.Range(0.72f, 0.82f)
                   : i == 1 ? Random.Range(0.88f, 0.98f)
                            : Random.Range(1.02f, 1.16f);
-        sfx.PlayOneShot(cBoom[i], i == 2 ? 0.95f : i == 1 ? 0.8f : 0.6f);
+        sfx.PlayOneShot(cBoom[i], (i == 2 ? 0.95f : i == 1 ? 0.8f : 0.6f) * gain);
         sfx.pitch = 1f;
     }
 

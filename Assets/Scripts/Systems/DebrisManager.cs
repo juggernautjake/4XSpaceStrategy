@@ -28,6 +28,10 @@ public class DebrisField
     public string source;          // "Cruiser wreckage", for the readout
     public float progress;         // 0..1
     [System.NonSerialized] public GameObject visual;
+    // Has the player ever had it in view? Wreckage that appears out of sensor range is a NEW change in
+    // fogged space, so it stays undrawn until something of the player's sees it; once seen it is
+    // remembered (the last-known picture). Saved as DebrisDTO.unseen.
+    [System.NonSerialized] public bool seen;
 }
 
 [System.Serializable]
@@ -36,6 +40,9 @@ public class DebrisDTO
     public int id;
     public float x, y, z, progress;
     public string tech, source;
+    // Inverted ("unseen", not "seen") so a save from before the flag existed loads with false here,
+    // i.e. every field already seen — that is how those saves drew them.
+    public bool unseen;
 }
 
 public static class DebrisManager
@@ -102,10 +109,13 @@ public static class DebrisManager
     }
 
     /// Fields in unexplored, unsensed space are not drawn (VisibilityService.FoggedAt) — wreckage must not
-    /// mark a fight in a system the player has never seen.
+    /// mark a fight in a system the player has never seen. Nor, since 2026-12-09, in an explored system
+    /// outside sensor range until the player has actually seen it: out of range, the picture is frozen.
     static void ApplyVisibility(DebrisField f)
     {
-        if (f.visual != null) f.visual.SetActive(!VisibilityService.FoggedAt(f.position));
+        if (!f.seen && VisibilityService.SensedAt(f.position)) f.seen = true;
+        bool show = GameMode.DevMode || (!VisibilityService.FoggedAt(f.position) && f.seen);
+        if (f.visual != null && f.visual.activeSelf != show) f.visual.SetActive(show);
     }
 
     public static DebrisField Spawn(Vector3 at, string tech, string source)
@@ -192,7 +202,7 @@ public static class DebrisManager
     {
         var l = new List<DebrisDTO>();
         foreach (var f in fields)
-            l.Add(new DebrisDTO { id = f.id, x = f.position.x, y = f.position.y, z = f.position.z, progress = f.progress, tech = f.tech, source = f.source });
+            l.Add(new DebrisDTO { id = f.id, x = f.position.x, y = f.position.y, z = f.position.z, progress = f.progress, tech = f.tech, source = f.source, unseen = !f.seen });
         return l;
     }
 
@@ -202,7 +212,7 @@ public static class DebrisManager
         if (list == null) return;
         foreach (var d in list)
         {
-            var f = new DebrisField { id = d.id, position = new Vector3(d.x, d.y, d.z), progress = d.progress, tech = d.tech, source = d.source };
+            var f = new DebrisField { id = d.id, position = new Vector3(d.x, d.y, d.z), progress = d.progress, tech = d.tech, source = d.source, seen = !d.unseen };
             fields.Add(f);
             if (f.id >= nextId) nextId = f.id + 1;
             Draw(f);

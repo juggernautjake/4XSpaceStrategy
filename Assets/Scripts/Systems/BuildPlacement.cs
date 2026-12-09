@@ -63,6 +63,11 @@ public static class BuildPlacement
     public static IReadOnlyList<Vector2Int> Cells => cells;
     public static int Tiles => cells.Count;
 
+    /// Bumped on every change to the session or its shape. The Planet View keys its per-frame drawing
+    /// on this: the tile count alone misses a box dragged to a different shape of the same area, and
+    /// redrawing the ghost every frame to be safe was the single largest cost of holding a structure.
+    public static int Version { get; private set; }
+
     /// Is this cell part of what is currently painted? Exposed rather than left to the caller to scan
     /// the list for — the drawing code asks it per cell, per frame, and the set is right here.
     public static bool HasCell(Vector2Int c) => set.Contains(c);
@@ -145,6 +150,7 @@ public static class BuildPlacement
         guidanceStale = true;
         expansionStale = true;
         ClearRefusal();
+        Version++;
     }
 
     /// Leave without building. Nothing was ever spent, so there is nothing to give back.
@@ -158,6 +164,7 @@ public static class BuildPlacement
         guidance.Clear();
         guidanceStale = true;
         ClearRefusal();
+        Version++;
     }
 
     /// Throw away what is painted but stay in the mode, ready to draw again somewhere else.
@@ -171,6 +178,7 @@ public static class BuildPlacement
         guidanceStale = true;
         expansionStale = true;
         ClearRefusal();
+        Version++;
     }
 
     /// The session is only meaningful while the window is on the world it was opened for.
@@ -218,6 +226,7 @@ public static class BuildPlacement
         cells.Add(cell);
         set.Add(cell);
         guidanceStale = true;
+        Version++;
         return true;
     }
 
@@ -331,6 +340,13 @@ public static class BuildPlacement
 
         int sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
 
+        // Called every frame the button is held: the same box as last frame is not a change, and bumping
+        // Version for it would redraw the ghost, the guidance and the panel every frame of the drag.
+        int boxCount = wantW * wantH;
+        if (cells.Count == boxCount && cells.Count > 0 && cells[0] == anchor
+            && set.Contains(new Vector2Int(anchor.x + sx * (wantW - 1), anchor.y + sy * (wantH - 1))))
+            return;
+
         cells.Clear(); set.Clear();
         for (int i = 0; i < wantW; i++)
             for (int j = 0; j < wantH; j++)
@@ -339,6 +355,7 @@ public static class BuildPlacement
                 if (set.Add(c)) cells.Add(c);
             }
         guidanceStale = true;
+        Version++;
 
         // The box is a shape, not a claim about the ground: cells over water or over another building
         // are left in and reported by CanConfirm, exactly as they were before this session existed. A

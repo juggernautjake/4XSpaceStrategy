@@ -136,6 +136,10 @@ public class ColonyManager : MonoBehaviour
     readonly List<Construction> building = new List<Construction>();
     float tick;
     float researchAccum;
+    // Dedicated-field research (the specialised buildings' researchMix), carried per pool like the
+    // general accumulator so a fractional trickle is never lost.
+    readonly float[] researchAccumPool = new float[3];
+    readonly float[] researchSplitScratch = new float[3];
 
     public static void Create()
     {
@@ -468,7 +472,19 @@ public class ColonyManager : MonoBehaviour
         // thing here. Ticked after output, so a building that completes this step starts producing on
         // the next one rather than retroactively.
         SurfaceBuildQueue.Tick(b, dt);
-        researchAccum += SurfaceBuildManager.ResearchPerSec(b) * TechEffects.ResearchRateMult * dt;
+        for (int i = 0; i < 3; i++) researchSplitScratch[i] = 0f;
+        float rate = TechEffects.ResearchRateMult * dt;
+        researchAccum += SurfaceBuildManager.ResearchSplit(b, researchSplitScratch) * rate;
+        for (int i = 0; i < 3; i++)
+        {
+            researchAccumPool[i] += researchSplitScratch[i] * rate;
+            if (researchAccumPool[i] >= 1f)
+            {
+                int q = Mathf.FloorToInt(researchAccumPool[i]);
+                researchAccumPool[i] -= q;
+                ResearchManager.AddPoints((ResearchPool)i, q);
+            }
+        }
         growth += SurfaceBuildManager.PopGrowthPerSec(b);
 
         if (researchAccum >= 1f) { int p = Mathf.FloorToInt(researchAccum); researchAccum -= p; ResearchManager.AddPoints(p); }

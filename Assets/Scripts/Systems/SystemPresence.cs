@@ -23,6 +23,12 @@ using UnityEngine;
 //   survey level 1          — the surface map and habitability.
 //   survey level 2          — the index overlays.
 //
+// DISCOVERY (2026-12-09) is this same flag: a system is discovered the first time a player ship crosses
+// its detection circle, the player's sensors reach its star, or the player holds a world in it. From then
+// on its worlds are drawn for good — out of sensor range they keep orbiting, but ships, wreckage and
+// fights there are no longer shown (VisibilityService.SensedNow, FogGhosts, DebrisManager). `visited` is
+// saved per system (SystemDTO.visited), so discovery survives a reload with no migration.
+//
 // VISITED IS STICKY. `StarSystemData.visited` is set the first time the player has presence and never
 // cleared, because the alternative is a system that becomes a mystery again the moment a scout leaves
 // — which is not fog of war, it is amnesia.
@@ -132,6 +138,11 @@ public static class SystemPresence
                 if (u.location != null) continue;              // already counted above
                 if ((um.UnitPos(u) - centre).sqrMagnitude <= r2) return true;
             }
+
+            // ...and a system whose STAR the player's sensors reach from outside (2026-12-09: "it enters
+            // sensor range"). The same reach FogTint calls "in sensors" and draws untinted, so a system
+            // is never shown as seen-right-now while its worlds are still withheld.
+            if (VisibilityService.PlayerSensorsSee(centre)) return true;
         }
         return false;
     }

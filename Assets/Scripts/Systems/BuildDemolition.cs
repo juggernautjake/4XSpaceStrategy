@@ -40,6 +40,11 @@ public static class BuildDemolition
     public static int Tiles => cells.Count;
     public static bool HasCell(Vector2Int c) => cells.Contains(c);
 
+    /// Bumped on every change to the selection or the split question, so the Planet View can redraw the
+    /// selection and re-run the (flood-filling) split summary only when something actually changed
+    /// rather than every frame the mode is open.
+    public static int Version { get; private set; }
+
     /// The player has confirmed once and is being asked about a split. Nothing is torn down until this
     /// is confirmed in turn, and cancelling here returns to the painted selection rather than clearing
     /// it — the whole point of the second question is that "no, not like that" is a likely answer, and
@@ -54,6 +59,7 @@ public static class BuildDemolition
         Body = b;
         AwaitingSplitConfirm = false;
         cells.Clear();
+        Version++;
     }
 
     public static void Cancel()
@@ -62,6 +68,7 @@ public static class BuildDemolition
         Body = null;
         AwaitingSplitConfirm = false;
         cells.Clear();
+        Version++;
     }
 
     /// Drop the selection but stay in the mode.
@@ -69,6 +76,7 @@ public static class BuildDemolition
     {
         cells.Clear();
         AwaitingSplitConfirm = false;
+        Version++;
     }
 
     // ---- Painting ----
@@ -85,6 +93,7 @@ public static class BuildDemolition
         // selection. Without this, painting one more tile while the second confirm was up would leave
         // the panel asking about a split that the new selection might not even cause.
         AwaitingSplitConfirm = false;
+        Version++;
 
         // A FIXED STRUCTURE COMES DOWN WHOLE. A spaceport, a shipyard or a capitol has no smaller version
         // of itself — its cost and output are authored for the whole footprint — and a partial teardown
@@ -117,6 +126,7 @@ public static class BuildDemolition
         else cells.Remove(cell);
 
         AwaitingSplitConfirm = false;
+        Version++;
         return true;
     }
 
@@ -125,6 +135,7 @@ public static class BuildDemolition
     {
         if (!Active || p == null) return;
         AwaitingSplitConfirm = false;
+        Version++;
         foreach (var c in SurfaceBuildingDatabase.Footprint(p)) cells.Add(c);
     }
 
@@ -198,6 +209,7 @@ public static class BuildDemolition
         if (!AwaitingSplitConfirm && WouldSplit)
         {
             AwaitingSplitConfirm = true;
+            Version++;
             return false;
         }
 
@@ -214,11 +226,12 @@ public static class BuildDemolition
 
         AwaitingSplitConfirm = false;
         cells.Clear();
+        Version++;
 
         if (removed <= 0) { why = "nothing came down"; return false; }
         return true;
     }
 
     /// Back out of the split question, keeping the selection so it can be adjusted.
-    public static void CancelSplitConfirm() => AwaitingSplitConfirm = false;
+    public static void CancelSplitConfirm() { AwaitingSplitConfirm = false; Version++; }
 }

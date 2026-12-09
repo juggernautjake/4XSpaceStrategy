@@ -566,7 +566,11 @@ public partial class PlanetViewWindow : MonoBehaviour
     const int MoonPaneTexelBudget = 2 * 1024 * 1024;
 
     bool showPowerOverlay;
-    readonly LiveSet live = new LiveSet();
+    // Not readonly: BuildQueueSection points it at queueLive while the queue's rows are made, so the
+    // queue's bindings can be cleared and remade on their own (see RefreshQueueInPlace).
+    LiveSet live = new LiveSet();
+    readonly LiveSet queueLive = new LiveSet();
+    RectTransform queueHolder;   // the queue section of the Build panel; null on every other panel
     string lastSig = null;
     Texture2D overlayTex;
     // The power grid's own layer and texture — see the note where it is built. Separate from
@@ -577,6 +581,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     Color[] powerPx;        // reused scratch for that repaint — see RefreshPowerOverlay
     bool[] powerLit;        // ...and which tiles any grid reaches, for the edge pass
     Color[] powerOut;       // ...and the supersampled texels the rim is drawn into
+    Color[] powerPrevPx;    // the last repaint's tile colours and lit set, so an unchanged grid skips
+    bool[] powerPrevLit;    // the supersample and upload (see RefreshPowerOverlay)
 
     RawImage surveyFogImage;    // the veil over an unsurveyed world
     RectTransform surveyMarkerLayer;
@@ -1144,6 +1150,11 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (b == null || body != b) return;
 
         RefreshMapTexture();   // terraforming can remodel a world outright, not just retint it
+
+        // ...and that is a change none of the cached drawings' keys can see: a building can end up
+        // standing in water (its art tints), and every index field can move. Drop them all.
+        ClearPieceGroups();
+        indexOverlayKey = 0;
 
         // Force the side panel, the structures and the overlay to re-read on the next Update. Going
         // through the signature rather than calling Rebuild() straight away keeps ONE rebuild path, so
@@ -1895,10 +1906,31 @@ public partial class PlanetViewWindow : MonoBehaviour
     // Signature covers only the SHAPE of the window: which world, which tab, what's selected, what's
     // built. Live values (costs, efficiency under the cursor) refresh in place, so nothing rebuilds
     // while the economy ticks.
-    string Signature()
+    //
+    // Written into one reused builder and compared against the last signature IN PLACE (SignatureChanged)
+    // rather than returned as a fresh string: this runs every frame the window is open, and a new string
+    // a frame — a few hundred characters on a built-up world — was steady garbage for an answer that is
+    // "no change" on all but a handful of frames.
+    readonly System.Text.StringBuilder sigSb = new System.Text.StringBuilder(512);
+
+    bool SignatureChanged()
     {
-        if (body == null) return "none";
-        var sb = new System.Text.StringBuilder();
+        sigSb.Clear();
+        Signature(sigSb);
+        if (lastSig != null && lastSig.Length == sigSb.Length)
+        {
+            bool same = true;
+            for (int i = 0; i < lastSig.Length; i++)
+                if (lastSig[i] != sigSb[i]) { same = false; break; }
+            if (same) return false;
+        }
+        lastSig = sigSb.ToString();
+        return true;
+    }
+
+    void Signature(System.Text.StringBuilder sb)
+    {
+        if (body == null) { sb.Append("none"); return; }
         sb.Append(body.id).Append('|').Append((int)tab).Append('|');
         sb.Append(selected.HasValue ? (int)selected.Value : -1).Append('|');
         // Demolition Mode reshapes the Build panel — the mode button's caption, the instruction under
@@ -1916,9 +1948,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             IndexToggles.Active(om, scratchKinds);
             sb.Append('m');
             for (int i = 0; i < scratchKinds.Count; i++) sb.Append((int)scratchKinds[i]).Append(',');
-            // ...and its survey progress, so a moon's highlights fill in while it is being read.
-            sb.Append(Mathf.FloorToInt(om.explorationProgress * 200f)).Append('/')
-              .Append(Mathf.FloorToInt(om.deepProgress * 200f)).Append(';');
+            sb.Append(';');
+            // (A moon's survey PROGRESS used to be here too, so its highlights filled in while it was
+            // being read. It only ever changed the moon's map, so it lives in SurveyMapKey now and repaints
+            // the map alone, rather than rebuilding the side panel two hundred times a survey level.)
         }
         sb.Append('|').Append((int)TopIndex()).Append('|').Append(showPowerOverlay ? 1 : 0).Append('|').Append(body.Surveyed ? 1 : 0).Append('|').Append(body.deepSurveyed ? 1 : 0).Append('|');
 
@@ -1927,8 +1960,20 @@ public partial class PlanetViewWindow : MonoBehaviour
         // about a cell's worth of change on a mid-sized world, which is the granularity the map is drawn
         // at anyway. Without it the fog and the index passes would only redraw when something else in
         // the window happened to change shape.
-        sb.Append(Mathf.FloorToInt(body.explorationProgress * 200f)).Append('|');
-        sb.Append(Mathf.FloorToInt(body.deepProgress * 200f)).Append('|');
+        //
+        // ...BUT THAT FINE STEP NOW DRIVES THE MAP ALONE (SurveyMapKey in Update repaints the fog and the
+        // index passes on it). It used to be here, so the WHOLE side panel was torn down and rebuilt two
+        // hundred times per survey level. The panel's own figures are live text; what it needs from the
+        // survey as STRUCTURE is which indexes have unlocked and how far each has resolved, which is
+        // spelled out exactly below, plus a coarse 5% step for anything else that reads the progress.
+        sb.Append(Mathf.FloorToInt(body.explorationProgress * 20f)).Append('|');
+        sb.Append(Mathf.FloorToInt(body.deepProgress * 20f)).Append('|');
+        foreach (var k in SurfaceIndex.All)
+        {
+            var rv = Survey.RevealOf(body, k);
+            sb.Append(SurfaceIndex.Unlocked(body, k) ? 'u' : '-').Append(rv.pass).Append(rv.complete ? 'c' : 'o').Append(',');
+        }
+        sb.Append('|');
 
         // The Overview and Orbit tabs fold in the colony/shipyard structure, so their SHAPE changes when
         // a shipyard or research centre is built or upgraded, when a city appears, when ownership flips,
@@ -1978,18 +2023,52 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Deliberately WITHOUT progress or pause state: elapsed changes every frame, and putting it here
         // would rebuild the entire side panel several times a second — the exact strobe the LiveSet
         // exists to prevent. Progress is live text and a live bar; pause is a live button caption.
-        sb.Append('|');
-        var queue = SurfaceBuildQueue.Peek(body);
-        if (queue != null)
-        {
-            sb.Append(queue.Count).Append(':');
-            foreach (var job in queue)
-                if (job != null) sb.Append((int)job.type).Append('.').Append(job.Tiles).Append(',');
-        }
-        else sb.Append(0);
-
-        return sb.ToString();
+        //
+        // AND NOW NOT HERE AT ALL: see QueueSig. The queue's shape used to be part of this signature,
+        // so every road tile the toolbox brush queued, every placement confirmed and every Up/Down click
+        // tore down and rebuilt the entire side panel. The queue section is rebuilt in place instead,
+        // and the map's construction ghosts with it, and nothing else in the panel reads the queue's
+        // shape (the structure cards' "can't build" lines are live text).
     }
+
+    /// The build queue's SHAPE — which jobs, of what, how big, in what order — hashed. See Signature.
+    long QueueSig()
+    {
+        long k = 1469598103934665603L;
+        if (body == null) return k;
+        k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        var queue = SurfaceBuildQueue.Peek(body);
+        if (queue == null) return KeyMix(k, -1);
+        k = KeyMix(k, queue.Count);
+        foreach (var job in queue)
+        {
+            if (job == null) { k = KeyMix(k, -2); continue; }
+            k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(job));
+            k = KeyMix(k, (int)job.type);
+            k = KeyMix(k, job.Tiles);
+        }
+        return k;
+    }
+
+    /// The survey's fine step, for the MAP: the host's and every open moon's level-1 and level-2
+    /// progress at the two-hundred-step granularity the signature used to carry (see the note there).
+    long SurveyMapKey()
+    {
+        long k = 1469598103934665603L;
+        if (body == null) return k;
+        k = KeyMix(k, Mathf.FloorToInt(body.explorationProgress * 200f));
+        k = KeyMix(k, Mathf.FloorToInt(body.deepProgress * 200f));
+        foreach (var om in moonOverlay.Keys)
+        {
+            if (om == null) continue;
+            k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(om));
+            k = KeyMix(k, Mathf.FloorToInt(om.explorationProgress * 200f));
+            k = KeyMix(k, Mathf.FloorToInt(om.deepProgress * 200f));
+        }
+        return k;
+    }
+
+    long queueSig, surveyMapKey;
 
     void Update()
     {
@@ -2010,8 +2089,16 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (kv.Value != null && moonFrame.TryGetValue(kv.Key, out var mf) && mf != null)
                 SyncMoonMirrors(kv.Value, mf.rect);
 
-        string sig = Signature();
-        if (sig != lastSig) { lastSig = sig; Rebuild(); }
+        if (SignatureChanged()) Rebuild();   // Rebuild re-reads the queue and survey keys itself
+        else
+        {
+            // The two things that used to rebuild the whole window through the signature, and only ever
+            // changed one part of it each.
+            long sm = SurveyMapKey();
+            if (sm != surveyMapKey) { surveyMapKey = sm; RefreshOverlay(); }
+            long qs = QueueSig();
+            if (qs != queueSig) { queueSig = qs; RefreshQueueInPlace(); }
+        }
 
         // Every frame, deliberately, and outside the signature check. The marker PULSES and the block
         // under a working ship advances continuously — both are animations, and an animation gated on
@@ -2047,6 +2134,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
 
         live.Tick();
+        queueLive.Tick();
         PollHover();
         PollPaneZoom();
         PollPanePan();
@@ -2190,8 +2278,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // called on the Build tab, so whatever was on the ghost layer when you switched away stayed
             // painted on the map underneath the Survey overlay until you came back.
             ClearGhost();
-            ClearLayer(placementLayer);
-            ClearLayer(placementHud);
+            ClearPlacementLayers();
         }
 
         // THE NUMBERS FOLLOW THE CURSOR, on Survey as much as on Build. They used to be a Placement Mode
@@ -2222,8 +2309,34 @@ public partial class PlanetViewWindow : MonoBehaviour
         UpdateStatus();
     }
 
+    // The status line, like the cursor readout, is re-composed when what it reports moves — or a few
+    // times a second for its live figures — rather than every frame. Several of its branches are not
+    // cheap to compose: a yield prediction and a percentile lookup under the cursor, the grid's totals,
+    // and in demolition a split flood-fill per affected building.
+    long statusKey;
+    float statusAt;
+
     void UpdateStatus()
     {
+        long sk = 1469598103934665603L;
+        sk = KeyMix(sk, body != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body) : 0);
+        sk = KeyMix(sk, (int)tab);
+        sk = KeyMix(sk, selected.HasValue ? (int)selected.Value : -1);
+        sk = KeyMix(sk, rotation);
+        sk = KeyMix(sk, HasHoverCell ? 1 : 0); sk = KeyMix(sk, hoverCell.x); sk = KeyMix(sk, hoverCell.y);
+        sk = KeyMix(sk, hoverValid ? 1 : 0);
+        sk = KeyMix(sk, hoverWhy == null ? 0 : hoverWhy.GetHashCode());
+        sk = KeyMix(sk, drawing ? 1 : 0); sk = KeyMix(sk, drawCells.Count);
+        sk = KeyMix(sk, drawWhy == null ? 0 : drawWhy.GetHashCode());
+        sk = KeyMix(sk, BuildPlacement.IsFor(body) ? BuildPlacement.Version : -1);
+        sk = KeyMix(sk, BuildDemolition.IsFor(body) ? BuildDemolition.Version : -1);
+        sk = KeyMix(sk, showPowerOverlay ? 1 : 0);
+        sk = KeyMix(sk, (int)TopIndex());
+        sk = KeyMix(sk, body != null && body.Surveyed ? 1 : 0);
+        if (sk == statusKey && Time.unscaledTime < statusAt) return;
+        statusKey = sk;
+        statusAt = Time.unscaledTime + 0.2f;
+
         switch (tab)
         {
             case Tab.Build:
@@ -2519,9 +2632,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             return sb.ToString();
         }
 
-        BuildDemolition.Refund(out int m, out int e);
-        BuildDemolition.SplitSummary(out int split, out int extra);
-        int destroyed = BuildDemolition.WouldDestroy();
+        DemolitionStats(out int m, out int e, out int split, out int extra, out int destroyed);
 
         sb.Append($"  <b>{tiles} tile{(tiles == 1 ? "" : "s")}</b> selected");
         sb.Append($" <color=#9FB4C8>· {m}m {e}e back</color>");
@@ -2687,7 +2798,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tiles = BuildDemolition.Tiles;
         if (tiles > 0)
         {
-            BuildDemolition.Refund(out int m, out int e);
+            DemolitionStats(out int m, out int e, out _, out _, out _);
             sb.Append($"\n<color=#FF6659><b>{tiles} tile{(tiles == 1 ? "" : "s")} selected</b></color>" +
                       $" <color=#9FB4C8>· {m}m {e}e back</color>");
         }
@@ -2707,6 +2818,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     void Rebuild()
     {
         live.Clear();
+        queueLive.Clear();
+        queueHolder = null;   // destroyed with the rest of the panel below
         for (int i = sidePanel.childCount - 1; i >= 0; i--) Destroy(sidePanel.GetChild(i).gameObject);
         for (int i = tabStrip.childCount - 1; i >= 0; i--) Destroy(tabStrip.GetChild(i).gameObject);
 
@@ -2726,6 +2839,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         DrawPieces();
         RefreshSiteMarkers();
         if (tab != Tab.Build) ClearGhost();
+
+        // Everything is now drawn from the current queue and survey state; don't redo it next frame.
+        queueSig = QueueSig();
+        surveyMapKey = SurveyMapKey();
     }
 
     /// Two rows, four across (2026-10-09): Overview, Build, Survey, Orbit on top; Terraform first on the
@@ -3477,11 +3594,56 @@ public partial class PlanetViewWindow : MonoBehaviour
     // Shaped like the shipyard's stocks on purpose — a list of rows, each a bar and a cancel — because
     // that is the queue the player has already learned.
     // ============================================================================================
+    // ---- IN ITS OWN HOLDER, SO IT CAN BE REBUILT ALONE ----
+    //
+    // The queue section lives in a container of its own in the side panel, laid out exactly as the panel
+    // lays out its direct children (same spacing, same width rules), with its live bindings in a LiveSet
+    // of their own. When the queue changes shape — a job queued, cancelled, reordered or finished — only
+    // this holder is emptied and refilled (RefreshQueueInPlace), where it used to cost a rebuild of the
+    // entire side panel: every structure card, the infrastructure list, all of it.
+    //
+    // The holder is hidden rather than left empty when there is no queue: an empty child still takes a
+    // gap of spacing in the panel's layout, and "the tray moves up" is the behaviour to keep.
     void BuildQueuePanel()
     {
-        var jobs = SurfaceBuildQueue.Peek(body);
-        if (jobs == null || jobs.Count == 0) return;   // no heading over an empty list; the tray moves up
+        queueHolder = UIFactory.NewUI(sidePanel, "BuildQueue").GetComponent<RectTransform>();
+        var v = queueHolder.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.spacing = 6;   // UIFactory.ScrollView's spacing for the panel itself
+        v.childControlWidth = true; v.childControlHeight = true;
+        v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+        FillQueueSection();
+    }
 
+    /// The queue changed shape: rebuild its section of the Build panel (if it is showing) and the map's
+    /// construction ghosts — the two things the queue's shape drives.
+    void RefreshQueueInPlace()
+    {
+        if (queueHolder != null) FillQueueSection();
+        DrawPieces();
+    }
+
+    void FillQueueSection()
+    {
+        queueLive.Clear();
+        for (int i = queueHolder.childCount - 1; i >= 0; i--) Destroy(queueHolder.GetChild(i).gameObject);
+
+        var jobs = SurfaceBuildQueue.Peek(body);
+        bool any = jobs != null && jobs.Count > 0;
+        if (queueHolder.gameObject.activeSelf != any) queueHolder.gameObject.SetActive(any);
+        if (!any) return;   // no heading over an empty list; the tray moves up
+
+        // Header, Card, Bar and the rest write to `sidePanel` and register with `live`; pointed at the
+        // holder and the queue's own set for the length of this, they build the section where it belongs.
+        var panel = sidePanel;
+        var set = live;
+        sidePanel = queueHolder;
+        live = queueLive;
+        try { BuildQueueRows(jobs); }
+        finally { sidePanel = panel; live = set; }
+    }
+
+    void BuildQueueRows(List<SurfaceBuildJob> jobs)
+    {
         Header($"UNDER CONSTRUCTION ({jobs.Count})");
 
         // THE POOL EVERY ROW BELOW IS COMPETING FOR. Without it, "3 of 5 Labor" on a row is a fraction
@@ -3568,7 +3730,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         h.childControlWidth = true; h.childControlHeight = true;
         h.childForceExpandWidth = true; h.childForceExpandHeight = false;
 
-        var up = UIFactory.Button(row.transform, "Up", () => { SurfaceBuildQueue.Reorder(body, job, -1); lastSig = null; }, 20f);
+        var up = UIFactory.Button(row.transform, "Up", () => SurfaceBuildQueue.Reorder(body, job, -1), 20f);
         UIFactory.Tooltip(up.gameObject, "Move up the queue. Labor is handed out from the top, so the " +
                                          "higher a job sits the more of the workforce it gets.");
         live.Button(up, () =>
@@ -3577,7 +3739,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             return (list != null && list.IndexOf(job) > 0, "Up");
         });
 
-        var down = UIFactory.Button(row.transform, "Down", () => { SurfaceBuildQueue.Reorder(body, job, 1); lastSig = null; }, 20f);
+        var down = UIFactory.Button(row.transform, "Down", () => SurfaceBuildQueue.Reorder(body, job, 1), 20f);
         UIFactory.Tooltip(down.gameObject, "Move down the queue — everything above it takes its Labor first.");
         live.Button(down, () =>
         {
@@ -3600,8 +3762,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         // turn the queue into somewhere to park metal across an Industry research.
         var cancel = UIFactory.Button(card, "", () =>
         {
+            // The row goes, and so do its ghosts on the map — both through QueueSig next frame, which
+            // rebuilds just the queue section rather than the whole panel.
             SurfaceBuildQueue.Cancel(body, job);
-            lastSig = null;   // the row goes, and so do its ghosts on the map
         }, 22f);
         UIFactory.Tooltip(cancel.gameObject,
             "Abandon this project. Everything paid for it comes straight back and the ground it was " +
@@ -3655,7 +3818,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (CityGrowth.IsSettlement(info.type) && !GameMode.DevMode) return false;
         // 2026-12-08: roads come from the toolbox, not the Civil list; and only UNLOCKED structures are
         // offered (outline §6: "only unlocked technologies appear in menus").
-        if (info.toolboxOnly) return false;
+        if (info.toolboxOnly || info.retired) return false;
         if (!string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode && !TechManager.IsResearched(info.requiredTech)) return false;
         return true;
     }
@@ -4532,9 +4695,41 @@ public partial class PlanetViewWindow : MonoBehaviour
     ///
     /// Only for a world that has been surveyed — before that the player has not been there, and a map
     /// dotted with things they have not found would give away the survey's whole payoff.
+    // Kept across Rebuilds when nothing about the sites has changed. The patches are a quad per tile with
+    // a hover component each, and Rebuild runs for reasons that never touch them (a tab switch, a queued
+    // building, a toggled overlay) — tearing them all down and making them again each time was pure
+    // churn. The hash covers everything the drawing below reads.
+    long siteMarkerKey;
+
+    long SiteMarkerKey()
+    {
+        long k = 1469598103934665603L;
+        k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        k = KeyMix(k, body.surface.width); k = KeyMix(k, body.surface.height);
+        k = KeyMix(k, body.Surveyed ? 1 : 0); k = KeyMix(k, GameMode.DevMode ? 1 : 0);
+        if (body.pointsOfInterest == null) return KeyMix(k, -1);
+        k = KeyMix(k, body.pointsOfInterest.Count);
+        foreach (var poi in body.pointsOfInterest)
+        {
+            if (poi == null) { k = KeyMix(k, -2); continue; }
+            k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(poi));
+            k = KeyMix(k, (int)poi.type);
+            k = KeyMix(k, poi.u.GetHashCode()); k = KeyMix(k, poi.v.GetHashCode());
+            k = KeyMix(k, poi.explored ? 1 : 0);
+            k = KeyMix(k, Survey.SiteRevealed(body, poi.type) ? 1 : 0);
+            k = KeyMix(k, SiteRadius(poi));
+            k = KeyMix(k, SiteColor(poi).GetHashCode());
+        }
+        return k;
+    }
+
     void RefreshSiteMarkers()
     {
         if (siteLayer == null || body?.surface == null) return;
+
+        long key = SiteMarkerKey();
+        if (key == siteMarkerKey && siteLayer.childCount > 0) return;
+        siteMarkerKey = key;
 
         for (int i = siteLayer.childCount - 1; i >= 0; i--) Destroy(siteLayer.GetChild(i).gameObject);
         if (!body.Surveyed && !GameMode.DevMode) return;
@@ -5583,6 +5778,33 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tw0 = w0 * sub0, th0 = h0 * sub0;
         EnsureOverlayTex(tw0, th0);
 
+        // ---- NOT REPAINTED WHEN NOTHING IT SHOWS HAS CHANGED ----
+        //
+        // This is the most expensive thing the window does: sixteen texels a side per tile, every tile
+        // sampled per index and blended per texel, then a 20 MB upload. And it ran on EVERY Rebuild —
+        // every placement confirmed, every road tile queued, every job finished, every tab switched —
+        // although none of those change the ground. Skipped when the same indexes are up on the same
+        // world and each is fully surveyed; a survey still in progress is a moving picture and always
+        // repaints, exactly as before. The expiry lets slow changes to the ground (ore worked out of a
+        // seam, a re-survey find) reach the map at the next rebuild after a few seconds, which is no
+        // staler than it ever was between rebuilds.
+        long key = 1469598103934665603L;
+        key = KeyMix(key, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        key = KeyMix(key, tw0); key = KeyMix(key, th0); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
+        bool settled = true;
+        for (int i = 0; i < kinds.Count; i++)
+        {
+            key = KeyMix(key, (int)kinds[i]);
+            if (!Survey.RevealOf(body, kinds[i]).complete) settled = false;
+        }
+        if (settled && key == indexOverlayKey && overlayTex != null && Time.unscaledTime < indexOverlayExpires)
+        {
+            overlayImage.texture = overlayTex;
+            return;
+        }
+        indexOverlayKey = settled ? key : 0;
+        indexOverlayExpires = Time.unscaledTime + 5f;
+
         if (overlayPx == null || overlayPx.Length != tw0 * th0) overlayPx = new Color32[tw0 * th0];
         // Zeroed is fully transparent, which is what "no index reaches this ground" means.
         System.Array.Clear(overlayPx, 0, overlayPx.Length);
@@ -5595,6 +5817,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     Color32[] overlayPx;
+    long indexOverlayKey;          // what overlayTex currently holds (0 = unknown) — see RefreshIndexOverlay
+    float indexOverlayExpires;
 
     /// Composite one index into an overlay buffer that may already hold others.
     void PaintIndexInto(SurfaceIndexKind kind, Color32[] px, int tw, int th, int sub)
@@ -5950,6 +6174,31 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tw = w * sub, th = h * sub;
         int et = OutlineTexels(sub);
 
+        // ---- THE SAME PICTURE IS NOT UPLOADED TWICE ----
+        //
+        // Everything below is a pure function of the two per-tile buffers just filled. This runs four
+        // times a second for as long as the grid is up, and the supersample plus SetPixels plus Apply is
+        // several megabytes of float colour converted and pushed to the GPU each time — while a grid that
+        // is fully served (the usual case) paints exactly the same tiles in exactly the same colours, tick
+        // after tick. So the tile buffers are compared with the last repaint's, and an identical pair
+        // keeps the texture it already has.
+        if (powerTex != null && powerTex.width == tw && powerTex.height == th
+            && powerPrevPx != null && powerPrevPx.Length == px.Length && powerPrevLit != null && powerPrevLit.Length == powerLit.Length)
+        {
+            bool same = true;
+            for (int i = 0; i < px.Length && same; i++)
+                if (powerLit[i] != powerPrevLit[i] || px[i] != powerPrevPx[i]) same = false;
+            if (same)
+            {
+                if (powerOverlayImage != null) powerOverlayImage.texture = powerTex;
+                return;
+            }
+        }
+        if (powerPrevPx == null || powerPrevPx.Length != px.Length) powerPrevPx = new Color[px.Length];
+        if (powerPrevLit == null || powerPrevLit.Length != powerLit.Length) powerPrevLit = new bool[powerLit.Length];
+        System.Array.Copy(px, powerPrevPx, px.Length);
+        System.Array.Copy(powerLit, powerPrevLit, powerLit.Length);
+
         if (powerOut == null || powerOut.Length != tw * th) powerOut = new Color[tw * th];
         var outp = powerOut;
 
@@ -6281,24 +6530,35 @@ public partial class PlanetViewWindow : MonoBehaviour
             img.color = new Color(0, 0, 0, 0); img.raycastTarget = false;
         }
 
-        for (int i = nodeLinkLayer.childCount - 1; i >= 0; i--) Destroy(nodeLinkLayer.GetChild(i).gameObject);
-        nodeLinkLayer.gameObject.SetActive(show);
-        if (!show || body?.surface == null) { nodeLinks.Clear(); return; }
+        if (nodeLinkLayer.gameObject.activeSelf != show) nodeLinkLayer.gameObject.SetActive(show);
+        if (!show || body?.surface == null) { nodeLinks.Clear(); nodeLinkLaidKey = 0; return; }
 
         // On the same cadence as the power overlay's repaint, and for the same reason: it follows a
         // number that drifts, and a quarter-second of lag on a wire appearing is invisible.
+        bool relinked = false;
         nodeLinkRefreshIn -= Time.unscaledDeltaTime;
         if (nodeLinkRefreshIn <= 0f || nodeLinks == null)
         {
             nodeLinkRefreshIn = 0.25f;
             nodeLinks = PowerGrid.NodeLinks(body);
+            relinked = true;
         }
 
         int w = body.surface.width, h = body.surface.height;
         float tileW = mapRT.rect.width / w, tileH = mapRT.rect.height / h;
 
+        // RE-LAID ONLY WHEN SOMETHING MOVED: the link list was refreshed, or the map's scale changed. The
+        // quads used to be destroyed and recreated every frame the grid was up — a GameObject per wire per
+        // frame, and a canvas rebuild with them — to re-measure lengths that only change on a zoom. A pan
+        // moves the map under the layer, which carries the wires with it for free.
+        long laid = KeyMix(KeyMix(KeyMix(1469598103934665603L, Mathf.RoundToInt(tileW * 64f)), Mathf.RoundToInt(tileH * 64f)),
+                           System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        if (!relinked && laid == nodeLinkLaidKey) return;
+        nodeLinkLaidKey = laid;
+
         var nets = PowerGrid.Nets(body);
 
+        int used = 0;
         foreach (var link in nodeLinks)
         {
             // The same electric blue RefreshPowerOverlay paints the relays themselves in — dulled to
@@ -6319,8 +6579,21 @@ public partial class PlanetViewWindow : MonoBehaviour
             float len = d.magnitude;
             if (len < 0.01f) continue;
 
-            var q = UIFactory.Panel(nodeLinkLayer, "wire", wire);
-            q.raycastTarget = false;
+            // Pooled: a wire quad is reused from the last layout rather than made afresh.
+            Image q;
+            if (used < nodeLinkQuads.Count && nodeLinkQuads[used] != null)
+            {
+                q = nodeLinkQuads[used];
+                q.color = wire;
+                if (!q.gameObject.activeSelf) q.gameObject.SetActive(true);
+            }
+            else
+            {
+                q = UIFactory.Panel(nodeLinkLayer, "wire", wire);
+                q.raycastTarget = false;
+                if (used < nodeLinkQuads.Count) nodeLinkQuads[used] = q; else nodeLinkQuads.Add(q);
+            }
+            used++;
             var rt = q.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
@@ -6328,7 +6601,14 @@ public partial class PlanetViewWindow : MonoBehaviour
             rt.anchoredPosition = (a + bb) * 0.5f;
             rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
         }
+
+        // Spare quads from a longer list are parked, not destroyed — the next pylon will want one.
+        for (int i = used; i < nodeLinkQuads.Count; i++)
+            if (nodeLinkQuads[i] != null && nodeLinkQuads[i].gameObject.activeSelf) nodeLinkQuads[i].gameObject.SetActive(false);
     }
+
+    readonly List<Image> nodeLinkQuads = new List<Image>();
+    long nodeLinkLaidKey;
 
     /// Wire thickness, in screen pixels — like the building outlines, so it stays a line at every zoom.
     const float NodeLinkPx = 2.5f;
@@ -6337,6 +6617,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         if (overlayTex != null && overlayTex.width == w && overlayTex.height == h) return;
         if (overlayTex != null) Destroy(overlayTex);
+        indexOverlayKey = 0;   // a new texture holds nothing yet
         overlayTex = new Texture2D(w, h, TextureFormat.RGBA32, false)
         { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
     }
@@ -6377,6 +6658,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         overlayTex.SetPixels(px);
         overlayTex.Apply();
         overlayImage.texture = overlayTex;
+        indexOverlayKey = 0;   // the shared texture no longer holds an index map
     }
 
     // A red arrow per plate, at the plate's centre, pointing the way the plate pushes and sized by how
@@ -6426,22 +6708,141 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     // ---- Structures on the map ----
+    // ============================================================================================
+    // DRAWN INCREMENTALLY: ONE GROUP PER BUILDING AND PER QUEUED JOB
+    //
+    // This used to tear down every structure on the map — art, footprint lines, and both wrap-mirror
+    // copies of each — and build them all again on every Rebuild. Rebuild runs whenever the window's
+    // shape changes, which includes every placement confirmed, every road tile the toolbox brush
+    // queues, every job that completes and every step of a survey; on a built-up world that is thousands
+    // of GameObjects destroyed and recreated per event, and it was the hitch after every click.
+    //
+    // Now each building and each queued job owns a group (a stretched holder in the piece layer and one
+    // in each mirror), stamped with a hash of everything its drawing reads. A rebuild keeps every group
+    // whose hash still matches, redraws the ones that changed, and drops the ones whose building or job
+    // is gone. The picture is the same; only the work is different.
+    //
+    // The hash includes what stands on the cells AROUND a footprint, because some art joins its
+    // neighbours (the storage yard reads as one warehouse) — a facility going up next door has to redraw
+    // the one already standing, exactly as the old full redraw did.
+    // ============================================================================================
+    sealed class PieceGroup
+    {
+        public long sig;
+        public int seenPass;
+        public RectTransform[] roots;                              // [0] the real layer, then one per wrap mirror
+        public readonly List<Graphic> art = new List<Graphic>();   // a construction ghost's quads, for the breath
+    }
+
+    /// Identity, not equality: two records with the same fields are still two buildings.
+    sealed class RefComparer : IEqualityComparer<object>
+    {
+        bool IEqualityComparer<object>.Equals(object a, object b) => ReferenceEquals(a, b);
+        int IEqualityComparer<object>.GetHashCode(object o) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
+    }
+
+    readonly Dictionary<object, PieceGroup> pieceGroups = new Dictionary<object, PieceGroup>(new RefComparer());
+    readonly List<object> pieceGroupScratch = new List<object>();
+    readonly Dictionary<Vector2Int, int> pieceCellType = new Dictionary<Vector2Int, int>();
+    int piecePass;
+
+    /// Throw every group away, so the next DrawPieces draws the world from scratch — for when something
+    /// the hashes do not cover has changed (terraforming can put a building under water).
+    void ClearPieceGroups()
+    {
+        foreach (var kv in pieceGroups) DestroyPieceGroup(kv.Value);
+        pieceGroups.Clear();
+        constructionQuads.Clear();
+    }
+
+    static void DestroyPieceGroup(PieceGroup g)
+    {
+        if (g?.roots == null) return;
+        foreach (var r in g.roots) if (r != null) Destroy(r.gameObject);
+    }
+
+    /// Everything a footprint's drawing depends on: the map's size, the class, its tier, the owner's
+    /// livery, the cells, and what stands on the cells around them.
+    long PieceSig(int type, int level, List<Vector2Int> cells)
+    {
+        int w = body.surface.width, h = body.surface.height;
+        long k = 1469598103934665603L;
+        k = KeyMix(k, w); k = KeyMix(k, h); k = KeyMix(k, mirrors.Count);
+        k = KeyMix(k, type); k = KeyMix(k, level);
+        k = KeyMix(k, body.owner != null ? body.owner.color.GetHashCode() : 0);
+        k = KeyMix(k, cells.Count);
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var c = cells[i];
+            k = KeyMix(k, c.x * 73856093L ^ c.y * 19349663L);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    var n = new Vector2Int(((c.x + dx) % w + w) % w, c.y + dy);
+                    if (pieceCellType.TryGetValue(n, out int nt)) k = KeyMix(k, (dx + 2) * 7 + (dy + 2) * 131 + nt * 1009L);
+                }
+        }
+        return k;
+    }
+
+    /// The group for `key`, kept if its hash still matches and made afresh (empty, `fresh`) if not.
+    PieceGroup PieceGroupFor(object key, long sig, out bool fresh)
+    {
+        if (pieceGroups.TryGetValue(key, out var g) && g != null && g.sig == sig && g.roots != null && g.roots[0] != null)
+        {
+            g.seenPass = piecePass;
+            fresh = false;
+            return g;
+        }
+        if (g != null) DestroyPieceGroup(g);
+
+        g = new PieceGroup { sig = sig, seenPass = piecePass, roots = new RectTransform[1 + mirrors.Count] };
+        g.roots[0] = NewPieceRoot(pieceLayer);
+        for (int i = 0; i < mirrors.Count; i++)
+            g.roots[i + 1] = mirrors[i].pieces != null ? NewPieceRoot(mirrors[i].pieces) : null;
+        pieceGroups[key] = g;
+        fresh = true;
+        return g;
+    }
+
+    static RectTransform NewPieceRoot(RectTransform parent)
+    {
+        var rt = UIFactory.NewUI(parent, "piece").GetComponent<RectTransform>();
+        UIFactory.Stretch(rt);
+        return rt;
+    }
+
     void DrawPieces()
     {
-        for (int i = pieceLayer.childCount - 1; i >= 0; i--) Destroy(pieceLayer.GetChild(i).gameObject);
-        foreach (var m in mirrors)
-            if (m.pieces != null)
-                for (int i = m.pieces.childCount - 1; i >= 0; i--) Destroy(m.pieces.GetChild(i).gameObject);
+        piecePass++;
+        storeCellsFrame = -1;   // a building may have gone up or come down earlier this same frame
 
-        // The animated ghosts live in the layer that was just emptied, so their list has to be dropped
-        // with them or AnimateConstruction spends every frame walking references to destroyed quads.
+        // The animated ghosts are re-collected below from whichever job groups survive; the list must not
+        // keep references to quads in groups that are about to go.
         constructionQuads.Clear();
 
-        if (body?.surface == null) return;
+        if (body?.surface == null) { ClearPieceGroups(); return; }
+
+        // What stands where, once, for the neighbour term of every hash.
+        pieceCellType.Clear();
+        foreach (var p in SurfaceBuildManager.On(body))
+        {
+            if (p == null) continue;
+            foreach (var c in SurfaceBuildingDatabase.Footprint(p)) pieceCellType[c] = p.type;
+        }
+        var queued = SurfaceBuildQueue.Peek(body);
+        if (queued != null)
+            foreach (var job in queued)
+                if (job?.cells != null)
+                    foreach (var c in job.cells) pieceCellType[c] = 100000 + (int)job.type;
 
         foreach (var p in SurfaceBuildManager.On(body))
         {
+            if (p == null) continue;
             var cells = SurfaceBuildingDatabase.Footprint(p);
+            var g = PieceGroupFor(p, PieceSig(p.type, p.level, cells), out bool fresh);
+            if (!fresh) continue;
 
             // Drawn into the real layer AND both wrap mirrors. Structures have to survive the seam: a map
             // that loops but whose cities vanish as they cross the join is worse than one that does not
@@ -6453,18 +6854,21 @@ public partial class PlanetViewWindow : MonoBehaviour
             // and drawn UNDER the art — enough to plan around, quiet enough that a colony reads as
             // buildings on a world rather than a spreadsheet of boxes. The hover frame (DrawHoverFrame)
             // and the selected building's gold frame (DrawSelectionMarker) say it loudly on demand.
-            OutlineFootprint(pieceLayer, cells, FootprintLine);
-            AddBuildingArt(pieceLayer, p.Type, cells, 1f);
-
-            foreach (var m in mirrors)
+            for (int r = 0; r < g.roots.Length; r++)
             {
-                if (m.pieces == null) continue;
-                OutlineFootprint(m.pieces, cells, FootprintLine);
-                AddBuildingArt(m.pieces, p.Type, cells, 1f);
+                if (g.roots[r] == null) continue;
+                OutlineFootprint(g.roots[r], cells, FootprintLine);
+                AddBuildingArt(g.roots[r], p.Type, cells, 1f);
             }
         }
 
         DrawConstructionGhosts();
+
+        // Whatever was not met this pass has been demolished, finished or cancelled.
+        pieceGroupScratch.Clear();
+        foreach (var kv in pieceGroups) if (kv.Value == null || kv.Value.seenPass != piecePass) pieceGroupScratch.Add(kv.Key);
+        foreach (var key in pieceGroupScratch) { DestroyPieceGroup(pieceGroups[key]); pieceGroups.Remove(key); }
+        pieceGroupScratch.Clear();
 
         SyncWrapMirrors();
 
@@ -6508,7 +6912,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         public SurfaceBuildJob job;
     }
     readonly List<ConstructionQuad> constructionQuads = new List<ConstructionQuad>();
-    readonly List<Graphic> constructionArt = new List<Graphic>();   // scratch, one job's quads at a time
 
     void DrawConstructionGhosts()
     {
@@ -6532,20 +6935,23 @@ public partial class PlanetViewWindow : MonoBehaviour
             var edge = Vivid(info.color);
             edge.a = 0.85f;
 
-            constructionArt.Clear();
-            OutlineFootprint(pieceLayer, job.cells, edge);
-            AddBuildingArt(pieceLayer, job.type, job.cells, 0.3f, constructionArt);
-
-            // Onto the wrap mirrors as well, for the same reason the buildings go there: a site that
-            // vanishes as it crosses the seam looks like a cancelled project.
-            foreach (var m in mirrors)
+            // Its own group, like a building's (see DrawPieces): a job that is still standing keeps the
+            // quads it has, and AnimateConstruction goes on breathing them where they are.
+            var grp = PieceGroupFor(job, PieceSig((int)job.type, -1, job.cells), out bool fresh);
+            if (fresh)
             {
-                if (m.pieces == null) continue;
-                OutlineFootprint(m.pieces, job.cells, edge);
-                AddBuildingArt(m.pieces, job.type, job.cells, 0.3f, constructionArt);
+                grp.art.Clear();
+                // Real layer first, then onto the wrap mirrors, for the same reason the buildings go
+                // there: a site that vanishes as it crosses the seam looks like a cancelled project.
+                for (int r = 0; r < grp.roots.Length; r++)
+                {
+                    if (grp.roots[r] == null) continue;
+                    OutlineFootprint(grp.roots[r], job.cells, edge);
+                    AddBuildingArt(grp.roots[r], job.type, job.cells, 0.3f, grp.art);
+                }
             }
-            foreach (var g in constructionArt)
-                constructionQuads.Add(new ConstructionQuad { img = g, job = job });
+            foreach (var g in grp.art)
+                if (g != null) constructionQuads.Add(new ConstructionQuad { img = g, job = job });
         }
     }
 
@@ -6593,6 +6999,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         pendingRotation = rotation;
         pendingType = selected;
         BuildConfirmPanel();
+        confirmKey = 0;   // a fresh question: compose its text now, whatever was asked last
         RefreshConfirmPanel();
     }
 
@@ -6627,7 +7034,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                                                      pendingRotation, out string why);
             if (job != null)
             {
-                lastSig = null;               // the queue gained a row and the map gained a ghost
+                // The queue gained a row and the map a ghost: QueueSig picks both up next frame.
                 SimpleAudio.Instance?.PlayComplete();
                 // Unique classes are done once queued — holding a second shipyard would only show red.
                 if (SurfaceBuildingDatabase.Get(pendingType.Value).uniquePerWorld) selected = null;
@@ -6717,10 +7124,31 @@ public partial class PlanetViewWindow : MonoBehaviour
         panel.sizeDelta = new Vector2(width, th + 5f + 5f + 4f + 22f);
     }
 
+    // The confirm panel is re-placed every frame (it is anchored to a cell of a map that may be moving)
+    // but its text only changes with the question or the economy, so it is re-composed — and re-measured
+    // by TextMeshPro — when the question changes or a few times a second, not every frame.
+    long confirmKey;
+    float confirmAt;
+
     void RefreshConfirmPanel()
     {
         if (confirmPanel == null || !pendingType.HasValue || body?.surface == null) return;
 
+        long ck = 1469598103934665603L;
+        ck = KeyMix(ck, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        ck = KeyMix(ck, (int)pendingType.Value);
+        ck = KeyMix(ck, pendingCell.x); ck = KeyMix(ck, pendingCell.y); ck = KeyMix(ck, pendingRotation);
+        if (ck != confirmKey || Time.unscaledTime >= confirmAt)
+        {
+            confirmKey = ck;
+            confirmAt = Time.unscaledTime + 0.25f;
+            ComposeConfirmText();
+        }
+        PositionConfirmPanel();
+    }
+
+    void ComposeConfirmText()
+    {
         var info = SurfaceBuildingDatabase.Get(pendingType.Value);
         int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
         string hex = ColorUtility.ToHtmlStringRGB(Vivid(info.color));
@@ -6750,9 +7178,16 @@ public partial class PlanetViewWindow : MonoBehaviour
         string zoneFixed = RangeNote(
             SurfaceBuildingDatabase.Footprint(pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation), info);
         if (zoneFixed != null) csb.Append($"\n<size=10>{zoneFixed}</size>");
-        confirmText.text = csb.ToString();
-        FitPanelToText(confirmPanel, confirmText, 212f);
+        string composed = csb.ToString();
+        if (composed != confirmText.text)
+        {
+            confirmText.text = composed;
+            FitPanelToText(confirmPanel, confirmText, 212f);
+        }
+    }
 
+    void PositionConfirmPanel()
+    {
         // Follow the cell. Anchored in the MAP's normalised space so it tracks through zoom and pan
         // rather than being pinned to a screen position the map has since slid out from under.
         int w = body.surface.width, hgt = body.surface.height;
@@ -7004,9 +7439,59 @@ public partial class PlanetViewWindow : MonoBehaviour
     // ---- The ghost ----
     // Snapped to the GRID whenever the cursor is over the map; when it isn't, the piece rides the mouse
     // as a loose ghost so you can see what you're carrying.
+    // ---- Redrawn only when what it shows changes ----
+    //
+    // This ran every frame on the Build tab, and every frame it DESTROYED and RECREATED the whole ghost:
+    // a wash quad, an art image and the edge quads for every cell, which for a painted forty-tile farm is
+    // a couple of hundred GameObjects created, laid out and thrown away sixty times a second — plus the
+    // canvas rebuild that follows each batch. That was the lag you felt the moment a structure was in hand.
+    //
+    // Now everything the drawing reads goes into one hash, and the layer is only rebuilt when the hash
+    // moves. Nothing here animates, so an unchanged hash means an identical picture. The quarter-second
+    // refresh catches the inputs that drift without an event: the resource ceiling, the box's blocked
+    // cells, a building finishing under the shape.
+    long ghostKey;
+    bool ghostDrawn;
+    float ghostRefreshAt;
+    const float LayerRefreshSeconds = 0.25f;
+
+    static long KeyMix(long h, long v) { unchecked { return (h ^ v) * 1099511628211L; } }
+
+    long GhostKey()
+    {
+        long k = 1469598103934665603L;
+        k = KeyMix(k, body != null ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body) : 0);
+        k = KeyMix(k, selected.HasValue ? (int)selected.Value : -1);
+        k = KeyMix(k, rotation);
+        k = KeyMix(k, pendingType.HasValue ? (int)pendingType.Value : -1);
+        k = KeyMix(k, pendingCell.x); k = KeyMix(k, pendingCell.y); k = KeyMix(k, pendingRotation);
+        k = KeyMix(k, BuildPlacement.IsFor(body) ? BuildPlacement.Version : -1);
+        bool hasHover = HasHoverCell;
+        k = KeyMix(k, hasHover ? 1 : 0);
+        k = KeyMix(k, hoverCell.x); k = KeyMix(k, hoverCell.y);
+        k = KeyMix(k, hoverValid ? 1 : 0);
+        k = KeyMix(k, drawing ? 1 : 0); k = KeyMix(k, drawCells.Count);
+        k = KeyMix(k, drawAnchor.x); k = KeyMix(k, drawAnchor.y);
+        k = KeyMix(k, drawWhy == null ? 0 : drawWhy.GetHashCode());
+        // Off the grid the piece rides the cursor in screen space, sized from the map's current scale.
+        if (!hasHover)
+        {
+            Vector2 mp = Input.mousePosition;
+            k = KeyMix(k, Mathf.RoundToInt(mp.x)); k = KeyMix(k, Mathf.RoundToInt(mp.y));
+            if (mapRT != null) { k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.width * 8f)); k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.height * 8f)); }
+        }
+        return k;
+    }
+
     void DrawGhost()
     {
+        long key = GhostKey();
+        if (ghostDrawn && key == ghostKey && Time.unscaledTime < ghostRefreshAt) return;
+
         ClearGhost();
+        ghostDrawn = true;
+        ghostKey = key;
+        ghostRefreshAt = Time.unscaledTime + LayerRefreshSeconds;
         if (!selected.HasValue || body?.surface == null) return;
 
         var info = SurfaceBuildingDatabase.Get(selected.Value);
@@ -7149,28 +7634,72 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The yield numbers used to be a fourth. They belong to the CURSOR rather than to this mode — they
     // are up on the Survey tab too now — so Update owns them; see RefreshYieldIcons.
     //
-    // ALL THREE ARE REBUILT EVERY FRAME, which is affordable because all three are bounded by the drawn
-    // shape rather than by the size of the world: the guidance is at most four cells per painted tile.
+    // ALL THREE ARE BOUNDED by the drawn shape rather than by the size of the world (the guidance is at
+    // most four cells per painted tile) — but they are still rebuilt only when the shape, the mode or the
+    // cursor's demolition brush moves, not every frame; see the key at the top of DrawPlacement.
     // ============================================================================================
+    // The same rule as the ghost (see GhostKey): rebuilt when its inputs move, not every frame. The two
+    // layers are keyed separately because only the HUD animates — the refusal label fades and drifts, so
+    // the HUD is redrawn every frame while one is up, and the guidance wash under it (up to four quads per
+    // painted tile, or every extension site on the world) is left alone while it does.
+    long placementKey, placementHudKey;
+    bool placementDrawn, placementHudDrawn;
+    float placementRefreshAt;
+
+    /// Empty both placement layers and forget what they showed.
+    void ClearPlacementLayers()
+    {
+        if (placementLayer != null && placementLayer.childCount > 0) ClearLayer(placementLayer);
+        if (placementHud != null && placementHud.childCount > 0) ClearLayer(placementHud);
+        placementDrawn = placementHudDrawn = false;
+    }
+
     void DrawPlacement()
     {
-        ClearLayer(placementLayer);
-        ClearLayer(placementHud);
+        if (body?.surface == null) { ClearPlacementLayers(); return; }
 
-        if (body?.surface == null) return;
+        bool demo = BuildDemolition.IsFor(body);
+        bool session = BuildPlacement.IsFor(body);
+
+        long k = 1469598103934665603L;
+        k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        k = KeyMix(k, demo ? BuildDemolition.Version : -1);
+        k = KeyMix(k, session ? BuildPlacement.Version : -1);
+        // The demolition brush follows the cursor; the placement wash does not.
+        if (demo) { k = KeyMix(k, HasHoverCell ? 1 : 0); k = KeyMix(k, hoverCell.x); k = KeyMix(k, hoverCell.y); }
+        bool layerStale = !placementDrawn || k != placementKey || Time.unscaledTime >= placementRefreshAt;
+
+        bool refusal = !demo && BuildPlacement.RefusalShowing;
+        long hk = KeyMix(k, refusal ? 1 : 0);
+        bool hudStale = layerStale || !placementHudDrawn || hk != placementHudKey || refusal;
+
+        if (layerStale)
+        {
+            ClearLayer(placementLayer);
+            placementDrawn = true;
+            placementKey = k;
+            placementRefreshAt = Time.unscaledTime + LayerRefreshSeconds;
+        }
+        if (hudStale)
+        {
+            ClearLayer(placementHud);
+            placementHudDrawn = true;
+            placementHudKey = hk;
+        }
+        if (!layerStale && !hudStale) return;
 
         // Demolition draws on the same layer and is mutually exclusive with placement — you cannot be
         // putting something down and taking something up at the same time.
-        if (BuildDemolition.IsFor(body)) { DrawDemolition(); return; }
+        if (demo) { if (layerStale) DrawDemolition(); return; }
 
         // Before the session check: a fixed structure's refused click and a pylon run that laid nothing
         // put their reason up here too (BuildPlacement.Flash), and neither opens a drawing session.
-        DrawRefusal();
+        if (hudStale) DrawRefusal();
 
-        if (!BuildPlacement.IsFor(body)) return;
+        if (!session) return;
 
-        DrawGuidanceGrids();
-        DrawSizeCounter();
+        if (layerStale) DrawGuidanceGrids();
+        if (hudStale) DrawSizeCounter();
 
         // The yield numbers are NOT drawn from here any more. They belong to the cursor rather than to
         // Placement Mode — they are up on the Survey tab too — so Update owns them, and clearing them on
@@ -7336,12 +7865,15 @@ public partial class PlanetViewWindow : MonoBehaviour
     const int YieldIconRadius = 4;
 
     RectTransform yieldLayer;
-    string yieldSig;
+    long yieldSig;
+    bool yieldSigSet;
 
     void ClearYieldIcons()
     {
-        if (yieldLayer != null) ClearLayer(yieldLayer);
-        yieldSig = null;
+        // Called every frame the numbers are off (no hover, zoomed too far out), so only touch the layer
+        // when there is something on it.
+        if (yieldLayer != null && yieldLayer.childCount > 0) ClearLayer(yieldLayer);
+        yieldSigSet = false;
     }
 
     // ============================================================================================
@@ -7433,11 +7965,15 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Everything the drawn output depends on. THE WHOLE ACTIVE SET, not one kind — keyed on a single
         // index, switching a second one on would not redraw the stack, which is the same class of bug as
         // the one this method is fixing.
-        var sb = new System.Text.StringBuilder();
-        foreach (var k in yieldKinds) sb.Append((int)k).Append(',');
-        string sig = $"{sb}|{hoverCell.x},{hoverCell.y}|{Mathf.RoundToInt(tileW)}";
-        if (sig == yieldSig && yieldLayer != null) return;
+        // Hashed rather than spelled out as a string: this is asked every frame the cursor is on the map,
+        // and the string it used to build was a fresh allocation each time to answer "nothing moved".
+        long sig = 1469598103934665603L;
+        foreach (var k in yieldKinds) sig = KeyMix(sig, (int)k);
+        sig = KeyMix(sig, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        sig = KeyMix(sig, hoverCell.x); sig = KeyMix(sig, hoverCell.y); sig = KeyMix(sig, Mathf.RoundToInt(tileW));
+        if (yieldSigSet && sig == yieldSig && yieldLayer != null) return;
         yieldSig = sig;
+        yieldSigSet = true;
 
         if (yieldLayer == null)
         {
@@ -7554,19 +8090,29 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
 
         BuildPlacePanel();
-        placePanel.gameObject.SetActive(true);
+        if (!placePanel.gameObject.activeSelf) { placePanel.gameObject.SetActive(true); placeCheckedTiles = -1; }
 
         var info = BuildPlacement.Info;
         BuildPlacement.Cost(out int m, out int e);
         int tiles = BuildPlacement.Tiles;
 
+        // Keyed on the session's VERSION rather than its tile count, so a box dragged to a different
+        // shape of the same area is re-checked at once too.
         placeCheckIn -= Time.unscaledDeltaTime;
-        if (tiles != placeCheckedTiles || placeCheckIn <= 0f)
+        if (BuildPlacement.Version != placeCheckedTiles || placeCheckIn <= 0f)
         {
-            placeCheckedTiles = tiles;
+            placeCheckedTiles = BuildPlacement.Version;
             placeCheckIn = 0.25f;
             placeOk = BuildPlacement.CanConfirm(out placeWhy);
             placePlan = SurfaceSynergy.PlacementSummary(body, BuildPlacement.Info, BuildPlacement.Cells, BuildPlacement.Expanding);
+        }
+        else
+        {
+            // Nothing the text says has moved since it was last written — only the map under it can have,
+            // so the panel just follows the shape. Composing the text, measuring it with TextMeshPro and
+            // refitting the panel every frame was the bulk of this method's cost while a shape sat waiting.
+            PositionPlacePanel();
+            return;
         }
         bool ok = placeOk;
         string why = placeWhy;
@@ -7603,8 +8149,12 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (pw != null) sb.Append($"\n<size=10><color=#{ColorUtility.ToHtmlStringRGB(UITheme.Warn)}>{pw}</color></size>");
         }
         sb.Append($"\n<size=9><color=#7E8B9C>{ControlsHint(info)}</color></size>");
-        placeText.text = sb.ToString();
-        FitPanelToText(placePanel, placeText, 228f);
+        string composed = sb.ToString();
+        if (composed != placeText.text)
+        {
+            placeText.text = composed;
+            FitPanelToText(placePanel, placeText, 228f);
+        }
 
         // Written directly rather than registered with `live`. This runs every frame while a shape is
         // drawn, and LiveSet entries are registered once and ticked — feeding it a new closure per frame
@@ -7775,11 +8325,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
 
         BuildDemolishPanel();
-        demolishPanel.gameObject.SetActive(true);
+        if (!demolishPanel.gameObject.activeSelf) demolishPanel.gameObject.SetActive(true);
 
-        BuildDemolition.Refund(out int m, out int e);
-        BuildDemolition.SplitSummary(out int split, out int extra);
-        int destroyed = BuildDemolition.WouldDestroy();
+        DemolitionStats(out int m, out int e, out int split, out int extra, out int destroyed);
         int tiles = BuildDemolition.Tiles;
         bool asking = BuildDemolition.AwaitingSplitConfirm;
 
@@ -7808,12 +8356,43 @@ public partial class PlanetViewWindow : MonoBehaviour
                           $"</color></size>");
         }
 
-        demolishText.text = sb.ToString();
+        string composed = sb.ToString();
+        if (composed != demolishText.text) demolishText.text = composed;
 
-        var lbl = demolishConfirmBtn.GetComponentInChildren<TMP_Text>();
-        if (lbl != null) lbl.text = asking ? "Split it" : "Confirm";
+        if (demolishConfirmLabel == null) demolishConfirmLabel = demolishConfirmBtn.GetComponentInChildren<TMP_Text>();
+        if (demolishConfirmLabel != null)
+        {
+            string cap = asking ? "Split it" : "Confirm";
+            if (demolishConfirmLabel.text != cap) demolishConfirmLabel.text = cap;
+        }
 
         PositionDemolishPanel();
+    }
+
+    TMP_Text demolishConfirmLabel;   // resolved once; GetComponentInChildren walked the button every frame
+
+    // ---- What the selection would do, cached ----
+    //
+    // Refund, split and destroy counts each walk every building on the world, and the split count flood-
+    // fills each one the selection touches. The panel, the status banner and the cursor readout all
+    // quote them, every frame, so the selection was being flood-filled several times a frame for as long
+    // as it sat on the map. Recomputed when the selection changes, and a few times a second for the
+    // buildings changing under it.
+    int demoStatsVersion = -1;
+    float demoStatsAt;
+    int demoM, demoE, demoSplit, demoExtra, demoDestroyed;
+
+    void DemolitionStats(out int m, out int e, out int split, out int extra, out int destroyed)
+    {
+        if (BuildDemolition.Version != demoStatsVersion || Time.unscaledTime >= demoStatsAt)
+        {
+            demoStatsVersion = BuildDemolition.Version;
+            demoStatsAt = Time.unscaledTime + 0.25f;
+            BuildDemolition.Refund(out demoM, out demoE);
+            BuildDemolition.SplitSummary(out demoSplit, out demoExtra);
+            demoDestroyed = BuildDemolition.WouldDestroy();
+        }
+        m = demoM; e = demoE; split = demoSplit; extra = demoExtra; destroyed = demoDestroyed;
     }
 
     void PositionDemolishPanel()
@@ -7927,7 +8506,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         if (BuildPlacement.Confirm(out string why))
         {
-            lastSig = null;                 // the queue gained a row and the map gained a ghost
+            // The queue gained a row and the map a ghost: QueueSig picks both up next frame, without a
+            // rebuild of the whole side panel.
             SimpleAudio.Instance?.PlayComplete();
             // The structure stays held, so laying down a row of habitats is one pick and several draws
             // rather than a trip back to the tray between each. Esc or Cancel puts it down.
@@ -7956,6 +8536,10 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     void ClearGhost()
     {
+        // Whoever clears the layer from outside DrawGhost has changed what it should show; the next
+        // DrawGhost must draw rather than trust its key.
+        ghostDrawn = false;
+        if (ghostLayer.childCount == 0) return;
         for (int i = ghostLayer.childCount - 1; i >= 0; i--) Destroy(ghostLayer.GetChild(i).gameObject);
     }
 
@@ -8065,9 +8649,18 @@ public partial class PlanetViewWindow : MonoBehaviour
         // UNDERWATER, a structure an aquatic species built on the sea reads as submerged: its cells are
         // washed a cool sea-blue (UnderwaterTint) so the map shows at a glance what stands in the water.
         var wetTint = new Color(UnderwaterTint.r, UnderwaterTint.g, UnderwaterTint.b, alpha);
+        // Storage Facilities join their neighbours into one warehouse (BuildingArt.JoinedTile), so the
+        // art needs to know which cells round it are Storage Facilities too.
+        System.Func<Vector2Int, bool> joins = null;
+        if (t == SurfaceBuildingType.StorageFacility)
+        {
+            var store = StorageCells();
+            // Wrapped east-west, so a yard straddling longitude 0 still reads as one building.
+            joins = c => store.Contains(new Vector2Int(((c.x % w) + w) % w, c.y));
+        }
         foreach (var cell in cells)
         {
-            var tex = BuildingArt.CellArt(t, cells, cell, out Rect uv, livery);
+            var tex = BuildingArt.CellArt(t, cells, cell, out Rect uv, livery, joins);
             var img = UIFactory.NewUI(layer, "a").AddComponent<RawImage>();
             collect?.Add(img);
             img.texture = tex;
@@ -8080,6 +8673,23 @@ public partial class PlanetViewWindow : MonoBehaviour
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
         }
+    }
+
+    // Every Storage Facility cell standing on this world (not queued ones), for the joined art.
+    // Rebuilt at most once a frame (and at the start of every DrawPieces, see there): a redraw draws every facility, and walking the building list for
+    // each one would be quadratic in a big storage yard.
+    HashSet<Vector2Int> storeCells = new HashSet<Vector2Int>();
+    int storeCellsFrame = -1;
+    CelestialBody storeCellsBody;
+    HashSet<Vector2Int> StorageCells()
+    {
+        if (storeCellsFrame == Time.frameCount && storeCellsBody == body) return storeCells;
+        storeCellsFrame = Time.frameCount; storeCellsBody = body;
+        storeCells.Clear();
+        foreach (var p in SurfaceBuildManager.On(body))
+            if (p != null && p.Type == SurfaceBuildingType.StorageFacility)
+                foreach (var c in SurfaceBuildingDatabase.Footprint(p)) storeCells.Add(c);
+        return storeCells;
     }
 
     // Grid cell -> a quad anchored in the map's normalized space, so it scales with the window.
@@ -8366,9 +8976,19 @@ public partial class PlanetViewWindow : MonoBehaviour
             return;
         }
 
-        if (Input.GetMouseButton(0)) { RecomputeDraw(info); return; }
+        // Re-walked when the cursor reaches a new cell, and otherwise a few times a second for the economy
+        // moving under the run — not every frame: each pass re-asks CanPlace of every pylon in it.
+        if (Input.GetMouseButton(0))
+        {
+            var cursor = HasHoverCell ? hoverCell : drawAnchor;
+            if (cursor != chainCursor || Time.unscaledTime >= chainRecheckAt) RecomputeDraw(info);
+            return;
+        }
         CommitDraw(info);
     }
+
+    Vector2Int chainCursor = new Vector2Int(int.MinValue, int.MinValue);
+    float chainRecheckAt;
 
     // ---- The node chain's own drag ----
     //
@@ -8381,6 +9001,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     void RecomputeDraw(SurfaceBuildingInfo info)
     {
         var cursor = HasHoverCell ? hoverCell : drawAnchor;
+        chainCursor = cursor;
+        chainRecheckAt = Time.unscaledTime + 0.25f;
 
         drawCells.Clear(); drawSet.Clear();
         foreach (var c in BuildShapeRules.NodeChain(drawAnchor, cursor, info.powerRange))
@@ -8457,7 +9079,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         if (queued > 0)
         {
-            lastSig = null;
+            // The pylons are queued jobs: QueueSig redraws the queue section and the ghosts next frame.
             SimpleAudio.Instance?.PlayComplete();
             // Some masts were skipped (water, occupied ground, the money ran out): say so at the first
             // one, so a chain that stops short is not a mystery.
@@ -8585,8 +9207,13 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (!RectTransformUtility.RectangleContainsScreenPoint(frame, Input.mousePosition, null)) continue;
             ClearHostHover();   // over a MOON's pane: the host map is not under this cursor
             if (ScreenToCellIn(img.rectTransform, m, Input.mousePosition, null, out int mx, out int my))
-                MapHoverPanel.Instance.ShowAtCursor(
-                    $"<size=11><color=#8FD0FF>{m.name}</color></size>\n" + TileHoverText(m, mx, my));
+            {
+                long mk = KeyMix(KeyMix(KeyMix(1469598103934665603L,
+                    System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m)), mx), my);
+                if (HoverTextStale(mk))
+                    hoverTextCache = $"<size=11><color=#8FD0FF>{m.name}</color></size>\n" + TileHoverText(m, mx, my);
+                MapHoverPanel.Instance.ShowAtCursor(hoverTextCache);
+            }
             else
                 MapHoverPanel.Instance.Hide();
             return;
@@ -8611,20 +9238,57 @@ public partial class PlanetViewWindow : MonoBehaviour
             // of at the bottom of the window": one panel, already anchored to the cursor, told to say
             // something more useful while a structure is in hand.
             if (OverFloatingMapControl()) MapHoverPanel.Instance.Hide();
-            else if (tab == Tab.Build && BuildDemolition.IsFor(body))
-                MapHoverPanel.Instance.ShowAtCursor(DemolitionHoverText(x, y));
-            else if (tab == Tab.Build && selected.HasValue
-                     && UsesPlacementSession(SurfaceBuildingDatabase.Get(selected.Value)))
-                MapHoverPanel.Instance.ShowAtCursor(PlacementHoverText(x, y));
-            else if (tab == Tab.Build && selected.HasValue)
-                MapHoverPanel.Instance.ShowAtCursor(HeldHoverText(x, y));
-            else MapHoverPanel.Instance.ShowAtCursor(TileHoverText(x, y));
+            else
+            {
+                // The panel is re-placed every frame so it follows the mouse, but its TEXT is only
+                // re-composed when what it describes moves — the cell, the mode, the held piece or its
+                // shape — or a few times a second for the live figures in it (a job's progress, the
+                // grid). Composing it was a temperature, a pass over every index and a yield estimate,
+                // plus a split flood-fill in demolition, every frame the cursor sat still.
+                long hk = 1469598103934665603L;
+                hk = KeyMix(hk, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+                hk = KeyMix(hk, x); hk = KeyMix(hk, y);
+                hk = KeyMix(hk, (int)tab);
+                hk = KeyMix(hk, selected.HasValue ? (int)selected.Value : -1);
+                hk = KeyMix(hk, rotation);
+                hk = KeyMix(hk, hoverValid ? 1 : 0);
+                hk = KeyMix(hk, hoverWhy == null ? 0 : hoverWhy.GetHashCode());
+                hk = KeyMix(hk, BuildDemolition.IsFor(body) ? BuildDemolition.Version : -1);
+                hk = KeyMix(hk, BuildPlacement.IsFor(body) ? BuildPlacement.Version : -1);
+                if (HoverTextStale(hk))
+                {
+                    if (tab == Tab.Build && BuildDemolition.IsFor(body))
+                        hoverTextCache = DemolitionHoverText(x, y);
+                    else if (tab == Tab.Build && selected.HasValue
+                             && UsesPlacementSession(SurfaceBuildingDatabase.Get(selected.Value)))
+                        hoverTextCache = PlacementHoverText(x, y);
+                    else if (tab == Tab.Build && selected.HasValue)
+                        hoverTextCache = HeldHoverText(x, y);
+                    else hoverTextCache = TileHoverText(x, y);
+                }
+                MapHoverPanel.Instance.ShowAtCursor(hoverTextCache);
+            }
         }
         else
         {
             ClearHostHover();
             MapHoverPanel.Instance.Hide();
         }
+    }
+
+    // ---- The cursor readout, composed only when it has to be (see PollHover) ----
+    string hoverTextCache;
+    long hoverTextKey;
+    float hoverTextAt;
+    const float HoverTextSeconds = 0.2f;
+
+    /// True (and the key taken) when the cached readout no longer describes what is under the cursor.
+    bool HoverTextStale(long key)
+    {
+        if (hoverTextCache != null && key == hoverTextKey && Time.unscaledTime < hoverTextAt) return false;
+        hoverTextKey = key;
+        hoverTextAt = Time.unscaledTime + HoverTextSeconds;
+        return true;
     }
 
     // Is the cursor over one of the controls that float ON TOP of the map? The tile panel hides there, and
@@ -9504,6 +10168,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         moonFrame.Clear(); moonImg.Clear(); moonTex.Clear();
         moonFog.Clear(); moonFogTex.Clear();
         moonOverlay.Clear(); moonOverlayTex.Clear(); moonOverlayPx.Clear();
+        moonOverlayKey.Clear(); moonOverlayExpires.Clear();
         moonChrome.Clear();
     }
 
@@ -9512,6 +10177,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     readonly Dictionary<CelestialBody, Texture2D> moonOverlayTex = new Dictionary<CelestialBody, Texture2D>();
     readonly List<SurfaceIndexKind> moonKinds = new List<SurfaceIndexKind>();
     readonly Dictionary<CelestialBody, Color32[]> moonOverlayPx = new Dictionary<CelestialBody, Color32[]>();
+    readonly Dictionary<CelestialBody, long> moonOverlayKey = new Dictionary<CelestialBody, long>();
+    readonly Dictionary<CelestialBody, float> moonOverlayExpires = new Dictionary<CelestialBody, float>();
 
     /// Paint each open moon pane's index highlights from that moon's own toggles and survey. Called with
     /// the host's overlay refresh, which the shared toggles already drive.
@@ -9530,13 +10197,35 @@ public partial class PlanetViewWindow : MonoBehaviour
             // Moons are small grids, and a pane is a fraction of the window: eighths are plenty.
             int sub = Mathf.Min(OverlaySub(w, h), 8);
             int tw = w * sub, th = h * sub;
+            bool fresh = false;
             if (!moonOverlayTex.TryGetValue(m, out var tex) || tex == null || tex.width != tw || tex.height != th)
             {
                 if (tex != null) Destroy(tex);
                 tex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
                 { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
                 moonOverlayTex[m] = tex;
+                fresh = true;
             }
+
+            // The host's rule (RefreshIndexOverlay): an unchanged set of fully surveyed indexes on the same
+            // moon is not repainted on every Rebuild, and the cache lapses after a few seconds so slow
+            // changes to the ground still arrive at the next one.
+            long key = 1469598103934665603L;
+            key = KeyMix(key, tw); key = KeyMix(key, th); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
+            bool settled = true;
+            for (int i = 0; i < moonKinds.Count; i++)
+            {
+                key = KeyMix(key, (int)moonKinds[i]);
+                if (!Survey.RevealOf(m, moonKinds[i]).complete) settled = false;
+            }
+            if (!fresh && settled && moonOverlayKey.TryGetValue(m, out var had) && had == key
+                && moonOverlayExpires.TryGetValue(m, out var until) && Time.unscaledTime < until)
+            {
+                img.texture = tex;
+                continue;
+            }
+            moonOverlayKey[m] = settled ? key : 0;
+            moonOverlayExpires[m] = Time.unscaledTime + 5f;
             // One buffer per moon, cleared rather than reallocated — the host does the same with overlayPx.
             if (!moonOverlayPx.TryGetValue(m, out var px) || px == null || px.Length != tw * th)
                 moonOverlayPx[m] = px = new Color32[tw * th];

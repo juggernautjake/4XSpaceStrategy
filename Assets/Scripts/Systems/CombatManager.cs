@@ -548,8 +548,8 @@ public class CombatManager : MonoBehaviour
                 if (fx != null) fx.ShieldSplash(splashAt, RaceVfx.For(target).shieldColour, Mathf.Clamp01(strength * 4f));
                 if (audio != null)
                 {
-                    audio.PlayShieldHit(strength);
-                    if (collapsed) audio.PlayShieldDown();
+                    audio.PlayShieldHit(strength, splashAt);
+                    if (collapsed) audio.PlayShieldDown(splashAt);
                 }
             }
 
@@ -594,7 +594,7 @@ public class CombatManager : MonoBehaviour
         {
             var fx = ExplosionRenderer.Instance;
             if (fx != null) fx.Death(at, size, victim.Info != null && victim.Info.isStation);
-            SimpleAudio.Instance?.PlayShipDestroyed(size);
+            SimpleAudio.Instance?.PlayShipDestroyed(size, at);
         }
 
         if (killer != null)

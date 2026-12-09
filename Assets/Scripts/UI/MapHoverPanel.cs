@@ -35,6 +35,7 @@ public class MapHoverPanel : MonoBehaviour
 
     RectTransform panel;
     TMP_Text label;
+    string shownText;   // what the label holds, so an unchanged re-show skips the relayout
 
     static readonly Vector2 CursorOffset = new Vector2(14f, 6f);
 
@@ -92,15 +93,24 @@ public class MapHoverPanel : MonoBehaviour
     /// live at a pointer ends up doing.
     public void ShowAtCursor(string richText)
     {
-        label.text = richText;
-        panel.gameObject.SetActive(true);
-        panel.SetAsLastSibling();
+        // Callers re-show every frame so the panel tracks the mouse, usually with the very same text. Only
+        // a CHANGE of text (or the panel coming up) needs the label rewritten and the layout forced: a
+        // forced layout pass is a full TextMeshPro measure of the label, and doing it sixty times a second
+        // for an unchanged readout was a steady cost on every frame the cursor sat over the map.
+        bool wasShown = panel.gameObject.activeSelf;
+        if (!wasShown || !string.Equals(richText, shownText))
+        {
+            shownText = richText;
+            label.text = richText;
+            if (!wasShown) panel.gameObject.SetActive(true);
+            panel.SetAsLastSibling();
 
-        // The size is driven by the ContentSizeFitter and is therefore a frame behind unless the layout
-        // is settled first — and a frame behind is exactly wrong here, because the flip decision is made
-        // from the size. Without this the panel flips on the frame AFTER it overflowed, which reads as a
-        // twitch every time the cursor crosses the threshold.
-        LayoutRebuilder.ForceRebuildLayoutImmediate(panel);
+            // The size is driven by the ContentSizeFitter and is therefore a frame behind unless the
+            // layout is settled first — and a frame behind is exactly wrong here, because the flip
+            // decision is made from the size. Without this the panel flips on the frame AFTER it
+            // overflowed, which reads as a twitch every time the cursor crosses the threshold.
+            LayoutRebuilder.ForceRebuildLayoutImmediate(panel);
+        }
 
         Vector2 size = panel.rect.size;
         Vector2 at = (Vector2)Input.mousePosition + CursorOffset;

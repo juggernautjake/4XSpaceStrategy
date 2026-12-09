@@ -104,18 +104,25 @@ public partial class InspectorWindow
         // even contradict itself (single-star "no life here" prose next to a valid combined habitable band).
         bool multi = target.system != null && target.system.stars != null && target.system.stars.Count > 1;
 
+        // THE SYSTEM FOG OF WAR (2026-12-09). An unexplored system shows its star from afar: what KIND of
+        // star it is and how big — the class, the count of suns, the plain "at a glance" line. Everything
+        // measured up close (temperature, luminosity, mass, the habitable band) and everything about the
+        // system itself (owner, worlds) reads Unknown until a ship gets there or sensors reach it.
+        // Fog is in the Signature, so the panel rebuilds the moment the system is discovered.
+        bool fog = VisibilityService.Unexplored(target.system);
+
         Header(p, multi ? "THE SYSTEM" : "THE STAR");
         var card = Card(p);
-        UIFactory.WrapText(card, multi ? ClusterProse(s, target.system.stars.Count) : StarProse(s), UITheme.SmallSize, UITheme.Text);
+        UIFactory.WrapText(card, multi ? ClusterProse(s, target.system.stars.Count, fog) : StarProse(s, fog), UITheme.SmallSize, UITheme.Text);
 
         var stats = Card(p);
         Stat(stats, "Class", () => s.isBlackHole ? "Black hole" : multi ? StarDatabase.SystemClass(s) : $"{s.type}-type");
         Stat(stats, "Stars in system", () => s.starCount == 1 ? "1 (single)" : s.starCount == 2 ? "2 (binary)" : $"{s.starCount} (ternary)");
-        if (!multi) Stat(stats, "Surface temperature", () => $"{s.temperatureK:F0} K");   // per-sun for a cluster (listed below)
+        if (!multi) Stat(stats, "Surface temperature", () => fog ? FogUnknown : $"{s.temperatureK:F0} K");   // per-sun for a cluster (listed below)
         // For a cluster this is the HOTTEST sun's — the one the habitable zone is measured from.
-        Stat(stats, multi ? "Luminosity (hottest sun)" : "Luminosity", () => $"{s.luminosity:F2}× our sun");
-        Stat(stats, multi ? "Combined mass" : "Mass", () => $"{s.mass:F2} solar masses");
-        Stat(stats, "Habitable zone", () => s.hasHabitableZone ? $"{s.hzInner:F1} – {s.hzOuter:F1}" : "<color=#FF7A6E>none</color>");
+        Stat(stats, multi ? "Luminosity (hottest sun)" : "Luminosity", () => fog ? FogUnknown : $"{s.luminosity:F2}× our sun");
+        Stat(stats, multi ? "Combined mass" : "Mass", () => fog ? FogUnknown : $"{s.mass:F2} solar masses");
+        Stat(stats, "Habitable zone", () => fog ? FogUnknown : s.hasHabitableZone ? $"{s.hzInner:F1} – {s.hzOuter:F1}" : "<color=#FF7A6E>none</color>");
         // Said in words as well as shown on the map. "A-type, 20x luminosity" tells an astronomer
         // everything and a new player nothing; "a giant, blazing star" tells both.
         // Single suns only, for the same reason the temperature row above is single-only: Combine takes
@@ -153,14 +160,14 @@ public partial class InspectorWindow
                 Stat(sunCard, "Class", () => $"{cap.type}-type");
                 // Per sun, where it is meaningful — the combined card above deliberately omits it.
                 Stat(sunCard, "At a glance", () => StarDatabase.PlainDescription(cap));
-                Stat(sunCard, "Surface temperature", () => $"{cap.temperatureK:F0} K");
-                Stat(sunCard, "Luminosity", () => $"{cap.luminosity:F2}× our sun");
-                Stat(sunCard, "Mass", () => $"{cap.mass:F2} solar masses");
+                Stat(sunCard, "Surface temperature", () => fog ? FogUnknown : $"{cap.temperatureK:F0} K");
+                Stat(sunCard, "Luminosity", () => fog ? FogUnknown : $"{cap.luminosity:F2}× our sun");
+                Stat(sunCard, "Mass", () => fog ? FogUnknown : $"{cap.mass:F2} solar masses");
             }
 
             float totCap = total;
             var combinedCard = Card(p);
-            Stat(combinedCard, "Combined mass", () => $"{totCap:F2} solar masses");
+            Stat(combinedCard, "Combined mass", () => fog ? FogUnknown : $"{totCap:F2} solar masses");
         }
 
         if (target.system != null)
@@ -170,10 +177,12 @@ public partial class InspectorWindow
             Stat(sys, "Name", () => target.system.name);
             Stat(sys, "Owner", () =>
             {
+                if (fog) return FogUnknown;
                 string hex = "#" + ColorUtility.ToHtmlStringRGB(FactionManager.OwnerColor(target.system.owner));
                 return $"<color={hex}>{FactionManager.OwnerLabel(target.system.owner)}</color>";
             });
-            Stat(sys, "Bodies", () => target.system.bodies != null ? target.system.bodies.Count.ToString() : "0");
+            Stat(sys, "Bodies", () => fog ? FogUnknown : target.system.bodies != null ? target.system.bodies.Count.ToString() : "0");
+            if (fog) Note(p, "Unexplored — send a ship into this system, or bring it inside your sensor range, to reveal its worlds.");
         }
 
         Header(p, "ACTIONS");
@@ -548,11 +557,13 @@ public partial class InspectorWindow
     // Plain-language description of a bound cluster — deliberately does NOT make the single-star claims
     // StarProse does (which are about ONE star of a given type), since a cluster's worlds live by the
     // combined light of several different suns.
-    static string ClusterProse(StarData combined, int count)
+    static string ClusterProse(StarData combined, int count, bool fog = false)
     {
         string kind = count >= 3 ? "ternary" : "binary";
         var sb = new System.Text.StringBuilder();
         sb.Append($"A {kind} system — {count} suns bound by gravity, circling their shared centre of mass. ");
+        // Unexplored: the suns can be seen from afar, their band and their worlds cannot.
+        if (fog) { sb.Append("Nobody has been close enough to say what orbits them."); return sb.ToString(); }
         sb.Append("Its worlds orbit the whole cluster and are lit and warmed by the <b>combined</b> light of every sun");
         if (combined != null && combined.hasHabitableZone)
             sb.Append($", which sets a habitable band from {combined.hzInner:F1} to {combined.hzOuter:F1}. ");
@@ -563,7 +574,10 @@ public partial class InspectorWindow
     }
 
     // Why this star matters, in plain language rather than a table.
-    static string StarProse(StarData s)
+    /// What an unexplored system's figures read (see BuildStarOverview).
+    const string FogUnknown = "<color=#7F8C9B>Unknown</color>";
+
+    static string StarProse(StarData s, bool fog = false)
     {
         if (s.isBlackHole)
             return "A black hole. No light, no habitable band, no world here will ever be settled by anything that needs a sun — but the physics around it is worth studying, and the gravity well is a landmark.";
@@ -579,6 +593,8 @@ public partial class InspectorWindow
             case StarType.K: parts.Add("An orange dwarf: cooler and dimmer than our sun but astonishingly long-lived. Its habitable band sits close in, and it will stay put for billions of years."); break;
             case StarType.M: parts.Add("A red dwarf — dim, cool, and effectively immortal. Its habitable band hugs the star, so worlds there are usually tidally locked."); break;
         }
+        // Unexplored: the kind of star is visible from afar; its band and its worlds are not.
+        if (fog) { parts.Add("Nobody has been close enough to say what orbits it."); return string.Join(" ", parts); }
         if (!s.hasHabitableZone) parts.Add("It has no stable habitable zone at all — anything here must be terraformed or built from scratch.");
         else if (s.hzInner < 6f) parts.Add("Its habitable band sits very close in, so worlds in it tend to be tidally locked and need their rotation fixed.");
         if (s.starCount > 1) parts.Add($"It is not alone: {s.starCount} stars orbit each other here, and its habitable zone is set by the hottest of them.");
@@ -593,6 +609,11 @@ public partial class InspectorWindow
         var sp = SpeciesManager.Current;
 
         Header(p, "THE HABITABLE BAND");
+        if (VisibilityService.Unexplored(target.system))
+        {
+            Note(p, "Unknown — this system is unexplored. Its band and the worlds in it are charted once a ship arrives or your sensors reach it.");
+            return;
+        }
         if (!s.hasHabitableZone)
         {
             UIFactory.WrapText(p, "<color=#FF7A6E>This star has no stable habitable zone.</color>", UITheme.SmallSize, UITheme.Bad);
@@ -635,6 +656,11 @@ public partial class InspectorWindow
     {
         ClearStarThumbs();
         Header(p, "WORLDS OF THIS SYSTEM");
+        if (VisibilityService.Unexplored(target.system))
+        {
+            Note(p, "Unknown — this system is unexplored. Send a ship into it, or bring it inside your sensor range, to see what orbits its star.");
+            return;
+        }
         var bodies = SystemBodies();
         if (bodies.Count == 0) { Note(p, "No known bodies orbit this star."); return; }
 

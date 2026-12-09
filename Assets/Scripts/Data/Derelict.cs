@@ -86,21 +86,21 @@ public static class DerelictGen
                 d.systemIndex = -1;   // circles the galactic centre, not a system
                 d.orbitRadius = Random.Range(60f, 140f);
                 d.orbitPhase = Random.Range(0f, 360f);
-                d.orbitSpeed = Random.Range(1.5f, 4f);
+                d.orbitSpeed = Random.Range(0.75f, 2f);   // halved 2026-12-09 with the planets
                 break;
 
             case Derelict.Orbit.StarHugging:
                 d.systemIndex = PickSystem(galaxy);
                 d.orbitRadius = 0f;   // resolved at render time from the star's actual size (very close in)
                 d.orbitPhase = Random.Range(0f, 360f);
-                d.orbitSpeed = Random.Range(8f, 16f);   // fast, skimming the star
+                d.orbitSpeed = Random.Range(4f, 8f);   // fast, skimming the star
                 break;
 
             default: // FarOut
                 d.systemIndex = PickSystem(galaxy);
                 d.orbitRadius = 0f;   // resolved at render time to well past the outermost planet
                 d.orbitPhase = Random.Range(0f, 360f);
-                d.orbitSpeed = Random.Range(1f, 3f);    // slow, far out
+                d.orbitSpeed = Random.Range(0.5f, 1.5f);    // slow, far out
                 break;
         }
     }

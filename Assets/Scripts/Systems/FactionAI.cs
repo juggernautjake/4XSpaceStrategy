@@ -279,11 +279,9 @@ public class FactionAI : MonoBehaviour
         // Wear the faction's owner ring so the player can see a civilisation holds this world (the same ring
         // player/colonised worlds use). At new-game time the visuals already exist; on load the renderer
         // draws the ring itself from body.owner, so this is only for rings claimed live.
-        if (b.visualObject != null)
-        {
-            var oc = b.visualObject.GetComponent<OrbitController>();
-            if (oc != null) oc.SetOwnerHighlight(FactionManager.OwnerColor(f), true, f == FactionManager.Player);
-        }
+        // Only if the player can see it happen (FogOwnerRings): a claim in fogged space shows up the next
+        // time the player's sensors reach the world.
+        FogOwnerRings.ShowIfSensed(b);
     }
 
     // ---- Save / load ----

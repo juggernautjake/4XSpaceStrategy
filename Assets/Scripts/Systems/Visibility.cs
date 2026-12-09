@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -512,16 +512,43 @@ public static class VisibilityService
         if (b == null || b.visualObject == null) return;
         // The system fog (see Unexplored) conceals on top of any stored reason, never instead of one.
         bool fog = Unexplored(SystemOfBody(b));
-        bool hidden = fog || ReasonFor(b) != HideReason.None;
+        // The one exception to "only the star": a giant big enough to be seen from outside the system
+        // stays as its black silhouette (BodyFog paints it — it is unrevealed by definition here).
+        bool silhouette = fog && FogSilhouette(b);
+        bool hidden = (fog && !silhouette) || ReasonFor(b) != HideReason.None;
         ConcealBinding.Set(b.visualObject, hidden);
+
+        // A silhouette is something you can SEE, not something you can pick: with its collider on, a click
+        // would select it and the selection label would print its name, and hovering would open its card —
+        // the name and the identity are exactly what the fog withholds. Only touched while the binding is
+        // not concealing (a concealed body's colliders belong to the binding), and switched back on by the
+        // same Apply that lifts the fog.
+        if (!hidden)
+        {
+            var pick = b.visualObject.GetComponent<SphereCollider>();
+            if (pick != null) pick.enabled = !silhouette;
+        }
 
         // The orbit ring is NOT a child of the body — it hangs off the unscaled system container so it
         // doesn't inherit the body's scale (see OrbitController) — so the subtree sweep above never
-        // reaches it. It has to be concealed through its controller.
+        // reaches it. It has to be concealed through its controller. The body flag there also gates the
+        // owner and habitable rings, so a silhouette passes `fog`: a coloured ring round a black ball says
+        // who lives there.
         var oc = b.visualObject.GetComponent<OrbitController>();
         if (oc != null)
-            oc.SetConcealed(hidden, fog || ReasonForOrbitLine(b) != HideReason.None);
+            oc.SetConcealed(hidden || fog, fog || ReasonForOrbitLine(b) != HideReason.None);
     }
+
+    /// The heaviest gas giants a system can roll (MassRules: 10-40 Earth masses in steps of five) are the
+    /// worlds big enough to be picked out from outside the system — so they are the one thing an
+    /// unexplored system shows besides its star.
+    public const float SilhouetteGiantMass = 30f;
+
+    /// Is this body drawn as a black silhouette (no orbit line, no name, not selectable) while its system
+    /// is unexplored? Planets only: a moon is lost in its planet's glare, and a belt rock is a rock.
+    public static bool FogSilhouette(CelestialBody b)
+        => b != null && b.parentBody == null && b.type == CelestialBodyType.GasGiant
+           && b.mass >= SilhouetteGiantMass;
 
     // ---- The system fog of war (2026-10-11) ----------------------------------------------------
     //
@@ -529,6 +556,12 @@ public static class VisibilityService
     // worlds, no moons, no orbit lines, no belts, no fleets parked at its planets. It used to draw every
     // body as a black silhouette inside its full set of orbit rings, which hides the KIND of world and
     // gives away everything else — how many there are, where they orbit, which has moons.
+    // (2026-12-09) One exception, asked for by name: a very large gas giant (FogSilhouette) is visible
+    // from outside, so it stays as a black sphere — no orbit line, no name, no moons, not selectable.
+    //
+    // The camera is NOT gated any more (2026-12-09). It used to hold the zoom above system view over an
+    // unexplored system and resist pans into its circle; now the player can zoom into any system and is
+    // simply shown this fogged version of it. Discovery (SystemPresence.Known) is sticky and saved.
     //
     // It is a DERIVED concealment, not a stored HideReason, and that is deliberate. It has its own
     // authority (SystemPresence.Known, sticky once a ship crosses the detection threshold) and its own
@@ -650,6 +683,19 @@ public static class VisibilityService
         // hull crossing your home system is seen, matching the untinted fog there (FogTint), instead of
         // staying invisible until one of your ships happened to be near it.
         var sys = u.location != null ? SystemOfBody(u.location) : SystemAt(um.UnitPos(u));
+        if (sys != null)
+            foreach (var b in sys.AllBodies())
+                if (b != null && b.owner == FactionManager.Player) return true;
+        return false;
+    }
+
+    /// Is this point under the player's eyes right now — inside sensor reach, or in the space of a system
+    /// where the player holds a world? The same rule SensedNow applies to ships, for things that are not
+    /// ships (debris fields).
+    public static bool SensedAt(Vector3 point)
+    {
+        if (PlayerSensorsSee(point)) return true;
+        var sys = SystemAt(point);
         if (sys != null)
             foreach (var b in sys.AllBodies())
                 if (b != null && b.owner == FactionManager.Player) return true;

@@ -32,7 +32,12 @@ public static class OrbitalMechanics
     const float SpeedK = 460f;    // maps sqrt(mass / r^3) into a pleasant deg/sec range
     const float MinDeg = 0.4f;    // never fully stops
     const float MaxDeg = 30f;     // never whips around
-    const float GlobalSpeedScale = 0.5f;  // base orbits run at 50% (the time slider still scales on top)
+    // Base orbits run at 25% (the time slider still scales on top). Halved again 2026-12-09 from 0.5 —
+    // everything read as moving too fast. Speeds are stored per body, so saves from before the change
+    // are halved once on load (GameStateSerializer, format < 4).
+    const float GlobalSpeedScale = 0.25f;
+    /// What the 2026-12-09 halving multiplies an older save's stored orbit speeds by.
+    public const float LegacySpeedFix = 0.5f;
 
     // Default angular speed (deg/sec) for a body orbiting a primary of the given mass at radius r.
     public static float AngularSpeedDeg(float primaryMass, float radius)

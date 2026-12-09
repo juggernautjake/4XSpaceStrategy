@@ -92,15 +92,25 @@ public class SystemSummaryWindow : MonoBehaviour
         else if (star != null)
             sb.AppendLine($"<color=#9FB4C8>Mass:</color> {star.mass:F2} solar masses");
 
-        string sysOwner = sys.owner == FactionManager.Player ? "<color=#4DFF6E>Your empire</color>"
+        // THE SYSTEM FOG OF WAR (2026-12-09): an unexplored system is its star and nothing else — who holds
+        // it, how many worlds it has and what they are all wait for a ship (or sensors) to get there.
+        bool fog = VisibilityService.Unexplored(sys);
+
+        string sysOwner = fog ? "<color=#7F8C9B>Unknown</color>"
+                        : sys.owner == FactionManager.Player ? "<color=#4DFF6E>Your empire</color>"
                         : sys.owner != null ? $"<color=#FF9A5C>{FactionManager.OwnerName(sys.owner)}</color>"
                         : "Unclaimed";
         sb.AppendLine($"<color=#9FB4C8>Owner:</color> {sysOwner}");
-        string civ = FactionAI.Describe(sys.owner);
+        string civ = fog ? null : FactionAI.Describe(sys.owner);
         if (civ != null) sb.AppendLine($"<size=11><color=#9FB4C8>{civ}</color></size>");
-        sb.AppendLine($"Planets: {sys.bodies.Count}\n");
+        if (fog)
+        {
+            sb.AppendLine("Planets: <color=#7F8C9B>Unknown</color>\n");
+            sb.AppendLine("<color=#C8A060>Unexplored</color> — send a ship into this system, or bring it inside your sensor range, to reveal its worlds.");
+        }
+        else sb.AppendLine($"Planets: {sys.bodies.Count}\n");
 
-        for (int i = 0; i < sys.bodies.Count; i++)
+        for (int i = 0; i < sys.bodies.Count && !fog; i++)
         {
             var b = sys.bodies[i];
             string owner = b.owner == FactionManager.Player ? "  <color=#4DFF6E>(yours)</color>"

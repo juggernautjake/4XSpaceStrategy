@@ -9,20 +9,38 @@ using UnityEngine;
 // convention (x across, y down, one component per cell). Its size comes from the hull SIZE, so "editable
 // size" in the designer really does give more room — and costs more, and is slower.
 //
-// THE GRID RULES (Star Ruler 2 style), all in Validate/Stats:
-//   - A weapon must be EXPOSED: on the hull edge, or joined to the edge through cells of the SAME weapon
-//     (a cluster reaching outward counts, the way SR2 lets a gun bank sit behind its own muzzle).
-//   - Adjacent cells of the same weapon form a CLUSTER. Every extra member adds +10% damage and +3%
-//     accuracy to the whole cluster (cap +50% / +15%). Many small guns or a few big banks both work.
-//   - A SPINAL weapon sits on the bow edge (rightmost column), one per design; its damage grows with the
-//     hull's size, so it is the big-ship weapon. Hulls under size 6 cannot mount one.
-//   - Mixed weapon, thruster and power types are allowed.
-//   - Component LIMIT: hull base, scaled by the chosen size, plus Fleet Logistics. Armour plates are
-//     light — two plates fill one slot — but they DO count (2026-12-09 review: free plates let a day-one
-//     corvette fill its grid with armour that no early weapon could get through).
+// COMPONENT SYSTEMS (2026-12-09, Star Ruler 2 on square tiles). Tiles are painted as SYSTEMS: every
+// tile carries a `group` (which system it belongs to) and one tile per system is its PRIMARY — the
+// turret, the nozzle, the reactor core — placed first; the rest are the system's sub-grid. Two systems
+// of the same component may sit side by side and stay separate (the designer draws a wall between
+// them). A system is always one connected run of one component; Normalize keeps it that way.
+//
+// THE GRID RULES, all in Problems/Stats:
+//   - Weapons and thrusters face OUTWARD: their primary tile must be on the grid's outer edge (the grid
+//     is the whole hull — empty cells are still hull, the keel runs under them — so the edge is the
+//     only place a muzzle or nozzle meets space). A system with no edge tile does not fire / push.
+//     Reactors, shields, bridges, armour and the rest may be fully enclosed.
+//   - A weapon system's size scales it: n tiles fire as n guns, and every extra tile adds +10% damage
+//     and +3% accuracy to the whole system (cap +50% / +15%) — the old "cluster" bonus, now per painted
+//     system rather than per contiguous blob, so an old layout keeps its numbers (see Normalize).
+//     Everything else is per tile: a 4-tile reactor makes four reactors' power.
+//   - A SPINAL weapon is a one-tile system on the bow edge (rightmost column), one per design; its
+//     damage grows with the hull's size. Hulls under size 6 cannot mount one.
+//   - Component LIMIT (CountWith): unchanged by systems — every non-armour TILE is one slot, armour
+//     plates half a slot. Counting systems instead would have made one 20-tile gun cost a single slot.
 // ============================================================================================
 [System.Serializable]
-public class ShipDesignPart { public int x, y; public string id; }
+public class ShipDesignPart
+{
+    public int x, y; public string id;
+    /// The system this tile belongs to (1+). 0 = not assigned yet — a design or layout from before
+    /// systems existed — and Normalize gives it one.
+    public int group;
+    /// The system's main tile (turret, nozzle, core). Exactly one per system after Normalize.
+    public bool primary;
+
+    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary };
+}
 
 public class ShipDesign
 {
@@ -51,6 +69,38 @@ public class ShipDesign
     public bool InGrid(int x, int y) => x >= 0 && y >= 0 && x < Width && y < Height;
     public bool OnEdge(int x, int y) => x == 0 || y == 0 || x == Width - 1 || y == Height - 1;
     public bool OnBow(int x) => x == Width - 1;
+    /// Does this tile face space? The grid's outer edge (see the header for why only the edge).
+    public bool Exterior(int x, int y) => InGrid(x, y) && OnEdge(x, y);
+
+    /// Weapons and drives must face outward; everything else may be buried in the hull.
+    public static bool NeedsExterior(ComponentDef c) => c != null && (c.IsWeapon || c.kind == ComponentKind.Thruster);
+
+    /// May a system of `c` have its primary tile here?
+    public bool PrimaryOk(ComponentDef c, int x, int y)
+    {
+        if (c == null) return true;
+        if (c.spinal) return OnBow(x);
+        return !NeedsExterior(c) || Exterior(x, y);
+    }
+
+    /// What a component's primary tile IS, for messages and the tile readout.
+    public static string MountName(ComponentDef c)
+    {
+        if (c == null) return "core";
+        switch (c.kind)
+        {
+            case ComponentKind.Weapon: return c.spinal ? "muzzle" : c.family == WeaponFamily.Hangar ? "launch door" : "turret";
+            case ComponentKind.PointDefense: return "turret";
+            case ComponentKind.Thruster: return "nozzle";
+            case ComponentKind.Power: return "reactor core";
+            case ComponentKind.Command: return "bridge";
+            case ComponentKind.Shield: return "emitter";
+            case ComponentKind.Sensor: return "dish";
+            case ComponentKind.Armor: return "plate";
+            case ComponentKind.Bay: return "hatch";
+            default: return "core";
+        }
+    }
 
     public ShipDesignPart At(int x, int y)
     {
@@ -61,25 +111,31 @@ public class ShipDesign
     public ShipDesign Clone()
     {
         var d = new ShipDesign { name = name, hull = hull, role = role, size = size, isDefault = false };
-        foreach (var p in parts) d.parts.Add(new ShipDesignPart { x = p.x, y = p.y, id = p.id });
+        foreach (var p in parts) d.parts.Add(p.Copy());
         return d;
     }
 
     /// A compact copy of the layout, stored on every ship built to it (Unit.designLayout):
-    /// "hull|role|size|id@x,y;id@x,y;...". Ids never contain '|', '@', ',' or ';'.
+    /// "hull|role|size|id@x,y#g*;id@x,y#g;..." — `#g` is the tile's system, `*` marks its primary.
+    /// Ids never contain '|', '@', ',', ';', '#' or '*'. Layouts from before systems have no `#g`; FromLayout
+    /// reads both.
     public string LayoutSnapshot()
     {
         var sb = new StringBuilder();
         sb.Append(hull).Append('|').Append(role ?? "").Append('|').Append(size).Append('|');
         for (int i = 0; i < parts.Count; i++)
         {
+            var p = parts[i];
             if (i > 0) sb.Append(';');
-            sb.Append(parts[i].id).Append('@').Append(parts[i].x).Append(',').Append(parts[i].y);
+            sb.Append(p.id).Append('@').Append(p.x).Append(',').Append(p.y);
+            if (p.group > 0) sb.Append('#').Append(p.group);
+            if (p.primary) sb.Append('*');
         }
         return sb.ToString();
     }
 
-    /// Rebuild a design from LayoutSnapshot's text (null if it can't be read).
+    /// Rebuild a design from LayoutSnapshot's text (null if it can't be read). Old, group-less layouts
+    /// come back with their systems rebuilt by Normalize, so their stats are what they were.
     public static ShipDesign FromLayout(string text, string name)
     {
         if (string.IsNullOrEmpty(text)) return null;
@@ -90,15 +146,250 @@ public class ShipDesign
             foreach (var item in f[3].Split(';'))
             {
                 int at = item.IndexOf('@'); if (at <= 0) continue;
-                var xy = item.Substring(at + 1).Split(',');
+                string rest = item.Substring(at + 1);
+                bool primary = rest.EndsWith("*");
+                if (primary) rest = rest.Substring(0, rest.Length - 1);
+                int group = 0;
+                int hash = rest.IndexOf('#');
+                if (hash >= 0)
+                {
+                    if (!int.TryParse(rest.Substring(hash + 1), out group)) group = 0;
+                    rest = rest.Substring(0, hash);
+                }
+                var xy = rest.Split(',');
                 if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
-                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y });
+                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary });
             }
+        d.Normalize();
         return d;
     }
 
-    /// Drop parts that fell outside the grid after a size change.
-    public void Trim() => parts.RemoveAll(p => !InGrid(p.x, p.y) || ShipComponents.Get(p.id) == null);
+    /// Drop parts that fell outside the grid after a size change (or name a component that no longer
+    /// exists), then re-knit the systems that may have split.
+    public void Trim()
+    {
+        parts.RemoveAll(p => !InGrid(p.x, p.y) || ShipComponents.Get(p.id) == null);
+        Normalize();
+    }
+
+    // ---- Systems ----
+    static int Key(int x, int y) => x * 1000 + y;
+
+    /// The next unused system number.
+    public int NextGroup()
+    {
+        int n = 1;
+        foreach (var p in parts) if (p.group >= n) n = p.group + 1;
+        return n;
+    }
+
+    /// Every tile of one system.
+    public List<ShipDesignPart> PartsOf(int group)
+    {
+        var l = new List<ShipDesignPart>();
+        if (group > 0) foreach (var p in parts) if (p.group == group) l.Add(p);
+        return l;
+    }
+
+    /// Every system on the design, each a list of its tiles. A design that is not normalized (a caller
+    /// built parts by hand) is read through a normalized copy, so stats never lump two systems.
+    public List<List<ShipDesignPart>> Systems()
+    {
+        foreach (var p in parts)
+            if (p.group <= 0) { var c = Clone(); c.Normalize(); return c.Systems(); }
+        var byGroup = new Dictionary<int, List<ShipDesignPart>>();
+        var result = new List<List<ShipDesignPart>>();
+        foreach (var p in parts)
+        {
+            if (!byGroup.TryGetValue(p.group, out var l)) { l = new List<ShipDesignPart>(); byGroup[p.group] = l; result.Add(l); }
+            l.Add(p);
+        }
+        return result;
+    }
+
+    public static ShipDesignPart PrimaryOf(List<ShipDesignPart> sys)
+    {
+        if (sys == null || sys.Count == 0) return null;
+        foreach (var p in sys) if (p.primary) return p;
+        return sys[0];
+    }
+
+    /// Does this system meet its facing rule — any tile on the outer edge (spinal: on the bow)?
+    /// "Any tile", not "the primary": the old rule let a gun bank reach the edge through its own cells,
+    /// and a primary that has slipped inward is a Problem to fix, not a gun that silently stops firing.
+    public bool SystemExposed(List<ShipDesignPart> sys)
+    {
+        if (sys == null || sys.Count == 0) return false;
+        var c = ShipComponents.Get(sys[0].id);
+        if (c == null) return false;
+        if (c.spinal) { foreach (var p in sys) if (OnBow(p.x)) return true; return false; }
+        if (!NeedsExterior(c)) return true;
+        foreach (var p in sys) if (Exterior(p.x, p.y)) return true;
+        return false;
+    }
+
+    /// Put the design's systems in order, after any edit or load:
+    ///   1. A LEGACY layout (no tile has a system — saved before systems existed): a thruster run that
+    ///      never reaches the edge is moved to a free edge cell, or swapped with an edge tile that has no
+    ///      facing rule. Drives had no rule then, so without this an old ship would lose its speed;
+    ///      moving a tile changes nothing else (stats are per tile, and weapons are never moved).
+    ///   2. Tiles with no system join their connected same-component neighbours: every old contiguous
+    ///      blob becomes ONE system, which is exactly the old weapon cluster, so damage and accuracy
+    ///      bonuses come out the same as before. (One system per TILE would have dropped every cluster
+    ///      bonus.)
+    ///   3. A system is one connected run of one component: a split one (a tile erased from its middle)
+    ///      becomes two, each keeping its own primary or getting one.
+    ///   4. Exactly one primary per system, moved to a tile that meets the facing rule if it stands on
+    ///      one that doesn't and a better one exists.
+    public void Normalize()
+    {
+        // Two tiles on one cell can only come from a hand-edited file: the later one wins.
+        var cell = new Dictionary<int, ShipDesignPart>();
+        foreach (var p in parts) cell[Key(p.x, p.y)] = p;
+        if (cell.Count != parts.Count) parts.RemoveAll(p => cell[Key(p.x, p.y)] != p);
+        ShipDesignPart Get(int x, int y) => cell.TryGetValue(Key(x, y), out var hit) ? hit : null;
+
+        bool legacy = parts.Count > 0 && parts.TrueForAll(p => p.group <= 0);
+        if (legacy && RehomeEnclosedThrusters())
+        {
+            cell.Clear();
+            foreach (var p in parts) cell[Key(p.x, p.y)] = p;
+        }
+
+        int next = NextGroup();
+        // 2. ungrouped runs
+        foreach (var p in parts)
+        {
+            if (p.group > 0) continue;
+            int g = next++;
+            p.group = g;
+            var q = new Queue<ShipDesignPart>(); q.Enqueue(p);
+            while (q.Count > 0)
+            {
+                var cur = q.Dequeue();
+                foreach (var d in Dirs)
+                {
+                    var n = Get(cur.x + d.x, cur.y + d.y);
+                    if (n != null && n.group <= 0 && n.id == p.id) { n.group = g; q.Enqueue(n); }
+                }
+            }
+        }
+        // 3 + 4. connected runs of (group, id)
+        var seen = new HashSet<ShipDesignPart>();
+        var used = new HashSet<int>();
+        foreach (var p in parts)
+        {
+            if (seen.Contains(p)) continue;
+            var run = new List<ShipDesignPart>();
+            var q = new Queue<ShipDesignPart>(); q.Enqueue(p); seen.Add(p);
+            while (q.Count > 0)
+            {
+                var cur = q.Dequeue(); run.Add(cur);
+                foreach (var d in Dirs)
+                {
+                    var n = Get(cur.x + d.x, cur.y + d.y);
+                    if (n != null && n.group == p.group && n.id == p.id && seen.Add(n)) q.Enqueue(n);
+                }
+            }
+            if (!used.Add(p.group))
+            {
+                int g = next++;
+                used.Add(g);
+                foreach (var m in run) m.group = g;
+            }
+            FixPrimary(run);
+        }
+    }
+
+    void FixPrimary(List<ShipDesignPart> sys)
+    {
+        var c = ShipComponents.Get(sys[0].id);
+        ShipDesignPart cur = null;
+        foreach (var m in sys)
+        {
+            if (!m.primary) continue;
+            if (cur == null) cur = m; else m.primary = false;
+        }
+        if (cur != null && PrimaryOk(c, cur.x, cur.y)) return;
+        var best = BestPrimary(sys, c);
+        // Keep the player's primary when no tile would be any better; else move it.
+        if (cur != null && !PrimaryOk(c, best.x, best.y)) return;
+        if (cur != null) cur.primary = false;
+        best.primary = true;
+    }
+
+    /// Where a system's primary should go: a tile meeting the facing rule if there is one — guns as far
+    /// toward the bow as possible, drives toward the stern — else the tile nearest the system's middle.
+    ShipDesignPart BestPrimary(List<ShipDesignPart> sys, ComponentDef c)
+    {
+        float cx = 0f, cy = 0f;
+        foreach (var m in sys) { cx += m.x; cy += m.y; }
+        cx /= sys.Count; cy /= sys.Count;
+        ShipDesignPart best = null; float bestScore = float.MaxValue;
+        foreach (var m in sys)
+        {
+            float score = Mathf.Abs(m.x - cx) + Mathf.Abs(m.y - cy);
+            if (!PrimaryOk(c, m.x, m.y)) score += 10000f;
+            if (c != null && c.IsWeapon) score -= m.x * 10f;
+            else if (c != null && c.kind == ComponentKind.Thruster) score += m.x * 10f;
+            if (best == null || score < bestScore) { best = m; bestScore = score; }
+        }
+        return best;
+    }
+
+    /// Step 1 of Normalize. True if anything moved.
+    bool RehomeEnclosedThrusters()
+    {
+        bool moved = false;
+        foreach (var t in parts)
+        {
+            var c = ShipComponents.Get(t.id);
+            if (c == null || c.kind != ComponentKind.Thruster || RunReachesEdge(t)) continue;
+            // A free edge cell, stern first; else an edge tile with no facing rule, stern first.
+            Vector2Int? to = null; ShipDesignPart swap = null;
+            for (int x = 0; x < Width && to == null; x++)
+                for (int y = 0; y < Height && to == null; y++)
+                    if (OnEdge(x, y) && At(x, y) == null) to = new Vector2Int(x, y);
+            if (to == null)
+                for (int x = 0; x < Width && swap == null; x++)
+                    for (int y = 0; y < Height && swap == null; y++)
+                    {
+                        if (!OnEdge(x, y)) continue;
+                        var e = At(x, y);
+                        var ec = e != null ? ShipComponents.Get(e.id) : null;
+                        if (ec != null && !NeedsExterior(ec) && !ec.spinal) swap = e;
+                    }
+            if (to != null) { t.x = to.Value.x; t.y = to.Value.y; moved = true; }
+            else if (swap != null)
+            {
+                int sx = swap.x, sy = swap.y;
+                swap.x = t.x; swap.y = t.y; t.x = sx; t.y = sy;
+                moved = true;
+            }
+        }
+        return moved;
+    }
+
+    /// Does this tile's same-component run touch the edge?
+    bool RunReachesEdge(ShipDesignPart start)
+    {
+        var seen = new HashSet<int>();
+        var q = new Queue<Vector2Int>();
+        q.Enqueue(new Vector2Int(start.x, start.y)); seen.Add(Key(start.x, start.y));
+        while (q.Count > 0)
+        {
+            var c = q.Dequeue();
+            if (OnEdge(c.x, c.y)) return true;
+            foreach (var d in Dirs)
+            {
+                int nx = c.x + d.x, ny = c.y + d.y;
+                if (!InGrid(nx, ny) || !seen.Add(Key(nx, ny))) continue;
+                var p = At(nx, ny);
+                if (p != null && p.id == start.id) q.Enqueue(new Vector2Int(nx, ny));
+            }
+        }
+        return false;
+    }
 
     // ---- Limits ----
     public int ComponentLimit
@@ -161,61 +452,83 @@ public class ShipDesign
         return true;
     }
 
-    public bool Place(string id, int x, int y, out string why)
+    /// Paint one tile. `group` <= 0 starts a NEW system here, and this tile is its primary, so it must
+    /// meet the facing rule. Otherwise the tile joins that system, which must be the same component and
+    /// touch the tile. Painting over another system's tile takes it from that system. `usedGroup` is the
+    /// system the tile ended up in, for the next tile of the same stroke.
+    public bool Paint(string id, int x, int y, int group, out int usedGroup, out string why)
     {
+        usedGroup = group;
+        var existing = At(x, y);
+        if (group > 0 && existing != null && existing.group == group && existing.id == id) { why = null; return true; }
         if (!CanPlace(id, x, y, out why)) return false;
-        parts.RemoveAll(p => p.x == x && p.y == y);
-        parts.Add(new ShipDesignPart { x = x, y = y, id = id });
+        var c = ShipComponents.Get(id);
+        if (group > 0)
+        {
+            var members = PartsOf(group);
+            if (members.Count == 0 || members[0].id != id) group = 0;   // the stroke's system is gone: start afresh
+            else
+            {
+                if (c.spinal) { why = "a spinal mount is a single tile"; return false; }
+                bool touches = members.Exists(m => Mathf.Abs(m.x - x) + Mathf.Abs(m.y - y) == 1);
+                if (!touches) { why = "a system's tiles must touch each other"; return false; }
+            }
+        }
+        if (group <= 0 && !PrimaryOk(c, x, y))
+        {
+            why = c.spinal ? "spinal weapons sit on the bow edge (right-hand column)"
+                           : $"a {c.name}'s {MountName(c)} must face space: start it on the hull's outer edge";
+            return false;
+        }
+        bool fresh = group <= 0;
+        if (existing != null) parts.Remove(existing);
+        if (fresh) group = NextGroup();
+        parts.Add(new ShipDesignPart { x = x, y = y, id = id, group = group, primary = fresh });
+        usedGroup = group;
+        Normalize();   // the replaced tile may have split its old system or been its primary
         return true;
     }
 
-    public void Remove(int x, int y) => parts.RemoveAll(p => p.x == x && p.y == y);
-
-    /// Is this weapon cell exposed: on the edge, or joined to the edge through the same weapon?
-    public bool Exposed(int x, int y)
+    public void Remove(int x, int y)
     {
-        var start = At(x, y); if (start == null) return false;
-        var seen = new HashSet<int>();
-        var q = new Queue<Vector2Int>();
-        q.Enqueue(new Vector2Int(x, y)); seen.Add(x * 1000 + y);
-        while (q.Count > 0)
-        {
-            var c = q.Dequeue();
-            if (OnEdge(c.x, c.y)) return true;
-            foreach (var d in Dirs)
-            {
-                int nx = c.x + d.x, ny = c.y + d.y;
-                if (!InGrid(nx, ny) || !seen.Add(nx * 1000 + ny)) continue;
-                var p = At(nx, ny);
-                if (p != null && p.id == start.id) q.Enqueue(new Vector2Int(nx, ny));
-            }
-        }
-        return false;
+        if (parts.RemoveAll(p => p.x == x && p.y == y) > 0) Normalize();
     }
+
+    /// Move a system's primary to another of its own tiles (the designer's drag), if that tile meets the
+    /// component's facing rule.
+    public bool MovePrimary(int fromX, int fromY, int toX, int toY, out string why)
+    {
+        why = null;
+        var from = At(fromX, fromY); var to = At(toX, toY);
+        if (from == null || to == null || from.group != to.group) { why = "drop it on another tile of the same system"; return false; }
+        if (from == to) return false;
+        var c = ShipComponents.Get(to.id);
+        if (!PrimaryOk(c, toX, toY))
+        { why = c != null && c.spinal ? "a spinal muzzle stays on the bow" : $"the {MountName(c)} must face space: pick a tile on the outer edge"; return false; }
+        foreach (var m in PartsOf(to.group)) m.primary = m == to;
+        return true;
+    }
+
+    /// The system at this cell, or an empty list.
+    public List<ShipDesignPart> SystemAt(int x, int y)
+    {
+        var p = At(x, y);
+        return p != null ? PartsOf(p.group) : new List<ShipDesignPart>();
+    }
+
+    /// Does the system at this cell meet its facing rule?
+    public bool Exposed(int x, int y) => SystemExposed(SystemAt(x, y));
 
     static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
 
-    /// Same-weapon clusters (4-neighbour connected cells of one weapon id).
+    /// The weapon systems (the old "clusters", now one per painted system).
     public List<List<ShipDesignPart>> Clusters()
     {
         var result = new List<List<ShipDesignPart>>();
-        var done = new HashSet<ShipDesignPart>();
-        foreach (var p in parts)
+        foreach (var sys in Systems())
         {
-            var c = ShipComponents.Get(p.id);
-            if (c == null || !c.IsWeapon || done.Contains(p)) continue;
-            var cluster = new List<ShipDesignPart>();
-            var q = new Queue<ShipDesignPart>(); q.Enqueue(p); done.Add(p);
-            while (q.Count > 0)
-            {
-                var cur = q.Dequeue(); cluster.Add(cur);
-                foreach (var d in Dirs)
-                {
-                    var n = At(cur.x + d.x, cur.y + d.y);
-                    if (n != null && n.id == p.id && done.Add(n)) q.Enqueue(n);
-                }
-            }
-            result.Add(cluster);
+            var c = ShipComponents.Get(sys[0].id);
+            if (c != null && c.IsWeapon) result.Add(sys);
         }
         return result;
     }
@@ -231,13 +544,23 @@ public class ShipDesign
         var role0 = Role;
         if (role0 == null || role0.hull != hull) list.Add("pick a role");
         if (CountedComponents > ComponentLimit) list.Add($"{CountedComponents} components, limit {ComponentLimit}");
-        foreach (var p in parts)
+        foreach (var sys in Systems())
         {
-            var c = ShipComponents.Get(p.id);
+            var c = ShipComponents.Get(sys[0].id);
             if (c == null) continue;
-            if (c.IsWeapon && !c.spinal && !Exposed(p.x, p.y)) list.Add($"{c.name} at {p.x + 1},{p.y + 1} is not exposed to the hull edge");
-            if (c.spinal && !OnBow(p.x)) list.Add($"{c.name} must be on the bow edge");
-            if (c.spinal && size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
+            var prim = PrimaryOf(sys);
+            string at = $"{prim.x + 1},{prim.y + 1}";
+            if (c.spinal)
+            {
+                if (!OnBow(prim.x)) list.Add($"{c.name} must be on the bow edge");
+                if (sys.Count > 1) list.Add($"{c.name} is a single tile");
+                if (size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
+            }
+            else if (NeedsExterior(c))
+            {
+                if (!SystemExposed(sys)) list.Add($"{c.name} at {at} has no tile on the hull's outer edge");
+                else if (!PrimaryOk(c, prim.x, prim.y)) list.Add($"{c.name} at {at}: its {MountName(c)} must be on the outer edge (drag it there)");
+            }
             if (!ShipComponents.AllowedOn(c, h, out string why)) list.Add($"{c.name}: {why}");
         }
         var s = ShipDesignStats.Of(this);
@@ -267,6 +590,7 @@ public class WeaponClusterStats
     public string id, name;
     public WeaponFamily family;
     public int count;
+    public int group;            // the design system it came from (ShipDesignPart.group), for the designer's readout
     public float damage, fireRate, accuracy, tracking, range, perDay;   // perDay = expected damage per day vs evasion 0
     public bool exposed;
 }
@@ -295,20 +619,29 @@ public class ShipDesignStats
         s.sensor = 25f + 2f * size;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
 
-        foreach (var p in d.parts)
+        // Per TILE, as always: a system's size scales its effect linearly. The only system-level rule
+        // here is facing: a drive system with no tile on the outer edge pushes nothing (it still costs,
+        // draws power and burns supply — it is installed, just useless).
+        var systems = d.Systems();
+        foreach (var sys in systems)
         {
-            var c = ShipComponents.Get(p.id); if (c == null) continue;
-            s.metal += c.metal; s.energy += c.energy;
-            if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power;
-            s.supply += c.supply;
-            s.hp += c.hp; s.armor += c.armor; s.shield += c.shield; s.shieldRegen += c.shieldRegen;
-            thrust += c.thrust; evasionAdd += c.evasion; s.sensor += c.sensor;
-            s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
-            s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth;
-            if (c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
-            else if (c.pd == PdType.Flak) s.pdFlak += c.pdValue;
-            else if (c.pd == PdType.Pdc) s.pdPdc += c.pdValue;
-            if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
+            bool facing = d.SystemExposed(sys);
+            foreach (var p in sys)
+            {
+                var c = ShipComponents.Get(p.id); if (c == null) continue;
+                s.metal += c.metal; s.energy += c.energy;
+                if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power;
+                s.supply += c.supply;
+                s.hp += c.hp; s.armor += c.armor; s.shield += c.shield; s.shieldRegen += c.shieldRegen;
+                if (c.kind != ComponentKind.Thruster || facing) { thrust += c.thrust; evasionAdd += c.evasion; }
+                s.sensor += c.sensor;
+                s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
+                s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth;
+                if (c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
+                else if (c.pd == PdType.Flak) s.pdFlak += c.pdValue;
+                else if (c.pd == PdType.Pdc) s.pdPdc += c.pdValue;
+                if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
+            }
         }
         if (armorWeight > 0f) { s.vsKinetic = vsK / armorWeight; s.vsEnergy = vsE / armorWeight; s.vsExplosive = vsX / armorWeight; }
 
@@ -330,9 +663,10 @@ public class ShipDesignStats
         float pdMult = 1f + r.pointDefense;
         s.pdTracking *= pdMult; s.pdFlak *= pdMult; s.pdPdc *= pdMult;
 
-        foreach (var cl in d.Clusters())
+        foreach (var cl in systems)
         {
             var c = ShipComponents.Get(cl[0].id);
+            if (c == null || !c.IsWeapon) continue;
             int n = cl.Count;
             float clusterDmg = Mathf.Min(0.5f, 0.10f * (n - 1));
             float clusterAcc = Mathf.Min(0.15f, 0.03f * (n - 1));
@@ -341,10 +675,10 @@ public class ShipDesignStats
             float rate = c.fireRate * (1f + r.fireRate) * s.powerFactor;
             float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy));
             if (c.family == WeaponFamily.Energy) acc = Mathf.Min(acc, 0.98f);   // very high, never perfect
-            bool exposed = c.spinal ? d.OnBow(cl[0].x) : d.Exposed(cl[0].x, cl[0].y);
+            bool exposed = d.SystemExposed(cl);
             var w = new WeaponClusterStats
             {
-                id = c.id, name = c.name, family = c.family, count = n, damage = dmg, fireRate = rate,
+                id = c.id, name = c.name, family = c.family, count = n, group = cl[0].group, damage = dmg, fireRate = rate,
                 accuracy = acc, tracking = Mathf.Clamp01(c.tracking + r.tracking), range = c.range * (1f + r.range),
                 exposed = exposed
             };
@@ -576,6 +910,7 @@ public static class ShipDesignLibrary
             d.parts.RemoveAt(i);
             changed = true;
         }
+        if (changed) d.Normalize();   // a plate pulled from the middle of an armour system splits it
         return changed;
     }
 
@@ -624,18 +959,25 @@ public static class ShipDesignLibrary
 
         int w = d.Width, ht = d.Height;
         int placed = 0;
-        // Weapons down the bow edge, then along the top edge (exposed, and adjacent: one cluster).
+        // Weapons down the bow edge, then along the top edge: all on the outer edge, and adjacent, so they
+        // are one battery (one system) — the same cluster the generator always made.
         for (int y = 0; y < ht && placed < W; y++) { d.parts.Add(new ShipDesignPart { x = w - 1, y = y, id = weapon }); placed++; }
         for (int x = w - 2; x >= 0 && placed < W; x--) { d.parts.Add(new ShipDesignPart { x = x, y = 0, id = weapon }); placed++; }
+        // Drives on the stern edge, bottom up, then along the bottom edge: a nozzle must face space.
+        var stern = new List<Vector2Int>();
+        for (int y = ht - 1; y >= 0; y--) if (d.At(0, y) == null) stern.Add(new Vector2Int(0, y));
+        for (int x = 1; x < w - 1; x++) if (d.At(x, ht - 1) == null) stern.Add(new Vector2Int(x, ht - 1));
+        for (int i = 0; i < T && i < stern.Count; i++) d.parts.Add(new ShipDesignPart { x = stern[i].x, y = stern[i].y, id = "thr_chem" });
         var free = new List<Vector2Int>();
         for (int y = 0; y < ht; y++) for (int x = 0; x < w; x++) if (d.At(x, y) == null) free.Add(new Vector2Int(x, y));
         int fi = 0;
         void Put(string id) { if (fi < free.Count) { d.parts.Add(new ShipDesignPart { x = free[fi].x, y = free[fi].y, id = id }); fi++; } }
-        for (int i = 0; i < T; i++) Put("thr_chem");
         for (int i = 0; i < R; i++) Put("pwr_fission");
         if (S > 0) Put("sensor");
         // Armour in the slots left: two plates per slot, never past the limit.
         while (fi < free.Count && d.CountWith("arm_composite", free[fi].x, free[fi].y) <= limit) Put("arm_composite");
+        // Every same-component run becomes one system, with its primary on the right tile.
+        d.Normalize();
         return d;
     }
 
@@ -643,15 +985,15 @@ public static class ShipDesignLibrary
     public static ShipDesignDTO ToDTO(ShipDesign d)
     {
         var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault };
-        foreach (var p in d.parts) dto.parts.Add(new ShipDesignPart { x = p.x, y = p.y, id = p.id });
+        foreach (var p in d.parts) dto.parts.Add(p.Copy());
         return dto;
     }
 
     public static ShipDesign FromDTO(ShipDesignDTO dto)
     {
         var d = new ShipDesign { name = dto.name, hull = dto.hull, role = dto.role, size = dto.size, isDefault = dto.isDefault };
-        if (dto.parts != null) foreach (var p in dto.parts) d.parts.Add(new ShipDesignPart { x = p.x, y = p.y, id = p.id });
-        d.Trim();
+        if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
+        d.Trim();   // and Normalize: a pre-systems library design gets its systems here
         return d;
     }
 

@@ -364,7 +364,9 @@ public class UnitManager : MonoBehaviour
         return hpv != u.designHealth || armor != u.designArmor || attack != u.designAttack
             || spd != u.designSpeed || sensor != u.designSensor || s.ShieldToUnit() != u.designShield
             || s.WeaponsSnapshot() != (u.designWeapons ?? "")
-            || (!string.IsNullOrEmpty(u.designLayout) && d.LayoutSnapshot() != u.designLayout);
+            // Compared through BuiltDesign, which re-reads the ship's layout in today's format: a layout
+            // saved before design systems (no "#group") must not read as out of date just for its format.
+            || (!string.IsNullOrEmpty(u.designLayout) && (u.BuiltDesign == null || d.LayoutSnapshot() != u.BuiltDesign.LayoutSnapshot()));
     }
 
     public const float RefitFloorShare = 0.25f;

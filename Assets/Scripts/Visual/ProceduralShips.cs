@@ -76,7 +76,9 @@ public static class ProceduralShips
             float x = p.y - (h - 1) * 0.5f;
             float height = c.kind == ComponentKind.Armor ? 0.9f : c.IsWeapon ? 0.6f : 0.7f;
             Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.5f, z), new Vector3(0.9f, height, 0.9f));
-            // Guns get a barrel pointing at the bow; drives a nozzle pointing astern.
+            // A system's PRIMARY tile is its turret or nozzle (the designer's rule): guns get a barrel
+            // pointing at the bow there, drives a nozzle pointing astern; the rest of a system is hull.
+            if (!p.primary) continue;
             if (c.IsWeapon) Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.8f, z + 0.55f), new Vector3(0.2f, 0.2f, c.spinal ? 2.2f : 0.7f));
             if (c.kind == ComponentKind.Thruster) Block(root.transform, MatFor(c.kind), new Vector3(x, 0.3f, z - 0.6f), new Vector3(0.5f, 0.5f, 0.4f));
         }

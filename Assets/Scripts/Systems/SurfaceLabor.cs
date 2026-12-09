@@ -17,7 +17,8 @@ using UnityEngine;
 // WHAT GENERATES IT
 //   Planetary Capitol   2, plus 1 per upgrade level — the seat of government organises the work
 //   Housing (city etc.) 0.5 each — people
-//   Storage Depot       1 PER TILE — depots are logistics, and a bigger depot moves more
+//   Storage Facility    1 each (DesignBalance.storageFacilityLabor) — the retired Storage Depot gave
+//                       1 per tile; old depots are converted to one Facility per tile on load
 //
 // WHAT SPENDS IT
 //   Every build project holds laborPerTile x tiles from the moment it is confirmed until it completes,

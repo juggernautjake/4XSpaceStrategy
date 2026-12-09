@@ -24,8 +24,13 @@ using UnityEngine;
 //                          2x2, 48x48 for a 3x3), each cell showing its slice of it.
 //   SQUARE               — a 32x32 site tiled in 2x2 blocks, so a 4x4 fusion plant is four of them.
 //   RECTANGLE            — a 48x48 NINE-SLICE: corners, edges and a middle, chosen per cell from which
-//                          neighbours are part of the building, so a storage depot of any length reads as
-//                          one long building with walls round the outside.
+//                          neighbours are part of the building, so a long building reads as one with
+//                          walls round the outside.
+//   STORAGE FACILITY     — 1x1 tiles, but they wear the old Storage Depot's warehouse art (2026-12-09)
+//                          and JOIN their neighbours: each cell is built from four 8x8 quarters of the
+//                          nine-slice, picked by which neighbouring cells are also Storage Facilities, so
+//                          a painted block of them reads as one warehouse and a lone tile is walled all
+//                          round. See JoinedTile.
 //
 // To change a building's look, edit its drawing in tools/make-building-art.mjs and re-run it; nothing
 // that uses the art needs to change.
@@ -41,6 +46,9 @@ public static class BuildingArt
 
     static Texture2D CardArtRaw(SurfaceBuildingType t)
     {
+        // The Storage Facility is a 1x1 Fixed class but has the warehouse art: its card is the slice's
+        // four corners, the same 2x2 warehouse the old depot's card showed.
+        if (t == SurfaceBuildingType.StorageFacility) return Get(t, "card", () => SliceCorners(t));
         var info = SurfaceBuildingDatabase.Get(t);
         var mode = info != null ? info.drawMode : BuildDrawMode.Free;
         switch (mode)
@@ -55,6 +63,64 @@ public static class BuildingArt
     /// The texture and its sub-rectangle for one cell of a footprint, in the owner's livery.
     public static Texture2D CellArt(SurfaceBuildingType t, ICollection<Vector2Int> cells, Vector2Int cell, out Rect uv, Color? livery)
         => Livery(CellArt(t, cells, cell, out uv), livery);
+
+    /// As above, for a class whose art joins NEIGHBOURING buildings of its own type (the Storage
+    /// Facility). `joins` answers "is this cell also one of them"; null treats the cell as alone.
+    public static Texture2D CellArt(SurfaceBuildingType t, ICollection<Vector2Int> cells, Vector2Int cell, out Rect uv,
+                                    Color? livery, System.Func<Vector2Int, bool> joins)
+    {
+        if (t != SurfaceBuildingType.StorageFacility) return CellArt(t, cells, cell, out uv, livery);
+        uv = new Rect(0, 0, 1, 1);
+        bool J(int dx, int dy)
+        {
+            var n = new Vector2Int(cell.x + dx, cell.y + dy);
+            return (cells != null && cells.Contains(n)) || (joins != null && joins(n));
+        }
+        int mask = (J(-1, 0) ? 1 : 0) | (J(1, 0) ? 2 : 0) | (J(0, -1) ? 4 : 0) | (J(0, 1) ? 8 : 0);
+        return Livery(JoinedTile(t, mask), livery);
+    }
+
+    /// One 16x16 cell cut from the 48x48 nine-slice by QUARTERS: each 8x8 quarter comes from the wall
+    /// column/row on a side with no neighbour and from the middle on a side with one. Cutting whole 16px
+    /// slices (as a Rectangle does) can't wall a lone tile on all four sides; quarters can. Sixteen
+    /// masks, made once each.
+    static Texture2D JoinedTile(SurfaceBuildingType t, int mask)
+        => Get(t, "join" + mask, () =>
+        {
+            var src = SlicePx(t);
+            bool l = (mask & 1) != 0, r = (mask & 2) != 0, d = (mask & 4) != 0, u = (mask & 8) != 0;
+            var dst = new Px(16, 16);
+            // Px rows run DOWN from the top, so "up" (+y on the map) is the TOP of the image: row 0.
+            for (int qy = 0; qy < 2; qy++)
+                for (int qx = 0; qx < 2; qx++)
+                {
+                    int col = qx == 0 ? (l ? 1 : 0) : (r ? 1 : 2);
+                    int row = qy == 0 ? (u ? 1 : 0) : (d ? 1 : 2);
+                    for (int y = 0; y < 8; y++)
+                        for (int x = 0; x < 8; x++)
+                            dst.Set(qx * 8 + x, qy * 8 + y, src.Get(col * 16 + qx * 8 + x, row * 16 + qy * 8 + y));
+                }
+            return dst;
+        });
+
+    /// The nine-slice as a canvas to cut from: the PNG's pixels if it is readable, else the code drawing.
+    static Px SlicePx(SurfaceBuildingType t)
+    {
+        var tex = Slice(t);
+        if (tex != null && tex.isReadable && tex.width == 48 && tex.height == 48)
+        {
+            var px = tex.GetPixels32();
+            var c = new Px(48, 48);
+            // Texture rows run bottom-up, the canvas's top-down: texture row ty is canvas row 47 - ty.
+            for (int ty = 0; ty < 48; ty++)
+                for (int x = 0; x < 48; x++)
+                    c.Set(x, 47 - ty, px[ty * 48 + x]);
+            return c;
+        }
+        var drawn = new Px(48, 48);
+        DrawSlice(t, drawn);
+        return drawn;
+    }
 
     /// The texture and its sub-rectangle for one cell of a footprint.
     public static Texture2D CellArt(SurfaceBuildingType t, ICollection<Vector2Int> cells, Vector2Int cell, out Rect uv)
@@ -425,6 +491,36 @@ public static class BuildingArt
                 c.Ring(16, 16, 12, LightGrey); c.Ring(16, 16, 7, LightGrey);
                 c.Disc(16, 16, 4, C(120, 220, 255)); c.Disc(16, 16, 2, White);
                 c.Rect(1, 1, 5, 5, Grey); c.Rect(26, 26, 5, 5, Grey);
+                break;
+
+            // ---- The specialised research buildings (2026-12-09), code-drawn until PNGs exist ----
+            case SurfaceBuildingType.ParticleAccelerator:
+                // A collider ring with its beam glowing in it, and the detector hall where beams cross.
+                c.Fill(GroundDark);
+                c.Ring(16, 16, 13, Steel); c.Ring(16, 16, 12, LightGrey); c.Ring(16, 16, 11, Steel);
+                c.Ring(16, 16, 12, C(120, 200, 255));
+                c.Rect(12, 1, 9, 6, Grey); c.Frame(12, 1, 9, 6, Dark); c.Rect(15, 3, 3, 2, C(160, 230, 255));
+                c.Rect(13, 13, 6, 6, Concrete); c.Frame(13, 13, 6, 6, Dark); c.Disc(16, 16, 1, White);
+                break;
+
+            case SurfaceBuildingType.ProvingGrounds:
+                // A test track round a dirt range, a hangar, and the scorch of something that failed.
+                c.Fill(Dirt);
+                c.Ring(16, 18, 12, Concrete); c.Ring(16, 18, 11, Concrete);
+                c.Rect(2, 2, 12, 9, Grey); c.HLine(2, 13, 2, LightGrey); c.Rect(5, 6, 6, 5, Dark);
+                c.Disc(20, 19, 3, DarkBrown); c.Disc(20, 19, 1, Orange);
+                c.Rect(24, 3, 5, 5, Orange); c.Frame(24, 3, 5, 5, Dark);
+                break;
+
+            case SurfaceBuildingType.CulturalInstitute:
+                // A colonnaded hall under a green dome, on a plaza with trees.
+                c.Fill(Concrete);
+                c.Rect(5, 14, 22, 14, Cream);
+                for (int x = 7; x < 26; x += 3) c.VLine(x, 17, 27, LightGrey);
+                c.HLine(5, 26, 14, DarkGreen);
+                Dome(c, 16, 14, 6, Green);
+                c.Rect(14, 23, 4, 5, DarkBrown);
+                c.Disc(3, 4, 2, DarkGreen); c.Disc(28, 4, 2, DarkGreen); c.Disc(3, 29, 2, DarkGreen); c.Disc(28, 29, 2, DarkGreen);
                 break;
 
             case SurfaceBuildingType.SurfaceShipyard:

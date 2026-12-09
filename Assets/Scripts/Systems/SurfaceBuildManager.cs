@@ -438,7 +438,7 @@ public static class SurfaceBuildManager
 
         float capM = PlayerEconomy.Capacity(ResourceType.Metal), capE = PlayerEconomy.Capacity(ResourceType.Energy);
         if (metal > capM || energy > capE)
-            s += $" — more than your storage holds ({Mathf.FloorToInt(metal > capM ? capM : capE)}); build Storage Depots first";
+            s += $" — more than your storage holds ({Mathf.FloorToInt(metal > capM ? capM : capE)}); build Storage Facilities first";
         return s;
     }
 
@@ -470,7 +470,7 @@ public static class SurfaceBuildManager
         if (info.metalPerSec > 0f) parts.Add($"{info.metalPerSec * eff * TechEffects.OreYieldMult:0.00} metal/s");
         if (info.energyPerSec > 0f) parts.Add($"{info.energyPerSec * eff:0.00} energy/s");
         if (info.waterPerSec > 0f) parts.Add($"{info.waterPerSec * eff:0.00} water/s");
-        if (info.researchPerSec > 0f) parts.Add($"{info.researchPerSec * eff:0.00} research/s");
+        if (info.researchPerSec > 0f) parts.Add($"{info.researchPerSec * eff:0.00} research/s ({ResearchMixText(info)})");
         if (info.popGrowthPerSec > 0f) parts.Add($"{info.popGrowthPerSec * eff:0.0} growth/s");
         if (info.storageCapacity > 0f) parts.Add($"+{info.storageCapacity:0} storage");
         if (t == SurfaceBuildingType.Factory)
@@ -1739,6 +1739,39 @@ public static class SurfaceBuildManager
         float sum = 0f;
         foreach (var p in On(b)) sum += SurfaceOutput.Research(b, p);
         return sum;
+    }
+
+    /// "general" for focus-shared research, else the fields it feeds: "80% Physics, 20% Engineering".
+    public static string ResearchMixText(SurfaceBuildingInfo info)
+    {
+        var m = info != null ? info.researchMix : Vector3.zero;
+        float w = m.x + m.y + m.z;
+        if (w <= 0.0001f) return "general, shared by focus";
+        var bits = new List<string>();
+        if (m.x > 0f) bits.Add($"{m.x / w * 100f:0}% Physics");
+        if (m.y > 0f) bits.Add($"{m.y / w * 100f:0}% Society");
+        if (m.z > 0f) bits.Add($"{m.z / w * 100f:0}% Engineering");
+        return string.Join(", ", bits);
+    }
+
+    /// The same research, split by where it goes (2026-12-09): returns the GENERAL share (shared out by
+    /// the empire's focus) and ADDS each field's dedicated share into `perPool` (indexed by
+    /// ResearchPool). General + the three always equals ResearchPerSec(b).
+    public static float ResearchSplit(CelestialBody b, float[] perPool)
+    {
+        float general = 0f;
+        foreach (var p in On(b))
+        {
+            float r = SurfaceOutput.Research(b, p);
+            if (r <= 0f) continue;
+            var mix = p.Info.researchMix;
+            float w = mix.x + mix.y + mix.z;
+            if (w <= 0.0001f || perPool == null) { general += r; continue; }
+            perPool[(int)ResearchPool.Physics] += r * mix.x / w;
+            perPool[(int)ResearchPool.Society] += r * mix.y / w;
+            perPool[(int)ResearchPool.Engineering] += r * mix.z / w;
+        }
+        return general;
     }
 
     public static float PopGrowthPerSec(CelestialBody b)

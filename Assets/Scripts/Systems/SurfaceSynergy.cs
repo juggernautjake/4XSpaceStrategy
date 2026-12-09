@@ -23,7 +23,7 @@ using UnityEngine;
 //                    ("ore fed straight in")
 //   Refinery      -> Factory                               +20%            2 factory tiles +40%
 //                    ("refined stock for the line")                        per tile, shared
-//   Storage Depot -> Mine / Refinery / Factory             +10%            whole           +10%
+//   Storage Fac.  -> Mine / Refinery / Factory             +10%            whole           +10%
 //                    ("logistics on the doorstep")
 //   Housing       -> Mine / Refinery / Factory             +5%             whole           +15%
 //     (Habitat, Settlement, Town, City: "workers next door")
@@ -69,15 +69,19 @@ public static class SurfaceSynergy
     static bool IsHousing(SurfaceBuildingInfo i)
         => i.type == SurfaceBuildingType.Habitat || i.type == SurfaceBuildingType.Settlement
         || i.type == SurfaceBuildingType.Town || i.type == SurfaceBuildingType.City;
+    // The specialised research buildings (2026-12-09) are laboratories too: a research quarter of mixed
+    // facilities shares its people and instruments the same way two labs do.
     static bool IsResearch(SurfaceBuildingInfo i)
-        => i.type == SurfaceBuildingType.ResearchOutpost || i.type == SurfaceBuildingType.ResearchCenter;
+        => i.type == SurfaceBuildingType.ResearchOutpost || i.type == SurfaceBuildingType.ResearchCenter
+        || i.type == SurfaceBuildingType.ParticleAccelerator || i.type == SurfaceBuildingType.ProvingGrounds
+        || i.type == SurfaceBuildingType.CulturalInstitute;
 
     static readonly Rule[] Rules =
     {
         new Rule { label = "smelted on site by the adjacent Refinery", source = IsRefinery, target = IsMine,     per = 0.25f, ratio = 2f, cap = 0.50f },
         new Rule { label = "ore fed straight in from the adjacent Mine", source = IsMine,   target = IsRefinery, per = 0.25f, ratio = 0f, cap = 0.75f },
         new Rule { label = "refined stock from the adjacent Refinery",  source = IsRefinery, target = IsFactory, per = 0.20f, ratio = 2f, cap = 0.40f },
-        new Rule { label = "logistics from the adjacent Storage Depot", source = i => i.type == SurfaceBuildingType.StorageDepot,
+        new Rule { label = "logistics from the adjacent Storage Facility", source = i => i.type == SurfaceBuildingType.StorageFacility,
                    target = IsIndustry, per = 0.10f, ratio = 0f, cap = 0.10f },
         new Rule { label = "workers housed next door",                  source = IsHousing,  target = IsIndustry, per = 0.05f, ratio = 0f, cap = 0.15f },
         new Rule { label = "laboratories shared with the adjacent lab", source = IsResearch, target = IsResearch, per = 0.10f, ratio = 0f, cap = 0.30f },

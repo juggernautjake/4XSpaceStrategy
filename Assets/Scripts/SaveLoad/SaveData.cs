@@ -49,11 +49,13 @@ public class SaveGame
     ///      longer counts as the player's presence (SystemPresence.RepairLegacyVisited repairs older saves)
     ///   3  `deepProgress` is authoritative: a surveyed world at 0 really has no index read. Older saves
     ///      get the legacy "surveyed shows the Mineral index" inference once; v3 saves never do.
+    ///   4  orbit speeds at the 2026-12-09 rate (half the old one). Older saves' stored speeds are
+    ///      halved on load (OrbitalMechanics.LegacySpeedFix).
     ///
     /// NO INITIALIZER, deliberately. JsonUtility leaves a field the JSON does not mention at whatever
     /// the initializer set, so defaulting this to CurrentVersion would make every save ever written
     /// claim to be current — which is precisely the question it exists to answer. Capture sets it.
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
     public int formatVersion;
     public int speciesIndex = 0;
 
