@@ -75,16 +75,20 @@ public static class CoreSystems
         EmpireStart.Ftl = (StartingFtl)Mathf.Clamp(d.startFtl, 0, 3);
         TechManager.ImportHidden(d.revealed, d.insightIds, d.insightValues);
         ShipDesignLibrary.Import(d.designs);
+        ShipDesignLibrary.FitAllToLimits();   // research is already restored, so the limits are the real ones
         PlanetHealth.Import(d.bodies);
         DebrisManager.Import(d.debris);
         FactionResearch.Import(d.factionResearch);
         AnomalyResurvey.Import(d.resurveyed);
         TradeRoutes.Import(d.tradeRoutes);
-        GrantFlownHulls();
+        // No GrantFlownHulls here: a core-systems save already carries its researched hulls, and granting
+        // from flown ships on every load leaked hull techs from captured or Dev-Mode ships into the campaign.
     }
 
-    /// Catalogue warships are gated by hull techs: a loaded campaign keeps every class it already flies,
-    /// so loading never takes away a ship it could build before. Grant skips what is already known.
+    /// Catalogue warships are gated by hull techs: an OLD (pre-core-systems) campaign keeps every class it
+    /// already flies, so loading never takes away a ship it could build before. Grant skips what is known.
+    /// The hull's own prerequisite chain comes with it, so a granted Dreadnought hull doesn't sit on top of
+    /// an empire that still can't build Frigates.
     static void GrantFlownHulls()
     {
         if (UnitManager.Instance == null) return;
@@ -92,7 +96,7 @@ public static class CoreSystems
         {
             if (u == null || u.owner != FactionManager.Player) continue;
             string hullTech = TechContent.HullTechFor(u.type);
-            if (hullTech != null) TechManager.Grant(hullTech);
+            if (hullTech != null) TechManager.GrantWithPrereqs(hullTech);
         }
     }
 }
@@ -174,6 +178,15 @@ public class CoreSystemsTicker : MonoBehaviour
     double lastDay = -1;
     float revealIn;
 
+    /// Forget the last tick, so the next frame starts counting afresh. Called after a save is applied: the
+    /// calendar JUMPS on load (menu at day 0 -> a day-600 save), and without this the jump would be
+    /// simulated as one 600-day tick (Deep Core Mines paying out 600 days, rivals buying a tech a frame).
+    public static void ResetClock() { if (Instance != null) Instance.lastDay = -1; }
+
+    // Longest step a single frame may simulate. Normal play at top speed moves well under a day per frame;
+    // anything bigger is a jump (load, dev time-skip) and is clamped rather than paid out in one lump.
+    const float MaxStepDays = 2f;
+
     public static void Create()
     {
         if (Instance != null) return;
@@ -187,7 +200,7 @@ public class CoreSystemsTicker : MonoBehaviour
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
         double now = GameCalendar.TotalDays;
         if (lastDay < 0 || now < lastDay) { lastDay = now; return; }
-        float dt = (float)(now - lastDay);
+        float dt = Mathf.Min((float)(now - lastDay), MaxStepDays);
         lastDay = now;
 
         // Reveals are cheap lambdas, but there are a dozen of them: four times a second is plenty.
@@ -202,6 +215,7 @@ public class CoreSystemsTicker : MonoBehaviour
         RivalFleets.Tick(dt);
         TradeRoutes.Tick(dt);
         AnomalyResurvey.Tick(dt);
+        ShipRepair.Tick(dt);
     }
 }
 
@@ -209,23 +223,12 @@ public class CoreSystemsTicker : MonoBehaviour
 // WHAT A DESIGNED SHIP'S BAYS DO IN THE WORLD (2026-12-08 outline §8, role extras)
 //   Construction / Factory Bays: Labor on the world the ship is docked at (SurfaceLabor.Max).
 //   Science Lab / Deep Sensor Array: the ship counts as a science ship for debris study (DebrisManager).
-// Read from the ship's design (by name), cached per second.
+// Read from the design the ship was BUILT to (Unit.BuiltDesign — editing the design changes the next
+// ship, not this one), cached on the ship (Unit.BuiltStats).
 // ============================================================================================
 public static class ShipBays
 {
-    static readonly Dictionary<string, ShipDesignStats> stats = new Dictionary<string, ShipDesignStats>();
-    static float at = -10f;
-
-    static ShipDesignStats StatsOf(Unit u)
-    {
-        if (u == null || !u.FromDesign) return null;
-        if (Time.unscaledTime - at > 1f) { stats.Clear(); at = Time.unscaledTime; }
-        if (stats.TryGetValue(u.designName, out var s)) return s;
-        var d = ShipDesignLibrary.Find(u.designName);
-        s = d != null ? ShipDesignStats.Of(d) : null;
-        stats[u.designName] = s;
-        return s;
-    }
+    public static ShipDesignStats StatsOf(Unit u) => u != null && u.FromDesign ? u.BuiltStats : null;
 
     public static bool IsScience(Unit u)
     {
@@ -245,5 +248,53 @@ public static class ShipBays
             if (s != null) labor += s.labor;
         }
         return labor;
+    }
+}
+
+// ============================================================================================
+// SHIP REPAIR (2026-12-09 review: nothing healed a ship — a refit was the only repair in the game)
+//
+// Out of combat, a damaged ship mends a share of its maximum hull per day:
+//   docked at one of its owner's worlds with a shipyard ....... 15%
+//   docked at any other world its owner holds .................. 4%
+//   anywhere, once Adaptive Damage Control (W6) is researched .. +2% (the player's ships; the tech's
+//                                                                  "repair themselves in the field")
+//   anywhere, for a design carrying Living Armor ............... +1% per plate (max +5%)
+// Rival garrisons mend at their own worlds by the same docked rule.
+// ============================================================================================
+public static class ShipRepair
+{
+    public const float YardPerDay = 0.15f, WorldPerDay = 0.04f, FieldPerDay = 0.02f;
+
+    public static float RatePerDay(Unit u)
+    {
+        if (u == null || u.IsDestroyed || u.Info == null) return 0f;
+        float rate = 0f;
+        var at = u.location;
+        if (at != null && u.owner != null && at.owner == u.owner)
+            rate += at.shipyardLevel > 0 ? YardPerDay : WorldPerDay;
+        if (u.owner == FactionManager.Player && TechManager.IsResearched("W6")) rate += FieldPerDay;
+        var d = u.FromDesign ? u.BuiltDesign : null;
+        if (d != null)
+        {
+            int living = 0;
+            foreach (var p in d.parts) if (p.id == "arm_living") living++;
+            rate += Mathf.Min(0.05f, 0.01f * living);
+        }
+        return rate;
+    }
+
+    public static void Tick(float dtDays)
+    {
+        var um = UnitManager.Instance;
+        if (um == null || dtDays <= 0f) return;
+        foreach (var u in um.Units)
+        {
+            if (u == null || u.hp < 0f || u.IsDestroyed) continue;     // hp < 0 = never touched, already full
+            int max = u.EffectiveHealth;
+            if (u.hp >= max || CombatManager.InCombat(u)) continue;
+            float rate = RatePerDay(u);
+            if (rate > 0f) u.Health = u.hp + max * rate * dtDays;
+        }
     }
 }

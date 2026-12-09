@@ -82,9 +82,14 @@ public static class TechEffects
     public static int ResearchCapacityBonus = 0;
 
     // 2026-12-08 core-systems outline.
-    public static int CapitalRangeBonus = 0;      // tiles added to every capital's hard range
-    public static float ShareBonus = 0f;          // added to DesignBalance.shareBase
-    public static float SensorRangeMult = 1f;
+    // Counted techs, multiplied by DesignBalance per-tech values when READ — so the Sandbox's balance
+    // sliders change a running game at once instead of waiting for a restart (2026-12-09 review).
+    public static int CivicTechs = 0;             // Civic Planning techs researched
+    public static int ShareTechs = 0;             // Logistics Networks techs researched
+    public static int SensorTechs = 0;            // Sensors techs researched
+    public static int CapitalRangeBonus => CivicTechs * DesignBalance.Current.capitalRangePerTech;   // tiles, PLAYER capitals only
+    public static float ShareBonus => ShareTechs * DesignBalance.Current.sharePerTech;               // added to shareBase
+    public static float SensorRangeMult => 1f + SensorTechs * DesignBalance.Current.sensorRangePerTech;
     public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
     public static int FleetLogisticsLevel = 0;
 
@@ -93,7 +98,7 @@ public static class TechEffects
         ResearchRateMult = 1f; BuildCostMult = 1f; BuildTimeMult = 1f;
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
-        CapitalRangeBonus = 0; ShareBonus = 0f; SensorRangeMult = 1f; SensorTier = 0; FleetLogisticsLevel = 0;
+        CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
     }
 }
 
@@ -156,11 +161,11 @@ public static class TechDatabase
 
         // ---- Warfare (unlock-focused; hulls arrive with the ship roster) ----
         _all.Add(T("W1", "Ballistics", TechBranch.Warfare, 1, 70, 1, new[] { "F1" },
-            "Mass-driver weaponry.").With(unlock: "Enables the Frigate warship."));
+            "Mass-driver weaponry.").With(unlock: "Same discovery as Autocannons (completes it, or discounts it). Warship classes come from the Hulls line."));
         _all.Add(T("W2", "Armour Plating", TechBranch.Warfare, 1, 90, 1, new[] { "W1" },
-            "Ablative hull armour for your warships.").With(unlock: "Enables the Fighter Mk II."));
+            "Ablative hull armour for your warships.").With(unlock: "Opens War Doctrine and the Warfare line."));
         _all.Add(T("W3", "Energy Shields", TechBranch.Warfare, 2, 140, 2, new[] { "W2", "F2" },
-            "Deflector shields absorb incoming fire.").With(unlock: "Enables the Cruiser."));
+            "Deflector shields absorb incoming fire.").With(unlock: "Same discovery as Deflector Shields (completes it, or discounts it)."));
         _all.Add(T("W4", "Point-Defence Grids", TechBranch.Warfare, 2, 160, 2, new[] { "W3" },
             "Automated close-in batteries swat down strike craft and missiles before they land, and the fire-control computers make every hull cheaper to fit out.")
             .With(buildCostCut: 0.06f, unlock: "Hardens warships and stations against strike craft."));
@@ -599,13 +604,19 @@ public static class TechManager
     }
 
     /// Debris / anomaly study: put `amount` (0..1) of a tech's work in. Reveals a hidden tech; finishing
-    /// it researches it outright. Returns true if it finished.
+    /// it researches it outright — but only once its prerequisites, empire level and ore are in hand
+    /// (2026-12-09 review: study used to finish Dreadnought Hulls at Empire Level 1). Until then the
+    /// insight stops at InsightCapUnmet and the tech is that much cheaper when it can be queued.
+    /// Returns true if it finished.
+    public const float InsightCapUnmet = 0.9f;
+
     public static bool AddInsight(string id, float amount, string because)
     {
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id) || amount <= 0f) return false;
         if (t.hidden) Reveal(t, because);
         float v = Mathf.Clamp01(InsightOf(id) + amount);
+        if (v >= 0.999f && !RequirementsMet(t)) v = Mathf.Max(InsightOf(id), InsightCapUnmet);
         insight[id] = v;
         if (v >= 0.999f)
         {
@@ -624,6 +635,28 @@ public static class TechManager
         return false;
     }
 
+    /// Everything but the price: researched prerequisites, empire level, discovered ore, schematics.
+    public static bool RequirementsMet(Tech t)
+    {
+        if (t == null) return false;
+        if (GameMode.DevMode) return true;
+        if (EmpireTech.Level < t.minEmpireLevel) return false;
+        if (t.prereqs != null) foreach (var p in t.prereqs) if (!researched.Contains(p)) return false;
+        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre)) return false;
+        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics) return false;
+        return true;
+    }
+
+    /// Grant a tech and, first, every prerequisite under it (an old save keeping a hull class it flies:
+    /// the chain comes with it, so the empire isn't left with a dreadnought hull and no frigate).
+    public static void GrantWithPrereqs(string id, int depth = 0)
+    {
+        var t = TechDatabase.Get(id);
+        if (t == null || researched.Contains(id) || depth > 40) return;
+        if (t.prereqs != null) foreach (var p in t.prereqs) GrantWithPrereqs(p, depth + 1);
+        Grant(id);
+    }
+
     /// Grant a tech outright (empire-creation choices, the starting list). No cost, no notification spam.
     public static void Grant(string id)
     {
@@ -632,17 +665,32 @@ public static class TechManager
         // The twin too (pairs are the same discovery at the same tier), so a reload — which completes
         // twins for older saves — never hands over something the live game didn't.
         researched.Add(id);
-        CompleteTwin(t);
+        CompleteTwin(t, giveInsight: false);   // a free grant completes a twin, but hands out no head start
         Recompute();
         OnChanged?.Invoke();
     }
 
-    /// The other tree's copy of the same discovery is done too (TechContent.TwinOf); a queued copy is
-    /// refunded in full, since nothing more needs studying.
-    static void CompleteTwin(Tech t)
+    /// The other tree's copy of the same discovery (TechContent.TwinOf). Reworked 2026-12-09, because a
+    /// cheap tier-1 node completing a dear tier-2 one skipped its whole chain (90 Physics for Tracking PD
+    /// handed over Point-Defence Grids and everything behind it):
+    ///   - the twin is COMPLETED only if its own requirements are met and it costs no more than 1.5x what
+    ///     was just finished — a queued copy is then refunded in full;
+    ///   - otherwise it gets INSIGHT worth what was just finished (cost ratio, at most 75%), so it is that
+    ///     much cheaper to research when its chain is in place. Never a free tier skip.
+    const float TwinCostSlack = 1.5f, TwinInsightCap = 0.75f;
+
+    static void CompleteTwin(Tech t, bool giveInsight = true)
     {
         string twin = TechContent.TwinOf(t.id);
-        if (twin == null || researched.Contains(twin) || TechDatabase.Get(twin) == null) return;
+        var tt0 = TechDatabase.Get(twin);
+        if (twin == null || researched.Contains(twin) || tt0 == null) return;
+        if (!RequirementsMet(tt0) || tt0.cost > t.cost * TwinCostSlack)
+        {
+            if (!giveInsight) return;
+            float credit = Mathf.Min(TwinInsightCap, t.cost / (float)Mathf.Max(1, tt0.cost));
+            if (credit > InsightOf(twin)) insight[twin] = credit;
+            return;
+        }
         var o = Find(twin);
         if (o != null)
         {
@@ -889,16 +937,25 @@ public static class TechManager
         float rr = 0f, bc = 0f, bt = 0f, tc = 0f, ts = 0f, rm = 0f, oy = 0f, ss = 0f;
         int sp = 0, rc = 0;
         int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
+        float ftlBest = 0f;
         foreach (var id in researched)
         {
             var t = TechDatabase.Get(id); if (t == null) continue;
             rr += t.researchRate; bc += t.buildCostCut; bt += t.buildTimeCut;
-            tc += t.terraCeiling; ts += t.terraSpeed; rm += t.rangeMult; oy += t.oreYield;
+            tc += t.terraCeiling; ts += t.terraSpeed; oy += t.oreYield;
+            // FTL METHODS don't stack: a fleet travels by one of them, so only the best counts
+            // (2026-12-09 review: all four were researchable and summed to +60% on their own).
+            if (t.id.StartsWith("PH_FTL_")) { if (t.rangeMult > ftlBest) ftlBest = t.rangeMult; }
+            else rm += t.rangeMult;
             sp += t.shipyardPower; rc += t.researchCap;
             ss += t.surveySpeed;
-            cr += t.capitalRange; sh += t.shareBonus; sr += t.sensorRange; fl += t.fleetLogistics;
+            if (t.capitalRange > 0) cr++;
+            if (t.shareBonus > 0f) sh += 1f;
+            if (t.sensorRange > 0f) sr += 1f;
+            fl += t.fleetLogistics;
             if (t.sensorTier > st) st = t.sensorTier;
         }
+        rm += ftlBest;
         // THE VAEL LEGACY — recovering all ten Vael fragments grants their whole making as a broad, permanent
         // surge, folded straight into the same effect tables every system already reads (AncientClues).
         if (AncientClues.AllFound)
@@ -914,9 +971,9 @@ public static class TechManager
         TechEffects.TerraformSpeedMult = 1f + ts;
         TechEffects.OreYieldMult = 1f + oy;
         TechEffects.SurveySpeedMult = 1f + ss;
-        TechEffects.CapitalRangeBonus = cr;
-        TechEffects.ShareBonus = sh;
-        TechEffects.SensorRangeMult = 1f + sr;
+        TechEffects.CivicTechs = cr;
+        TechEffects.ShareTechs = Mathf.RoundToInt(sh);
+        TechEffects.SensorTechs = Mathf.RoundToInt(sr);
         TechEffects.SensorTier = st;
         TechEffects.FleetLogisticsLevel = fl;
         ShipUpgrades.TechRange = 1f + rm;   // multiplies the empire-level range bonus

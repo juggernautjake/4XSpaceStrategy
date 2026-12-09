@@ -44,7 +44,7 @@ public partial class InspectorWindow
                 live.Text(status, () =>
                     UnitManager.Instance != null && UnitManager.Instance.IsRefitting(u) ? "<color=#8FD0FF>On the stocks for a refit — see Build.</color>"
                     : UnitManager.Outdated(u) ? "<color=#FFC251>Out of date: its design or your research has moved on. Refit to upgrade.</color>"
-                    : "Rebuild to another design of this hull class at one of your shipyards (half price, half time).");
+                    : "Rebuild to another design of this hull class at one of your shipyards (the new design's price less half this ship's value; half the build time).");
                 foreach (var d in options)
                 {
                     var dd = d;
@@ -53,7 +53,7 @@ public partial class InspectorWindow
                     {
                         var um = UnitManager.Instance;
                         if (um == null) return (false, dd.name);
-                        UnitManager.RefitPrice(dd, out int cm, out int ce);
+                        UnitManager.RefitPrice(u, dd, out int cm, out int ce);
                         bool ok = um.CanRefit(u, dd, out string why);
                         string label = dd.name == u.designName ? $"Refit to latest {dd.name}" : $"Refit to {dd.name}";
                         return (ok, ok ? $"{label}  ({cm} metal, {ce} energy)" : $"{label} — {why}");

@@ -17,8 +17,9 @@ using UnityEngine;
 //   - A SPINAL weapon sits on the bow edge (rightmost column), one per design; its damage grows with the
 //     hull's size, so it is the big-ship weapon. Hulls under size 6 cannot mount one.
 //   - Mixed weapon, thruster and power types are allowed.
-//   - Component LIMIT: armour plates are free to fill; everything else counts against the limit
-//     (hull base, scaled by the chosen size, plus Fleet Logistics).
+//   - Component LIMIT: hull base, scaled by the chosen size, plus Fleet Logistics. Armour plates are
+//     light — two plates fill one slot — but they DO count (2026-12-09 review: free plates let a day-one
+//     corvette fill its grid with armour that no early weapon could get through).
 // ============================================================================================
 [System.Serializable]
 public class ShipDesignPart { public int x, y; public string id; }
@@ -64,6 +65,38 @@ public class ShipDesign
         return d;
     }
 
+    /// A compact copy of the layout, stored on every ship built to it (Unit.designLayout):
+    /// "hull|role|size|id@x,y;id@x,y;...". Ids never contain '|', '@', ',' or ';'.
+    public string LayoutSnapshot()
+    {
+        var sb = new StringBuilder();
+        sb.Append(hull).Append('|').Append(role ?? "").Append('|').Append(size).Append('|');
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (i > 0) sb.Append(';');
+            sb.Append(parts[i].id).Append('@').Append(parts[i].x).Append(',').Append(parts[i].y);
+        }
+        return sb.ToString();
+    }
+
+    /// Rebuild a design from LayoutSnapshot's text (null if it can't be read).
+    public static ShipDesign FromLayout(string text, string name)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        var f = text.Split('|');
+        if (f.Length < 4 || !int.TryParse(f[2], out int sz)) return null;
+        var d = new ShipDesign { name = name ?? "", hull = f[0], role = f[1], size = sz };
+        if (f[3].Length > 0)
+            foreach (var item in f[3].Split(';'))
+            {
+                int at = item.IndexOf('@'); if (at <= 0) continue;
+                var xy = item.Substring(at + 1).Split(',');
+                if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
+                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y });
+            }
+        return d;
+    }
+
     /// Drop parts that fell outside the grid after a size change.
     public void Trim() => parts.RemoveAll(p => !InGrid(p.x, p.y) || ShipComponents.Get(p.id) == null);
 
@@ -79,14 +112,25 @@ public class ShipDesign
         }
     }
 
-    public int CountedComponents
+    public int CountedComponents => CountWith(null, -1, -1);
+
+    /// Slots used if `id` were placed at (x, y) (null = as the design stands): every non-armour part is
+    /// one slot, armour plates half a slot each (rounded up).
+    public int CountWith(string id, int x, int y)
     {
-        get
+        int n = 0, plates = 0;
+        foreach (var p in parts)
         {
-            int n = 0;
-            foreach (var p in parts) { var c = ShipComponents.Get(p.id); if (c != null && c.kind != ComponentKind.Armor) n++; }
-            return n;
+            if (id != null && p.x == x && p.y == y) continue;   // the cell being replaced
+            var c = ShipComponents.Get(p.id); if (c == null) continue;
+            if (c.kind == ComponentKind.Armor) plates++; else n++;
         }
+        if (id != null)
+        {
+            var nc = ShipComponents.Get(id);
+            if (nc != null) { if (nc.kind == ComponentKind.Armor) plates++; else n++; }
+        }
+        return n + (plates + 1) / 2;
     }
 
     // ---- Placement ----
@@ -111,9 +155,9 @@ public class ShipDesign
                 if (pc != null && pc.spinal && p != existing) { why = "one spinal weapon per design"; return false; }
             }
         }
-        bool replacingCounted = existing != null && ShipComponents.Get(existing.id) is ComponentDef ec && ec.kind != ComponentKind.Armor;
-        if (c.kind != ComponentKind.Armor && !replacingCounted && CountedComponents >= ComponentLimit)
-        { why = $"component limit {ComponentLimit} reached (Fleet Logistics raises it)"; return false; }
+        int after = CountWith(id, x, y);
+        if (after > ComponentLimit && after > CountedComponents)
+        { why = $"component limit {ComponentLimit} reached (two armour plates fill one slot; Fleet Logistics raises it)"; return false; }
         return true;
     }
 
@@ -247,7 +291,7 @@ public class ShipDesignStats
         int size = Mathf.Max(1, d.size);
 
         s.metal = h.metalPerSize * size; s.energy = h.energyPerSize * size;
-        s.hp = h.hpPerSize * size; s.armor = h.armorPerSize * size;
+        s.hp = h.baseHp + h.hpPerSize * size; s.armor = h.armorPerSize * size;
         s.sensor = 25f + 2f * size;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
 
@@ -275,7 +319,9 @@ public class ShipDesignStats
         s.armor *= 1f + r.armor;
         s.shield *= (1f + r.shields) * s.powerFactor;
         s.shieldRegen *= (1f + r.shieldRegen) * s.powerFactor;
-        s.sensor *= (1f + r.sensors) * TechEffects.SensorRangeMult;
+        // NOT x TechEffects.SensorRangeMult: the fog (Visibility.PlayerSensorsSee) applies the Sensors techs
+        // to every ship at run time, so baking them in here counted them twice for a designed ship.
+        s.sensor *= 1f + r.sensors;
         // Speed: thrust against mass (size). Diminishing, so stacking thrusters helps but never doubles twice.
         s.speed = h.baseSpeed * (1f + Mathf.Sqrt(thrust * s.powerFactor / (size * 1.5f))) * (1f + r.speed);
         s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(size)) * (1f + r.evasion), 0f, 0.75f);
@@ -302,7 +348,11 @@ public class ShipDesignStats
                 accuracy = acc, tracking = Mathf.Clamp01(c.tracking + r.tracking), range = c.range * (1f + r.range),
                 exposed = exposed
             };
-            w.perDay = exposed && c.family != WeaponFamily.PlanetBuster ? dmg * rate * n * acc : 0f;
+            // Planet weapons are not ship guns: a Planetcracker and a Bombardment Battery hit worlds
+            // (Bombardment), not hulls, so neither adds to the ship's attack. (The battery used to count, and
+            // out-gunned the railgun slot for slot.)
+            bool shipGun = c.family != WeaponFamily.PlanetBuster && c.family != WeaponFamily.Bombard;
+            w.perDay = exposed && shipGun ? dmg * rate * n * acc : 0f;
             s.weapons.Add(w);
             s.damagePerDay += w.perDay;
         }
@@ -347,17 +397,18 @@ public class ShipDesignStats
     }
 
     /// The stats a built ship carries, on the catalogue's scale (Fighter HP 80 / attack 10, Cruiser 340 /
-    /// 48, Dreadnought 950 / 92; speed 3-15). Designer HP and armour are about twice the catalogue's per
-    /// size and damage-per-day about four times its attack, so those are the factors. Speed is the
-    /// designer's map speed, rounded into the catalogue's band.
-    public const float HealthToUnit = 0.5f, ArmorToUnit = 0.5f, AttackToUnit = 0.25f;
+    /// 48, Dreadnought 950 / 92; speed 3-15). Re-tuned 2026-12-09 against the generated defaults: a
+    /// standard Destroyer / Cruiser / Dreadnought now comes out near the Frigate / Cruiser / Dreadnought
+    /// it replaces in cost, hull and attack (it was ~40% of their attack at 2-3x the metal). Speed is the
+    /// designer's map speed scaled into the catalogue's band.
+    public const float HealthToUnit = 0.5f, ArmorToUnit = 0.5f, AttackToUnit = 0.45f, SpeedToUnit = 0.75f;
 
     public void ToUnit(out int health, out int armorOut, out int attack, out int speedOut, out int sensorOut)
     {
         health = Mathf.Max(10, Mathf.RoundToInt(hp * HealthToUnit));
         armorOut = Mathf.Max(1, Mathf.RoundToInt(armor * ArmorToUnit));
         attack = Mathf.Max(0, Mathf.RoundToInt(damagePerDay * AttackToUnit));
-        speedOut = Mathf.Clamp(Mathf.RoundToInt(speed), 2, 15);
+        speedOut = Mathf.Clamp(Mathf.RoundToInt(speed * SpeedToUnit), 2, 15);
         sensorOut = Mathf.RoundToInt(sensor * 1.5f);   // a sensor suite lifts a hull past the fleet default (74)
     }
 
@@ -503,52 +554,88 @@ public static class ShipDesignLibrary
         {
             if (CountFor(h.id) > 0) continue;
             ShipDesign pick = null;
-            if (saved != null) foreach (var s in saved) if (s.hull == h.id) { pick = s; break; }
+            // A sandbox default only if its guns are ones this empire can field: a defaults file saved with
+            // lasers must not hand a Ballistic empire a standard design its shipyard refuses to build.
+            if (saved != null) foreach (var s in saved) if (s.hull == h.id && WeaponsUnlocked(s)) { FitToLimit(s); pick = s; break; }
             designs.Add(pick ?? Generate(h));
         }
         Changed();
     }
 
-    /// A sensible default: weapons on the edge (the empire's starting family), power to match, a
-    /// thruster or two, armour to fill a third of the rest. Ignores the tech gates on purpose: the
-    /// hull itself is what's gated.
+    /// A design from before armour counted (2026-12-09) may now be over its component limit: take armour
+    /// plates off — the last placed first — until it fits. Returns true if it changed. Non-armour parts
+    /// are never touched; a design still over after that is left for the player to fix in the designer.
+    public static bool FitToLimit(ShipDesign d)
+    {
+        if (d == null) return false;
+        bool changed = false;
+        while (d.CountedComponents > d.ComponentLimit)
+        {
+            int i = d.parts.FindLastIndex(p => ShipComponents.Get(p.id) is ComponentDef c && c.kind == ComponentKind.Armor);
+            if (i < 0) break;
+            d.parts.RemoveAt(i);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// Fit every saved design (after a load, once research is restored — Fleet Logistics raises limits).
+    public static void FitAllToLimits()
+    {
+        bool any = false;
+        foreach (var d in designs) any |= FitToLimit(d);
+        if (any) Changed();
+    }
+
+    static bool WeaponsUnlocked(ShipDesign d)
+    {
+        foreach (var p in d.parts)
+        {
+            var c = ShipComponents.Get(p.id);
+            if (c != null && c.IsWeapon && !ShipComponents.Unlocked(c)) return false;
+        }
+        return true;
+    }
+
+    /// A sensible default, sized to the component limit (2026-12-09 rework): half the slots for the
+    /// empire's starting weapon down the bow and top edges, drives, exactly enough fission reactors to
+    /// feed them, a sensor suite if a slot is left on a hull of size 4+, and armour plates (two per slot)
+    /// in whatever slots remain. Guns give way before drives, drives before the last gun. Ignores the
+    /// tech gates on purpose: the hull itself is what's gated.
     public static ShipDesign Generate(HullBalance h)
     {
         var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
         foreach (var r in DesignBalance.RolesFor(h.id)) { d.role = r.id; break; }
         string weapon = EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
                       : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
-        int w = d.Width, ht = d.Height;
+        float Draw(string id) { var c = ShipComponents.Get(id); return c != null ? Mathf.Max(0f, c.power) : 0f; }
+        var fission = ShipComponents.Get("pwr_fission");
+        float perReactor = fission != null ? Mathf.Max(1f, -fission.power) : 6f;
+        int Reactors(int wn, int tn, int sn) => Mathf.CeilToInt((wn * Draw(weapon) + tn * Draw("thr_chem") + sn * Draw("sensor")) / perReactor - 0.001f);
+
         int limit = d.ComponentLimit;
-        int weapons = Mathf.Max(1, limit / 3);
+        int W = Mathf.Max(1, limit / 2), T = Mathf.Max(1, h.size / 6);
+        // Guns give way first, then drives (base speed still moves a hull; the 2-slot fighter flies on it).
+        while (W + T + Reactors(W, T, 0) > limit && (W > 1 || T > 0)) { if (W > 1) W--; else T--; }
+        var sensorDef = ShipComponents.Get("sensor");
+        int S = h.size >= 4 && sensorDef != null && ShipComponents.Unlocked(sensorDef)
+                && W + T + Reactors(W, T, 1) + 1 <= limit ? 1 : 0;
+        int R = Reactors(W, T, S);
+
+        int w = d.Width, ht = d.Height;
         int placed = 0;
-        // Weapons down the bow edge, then along the top and bottom edges.
-        for (int y = 0; y < ht && placed < weapons; y++) { d.parts.Add(new ShipDesignPart { x = w - 1, y = y, id = weapon }); placed++; }
-        for (int x = w - 2; x >= 0 && placed < weapons; x--) { d.parts.Add(new ShipDesignPart { x = x, y = 0, id = weapon }); placed++; }
-        int counted = placed;
-        // Power and drives in the middle.
-        var inner = new List<Vector2Int>();
-        for (int y = 0; y < ht; y++) for (int x = 0; x < w; x++) if (d.At(x, y) == null) inner.Add(new Vector2Int(x, y));
-        int ii = 0;
-        void Put(string id) { if (ii < inner.Count) { d.parts.Add(new ShipDesignPart { x = inner[ii].x, y = inner[ii].y, id = id }); ii++; } }
-        // Drives and the sensor first, so the reactors below are sized for everything that draws power.
-        int thrusters = Mathf.Max(1, h.size / 6);
-        for (int i = 0; i < thrusters && counted < limit - 1; i++) { Put("thr_chem"); counted++; }
-        if (counted < limit - 1) { Put("sensor"); counted++; }
-        var tmp = ShipDesignStats.Of(d);
-        while (tmp.powerGen < tmp.powerUse && ii < inner.Count)
-        {
-            // Out of slots: give one weapon's cell to a reactor rather than ship an underpowered default.
-            if (counted >= limit)
-            {
-                int wi = d.parts.FindLastIndex(p => p.id == weapon);
-                if (wi < 0 || placed <= 1) break;
-                d.parts.RemoveAt(wi); placed--; counted--;
-            }
-            Put("pwr_fission"); counted++; tmp = ShipDesignStats.Of(d);
-        }
-        int armour = (inner.Count - ii) / 3;
-        for (int i = 0; i < armour; i++) Put("arm_composite");
+        // Weapons down the bow edge, then along the top edge (exposed, and adjacent: one cluster).
+        for (int y = 0; y < ht && placed < W; y++) { d.parts.Add(new ShipDesignPart { x = w - 1, y = y, id = weapon }); placed++; }
+        for (int x = w - 2; x >= 0 && placed < W; x--) { d.parts.Add(new ShipDesignPart { x = x, y = 0, id = weapon }); placed++; }
+        var free = new List<Vector2Int>();
+        for (int y = 0; y < ht; y++) for (int x = 0; x < w; x++) if (d.At(x, y) == null) free.Add(new Vector2Int(x, y));
+        int fi = 0;
+        void Put(string id) { if (fi < free.Count) { d.parts.Add(new ShipDesignPart { x = free[fi].x, y = free[fi].y, id = id }); fi++; } }
+        for (int i = 0; i < T; i++) Put("thr_chem");
+        for (int i = 0; i < R; i++) Put("pwr_fission");
+        if (S > 0) Put("sensor");
+        // Armour in the slots left: two plates per slot, never past the limit.
+        while (fi < free.Count && d.CountWith("arm_composite", free[fi].x, free[fi].y) <= limit) Put("arm_composite");
         return d;
     }
 

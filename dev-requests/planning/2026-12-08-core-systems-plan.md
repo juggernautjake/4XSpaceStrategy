@@ -206,3 +206,70 @@ gameplay." What the first pass left disconnected, now connected:
 - **Model vs procedural looks** — compare in the Sandbox and pick one before more ship art is made.
 - **Rivals at war shoot.** From about day 25, garrisons of rivals at war with you engage any of your ships near their
   worlds, survey ships included (a notice warns when each one arms).
+
+## Pass 4 (2026-12-09): first compile + review fixes
+
+The first Unity build reported one error (CS0165, `whyNot` in `UnitManager` — fixed, pushed on its own as `6b8354d`).
+A four-way review then went through every system for things that were broken or contradicted each other. Jacob:
+"make any other changes or fixes that you think would make the game better and more cohesive". What changed:
+
+**Broken, fixed**
+- [x] Loading a save no longer simulates the calendar jump in one tick (Deep Core Mines paid out hundreds of days, rivals
+  bought a tech a frame). The daily systems' clock resets on load, and one frame never simulates more than 2 days.
+- [x] Ships, their orders and shipyard orders are saved with the STAR SYSTEM of the world they refer to. Body ids restart
+  at 0 in every system, so ships used to load at the same-numbered world of another system (rival garrisons in your home
+  system). Older saves use the old lookup.
+- [x] Hull techs are only granted from flown ships for pre-core-systems saves, and with their prerequisite chain.
+- [x] Duplicate techs (old tree vs new) never skip tiers: one completes the other only if that one's requirements are met
+  and it costs at most 1.5x; otherwise it gives up to 75% insight (a discount). Eight pairs now (the plan promised eight,
+  three were wired).
+- [x] Debris study can't finish a tech whose prerequisites / empire level / ore aren't in hand (it stops at 90%); your own
+  wrecks are worth research points, not new techs.
+- [x] Sensor techs no longer count twice on designed ships; balance sliders for storage, capital range per tech, share
+  per tech and sensor range per tech now change a running game.
+- [x] Factories don't burn metal while a job is still waiting for its materials; trade-route output bonus covers power.
+- [x] Sandbox "Give to a rival" refuses your own worlds.
+
+**Contradictions, resolved (Claude's calls — see "Decisions for Jacob" below to overrule)**
+- [x] Storage: a Planet Capitol holds a 5,000 BASE and Storage Facilities / depots add on top (it was max(5k, all), which
+  swallowed the first four facilities). A Colony Ship Base gets no base until it becomes a capitol. Road sharing is access
+  to a share of connected cities' stock, not extra capacity. Cargo Haulers now speed imports 25%. Roads' logistics value is hauling (4x faster); every city on a world already
+  draws on the whole world's storage, and the share % applies to trade partners.
+- [x] Rivals' build range uses their own Civic Planning, not yours.
+- [x] Ships keep a snapshot of the design they were BUILT to (`Unit.designLayout`): bays, bombardment, flagship command and
+  procedural looks read it, so editing or deleting a design changes the next ship only (as the plan always said).
+- [x] Fleet command: the biggest flagship commands; a fleet with no flagship coordinates 5 ships at full strength, a
+  commander 6 + 2 per Fleet Logistics + command parts. Adding a flagship now always helps (it used to cut every ship to 60%).
+  A second flagship hull serves as an escort once Fleet Logistics II/III allows it, otherwise fights at 75%.
+- [x] Designs vs catalogue rebalanced: armour plates take half a component slot (they were free, so a day-one corvette
+  could be nearly immune), hulls cost about half, attack conversion 0.25 → 0.45, speeds scaled into the catalogue's band,
+  smarter default designs (enough reactors, guns before sensors). A standard Destroyer / Cruiser / Dreadnought is now close
+  to the Frigate / Cruiser / Dreadnought in cost, hull and attack. The Bombardment Battery no longer counts as a ship gun.
+  Catalogue Fighter Mk II / III need Light Combat Hulls, like the designs drawn with them.
+- [x] Refits cost the new design's price less half the old ship's value (min 25%), and ships now REPAIR out of combat: 15%
+  a day at your shipyard worlds, 4% at your other worlds, +2% anywhere with Adaptive Damage Control (which promised it and
+  did nothing), Living Armor +1% per plate.
+- [x] Design stats that did nothing now count in combat: evasion turns some hits into grazes (mostly vs kinetic), armour
+  types (Reactive / Ablative / Spaced / Crystalline…) are stronger against their family, shield regeneration (Capacitors,
+  Escort role, Living Armor) speeds shield recharge.
+- [x] Fog: a foreign ship flying through a system where you hold a world is seen (the system shows untinted already).
+- [x] FTL methods: +15% range each, only the best counts (all four stacked to +60%). Honest text: the distinct travel
+  models (lanes, built wormholes, beacons) don't exist yet.
+- [x] Sandbox default designs are only used when their weapons are unlocked for this empire.
+- [x] Older saves: designs over the new component limit shed armour plates on load; stock above a shrunken ceiling is
+  kept (income stops at the ceiling but never pulls stock down). Ships already built keep their old numbers until refitted.
+- [x] Stale text fixed (roads "share Labor", trade routes "next step", old Warfare notes promising catalogue ships).
+
+## Decisions for Jacob (open after pass 4)
+1. **Catalogue warships or designs only?** Both are now roughly balanced; the cleanest game retires the catalogue Frigate /
+   Cruiser / Carrier / Dreadnought from the shipyard (keep them for rivals) so there is one way to build a warship.
+2. **What each FTL method should actually do** (hyperlane graph, built wormhole pairs, beacon network) — today they are
+   the same +15%.
+3. **One stockpile vs local stock** (from pass 3): which spends should draw from local stock.
+4. **Model vs procedural ship looks** (from pass 1). Several hulls borrow another class's model *and its behaviour*: a
+   Corvette design is drawn as a Scout and so can survey; a Battleship is drawn as a Carrier and supplies ammunition.
+   New hull models (Corvette, Destroyer, Battleship, Titan) would fix the look; the behaviour should come from the design.
+5. **Rival garrisons can be farmed** for experience and debris (they rebuild every 25 days at fixed worlds).
+6. **Still unused design stats**: role bonuses vs small/large targets (Interceptor, Strike, Hunter), Mining Bay output,
+   Science Lab survey speed, the Phase Cloak's stealth. Wire them up or drop them.
+7. **Should roads share Labor** between cities on one world (the outline hints yes; Labor is per world today)?

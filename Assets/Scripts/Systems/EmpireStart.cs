@@ -5,7 +5,8 @@ using UnityEngine;
 //
 // Two choices on the New Game screen, each granting a starting technology:
 //   Starting weapon — Energy (Lasers), Ballistic (Autocannons) or Launcher (Missiles).
-//   Starting FTL    — Hyperlanes, Jump Drive, Wormhole Generators (must be built) or Fling Beacons.
+//   Starting FTL    — Hyperlanes, Jump Drive, Wormhole Generators or Fling Beacons (each +15% range for
+//                     now; see TechContent — the distinct travel models are still to be designed).
 // The other weapon families and FTL methods stay researchable; the choice is a head start, and the
 // upgrade techs (Hardened Penetrators, Focused Lasers, Shaped Warheads) keep the first weapon viable.
 //

@@ -29,11 +29,15 @@ public class BuildOrder
     /// The world whose shipyard laid this hull down, by body id, or -1 for "the best yard". The ship rolls
     /// out docked there — in that planet's orbital field — and waits for orders (2026-10-09).
     public int yardBodyId = -1;
+    /// The yard's star-system index + 1 (0 = unknown). Body ids repeat between systems, so the id alone
+    /// would match body #3 of every system.
+    public int yardSys1;
 
     /// A ship from a player design (ShipDesignerWindow): its name, the build power it takes, and the stats
     /// it will roll out with — fixed when queued, like the price. Empty for a catalogue hull.
     public string design = "";
     public string designWeapons = "";
+    public string designLayout = "";   // ShipDesign.LayoutSnapshot at queue time
     public int powerOverride;
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 
@@ -306,6 +310,7 @@ public class UnitManager : MonoBehaviour
         u.designHealth = o.designHealth; u.designArmor = o.designArmor; u.designAttack = o.designAttack;
         u.designSpeed = o.designSpeed; u.designSensor = o.designSensor; u.designShield = o.designShield;
         u.designWeapons = o.designWeapons ?? "";
+        u.designLayout = o.designLayout ?? "";
         // New guns: forget the old mounts' cooldowns and magazines so both rebuild from the new loadout.
         CombatManager.Forget(u);
         Magazines.Forget(u);
@@ -320,7 +325,10 @@ public class UnitManager : MonoBehaviour
     // SAME model class (so it looks like itself afterwards) — including the newest version of its own
     // design, which is how new research (weapon upgrades, better armour, a re-laid-out grid) reaches the
     // ships already flying: their stats are a snapshot from the day they were laid down.
-    // Price: half the design's. Time: half its build time. It takes build power on the stocks like any
+    // Price (reworked 2026-12-09): the new design's price less half the value of the ship being rebuilt,
+    // and never under a quarter of the new design — so a 20-metal scout can't become a 240-metal corvette
+    // for 120, and swapping between two equal designs still costs half. Time: half its build time.
+    // Refits no longer double as the only repair: ships mend at your worlds (ShipRepair). It takes build power on the stocks like any
     // hull, appears in the shipyard queue as "Refit: <design>", and can be paused or cancelled (full refund).
     // The ship keeps its name, rank and experience.
     // ============================================================================================
@@ -355,14 +363,24 @@ public class UnitManager : MonoBehaviour
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
         return hpv != u.designHealth || armor != u.designArmor || attack != u.designAttack
             || spd != u.designSpeed || sensor != u.designSensor || s.ShieldToUnit() != u.designShield
-            || s.WeaponsSnapshot() != (u.designWeapons ?? "");
+            || s.WeaponsSnapshot() != (u.designWeapons ?? "")
+            || (!string.IsNullOrEmpty(u.designLayout) && d.LayoutSnapshot() != u.designLayout);
     }
 
-    public static void RefitPrice(ShipDesign d, out int metal, out int energy)
+    public const float RefitFloorShare = 0.25f;
+
+    public static void RefitPrice(Unit u, ShipDesign d, out int metal, out int energy)
     {
         var s = ShipDesignStats.Of(d);
-        metal = ColonyManager.DiscCost(Mathf.RoundToInt(s.metal * RefitCostShare));
-        energy = ColonyManager.DiscCost(Mathf.RoundToInt(s.energy * RefitCostShare));
+        // What the ship being rebuilt is worth: its own design as built, else its catalogue class.
+        int haveM = 0, haveE = 0;
+        var built = u != null ? u.BuiltDesign : null;
+        if (built != null) { var bs = ShipDesignStats.Of(built); haveM = bs.metal; haveE = bs.energy; }
+        else if (u != null && u.Info != null) { haveM = u.Info.costMetal; haveE = u.Info.costEnergy; }
+        float m = Mathf.Max(s.metal * RefitFloorShare, s.metal - haveM * RefitCostShare);
+        float e = Mathf.Max(s.energy * RefitFloorShare, s.energy - haveE * RefitCostShare);
+        metal = ColonyManager.DiscCost(Mathf.RoundToInt(m));
+        energy = ColonyManager.DiscCost(Mathf.RoundToInt(e));
     }
 
     public bool CanRefit(Unit u, ShipDesign d, out string reason)
@@ -381,7 +399,7 @@ public class UnitManager : MonoBehaviour
         { reason = $"needs a level-{DesignYardLevel(d)} shipyard here (this one is level {at.shipyardLevel})"; return false; }
         // Every other design gate (hull research, part research, a valid layout) is the build gate's.
         if (!CanBuildDesign(d, out string buildWhy) && !buildWhy.StartsWith("need ")) { reason = buildWhy; return false; }
-        RefitPrice(d, out int cm, out int ce);
+        RefitPrice(u, d, out int cm, out int ce);
         if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
         return true;
     }
@@ -389,7 +407,7 @@ public class UnitManager : MonoBehaviour
     public bool QueueRefit(Unit u, ShipDesign d)
     {
         if (!CanRefit(u, d, out _) || !DesignModelType(d, out var type)) return false;
-        RefitPrice(d, out int cm, out int ce);
+        RefitPrice(u, d, out int cm, out int ce);
         if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
@@ -401,10 +419,10 @@ public class UnitManager : MonoBehaviour
             duration = (6f + 3f * d.size) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)),
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
-            yardBodyId = u.location != null ? u.location.id : -1,
+            yardBodyId = u.location != null ? u.location.id : -1, yardSys1 = SysKey(u.location),
             design = d.name, powerOverride = DesignPower(d),
             designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
-            designShield = s.ShieldToUnit(), designWeapons = s.WeaponsSnapshot(),
+            designShield = s.ShieldToUnit(), designWeapons = s.WeaponsSnapshot(), designLayout = d.LayoutSnapshot(),
             isRefit = true, refitUnitId = u.id
         });
         Schedule();
@@ -432,9 +450,10 @@ public class UnitManager : MonoBehaviour
             energyPaid = GameMode.DevMode ? 0 : ce,
             squadron = ReinforceSquadron,
             yardBodyId = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? at.id : -1,
+            yardSys1 = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? SysKey(at) : 0,
             design = d.name, powerOverride = DesignPower(d),
             designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
-            designShield = shield, designWeapons = s.WeaponsSnapshot()
+            designShield = shield, designWeapons = s.WeaponsSnapshot(), designLayout = d.LayoutSnapshot()
         });
         Schedule();
         OnBuildChanged?.Invoke();
@@ -461,7 +480,8 @@ public class UnitManager : MonoBehaviour
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             squadron = ReinforceSquadron,
-            yardBodyId = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? at.id : -1
+            yardBodyId = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? at.id : -1,
+            yardSys1 = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? SysKey(at) : 0
         });
         Schedule();
         OnBuildChanged?.Invoke();
@@ -567,7 +587,7 @@ public class UnitManager : MonoBehaviour
     {
         if (o != null && o.yardBodyId >= 0)
             foreach (var b in SystemContext.AllBodies())
-                if (b != null && b.id == o.yardBodyId)
+                if (IsBody(b, o.yardBodyId, o.yardSys1))
                 {
                     if (b.owner == FactionManager.Player && b.shipyardLevel > 0) return b;
                     break;
@@ -608,7 +628,7 @@ public class UnitManager : MonoBehaviour
             {
                 Unit ship = null;
                 foreach (var cand in units) if (cand != null && cand.id == o.refitUnitId) { ship = cand; break; }
-                bool atYard = ship != null && !ship.IsDestroyed && ship.location != null && ship.location.id == o.yardBodyId;
+                bool atYard = ship != null && !ship.IsDestroyed && IsBody(ship.location, o.yardBodyId, o.yardSys1);
                 if (atYard)
                 {
                     ApplyDesign(ship, o);
@@ -1778,7 +1798,8 @@ public class UnitManager : MonoBehaviour
                 type = (int)u.type,
                 isPlayer = u.owner == FactionManager.Player,
                 ownerId = u.owner != null ? u.owner.id : -1,
-                locationId = u.location != null ? u.location.id : -1,
+                locationId = u.location != null ? u.location.id : -1, locationSys1 = SysKey(u.location),
+                travelTargetSys1 = SysKey(u.travelTarget),
                 experience = u.experience,
                 hp = u.hp,                       // -1 if this ship has never been touched; see Unit.Health
                 worldsExplored = u.worldsExplored,
@@ -1799,14 +1820,14 @@ public class UnitManager : MonoBehaviour
                 toX = u.travelTo.x, toY = u.travelTo.y, toZ = u.travelTo.z,
                 missionTimer = u.missionTimer,
                 researchTimer = u.researchTimer,
-                designName = u.designName ?? "", designWeapons = u.designWeapons ?? "",
+                designName = u.designName ?? "", designWeapons = u.designWeapons ?? "", designLayout = u.designLayout ?? "",
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
                 designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield
             };
             if (u.location == null) { var p = UnitPos(u); d.inSpace = true; d.px = p.x; d.py = p.y; d.pz = p.z; }
             foreach (var s in u.samples) d.samples.Add(s);
             foreach (var o in u.orders)
-                d.orders.Add(new OrderDTO { kind = (int)o.kind, targetId = o.target != null ? o.target.id : -1, isPoint = o.isPoint, px = o.point.x, py = o.point.y, pz = o.point.z, dock = o.dock });
+                d.orders.Add(new OrderDTO { kind = (int)o.kind, targetId = o.target != null ? o.target.id : -1, targetSys1 = SysKey(o.target), isPoint = o.isPoint, px = o.point.x, py = o.point.y, pz = o.point.z, dock = o.dock });
             list.Add(d);
         }
         return list;
@@ -1822,8 +1843,8 @@ public class UnitManager : MonoBehaviour
             {
                 type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
                 paused = o.paused, metalPaid = o.metalPaid, energyPaid = o.energyPaid,
-                squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0,
-                design = o.design ?? "", designWeapons = o.designWeapons ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
+                squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0, yardSys1 = o.yardSys1,
+                design = o.design ?? "", designWeapons = o.designWeapons ?? "", designLayout = o.designLayout ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
                 designHealth = o.designHealth, designArmor = o.designArmor, designAttack = o.designAttack,
                 designSpeed = o.designSpeed, designSensor = o.designSensor, designShield = o.designShield
             });
@@ -1844,8 +1865,8 @@ public class UnitManager : MonoBehaviour
                 {
                     id = nextOrderId++, type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
                     paused = d.paused, metalPaid = d.metalPaid, energyPaid = d.energyPaid,
-                    squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1,
-                    design = d.design ?? "", designWeapons = d.designWeapons ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
+                    squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1, yardSys1 = d.hasYard ? d.yardSys1 : 0,
+                    design = d.design ?? "", designWeapons = d.designWeapons ?? "", designLayout = d.designLayout ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
                     designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
                     designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });
@@ -1855,6 +1876,33 @@ public class UnitManager : MonoBehaviour
 
     // Rebuild the fleet from DTOs, resolving body references by id. Does NOT touch ShipUpgrades range
     // factors (those are restored by EmpireTech/TechManager before this runs).
+    // ---- Body references across systems (2026-12-09) ----
+    // Body ids restart at 0 in every star system, so a ship saved "at body 3" used to load at body 3 of
+    // whichever system the loader's id map happened to hold last — rival garrisons reappeared in your
+    // home system. References are now saved with the system's index (+1, so an older save's 0 = unknown).
+    public static int SysKey(CelestialBody b)
+    {
+        var g = SystemContext.Galaxy;
+        if (b == null || g == null) return 0;
+        var sys = b.system ?? SystemPresence.SystemOf(b);
+        return sys != null ? g.systems.IndexOf(sys) + 1 : 0;
+    }
+
+    static bool IsBody(CelestialBody b, int id, int sys1)
+        => b != null && b.id == id && (sys1 <= 0 || SysKey(b) == sys1);
+
+    static CelestialBody Resolve(int sys1, int id, Dictionary<int, CelestialBody> byId)
+    {
+        if (id < 0) return null;
+        var g = SystemContext.Galaxy;
+        if (sys1 > 0 && g != null && sys1 - 1 < g.systems.Count && g.systems[sys1 - 1] != null)
+        {
+            foreach (var b in g.systems[sys1 - 1].AllBodies()) if (b != null && b.id == id) return b;
+            return null;
+        }
+        return byId != null && byId.TryGetValue(id, out var x) ? x : null;
+    }
+
     public void ImportUnitDTOs(List<UnitDTO> dtos, Dictionary<int, CelestialBody> byId, CelestialBody homePlanet)
     {
         units.Clear();
@@ -1880,7 +1928,7 @@ public class UnitManager : MonoBehaviour
             foreach (var d in dtos)
             {
                 CelestialBody at = null;
-                if (d.locationId >= 0 && byId != null) byId.TryGetValue(d.locationId, out at);
+                at = Resolve(d.locationSys1, d.locationId, byId);
 
                 var u = new Unit
                 {
@@ -1905,6 +1953,7 @@ public class UnitManager : MonoBehaviour
                 u.name = string.IsNullOrEmpty(d.name) ? $"{UnitDatabase.Get(u.type).name} {u.id}" : d.name;
                 u.designName = d.designName ?? "";
                 u.designWeapons = d.designWeapons ?? "";
+                u.designLayout = d.designLayout ?? "";
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
 
@@ -1923,7 +1972,7 @@ public class UnitManager : MonoBehaviour
                 // leaves travelTarget null, and Travel() already treats a null target on arrival as a
                 // move to a point in space and holds position at travelTo.
                 u.status = d.status >= 0 ? (UnitStatus)d.status : UnitStatus.Idle;
-                if (d.travelTargetId >= 0 && byId != null) byId.TryGetValue(d.travelTargetId, out u.travelTarget);
+                u.travelTarget = Resolve(d.travelTargetSys1, d.travelTargetId, byId);
                 u.travelElapsed = d.travelElapsed;
                 u.travelDuration = d.travelDuration;
                 u.travelFrom = new Vector3(d.fromX, d.fromY, d.fromZ);
@@ -1941,7 +1990,7 @@ public class UnitManager : MonoBehaviour
                     foreach (var od in d.orders)
                     {
                         CelestialBody tgt = null;
-                        if (od.targetId >= 0 && byId != null) byId.TryGetValue(od.targetId, out tgt);
+                        tgt = Resolve(od.targetSys1, od.targetId, byId);
                         u.orders.Add(new ShipOrder { kind = (OrderKind)od.kind, target = tgt, isPoint = od.isPoint, point = new Vector3(od.px, od.py, od.pz), dock = od.dock });
                     }
 

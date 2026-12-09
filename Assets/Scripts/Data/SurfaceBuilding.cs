@@ -848,7 +848,7 @@ public static class SurfaceBuildingDatabase
         var bal = DesignBalance.Current;
 
         var road = new SurfaceBuildingInfo(SurfaceBuildingType.Road, SurfaceBuildingCategory.Civil, "Road",
-            "Graded road. Cities whose footprints are joined by an unbroken road share Labor and storage, build faster, and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside capital range too.",
+            "Graded road. Construction vehicles haul materials four times faster along it. Cities joined by an unbroken road build faster and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside capital range too.",
             S(0, 0), SurfaceIndexKind.None, 2, 0, 1.5f, new Color(0.55f, 0.52f, 0.46f));
         road.requiredTech = "SO_ROADS"; road.toolboxOnly = true; road.baseHealth = 40;
         _all[(int)SurfaceBuildingType.Road] = road;

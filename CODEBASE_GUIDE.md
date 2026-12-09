@@ -1210,19 +1210,28 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   price from the stats); `BuildOrder.design` + stats; on completion the `Unit` gets `designName` and the snapshot
   (`designHealth/Armor/Attack/Speed/Sensor/Shield`, from `ShipDesignStats.ToUnit` / `ShieldToUnit`). `Unit.BaseAttack /
   BaseHealth / Armor / Speed / SensorRange` and `Shields.MaxFor` prefer them. Saved in `UnitDTO` / `BuildOrderDTO`.
-- `FleetLogistics` — per fleet: flagships, support, capacity, aura → `AttackFactor(unit)` (read by `Unit.EffectiveAttack`).
+- `Unit.designLayout` / `Unit.BuiltDesign` (pass 4) — the layout the ship was BUILT to (`ShipDesign.LayoutSnapshot`);
+  bays, bombardment, fleet command and procedural looks read it, never the live design. Armour plates take half a
+  component slot (`ShipDesign.CountWith`). `UnitManager.RefitPrice(unit, design)` = new price − half the old value (≥ 25%).
+- `FleetLogistics` — per fleet: the largest flagship commands (`SupportCapacity`), no flagship = `looseGroupCapacity`;
+  extra flagship hulls escort if `CanSupport`, else fight at 75%; aura → `AttackFactor(unit)` (read by `Unit.EffectiveAttack`).
+- `ShipRepair` (CoreSystems.cs) — out-of-combat repair at owned worlds (15% yard / 4%), W6 field repair, Living Armor.
+  `CombatManager.DesignDefence` — a designed target's evasion and armour-type multipliers per round.
+- Unit / order / build-order body references are saved with `*Sys1` (system index + 1): body ids repeat per system.
 - `Bombardment` (in PlanetHealth.cs) — designed ships with planet weapons at an enemy world. `ShipBays` (CoreSystems.cs) —
   bay Labor (`SurfaceLabor.Max`) and science labs (`DebrisManager`).
-- `TechContent.TwinOf` — old/new tech pairs completed together (`TechManager.CompleteTwin`); `HullTechFor` gates the
-  catalogue warships in `UnitManager.CanBuildShip`.
+- `TechContent.TwinOf` — old/new tech pairs (`TechManager.CompleteTwin`: completes the twin only if its requirements
+  are met and it costs ≤ 1.5x, else ≤ 75% insight); `HullTechFor` gates the catalogue warships (Fighter Mk II/III too)
+  in `UnitManager.CanBuildShip`. `TechManager.AddInsight` stops at 90% while requirements are unmet.
 
 ### Surface: capital range, cities, roads, toolbox
 - **CapitalRange** — hard range from the seat (6 + Civic Planning + 3 with an Administration), extenders (Logistics Hub
   3, City 2, Town 1), soft band at `softOutputMult`. Gate in `SurfaceBuildManager.CellBuildable`; output in
   `SurfaceOutput.Run/Energy`. Exempt: seat, settlements, roads, power nodes. The capitol and colony base now light
   `capitalPowerRange` (6) tiles.
-- **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (capital ≥ 5k), road
-  networks (union-find over Road cells), sharing, specialisation bonus, road build speed (`Industry.SpeedMult`).
+- **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (a Planet Capitol's base is
+  5k, district storage on top), road networks (union-find over Road cells), no road storage sharing (a world
+  pools its cities; the share % is for trade partners, `ReachableShare`), specialisation bonus, road build speed (`Industry.SpeedMult`).
   `PlayerEconomy.Capacity` = Σ `WorldStorage` (≥ `unsettledStorage`).
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
@@ -1248,7 +1257,7 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 - **FactionResearch** — rivals' own pools and tree; need-scored pool choice × personality (Balanced/Energy/Kinetic/
   Economic); preferred ship role.
 - **CoreSystems** — `NewGame`, `Capture/Apply` (`SaveGame.core`, `CoreSystemsDTO.present` false in old saves),
-  `CoreSystemsTicker` (game-time tick).
+  `CoreSystemsTicker` (game-time tick; `ResetClock()` after a load, ≤ 2 days per frame).
 - **SandboxWindow** (Dev Mode; Designer's Sandbox button or Ctrl+Shift+B) — balance sliders, hull/role editing,
   save/reset balance, place anomaly/debris/rival empire/new system, bombard/planetcracker tests, save default designs,
   reveal hidden techs, fog toggle, rival research readout.

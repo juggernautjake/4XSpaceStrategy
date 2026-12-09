@@ -105,11 +105,22 @@ public static class Shields
             if (s >= max) continue;
             if (Clock - u.shieldHitAt < RegenDelay) continue;
             if (CombatManager.InCombat(u)) continue;
-            u.Shield = s + max * RegenPerSecond * dt;
+            u.Shield = s + max * RegenPerSecond * RegenMult(u) * dt;
         }
     }
 
     public static void Reset() { Clock = 0f; }
+
+    /// A designed ship recharges by its own shield regeneration (Shield Capacitors, the Escort role, Living
+    /// Armor): x(1 + 4 x regen/capacity). A plain generator (2/40) is x1.2; a capacitor-heavy layout ~x2.5.
+    /// Catalogue ships use the base rate. (2026-12-09: the designer showed shield regen; nothing used it.)
+    static float RegenMult(Unit u)
+    {
+        if (u == null || !u.FromDesign) return 1f;
+        var st = ShipBays.StatsOf(u);
+        if (st == null || st.shield <= 0.5f) return 1f;
+        return 1f + 4f * Mathf.Clamp(st.shieldRegen / st.shield, 0f, 1f);
+    }
 
     /// The shield left across a group, as one 0..1 (points summed, like Fleets.ConditionOf), or -1 if
     /// nothing in the group carries a shield — so a roster can leave the bar off rather than show an

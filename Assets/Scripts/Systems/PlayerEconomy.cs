@@ -49,7 +49,9 @@ public static class PlayerEconomy
         // Only INCOME is capped. A refund or a negative adjustment must always land in full, or
         // cancelling a build at a full stockpile would quietly destroy the refund.
         float v = Get(t) + amount;
-        if (amount > 0f) v = Mathf.Min(v, Capacity(t));
+        // Income stops AT the ceiling, but never pulls stock DOWN to it: a ceiling that shrinks (a lost
+        // capitol, an older save under new storage rules) must not wipe what is already stored.
+        if (amount > 0f) v = Mathf.Max(Get(t), Mathf.Min(v, Capacity(t)));
         stock[t] = v;
         OnChanged?.Invoke();
     }

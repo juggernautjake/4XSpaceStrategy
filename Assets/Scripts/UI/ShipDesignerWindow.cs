@@ -338,7 +338,7 @@ public class ShipDesignerWindow : MonoBehaviour
         var r = working.Role;
         roleLabel.text = r != null ? r.name : "(no role)";
         sizeLabel.text = h != null ? $"{working.size}  <size=11><color=#9FB4C8>({h.minSize}–{h.maxSize}) · {working.Width}×{working.Height} grid</color></size>" : working.size.ToString();
-        limitText.text = $"Components {working.CountedComponents}/{working.ComponentLimit} (armour doesn't count)";
+        limitText.text = $"Components {working.CountedComponents}/{working.ComponentLimit} (two armour plates fill one slot)";
         devRow.SetActive(GameMode.DevMode);
         BuildList();
         BuildPalette();

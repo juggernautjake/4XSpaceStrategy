@@ -19,7 +19,7 @@ using UnityEngine;
 // Space Array (CoreBuildings.SensorMult). VisibilityService.PlayerSensorsSee multiplies every ship's
 // sensor reach by it, so researching sensors really does push back the fog.
 //
-// Not done here (next step): freezing the last-seen picture of rival ships in a seen-but-unsensed system.
+// The last-seen picture of rival ships outside sensor reach is FogGhosts' job (a frozen marker per ship).
 // ============================================================================================
 public class FogTint : MonoBehaviour
 {

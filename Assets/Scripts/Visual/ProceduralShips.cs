@@ -56,7 +56,7 @@ public static class ProceduralShips
     /// The ship's model, built from its design. Null when the design is gone (the caller uses the class model).
     public static GameObject Build(Unit u, Transform parent)
     {
-        var d = u != null ? ShipDesignLibrary.Find(u.designName) : null;
+        var d = u != null ? u.BuiltDesign : null;   // as built, not as the design reads today
         if (d == null) return null;
         if (hullMat == null) hullMat = SpaceMaterials.Unlit(new Color(0.22f, 0.25f, 0.30f));
 

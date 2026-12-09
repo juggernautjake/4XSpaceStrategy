@@ -272,7 +272,8 @@ public class BodyHealthDTO
 // wrecks buildings and population and chips the planet's HP (PlanetHealth.Damage's 2% rule); a
 // planetcracker hits HP and World Material at full strength. Damage per day = the weapons' damage x fire
 // rate x count (the designer's numbers, unexposed mounts excluded). One notification per world per
-// engagement; the design's weapons are read live, cached per second.
+// engagement; the weapons are those of the design the ship was BUILT to (Unit.BuiltDesign), cached
+// per second.
 // ============================================================================================
 public static class Bombardment
 {
@@ -284,11 +285,12 @@ public static class Bombardment
     static readonly Dictionary<CelestialBody, (float days, float bomb, float crack)> pending =
         new Dictionary<CelestialBody, (float, float, float)>();
 
-    static (float bombard, float crack) WeaponsOf(string design)
+    static (float bombard, float crack) WeaponsOf(Unit u)
     {
         if (Time.unscaledTime - cachedAt > 1f) { perDesign.Clear(); cachedAt = Time.unscaledTime; }
-        if (perDesign.TryGetValue(design, out var v)) return v;
-        var d = ShipDesignLibrary.Find(design);
+        string key = string.IsNullOrEmpty(u.designLayout) ? "name:" + u.designName : u.designLayout;
+        if (perDesign.TryGetValue(key, out var v)) return v;
+        var d = u.BuiltDesign;
         float bomb = 0f, crack = 0f;
         if (d != null)
             foreach (var w in ShipDesignStats.Of(d).weapons)
@@ -299,7 +301,7 @@ public static class Bombardment
                 else if (w.family == WeaponFamily.PlanetBuster) crack += perDay;
             }
         v = (bomb, crack);
-        perDesign[design] = v;
+        perDesign[key] = v;
         return v;
     }
 
@@ -313,7 +315,7 @@ public static class Bombardment
             if (u == null || u.owner != FactionManager.Player || !u.FromDesign || u.IsDestroyed) continue;
             var b = u.location;
             if (b == null || b.owner == null || b.owner.relation != FactionRelation.Enemy) continue;
-            var (bomb, crack) = WeaponsOf(u.designName);
+            var (bomb, crack) = WeaponsOf(u);
             if (bomb <= 0f && crack <= 0f) continue;
             hitThisTick.Add(b);
             pending.TryGetValue(b, out var shipAcc);

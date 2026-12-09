@@ -39,10 +39,10 @@ public static class TechContent
     {
         // ================= SOCIETY =================
         all.Add(N("SO_ROADS", "Surface Roads", TechBranch.Logistics, 1, 40, null,
-            "Graded roads between settlements. Cities joined by road share Labor and storage and build faster.",
+            "Graded roads between settlements. Materials travel four times faster along them; cities joined by road build faster and reward specialising.",
             "Unlocks the Road tool in the surface toolbox.").Start());
         all.Add(N("SO_STORAGE", "Bulk Storage", TechBranch.Logistics, 1, 50, null,
-            "Standardised containers and yards. Every capital holds at least 5,000 of each material.",
+            "Standardised containers and yards. A planetary capitol holds 5,000 of each material before any yards are added.",
             "Unlocks the 1×1 Storage Facility: +1,000 storage and +1 Labor each.").Start());
         string prev = null;
         for (int i = 1; i <= 4; i++)
@@ -63,15 +63,15 @@ public static class TechContent
         {
             var t = N("SO_LOGI" + i, "Logistics Networks " + Roman(i), TechBranch.Logistics, Mathf.Min(3, i), 70 + 60 * i, new[] { prev },
                 "Scheduling and freight standards between connected cities.",
-                "+5% of Labor and storage shared between road-connected cities.");
+                "+5% of trade partners' stock a world can draw on without importing.");
             t.shareBonus = 0.05f;
             all.Add(t);
             prev = t.id;
         }
         all.Add(N("SO_CARGO", "Cargo Haulers", TechBranch.Logistics, 2, 130, new[] { "SO_LOGI1" },
-            "Bulk freighters for moving materials between worlds.", "Transports carry more; prerequisite for trade routes."));
+            "Bulk freighters for moving materials between worlds.", "Imports between your worlds arrive 25% sooner; prerequisite for trade routes."));
         all.Add(N("SO_TRADE", "Interstellar Trade Routes", TechBranch.Logistics, 3, 240, new[] { "SO_CARGO", "SO_LOGI2" },
-            "Standing freight lanes between your star systems.", "Prerequisite for interstellar routes (next step in the logistics plan)."));
+            "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews."));
         all.Add(N("SO_ADMIN", "Planetary Administration", TechBranch.Logistics, 3, 320, new[] { "SO_CIVIC3", "SO_LOGI2" },
             "A seat of government for a whole world. Limited: one per empire.",
             "Unlocks the Planetary Administration (limited): +3 capital range on its world."));
@@ -164,14 +164,19 @@ public static class TechContent
         }
         all.Add(N("PH_DEEPARRAY", "Deep Space Array", TechBranch.Sensors, 3, 360, new[] { "PH_SENS3" },
             "A planet-sized ear. Limited: one per empire.", "Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
+        // FTL METHODS. For now each is +15% travel range and only your best one counts (TechManager.
+        // Recompute), so the empire-creation pick is a free head start rather than a different travel
+        // model — hyperlane graphs, built wormhole pairs and beacons are not in the game yet. Jump Drive and
+        // Wormhole Generators are twinned with the Exploration line's Jump Drives / Wormhole Cartography.
+        const string ftlNote = "FTL: +15% travel range (only your best FTL method counts).";
         all.Add(N("PH_FTL_LANE", "Hyperlane Navigation", TechBranch.Propulsion, 1, 60, null,
-            "Follow the natural lanes between stars. Starting FTL option.", "FTL: hyperlanes.").Range(0.10f));
+            "Follow the natural lanes between stars. Starting FTL option.", ftlNote).Range(0.15f));
         all.Add(N("PH_FTL_JUMP", "Jump Drive", TechBranch.Propulsion, 2, 200, null,
-            "Fold space around the hull and step across. Starting FTL option.", "FTL: jump drive.").Range(0.20f));
+            "Fold space around the hull and step across. Starting FTL option.", ftlNote).Range(0.15f));
         all.Add(N("PH_FTL_WORM", "Wormhole Generators", TechBranch.Propulsion, 2, 200, null,
-            "Open a stable wormhole between two built generators. Starting FTL option.", "FTL: wormhole generators (must be built).").Range(0.15f));
+            "Open short-lived wormholes ahead of the fleet. Starting FTL option.", ftlNote).Range(0.15f));
         all.Add(N("PH_FTL_FLING", "Fling Beacons", TechBranch.Propulsion, 2, 200, null,
-            "Launch ships from beacon to beacon. Starting FTL option.", "FTL: fling beacons.").Range(0.15f));
+            "Launch ships from beacon to beacon. Starting FTL option.", ftlNote).Range(0.15f));
         all.Add(N("PH_LASER", "Lasers", TechBranch.Weapons, 1, 60, null,
             "Coherent light: very accurate, never perfect. Energy starting weapon.", "Designer: Laser.").InPool(ResearchPool.Physics));
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },
@@ -271,15 +276,20 @@ public static class TechContent
     }
 
     // ---- TWINS: the original tree and the core-systems tree overlap in places ----------------------
-    // The same discovery reached from either tree. Researching one completes the other, so there is never
-    // a second bill for a shield you already have, and either path unlocks what both promise.
+    // The same discovery reached from either tree. Researching one COMPLETES the other when that one's
+    // own requirements are met and it isn't much dearer; otherwise it gives the other insight (a discount)
+    // instead — see TechManager.CompleteTwin. Either way there is never a full second bill for the same
+    // idea, and never a free skip up a chain.
     static readonly string[][] Twins =
     {
-        // Only pairs that are the same discovery at the same tier and a similar price — a cheap old node
-        // must never hand out an expensive new one.
-        new[] { "W1", "EN_AUTOCANNON" },     // Ballistics: mass-driver weaponry (70 / 60)
+        new[] { "W1", "EN_AUTOCANNON" },     // Ballistics / Autocannons (70 / 60)
         new[] { "W3", "PH_SHIELD1" },        // Energy Shields / Deflector Shields (140 / 90)
         new[] { "W4", "PH_PD" },             // Point-Defence Grids / Tracking Point Defense (160 / 90)
+        new[] { "F2", "PH_PWR_FUSION" },     // Fusion Power / Fusion Reactors (80 / 150)
+        new[] { "E1", "PH_THR_ION" },        // Ion Drives / Ion Thrusters (60 / 160)
+        new[] { "S1", "PH_SENS2" },          // Deep Sensors / Sensors II (70 / 200)
+        new[] { "E4", "PH_FTL_JUMP" },       // Jump Drives / Jump Drive (280 / 200)
+        new[] { "E7", "PH_FTL_WORM" },       // Wormhole Cartography / Wormhole Generators (420 / 200)
     };
 
     public static string TwinOf(string id)
@@ -297,6 +307,8 @@ public static class TechContent
     {
         switch (t)
         {
+            case UnitType.FighterII:
+            case UnitType.FighterIII: return "EN_HULL2";   // the models the Missile Boat / Gunship hulls use
             case UnitType.Frigate: return "EN_HULL3";
             case UnitType.Cruiser: return "EN_HULL4";
             case UnitType.Carrier: return "EN_HULL5";

@@ -8,9 +8,12 @@ using UnityEngine;
 // Settlements, Towns and Cities. Every other building belongs to its NEAREST city (Chebyshev, ties to the
 // seat) — that city's district.
 //
-// STORAGE PER CITY. "Each city tracks its own storage capacity." The capital holds at least
-// DesignBalance.capitalMinStorage (5,000), plus every Storage Facility (+1,000 each) and depot in its
-// district; a grown settlement holds its own storage plus its district's. The empire's stockpile ceiling
+// STORAGE PER CITY. "Each city tracks its own storage capacity." A full Planet Capitol holds a BASE of
+// DesignBalance.capitalMinStorage (5,000) — or its own building storage if that is more — and every
+// Storage Facility (+1,000 each) and depot in its district adds ON TOP of that base (2026-12-09 review:
+// it used to be max(5k, everything), which swallowed the first ~4k of facilities). A Colony Ship Base
+// does not get the base; it earns it when it is upgraded to a capitol. A grown settlement holds its own
+// storage plus its district's. The empire's stockpile ceiling
 // (PlayerEconomy.Capacity) is the SUM of every city's — so storage really is somewhere, and the readout
 // can say where. (The stockpile itself is still one empire pool: per-city item ledgers with labour
 // vehicles carrying goods are the next step in the plan, see dev-requests/planning/2026-12-08-*.)
@@ -18,8 +21,11 @@ using UnityEngine;
 // ROADS. Two cities are CONNECTED when an unbroken chain of Road tiles (4-neighbour) runs between cells
 // touching their footprints, or their footprints touch. A network is a connected component of cities.
 // Connected cities:
-//   - SHARE STORAGE: each gets share% (10%, +5% per Logistics Networks tech) of the other cities' storage
-//     on top of its own — warehousing that serves the whole network.
+//   - STOCK: every city on a world already draws on the whole world's storage (WorldStorage), so roads
+//     add no capacity — the 2026-12-09 review removed the old "+share% of each other's storage", which
+//     conjured capacity out of a road. Roads' logistics value is HAULING: vehicles move four times
+//     faster on them (MaterialDelivery). The share% (10%, +5% per Logistics Networks tech) is what a
+//     world can draw on from its TRADE-ROUTE partners' stock (ReachableShare).
 //   - BUILD FASTER: a world with any connected network builds DesignBalance.roadBuildSpeed (25%) faster.
 //   - SPECIALISE: a city's specialisation is the category (Industry / Agriculture / Science / Electrical)
 //     holding most of its district's tiles. Every building in a district gets +specialisationPerCity (5%)
@@ -37,9 +43,9 @@ public static class CityLogistics
         public bool isCapital;
         public int network = -1;
         public SurfaceBuildingCategory? specialisation;
-        public float ownStorage;       // its own building + district storage (capital floored at 5k)
-        public float sharedStorage;    // what the road network adds
-        public float Storage => ownStorage + sharedStorage;
+        public float ownStorage;       // its own building + district storage (a capitol's base is 5k)
+        public float sharedStorage;    // what it can draw on from its road network (access, not capacity)
+        public float Storage => ownStorage;
         public string Name => building?.Info != null ? building.Info.name : "City";
     }
 
@@ -66,7 +72,10 @@ public static class CityLogistics
             int h = 17;
             foreach (var p in SurfaceBuildManager.On(b))
                 if (p != null) h = h * 31 + (p.type * 7919 + p.x * 131 + p.y * 17 + p.level + p.TileCount * 3);
-            h = h * 31 + TechEffects.CapitalRangeBonus + Mathf.RoundToInt(TechEffects.ShareBonus * 1000f);
+            var bal = DesignBalance.Current;
+            h = h * 31 + TechEffects.CapitalRangeBonus + Mathf.RoundToInt(SharePercent * 1000f);
+            // Balance values the result depends on, so a Sandbox slider takes effect at once.
+            h = h * 31 + Mathf.RoundToInt(bal.capitalMinStorage) + Mathf.RoundToInt(bal.storageFacilityStorage) * 7;
             return h;
         }
     }
@@ -88,6 +97,8 @@ public static class CityLogistics
         return st;
     }
 
+    /// The share road-connected cities (and trade partners) can draw on: the base plus every Logistics
+    /// Networks tech, each worth DesignBalance.sharePerTech (read live, so the Sandbox slider works).
     public static float SharePercent => DesignBalance.Current.shareBase + TechEffects.ShareBonus;
 
     static WorldState Build(CelestialBody b)
@@ -125,8 +136,10 @@ public static class CityLogistics
 
         foreach (var c in st.cities)
         {
-            c.ownStorage += SurfaceOutput.Storage(c.building);
-            if (c.isCapital) c.ownStorage = Mathf.Max(DesignBalance.Current.capitalMinStorage, c.ownStorage);
+            float seatStorage = SurfaceOutput.Storage(c.building);
+            if (c.building != null && c.building.Type == SurfaceBuildingType.PlanetCapitol)
+                seatStorage = Mathf.Max(DesignBalance.Current.capitalMinStorage, seatStorage);
+            c.ownStorage += seatStorage;   // the district's facilities and depots are already in, on top
             if (catTiles.TryGetValue(c, out var m))
             {
                 int top = 0;
@@ -217,8 +230,7 @@ public static class CityLogistics
     }
 
     /// The fraction of the empire's stock this world can draw on without importing: its own cities'
-    /// share, plus share% of its trade partners' (road-connected cities on a world are already in its
-    /// WorldStorage via sharedStorage).
+    /// share (every city on the world), plus share% of its trade partners'.
     public static float ReachableShare(CelestialBody b)
     {
         if (b == null) return 0f;
@@ -284,12 +296,11 @@ public static class CityLogistics
             sb.Append($"<b>{c.Name}</b>{(c.isCapital ? " (capital)" : "")}: storage {c.ownStorage:0}");
             sb.Append($" <color=#9FB4C8>(holds ~{PlayerEconomy.Get(ResourceType.Metal) * share:0} metal, " +
                       $"~{PlayerEconomy.Get(ResourceType.Energy) * share:0} energy)</color>");
-            if (c.sharedStorage > 0.5f) sb.Append($" <color=#4DFF6E>+{c.sharedStorage:0} via roads</color>");
             if (c.specialisation != null) sb.Append($" · {c.specialisation}");
             sb.Append($" · network {c.network + 1}\n");
         }
-        sb.Append($"<color=#9FB4C8>Road-connected cities share {SharePercent * 100f:0}% of storage" +
-                  (st.anyConnected ? $"; this world builds {DesignBalance.Current.roadBuildSpeed * 100f:0}% faster." : ". Join them with roads from the toolbox.") + "</color>");
+        sb.Append("<color=#9FB4C8>Every city on this world draws on all of its storage. Roads haul materials four times faster" +
+                  (st.anyConnected ? $"; road-connected cities here build {DesignBalance.Current.roadBuildSpeed * 100f:0}% faster." : "; join cities with roads from the toolbox to build faster and earn specialisation bonuses.") + "</color>");
         return sb.ToString();
     }
 }

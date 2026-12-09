@@ -31,11 +31,15 @@ public class HullBalance
     public bool support = true;     // may join a fleet as a support ship from the start
     public string supportTech = ""; // tech that unlocks the support role on a flagship hull ("" = none)
     public string unlockTech = "";  // tech that makes the hull available ("" = available from the start)
-    public float hpPerSize = 60f;
-    public float armorPerSize = 2f;
+    // 2026-12-09 rebalance: tuned so a generated default design lands near the catalogue ship its hull
+    // replaces (cost, hull, attack) — see ShipDesignStats.ToUnit. A flat base keeps the smallest hulls
+    // from being paper.
+    public float baseHp = 60f;
+    public float hpPerSize = 70f;
+    public float armorPerSize = 2.5f;
     public float baseSpeed = 6f;    // map units per day before thrusters
     public float baseEvasion = 0.10f;
-    public int metalPerSize = 30, energyPerSize = 12;
+    public int metalPerSize = 15, energyPerSize = 7;
     public int baseComponents = 3;  // component limit before Fleet Logistics
     public bool hangarAllowed;      // hangar bays: capital and carrier hulls only
     public string modelType = "Scout";   // existing UnitType whose model draws this hull
@@ -74,7 +78,7 @@ public class DesignBalanceData
     public float unsettledStorage = 3000f;  // the empire ceiling before any capitol stands
 
     // ---- Roads and connected cities (outline §1) -------------------------------------------------
-    public float shareBase = 0.10f;         // connected cities share 10% of Labor and storage
+    public float shareBase = 0.10f;         // share of a trade partner's stock a world can draw on without importing
     public float sharePerTech = 0.05f;      // each Logistics Networks tech
     public float roadBuildSpeed = 0.25f;    // build-speed bonus on a road-connected world
     public float specialisationPerCity = 0.05f;   // output bonus per OTHER specialised city on the network
@@ -89,7 +93,8 @@ public class DesignBalanceData
     public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;
 
     // ---- Fleet logistics (outline §6, §8) --------------------------------------------------------
-    public int supportCapacityBase = 4;     // support ships one flagship may lead
+    public int supportCapacityBase = 6;     // support ships one flagship may lead (before Fleet Logistics)
+    public int looseGroupCapacity = 5;      // ships a fleet with NO flagship coordinates at full strength
     public int supportCapacityPerTech = 2;
     public int componentLimitPerTech = 2;   // designer component limit per Fleet Logistics tech
 

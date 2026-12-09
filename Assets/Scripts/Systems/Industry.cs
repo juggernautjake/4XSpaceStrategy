@@ -75,7 +75,7 @@ public static class SurfaceOutput
     /// A generator's output. Plants are not throttled by the grid they feed; the switchyard is synergy.
     public static float Energy(CelestialBody b, PlacedBuilding p)
         => p?.Info == null || p.Info.energyPerSec <= 0f ? 0f
-         : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p))
+         : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p) + TradeRoutes.OutputBonus(b))
            * CapitalRange.OutputMult(b, p);
 
     /// Storage ceiling this building adds. A drawn depot bigger than its authored footprint holds
@@ -84,10 +84,13 @@ public static class SurfaceOutput
     {
         var info = p?.Info;
         if (info == null || info.storageCapacity <= 0f) return 0f;
+        // The Storage Facility reads the balance live, so the Sandbox slider changes standing facilities.
+        float baseCap = info.type == SurfaceBuildingType.StorageFacility
+            ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
         float size = 1f;
         if (p.HasDrawnShape && info.shape != null && info.shape.Length > 0)
             size = Mathf.Max(1f, p.TileCount / (float)info.shape.Length);
-        return info.storageCapacity * p.LevelMult * size;
+        return baseCap * p.LevelMult * size;
     }
 }
 
@@ -129,12 +132,14 @@ public static class Industry
     /// Points past the speed cap do nothing, so they are not fed either.
     public static float UsefulPoints(CelestialBody b) => Mathf.Min(Points(b), MaxSpeedBonus / SpeedPerPoint);
 
-    /// Is anything being built on this world right now (an unpaused job in its queue)?
+    /// Is anything being built on this world right now (an unpaused job in its queue whose materials have
+    /// arrived)? A job still waiting on its haul (MaterialDelivery) isn't building, so the factories don't
+    /// burn metal on it.
     public static bool Busy(CelestialBody b)
     {
         var q = SurfaceBuildQueue.Peek(b);
         if (q == null) return false;
-        foreach (var job in q) if (job != null && !job.paused) return true;
+        foreach (var job in q) if (job != null && !job.paused && job.deliveryLeft <= 0f) return true;
         return false;
     }
 

@@ -471,6 +471,33 @@ public class CombatManager : MonoBehaviour
     // DAMAGE
     // ============================================================================================
 
+    public static DamageKind KindOf(WeaponClass c)
+    {
+        switch (c)
+        {
+            case WeaponClass.PulseLaser: case WeaponClass.BeamLaser: case WeaponClass.PlasmaCannon: return DamageKind.Energy;
+            case WeaponClass.Missile: case WeaponClass.Torpedo: return DamageKind.Explosive;
+            default: return DamageKind.Kinetic;
+        }
+    }
+
+    /// For a ship built from a design: how much of an incoming round its evasion lets through, and how
+    /// its armour mix rates against that round's family. Evasion matters most against kinetic slugs
+    /// (unguided), less against guided explosives, barely against light (the outline's accuracy rule);
+    /// at the 75% evasion cap a kinetic round does 62% damage. Catalogue ships: 1, 1.
+    public static void DesignDefence(Unit target, WeaponClass c, out float evadeMult, out float armourMult)
+    {
+        evadeMult = 1f; armourMult = 1f;
+        if (target == null || !target.FromDesign) return;
+        var st = ShipBays.StatsOf(target);
+        if (st == null) return;
+        var kind = KindOf(c);
+        float weight = kind == DamageKind.Kinetic ? 0.5f : kind == DamageKind.Explosive ? 0.3f : 0.1f;
+        evadeMult = 1f - Mathf.Clamp(st.evasion, 0f, 0.75f) * weight;
+        armourMult = kind == DamageKind.Kinetic ? st.vsKinetic : kind == DamageKind.Energy ? st.vsEnergy : st.vsExplosive;
+        armourMult = Mathf.Clamp(armourMult, 0.5f, 2.5f);
+    }
+
     /// A round arrived. Called by ProjectileRenderer when a shot reaches its target, never by the
     /// firing loop — the delay between the two IS the projectile's flight.
     public void ResolveHit(Unit shooter, Unit target, WeaponInfo w, float damage, Vector3 at)
@@ -494,7 +521,11 @@ public class CombatManager : MonoBehaviour
         float dealt = 0f;
         if (raw > 0.001f)
         {
-            float armour = target.Armor / Mathf.Max(0.05f, w.penetration);
+            // A designed hull's own defences (2026-12-09: the designer showed them; combat ignored them):
+            // its EVASION turns some hits into grazes, and its ARMOUR TYPE is stronger against one family.
+            DesignDefence(target, w.cls, out float evadeMult, out float armourMult);
+            raw *= evadeMult;
+            float armour = target.Armor * armourMult / Mathf.Max(0.05f, w.penetration);
             dealt = Mathf.Max(raw * 0.1f, raw - armour);   // never fully absorbed; a hit is a hit
             target.Health -= dealt;
         }

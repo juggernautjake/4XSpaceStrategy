@@ -35,7 +35,11 @@ public static class CapitalRange
 
     public static int HardRange(CelestialBody b)
     {
-        int r = DesignBalance.Current.capitalRange + TechEffects.CapitalRangeBonus;
+        // Each empire's OWN Civic Planning: the player's research used to widen every rival's range too.
+        int civic = b == null || b.owner == null || b.owner == FactionManager.Player
+            ? TechEffects.CapitalRangeBonus
+            : FactionResearch.CivicPlanning(b.owner) * DesignBalance.Current.capitalRangePerTech;
+        int r = DesignBalance.Current.capitalRange + civic;
         if (b != null && SurfaceBuildManager.CountOf(b, SurfaceBuildingType.PlanetaryAdministration) > 0) r += 3;
         return r;
     }

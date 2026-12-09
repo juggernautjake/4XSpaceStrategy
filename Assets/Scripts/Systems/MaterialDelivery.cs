@@ -86,7 +86,9 @@ public static class MaterialDelivery
             float shortFrac = Mathf.Clamp01((shortM + shortE) / (needM + needE));
             if (shortFrac > 0.01f)
             {
-                days += bal.importDays * shortFrac;
+                // Cargo Haulers: bulk freighters bring imports in a quarter sooner.
+                float importMult = TechManager.IsResearched("SO_CARGO") ? 0.75f : 1f;
+                days += bal.importDays * importMult * shortFrac;
                 from = (from == null ? "" : from + "; ") + $"{shortFrac * 100f:0}% imported from other worlds";
             }
         }

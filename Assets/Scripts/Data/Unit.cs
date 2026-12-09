@@ -172,7 +172,49 @@ public class Unit
     /// The design's guns as built: "laser:91.2;missile:40;pd:2" (component id : share of damage per day;
     /// pd = point-defence mounts). Weaponry.For(unit) turns it into the ship's real mounts.
     public string designWeapons = "";
+    /// The design's LAYOUT as built (ShipDesign.LayoutSnapshot: hull, role, size, parts). Everything that
+    /// asks "what is this ship carrying" — bays, bombardment, flagship command, procedural looks — reads
+    /// this, not the live design, so editing or deleting a design never changes a ship already flying
+    /// (2026-12-09 review). Empty on ships from before it existed: those fall back to the live design.
+    public string designLayout = "";
     public bool FromDesign => !string.IsNullOrEmpty(designName);
+
+    string builtLayoutKey; ShipDesign builtDesign;
+    /// The design this ship was BUILT to (parsed from designLayout, cached), or the live design of that
+    /// name for an older ship without a layout. Null for a catalogue ship.
+    public ShipDesign BuiltDesign
+    {
+        get
+        {
+            if (!FromDesign) return null;
+            if (string.IsNullOrEmpty(designLayout)) return ShipDesignLibrary.Find(designName);
+            if (builtLayoutKey != designLayout)
+            {
+                builtDesign = ShipDesign.FromLayout(designLayout, designName);
+                builtLayoutKey = designLayout;
+            }
+            return builtDesign;
+        }
+    }
+
+    ShipDesign statsFor; ShipDesignStats builtStats; int statsVersion = -1;
+    /// ShipDesignStats of BuiltDesign, cached on the ship (re-read only when its layout, or — for an older
+    /// ship without one — the design library, changes). Read every frame by shields and combat.
+    public ShipDesignStats BuiltStats
+    {
+        get
+        {
+            var d = BuiltDesign;
+            if (d == null) return null;
+            int ver = string.IsNullOrEmpty(designLayout) ? ShipDesignLibrary.Version : 0;
+            if (!ReferenceEquals(d, statsFor) || ver != statsVersion)
+            {
+                builtStats = ShipDesignStats.Of(d);
+                statsFor = d; statsVersion = ver;
+            }
+            return builtStats;
+        }
+    }
 
     // Effective stats (rank boosts the role-relevant ones). A designed ship's own numbers replace its
     // class's, and rank applies to them the same way.

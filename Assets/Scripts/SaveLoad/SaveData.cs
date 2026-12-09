@@ -133,10 +133,12 @@ public class BuildOrderDTO
     /// this as 0, which is a real body id; without the flag every old order would roll out at body 0.
     public int yardBodyId;
     public bool hasYard;
+    public int yardSys1;             // the yard's system index + 1 (0 = unknown, older save)
 
     /// A design order (2026-12-08): the design's name and the stats snapshot the ship will roll out with.
     public string design = "";
     public string designWeapons = "";
+    public string designLayout = "";
     public int power;
     /// A refit of an existing ship (2026-12-09): the ship's id. `isRefit` because an older save loads the id as 0.
     public bool isRefit;
@@ -535,7 +537,12 @@ public class UnitDTO
     /// The owning faction's id for a non-player ship (2026-12-09: rival garrisons). -1 in older saves,
     /// whose non-player ships loaded ownerless, as they always did.
     public int ownerId = -1;
+    // BODY IDS ARE ONLY UNIQUE WITHIN A SYSTEM (each system's generator numbers from 0). The *Sys1 fields
+    // are the body's star-system index + 1 (0 = unknown: a save from before 2026-12-09, which falls back
+    // to the old id-only lookup).
     public int locationId = -1;      // body it is at (-1 = in open space)
+    public int locationSys1;
+    public int travelTargetSys1;
     public bool inSpace;
     public float px, py, pz;         // park position when in open space
     public float experience;
@@ -555,6 +562,7 @@ public class UnitDTO
     public string designName = "";
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
     public string designWeapons = "";
+    public string designLayout = "";
 
     /// The ship's name. It used to be rebuilt on load as "<class> <id>", which is what a ship is
     /// called when it rolls off the stocks — so a renamed ship lost its name, and any ship whose id
@@ -591,6 +599,7 @@ public class OrderDTO
 {
     public int kind;
     public int targetId = -1;        // target body (-1 = a point in space)
+    public int targetSys1;           // its system index + 1 (0 = unknown, older save)
     public bool isPoint;
     public float px, py, pz;
     /// ShipOrder.dock — an older save loads false, i.e. the old hold-position behaviour.

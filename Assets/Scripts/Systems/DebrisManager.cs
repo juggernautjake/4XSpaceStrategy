@@ -62,6 +62,10 @@ public static class DebrisManager
         // ownerless hulls, and rival empires whose race differs from yours. Your own wrecks, and those of
         // a rival of your own species, teach their hull's technology.
         if (u.owner == null) return "HID_ALIEN";
+        // Your OWN wreckage teaches nothing you don't already know: its study is worth research points
+        // (Composite Armor is a starting tech). It used to teach Reactive Armor, so losing four corvettes
+        // near a science ship was a way to research.
+        if (u.owner == FactionManager.Player) return "EN_ARMOR1";
         if (u.owner != FactionManager.Player)
         {
             var sp = FactionAI.SpeciesOf(u.owner);
@@ -165,7 +169,9 @@ public static class DebrisManager
         var bal = DesignBalance.Current;
         var t = TechDatabase.Get(f.tech);
         string body;
-        if (t != null && !TechManager.IsResearched(t.id))
+        // Insight already as far as it can go (its prerequisites aren't in hand yet): worth points instead.
+        bool capped = t != null && !TechManager.RequirementsMet(t) && TechManager.InsightOf(t.id) >= TechManager.InsightCapUnmet - 0.001f;
+        if (t != null && !TechManager.IsResearched(t.id) && !capped)
         {
             bool finished = TechManager.AddInsight(t.id, bal.debrisTechProgress, $"Studied from {f.source}.");
             body = finished ? $"The wreckage completed our understanding of {t.name}."

@@ -554,6 +554,14 @@ public static class VisibilityService
     public static StarSystemData UnexploredSystemAt(Vector3 point)
     {
         if (GameMode.DevMode) return null;
+        var best = SystemAt(point);
+        return best != null && Unexplored(best) ? best : null;
+    }
+
+    /// The system whose detection circle holds this point (deepest inside, where circles overlap), or null
+    /// for open space between systems.
+    public static StarSystemData SystemAt(Vector3 point)
+    {
         var g = SystemContext.Galaxy;
         if (g == null || g.systems == null) return null;
 
@@ -569,7 +577,7 @@ public static class VisibilityService
             float ratio = Mathf.Sqrt(dx * dx + dz * dz) / r;
             if (ratio <= 1f && ratio < bestRatio) { bestRatio = ratio; best = sys; }
         }
-        return best != null && Unexplored(best) ? best : null;
+        return best;
     }
 
     /// Do the player's own ships see this point? The game's existing sensor rule, used as-is: the reach a
@@ -638,7 +646,10 @@ public static class VisibilityService
         if (u == null || um == null) return false;
         if (u.owner == FactionManager.Player) return true;
         if (PlayerSensorsSee(um.UnitPos(u))) return true;
-        var sys = u.location != null ? SystemOfBody(u.location) : null;
+        // Docked: the world's system. In open space: the system whose space it is flying through — so a
+        // hull crossing your home system is seen, matching the untinted fog there (FogTint), instead of
+        // staying invisible until one of your ships happened to be near it.
+        var sys = u.location != null ? SystemOfBody(u.location) : SystemAt(um.UnitPos(u));
         if (sys != null)
             foreach (var b in sys.AllBodies())
                 if (b != null && b.owner == FactionManager.Player) return true;

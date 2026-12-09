@@ -527,6 +527,8 @@ public static class GameStateSerializer
         // The calendar. A save written before the clock existed carries 0, which is Year 0001 Day 01 —
         // the right answer rather than a missing one, so no migration branch is needed.
         GameCalendar.SetTotalDays(game.calendarDays);
+        // The calendar just jumped: the daily systems must start counting from here, not simulate the jump.
+        CoreSystemsTicker.ResetClock();
     }
 
     static CelestialBody FromDTO(BodyDTO dto, CelestialBody parent)

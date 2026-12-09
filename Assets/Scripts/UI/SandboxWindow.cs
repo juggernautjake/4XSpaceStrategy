@@ -151,6 +151,9 @@ public class SandboxWindow : MonoBehaviour
             ("Planetcracker (5000)", () => WithWorld(b => Status($"{b.name}: {PlanetHealth.Damage(b, 5000f, WeaponFamily.PlanetBuster):0} HP lost."))));
         Row(("Give to a rival empire", () => WithWorld(b =>
             {
+                // Never your own world: it would hand over your capital, buildings and docked ships with
+                // no way back. Test on an unclaimed world, or another rival's.
+                if (b.owner == FactionManager.Player) { Status($"{b.name} is yours: pick an unclaimed or rival world.", false); return; }
                 Faction f = null;
                 foreach (var x in FactionManager.All) if (x != null && x.relation != FactionRelation.Player && FactionAI.ProfileFor(x) != null && x != b.owner) { f = x; break; }
                 if (f == null) { Status("No rival empires in this galaxy.", false); return; }

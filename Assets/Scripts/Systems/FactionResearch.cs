@@ -20,9 +20,9 @@ using UnityEngine;
 // is working in, the rest evenly — so a need really does accelerate that field.
 //
 // It also has a PREFERRED SHIP ROLE (Screen, Hunter, Carrier…) for when rival fleets are built — the
-// outline's "toward certain ship roles". Rival empires do not yet build ships or surface buildings; their
-// research, choices and progress are real, saved, and shown in the Sandbox's AI section so the logic can
-// be watched in sandbox mode, which is the outline's recommendation.
+// outline's "toward certain ship roles". RivalFleets builds their garrisons (of the hulls this research
+// has reached) and their surface buildings; their research, choices and progress are saved and shown in
+// the Sandbox's AI section so the logic can be watched in sandbox mode, as the outline recommends.
 // ============================================================================================
 public enum AIPersonality { Balanced, Energy, Kinetic, Economic }
 
@@ -179,6 +179,8 @@ public static class FactionResearch
         return n;
     }
 
+    /// Civic Planning techs this rival has researched (its capitals' build range, as for the player).
+    public static int CivicPlanning(Faction f) => CountOf(f, "SO_CIVIC");
     /// Civic Planning and Logistics Networks let it hold more worlds (+1 each).
     public static int ExtraWorlds(Faction f) => CountOf(f, "SO_CIVIC") + CountOf(f, "SO_LOGI");
     /// Drives and FTL make it expand sooner (+10% per propulsion tech, up to +60%).
