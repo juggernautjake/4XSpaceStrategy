@@ -531,6 +531,14 @@ public class UnitModelRenderer : MonoBehaviour
         return m.evadeVel;
     }
 
+    /// Throw away every ship model and build them again (the Sandbox's ship-looks switch).
+    public void RebuildAll()
+    {
+        foreach (var kv in models) if (kv.Value?.go != null) Destroy(kv.Value.go);
+        models.Clear();
+        Rebuild();
+    }
+
     public void Rebuild()
     {
         var live = new HashSet<Unit>();
@@ -625,11 +633,24 @@ public class UnitModelRenderer : MonoBehaviour
         // The orientation is resolved against whichever mesh actually loaded, not against the class
         // entry, because a shrimp and the borrowed hull it falls back to do not point the same way.
         string civPath = UnitModelLibrary.CivPath(u);
-        var prefab = UnitModelLibrary.Prefab(civPath ?? entry.path);
-        if (civPath != null) entry = UnitModelLibrary.EntryForPath(entry, civPath);
-        if (prefab == null) return null;
 
-        var go = Instantiate(prefab, transform);
+        // PROCEDURAL LOOKS (Sandbox switch, ProceduralShips): a designed ship drawn from its own design
+        // grid instead of its class's mesh. Falls back to the mesh if the design is gone.
+        GameObject go = null;
+        bool procedural = ProceduralShips.Enabled && u.FromDesign;
+        if (procedural)
+        {
+            go = ProceduralShips.Build(u, transform);
+            if (go != null) { entry = ProceduralShips.EntryFrom(entry); civPath = null; }
+            else procedural = false;
+        }
+        if (!procedural)
+        {
+            var prefab = UnitModelLibrary.Prefab(civPath ?? entry.path);
+            if (civPath != null) entry = UnitModelLibrary.EntryForPath(entry, civPath);
+            if (prefab == null) return null;
+            go = Instantiate(prefab, transform);
+        }
         go.name = "Model_" + u.name;
 
         // Apply the hull's orientation correction up front, facing forward by default. Without this a
@@ -656,7 +677,8 @@ public class UnitModelRenderer : MonoBehaviour
         // per (material, owner, livery) instead of cloning every material on every ship via
         // `renderer.materials`, which made forty identical copies for forty scouts and never freed them.
         var tint = FactionManager.OwnerColor(u.owner);
-        HullMaterials.Prepare(go, tint, u.owner == FactionManager.Player ? SpeciesManager.CurrentIndex : -1);
+        // A procedural hull is coloured by what each block carries; it has no livery surfaces to paint.
+        if (!procedural) HullMaterials.Prepare(go, tint, u.owner == FactionManager.Player ? SpeciesManager.CurrentIndex : -1);
 
         // ---- and now the other two levels of detail -------------------------------------------
         //
@@ -667,7 +689,7 @@ public class UnitModelRenderer : MonoBehaviour
         // and ShipLOD then hands those finished materials to the other levels.
         //
         // Also after FitTo, because the levels are parented at identity under an already-scaled root.
-        ShipLOD.Attach(go, civPath ?? entry.path);
+        if (!procedural) ShipLOD.Attach(go, civPath ?? entry.path);
 
         // If the FBX shipped with its own animation, let it play and don't fight it with procedural
         // motion. These models don't appear to have clips, but this costs nothing and means dropping in
@@ -723,7 +745,7 @@ public class UnitModelRenderer : MonoBehaviour
         // its header for why that matters and what goes wrong without it.
         // The mesh path is how the baked engine and gun hardpoints are found (ShipHardpoints).
         var lights = go.AddComponent<ShipLights>();
-        lights.Init(u, entry.modelRotation, tint, civPath ?? entry.path);
+        lights.Init(u, entry.modelRotation, tint, procedural ? null : (civPath ?? entry.path));
 
         // Seeded from the unit id so an orbit is stable across frames and reloads, and two stations at
         // one world never share a ring.

@@ -164,6 +164,8 @@ public class SandboxWindow : MonoBehaviour
             ("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
 
         Section("DESIGNS");
+        Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),
+                () => { ProceduralShips.SetEnabled(!ProceduralShips.Enabled); Rebuild(); }));
         Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
             ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
 

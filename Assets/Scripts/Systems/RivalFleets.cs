@@ -27,14 +27,65 @@ public static class RivalFleets
     static readonly Dictionary<int, float> clock = new Dictionary<int, float>();
     static readonly HashSet<int> warned = new HashSet<int>();
 
-    public static void Reset() { clock.Clear(); warned.Clear(); }
+    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); }
 
     public static int Target(int worlds) => Mathf.Clamp(2 + worlds, 2, MaxPerFaction);
+
+    // ============================================================================================
+    // RIVAL WORLDS DEVELOP (outline §9: "AI builds necessary buildings … exploits its worlds")
+    //
+    // Each rival world grows a real surface, one structure per DevelopDays, in the order a colony needs
+    // them: its capitol, then farm, power, mine, housing and storage, repeating until the world holds
+    // 3 + population/15 structures (max 14). Placed with the same rules as the player's
+    // (SurfaceBuildManager.FindSpot + ForcePlace: dry ground, the right index, capital range, free cells);
+    // a structure that fits nowhere is skipped for the next. They produce nothing for anyone — rival
+    // economies are abstract — but they stand on the map when the world is surveyed, and bombardment and
+    // planetcrackers wreck them like any other building.
+    // ============================================================================================
+    const float DevelopDays = 18f;
+    static readonly Dictionary<CelestialBody, float> devClock = new Dictionary<CelestialBody, float>();
+    static readonly SurfaceBuildingType[] DevOrder =
+    {
+        SurfaceBuildingType.Farm, SurfaceBuildingType.CombustionPlant, SurfaceBuildingType.Mine,
+        SurfaceBuildingType.Habitat, SurfaceBuildingType.StorageFacility, SurfaceBuildingType.SolarArray,
+        SurfaceBuildingType.ResearchOutpost, SurfaceBuildingType.Factory,
+    };
+
+    static void Develop(float dtDays)
+    {
+        foreach (var b in SystemContext.AllBodies())
+        {
+            if (b == null || b.surface == null || !b.settled || b.owner == null
+                || b.owner == FactionManager.Player || FactionAI.ProfileFor(b.owner) == null) continue;
+            devClock.TryGetValue(b, out float t);
+            t += dtDays;
+            if (t < DevelopDays) { devClock[b] = t; continue; }
+            devClock[b] = 0f;
+
+            var built = SurfaceBuildManager.On(b);
+            if (!CapitalRange.HasSeat(b))
+            {
+                if (SurfaceBuildManager.FindSpot(b, SurfaceBuildingType.PlanetCapitol, out int cx, out int cy))
+                    SurfaceBuildManager.ForcePlace(b, SurfaceBuildingType.PlanetCapitol, cx, cy, 0);
+                continue;
+            }
+            int cap = Mathf.Min(14, 3 + b.population / 15);
+            if (built.Count >= cap) continue;
+            int start = built.Count % DevOrder.Length;
+            for (int k = 0; k < DevOrder.Length; k++)
+            {
+                var type = DevOrder[(start + k) % DevOrder.Length];
+                if (SurfaceBuildManager.FindSpot(b, type, out int x, out int y)
+                    && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) break;
+            }
+        }
+    }
 
     public static void Tick(float dtDays)
     {
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null || dtDays <= 0f) return;
+        Develop(dtDays);
 
         foreach (var f in FactionManager.All)
         {
