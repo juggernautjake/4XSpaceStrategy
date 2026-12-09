@@ -1,0 +1,83 @@
+Design Outline: 4X Space Strategy Core Systems
+(submitted by Jacob Maddux, 2026-12-08 — kept as written; the plan is in 2026-12-08-core-systems-plan.md)
+
+1. Logistics & Connectivity
+Overview: Goods, people, and power must physically move. Roads and interstellar routes turn isolated production into a functioning empire and enable specialization.
+Hierarchy:
+- Interstellar trade/travel routes (cargo, transport, civilians).
+- Planetary roads connecting cities (massive speed increase + specialization buffs).
+- Local labor/construction vehicles moving materials from storage to build sites.
+Clear statement: Every resource is an item that must be stored then moved. Roads are placed from a dedicated toolbox button (not civic buildings). Connected cities can draw up to 10% of each other's stockpiles (percentage raised by Society tech) and gain efficiency bonuses that reward specialization.
+
+2. Planetary Buildings, Capital Range & Build Tools
+Overview: Capitals define a build radius and power supply range. Logistics/civic buildings act as extenders. Players paint 1x1 buildings with brush support. Soft penalties apply just outside the hard range.
+Hierarchy:
+- Capital: default 6-tile hard range + power supply range. Minimum 5k storage.
+- Minor Society researches: each adds +1 tile to capital range (tech-tree padding).
+- Soft penalties just outside the hard range (efficiency drop or higher cost; exact values tuned later).
+- Logistics / civic buildings: extend range or capacity.
+- Power nodes: only link separate city power grids.
+- Storage facilities: 1x1 paint placement only. Each adds +1k storage to the capital and +1 Labor.
+- Toolbox (bottom right of planet surface map, with topography and bulldozer): road placement button + brush tools (sizes 1x1, 2x2, 3x3... and simple shapes).
+Clear statement: Growth radiates from capitals. The toolbox makes roads and mass placement fast and accessible. Each city tracks its own storage capacity.
+
+3. Planet Types (Simplified)
+Planets are defined by average temperature and 2-3 dominant base tile types. Water/ice and biosphere are modifier layers applied on top.
+
+4. Surface Grid Modifiers & Terraforming
+Water, ice, and biosphere exist as modifier layers. Changing them does not rewrite base tiles. Water can be moved between worlds. Higher-level sensor tech allows re-surveying planets for anomalies (yellow highlight on the surface grid + notification in the planet view).
+
+5. Celestial Body Resources & Health Points
+Every major body has World Material (linked to mass), Water, and optional Biomass. Hit Points are derived from mass.
+Rules:
+- Only dedicated planet-busting weapons meaningfully damage planet HP / World Material.
+- Certain bombardment ships with specific weapons damage surface cities and buildings and chip planet HP only slightly (not cost-effective without planet-busters).
+- Severe HP loss (example ~20%) can permanently reduce World Material by a small percentage. HP regenerates outside combat.
+- Deep Core Mining is required to deliberately harvest World Material.
+
+6. Technology Tree & Research System
+Three separate research pools (Physics, Society, Engineering), each with its own icon. Total research income appears at the top of the screen; hover or click shows the breakdown. This rewards specialization. Most hulls, components, buildings, upgrades, colonization methods, and terraforming steps are progression padding. Hidden rare technologies appear only when conditions are met and are invisible by default. Only unlocked technologies appear in menus.
+Early-game / Empire Creation: Basic corvette. Starting weapon type (energy, ballistic, or launcher). Starting FTL (hyperlane, Jump Drive, Wormhole generators that must be built, Fling Beacons, etc.). Basic mining, farming, power generation, capital, colony ships/buildings, roads, science vessels, scouts, and sensors.
+Branches:
+- Society: civic/logistics, capital range upgrades, terraforming, farming/biosphere, cargo/transport, storage, economy buffs. High-tier limited buildings boost logistics/capitals or agriculture.
+- Engineering: ship hulls and components, stations, kinetic weapons, armor, construction/factory/mining bays. High-tier limited buildings boost shipyards or industry (planet -> orbit -> system).
+- Physics: FTL, energy weapons, shields, sensors, thrusters, science systems. High-tier limited buildings expand sensors or enable planetary abilities.
+Sensors (Physics): Upgradeable. Improves fog-of-war range, science-ship surveying speed, and (at higher levels) anomaly re-surveys.
+Fog of War: Dark gray tint outside current sensor range. Previously viewed areas receive a lighter gray tint and freeze visually until viewed again.
+Weapons (unlockable): Kinetic (Railguns, Autocannons), Energy (Lasers, Ion Cannon), Explosives (Missiles, Torpedoes), Hangar Bay (fighters/bombers — capital and carrier hulls only). Starting weapons remain viable via upgrade techs. Different effectiveness profiles.
+Power Generators: Fission -> Fusion -> Antimatter -> Zero Point Energy (Z.P.E.). Trade cost-effectiveness against raw output.
+Thrusters: Chemical (starting: good speed/evasion, higher supply) -> Improved Chemical/Rocket -> Nuclear Thermal or Electrothermal (intermediary) -> Ion (nearly free, slow acceleration) -> Plasma (moderate supply, good efficiency) -> later Antimatter/Gravitic options.
+Armor: Tech-tree variants better against specific weapons. Rare crystalline (or similar) discovered via anomaly or debris research.
+Space Debris: Destroyed ships/stations leave researchable debris. Science ship grants percentage progress toward unknown component techs, or research points to the matching field if already known.
+Hidden Rare Technologies: Invisible by default. Triggered by research investment, specific hulls built, anomalies, rare ores, or debris. Examples: energy-focused hulls from heavy shield/energy investment, dreadnought-style armor hulls, stealth from deep sensors, crystalline/living armor, ZPE-linked reactors, alien-derived components.
+Fleet Logistics Technologies: Increase support fleet capacity and maximum component capacity in the designer. Later unlock: Cruiser as a support-fleet role. Advanced unlock: Battleship as a support-fleet role (for escorting dreadnoughts and titans).
+High-tier research buildings: Limited per empire. Grant strong buffs and create high-value targets. Enable planetary abilities (remote sensors, temporary shields, etc.).
+
+7. Material Transportation & Economy
+All materials are physical items stored in city stockpiles. Capital starts at 5k; each storage facility adds +1k and +1 Labor. Connected cities share up to 10% (upgradable). Labor vehicles deliver materials to construction sites once a build order is placed.
+
+8. Ship Design System
+Grid-based designer consistent with planetary building. Player selects hull type, then role, then customizes components. Larger hulls have more component capacity. Live stats update continuously. Weapon systems follow Star Ruler 2 rules. All sizes, capacities, and bonuses are tunable (especially in sandbox).
+Creation Flow: Select hull type. Select role (applies modest bonuses). Enter component build menu. Save design (at least one design must always remain per hull type; last design cannot be deleted).
+Hull Types, Sizes, Roles & Modest Bonuses (base sizes adjustable; bonuses typically 5-15%):
+- Fighter / Bomber squadrons (size 1): Interceptor (+evasion, +accuracy vs small) or Strike (+damage vs larger targets).
+- Corvette (size 2, support): Scout/Raider (+speed, +evasion, +sensors) or Light Escort (+PD/flak, +accuracy).
+- Missile / Torpedo Boat (size 4, support): Saturation (+missile/torpedo damage or fire rate) or Precision (+tracking and accuracy).
+- Gunship (size 4, support): Assault (+damage, +range) or Fire Support (+accuracy/tracking, +fire rate).
+- Destroyer (size 6, support): Screen (+HP/armor, +PD/flak) or Hunter (+damage and accuracy vs smaller ships).
+- Cruiser (size 10 — earliest flagship hull; support role unlocked later): Line Combatant (balanced damage + armor/HP), Carrier (+hangar efficiency, modest sensors/command), optional Escort (+PD and shield regen).
+- Battleship (size 16 — support role via advanced Fleet Logistics): Firepower (+damage, +range) or Bulwark (+HP, +armor, +shields).
+- Dreadnought (size 24): Heavy Assault (single role — +damage, +HP, modest armor).
+- Titan (size 30): Siege/Command (single role — +range and damage, small fleet aura, very high capacity).
+Flagships have exclusive fleet-command components. Higher Fleet Logistics techs raise support capacity and designer component limits.
+Ship Designer Window: Name field + random name generator. Hull type dropdown -> Role dropdown. Editable size. Live stats panel: power (requirement vs generation), sensor range, total HP, Armor Points, Shield Points + regeneration, movement speed, evasion, weapon-cluster damage/accuracy/tracking/fire rate (damage per day), point-defense values, and all active role bonuses. Role-specific extras: Labor for construction ships, survey speed + anomaly discovery chance for science ships, hangar output for carriers, etc. Save button. Defaults exist for every hull (generated or created in creative/sandbox mode).
+Weapon Grid Rules (Star Ruler 2 style): Gun component must be exposed on the hull edge. Adjacent matching weapon grids increase that weapon's stats. Supports spinal-style single large weapons (special hulls can further buff them) or multiple smaller weapons. Energy weapons have very high accuracy (not always 100%). Kinetic weapons have lower accuracy further reduced by target evasion. Mixed weapon, thruster, and power types are allowed.
+Point Defense: Tracking point-defense, Flak batteries (fighters/bombers), Point Defense Cannons / PDCs (missiles and torpedoes).
+Ship Visuals / Models: Either assign currently existing ship models to these hull types and roles, or generate ship looks procedurally from the shape and component layout created in the ship designer. Decide before heavy art production; test both in sandbox/creative mode.
+Clear statement: Roles give every military hull a clear, modest combat identity. The designer always shows the full result of hull + role + components. Sizes and bonuses stay data-driven for easy balancing.
+
+9. Empire AI
+AI builds necessary buildings, expands into nearby systems, exploits its worlds, and chooses research based on current needs across the three pools (not randomly). Personality weights can bias toward energy, kinetic, economic, or balanced paths and toward certain ship roles. Sandbox mode is recommended for testing.
+
+10. Sandbox / Creative Mode
+Place planets, solar systems, empires, debris, and anomalies. Adjust ship sizes, component capacities, role bonuses, and other balance values. Create and save default ship designs for every hull type. Test AI, fog of war, terraforming, planet HP, hidden techs, and designer visuals.

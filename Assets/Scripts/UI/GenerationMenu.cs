@@ -54,6 +54,20 @@ public class GenerationMenu : MonoBehaviour
         // who you are, and what that looks like. See CivIdentityPanel.
         CivIdentityPanel.Build(col, UpdateSummary);
 
+        // Empire creation choices (2026-12-08 outline §6): a starting weapon family and a starting FTL.
+        UIFactory.Label(col, "STARTING WEAPON", UITheme.SmallSize, UITheme.Accent, 16);
+        foreach (StartingWeapon w in System.Enum.GetValues(typeof(StartingWeapon)))
+        {
+            var wv = w;
+            UIFactory.Button(col, EmpireStart.WeaponName(wv), () => { EmpireStart.Weapon = wv; UpdateSummary(); }, 28);
+        }
+        UIFactory.Label(col, "STARTING FTL", UITheme.SmallSize, UITheme.Accent, 16);
+        foreach (StartingFtl f in System.Enum.GetValues(typeof(StartingFtl)))
+        {
+            var fv = f;
+            UIFactory.Button(col, EmpireStart.FtlName(fv), () => { EmpireStart.Ftl = fv; UpdateSummary(); }, 28);
+        }
+
         UIFactory.Label(col, "DIFFICULTY", UITheme.SmallSize, UITheme.Accent, 16);
         // Matches GameConfig.HomeHabitability / SecondOptionChance / SecondOptionMin.
         UIFactory.Button(col, "Easy  (world 95%+, likely a 2nd at 90%+, rich, fast research)", () => { selectedDifficulty = Difficulty.Easy; UpdateSummary(); }, 28);
@@ -95,7 +109,8 @@ public class GenerationMenu : MonoBehaviour
     {
         var s = SpeciesDatabase.Get(selectedSpecies);
         summary.text = $"<b>{s.name}</b> · <b>{selectedDifficulty}</b> · " +
-                       $"{Mathf.RoundToInt(systemsS.value)} systems";
+                       $"{Mathf.RoundToInt(systemsS.value)} systems\n" +
+                       $"{EmpireStart.WeaponName(EmpireStart.Weapon)} · {EmpireStart.FtlName(EmpireStart.Ftl)}";
     }
 
     public void Open()

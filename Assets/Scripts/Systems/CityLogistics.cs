@@ -1,0 +1,265 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// CITIES, STORAGE AND ROADS (2026-12-08 outline §1, §2, §7)
+//
+// CITIES. A world's cities are its seat of government (capitol / colony ship base) and its grown
+// Settlements, Towns and Cities. Every other building belongs to its NEAREST city (Chebyshev, ties to the
+// seat) — that city's district.
+//
+// STORAGE PER CITY. "Each city tracks its own storage capacity." The capital holds at least
+// DesignBalance.capitalMinStorage (5,000), plus every Storage Facility (+1,000 each) and depot in its
+// district; a grown settlement holds its own storage plus its district's. The empire's stockpile ceiling
+// (PlayerEconomy.Capacity) is the SUM of every city's — so storage really is somewhere, and the readout
+// can say where. (The stockpile itself is still one empire pool: per-city item ledgers with labour
+// vehicles carrying goods are the next step in the plan, see dev-requests/planning/2026-12-08-*.)
+//
+// ROADS. Two cities are CONNECTED when an unbroken chain of Road tiles (4-neighbour) runs between cells
+// touching their footprints, or their footprints touch. A network is a connected component of cities.
+// Connected cities:
+//   - SHARE STORAGE: each gets share% (10%, +5% per Logistics Networks tech) of the other cities' storage
+//     on top of its own — warehousing that serves the whole network.
+//   - BUILD FASTER: a world with any connected network builds DesignBalance.roadBuildSpeed (25%) faster.
+//   - SPECIALISE: a city's specialisation is the category (Industry / Agriculture / Science / Electrical)
+//     holding most of its district's tiles. Every building in a district gets +specialisationPerCity (5%)
+//     for each OTHER city on its network specialised in something ELSE (cap 25%) — trade between
+//     specialists, which is the outline's reward for specialising.
+//
+// Derived, never stored, recomputed when a world's buildings change (a cheap structural signature).
+// ============================================================================================
+public static class CityLogistics
+{
+    public class City
+    {
+        public PlacedBuilding building;
+        public List<Vector2Int> cells;
+        public bool isCapital;
+        public int network = -1;
+        public SurfaceBuildingCategory? specialisation;
+        public float ownStorage;       // its own building + district storage (capital floored at 5k)
+        public float sharedStorage;    // what the road network adds
+        public float Storage => ownStorage + sharedStorage;
+        public string Name => building?.Info != null ? building.Info.name : "City";
+    }
+
+    class WorldState
+    {
+        public int signature;
+        public int checkedFrame = -1;
+        public List<City> cities = new List<City>();
+        public Dictionary<PlacedBuilding, City> districtOf = new Dictionary<PlacedBuilding, City>();
+        public int networks;
+        public bool anyConnected;
+    }
+
+    static readonly Dictionary<CelestialBody, WorldState> states = new Dictionary<CelestialBody, WorldState>();
+
+    public static void Reset() => states.Clear();
+
+    public static bool IsCity(SurfaceBuildingType t) => CapitalRange.IsSeat(t) || CityGrowth.IsSettlement(t);
+
+    static int Signature(CelestialBody b)
+    {
+        unchecked
+        {
+            int h = 17;
+            foreach (var p in SurfaceBuildManager.On(b))
+                if (p != null) h = h * 31 + (p.type * 7919 + p.x * 131 + p.y * 17 + p.level + p.TileCount * 3);
+            h = h * 31 + TechEffects.CapitalRangeBonus + Mathf.RoundToInt(TechEffects.ShareBonus * 1000f);
+            return h;
+        }
+    }
+
+    // The signature walk is O(buildings), and the output formulas ask once per building per frame, so the
+    // check itself is memoised per frame: at most one walk per world per frame.
+    static WorldState State(CelestialBody b)
+    {
+        int frame = Time.frameCount;
+        if (states.TryGetValue(b, out var st) && st.checkedFrame == frame) return st;
+        int sig = Signature(b);
+        if (st == null || st.signature != sig)
+        {
+            st = Build(b);
+            st.signature = sig;
+            states[b] = st;
+        }
+        st.checkedFrame = frame;
+        return st;
+    }
+
+    public static float SharePercent => DesignBalance.Current.shareBase + TechEffects.ShareBonus;
+
+    static WorldState Build(CelestialBody b)
+    {
+        var st = new WorldState();
+        var buildings = SurfaceBuildManager.On(b);
+        foreach (var p in buildings)
+            if (p != null && IsCity(p.Type))
+                st.cities.Add(new City { building = p, cells = SurfaceBuildingDatabase.Footprint(p), isCapital = CapitalRange.IsSeat(p.Type) });
+        if (st.cities.Count == 0) return st;
+
+        // ---- districts: every building to its nearest city ----
+        var catTiles = new Dictionary<City, Dictionary<SurfaceBuildingCategory, int>>();
+        foreach (var p in buildings)
+        {
+            if (p == null || IsCity(p.Type)) continue;
+            var cells = SurfaceBuildingDatabase.Footprint(p);
+            if (cells == null || cells.Count == 0) continue;
+            City best = null; int bestD = int.MaxValue;
+            foreach (var c in st.cities)
+            {
+                int d = Dist(c.cells, cells[0]);
+                if (d < bestD || (d == bestD && c.isCapital)) { bestD = d; best = c; }
+            }
+            if (best == null) continue;
+            st.districtOf[p] = best;
+            var info = p.Info;
+            if (info == null) continue;
+            best.ownStorage += SurfaceOutput.Storage(p);
+            if (info.category == SurfaceBuildingCategory.Civil || info.category == SurfaceBuildingCategory.Military) continue;
+            if (!catTiles.TryGetValue(best, out var m)) catTiles[best] = m = new Dictionary<SurfaceBuildingCategory, int>();
+            m.TryGetValue(info.category, out int n);
+            m[info.category] = n + p.TileCount;
+        }
+
+        foreach (var c in st.cities)
+        {
+            c.ownStorage += SurfaceOutput.Storage(c.building);
+            if (c.isCapital) c.ownStorage = Mathf.Max(DesignBalance.Current.capitalMinStorage, c.ownStorage);
+            if (catTiles.TryGetValue(c, out var m))
+            {
+                int top = 0;
+                foreach (var kv in m) if (kv.Value > top) { top = kv.Value; c.specialisation = kv.Key; }
+            }
+        }
+
+        // ---- road networks ----
+        var road = new HashSet<Vector2Int>();
+        foreach (var p in buildings)
+            if (p != null && p.Type == SurfaceBuildingType.Road)
+                foreach (var c in SurfaceBuildingDatabase.Footprint(p)) road.Add(c);
+
+        var parent = new int[st.cities.Count];
+        for (int i = 0; i < parent.Length; i++) parent[i] = i;
+        int Find(int k) { while (parent[k] != k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
+        void Union(int ua, int ub) { ua = Find(ua); ub = Find(ub); if (ua != ub) parent[ua] = ub; }
+
+        // Which city owns each footprint cell, for the walk to recognise arrival.
+        var cityAt = new Dictionary<Vector2Int, int>();
+        for (int i = 0; i < st.cities.Count; i++)
+            foreach (var c in st.cities[i].cells) cityAt[c] = i;
+
+        for (int i = 0; i < st.cities.Count; i++)
+        {
+            var seen = new HashSet<Vector2Int>();
+            var q = new Queue<Vector2Int>();
+            foreach (var c in st.cities[i].cells)
+                foreach (var n in Neighbours(c))
+                {
+                    if (cityAt.TryGetValue(n, out int other) && other != i) Union(i, other);   // footprints touch
+                    if (road.Contains(n) && seen.Add(n)) q.Enqueue(n);
+                }
+            while (q.Count > 0)
+            {
+                var cur = q.Dequeue();
+                foreach (var n in Neighbours(cur))
+                {
+                    if (cityAt.TryGetValue(n, out int other) && other != i) Union(i, other);
+                    if (road.Contains(n) && seen.Add(n)) q.Enqueue(n);
+                }
+            }
+        }
+
+        var netIds = new Dictionary<int, int>();
+        var netSize = new Dictionary<int, int>();
+        for (int i = 0; i < st.cities.Count; i++)
+        {
+            int r = Find(i);
+            if (!netIds.TryGetValue(r, out int id)) { id = netIds.Count; netIds[r] = id; }
+            st.cities[i].network = id;
+            netSize.TryGetValue(id, out int sz); netSize[id] = sz + 1;
+        }
+        st.networks = netIds.Count;
+
+        // ---- sharing ----
+        float share = SharePercent;
+        foreach (var c in st.cities)
+        {
+            if (netSize[c.network] < 2) continue;
+            st.anyConnected = true;
+            foreach (var o in st.cities)
+                if (o != c && o.network == c.network) c.sharedStorage += o.ownStorage * share;
+        }
+        return st;
+    }
+
+    static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
+    static IEnumerable<Vector2Int> Neighbours(Vector2Int c) { foreach (var d in Dirs) yield return c + d; }
+
+    static int Dist(List<Vector2Int> cells, Vector2Int at)
+    {
+        int best = int.MaxValue;
+        if (cells == null) return best;
+        foreach (var c in cells) { int d = Mathf.Max(Mathf.Abs(c.x - at.x), Mathf.Abs(c.y - at.y)); if (d < best) best = d; }
+        return best;
+    }
+
+    // ---- queries ----
+    public static List<City> CitiesOf(CelestialBody b) => b == null ? new List<City>() : State(b).cities;
+
+    /// Everything this world can store: its cities (with network sharing), plus anything standing on a
+    /// world that has no city at all.
+    public static float WorldStorage(CelestialBody b)
+    {
+        if (b == null) return 0f;
+        var st = State(b);
+        if (st.cities.Count == 0)
+        {
+            float loose = 0f;
+            foreach (var p in SurfaceBuildManager.On(b)) if (p != null) loose += SurfaceOutput.Storage(p);
+            return loose;
+        }
+        float sum = 0f;
+        foreach (var c in st.cities) sum += c.Storage;
+        return sum;
+    }
+
+    /// The road build-speed bonus for this world (0 without a connected network).
+    public static float RoadSpeedBonus(CelestialBody b)
+        => b != null && State(b).anyConnected ? DesignBalance.Current.roadBuildSpeed : 0f;
+
+    /// The specialisation bonus for one building (see the header).
+    public static float SpecialisationBonus(CelestialBody b, PlacedBuilding p)
+    {
+        if (b == null || p == null) return 0f;
+        var st = State(b);
+        if (!st.anyConnected || !st.districtOf.TryGetValue(p, out var home) || home.specialisation == null) return 0f;
+        int partners = 0;
+        foreach (var c in st.cities)
+            if (c != home && c.network == home.network && c.specialisation != null && c.specialisation != home.specialisation) partners++;
+        var bal = DesignBalance.Current;
+        return Mathf.Min(bal.specialisationCap, partners * bal.specialisationPerCity);
+    }
+
+    public static City DistrictOf(CelestialBody b, PlacedBuilding p)
+        => b != null && p != null && State(b).districtOf.TryGetValue(p, out var c) ? c : null;
+
+    /// For the planet overview: one line per city.
+    public static string Readout(CelestialBody b)
+    {
+        var st = State(b);
+        if (st.cities.Count == 0) return "<color=#9FB4C8>No cities yet.</color>";
+        var sb = new System.Text.StringBuilder();
+        foreach (var c in st.cities)
+        {
+            sb.Append($"<b>{c.Name}</b>{(c.isCapital ? " (capital)" : "")}: storage {c.ownStorage:0}");
+            if (c.sharedStorage > 0.5f) sb.Append($" <color=#4DFF6E>+{c.sharedStorage:0} via roads</color>");
+            if (c.specialisation != null) sb.Append($" · {c.specialisation}");
+            sb.Append($" · network {c.network + 1}\n");
+        }
+        sb.Append($"<color=#9FB4C8>Road-connected cities share {SharePercent * 100f:0}% of storage" +
+                  (st.anyConnected ? $"; this world builds {DesignBalance.Current.roadBuildSpeed * 100f:0}% faster." : ". Join them with roads from the toolbox.") + "</color>");
+        return sb.ToString();
+    }
+}

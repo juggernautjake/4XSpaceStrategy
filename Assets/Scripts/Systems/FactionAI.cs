@@ -261,7 +261,7 @@ public class FactionAI : MonoBehaviour
         return Mathf.Max(5, Mathf.RoundToInt(size * Mathf.Lerp(2f, 18f, habF) * (0.7f + fert * 0.6f)));
     }
 
-    static void Settle(CelestialBody b, Faction f, Species species, bool homeworld)
+    public static void Settle(CelestialBody b, Faction f, Species species, bool homeworld)   // public for the Sandbox (2026-12-08)
     {
         if (b == null || f == null) return;
         b.owner = f;

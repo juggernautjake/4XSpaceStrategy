@@ -62,6 +62,8 @@ public static class GameBootstrap
         Safe("SurveyScanFx", () => SurveyScanFx.Create());                // scan rings and fans on worlds being surveyed
         Safe("ZoomFieldRenderer", () => ZoomFieldRenderer.Create());      // each planet's orbital / camera-lock field
         Safe("SystemFog", () => SystemFog.Create());                      // unexplored systems: star only, revealed live on arrival
+        Safe("CoreSystemsTicker", () => CoreSystemsTicker.Create());      // 2026-12-08: reveals, planet HP, debris, rival research, re-surveys
+        Safe("FogTint", () => FogTint.Create());                          // 2026-12-08: grey tint outside sensor range, lighter where seen before
         // Bottom-right Gravity Wells switch. Built BEFORE the windows so any window dragged over the
         // corner draws on top of it rather than under it.
         Safe("MapGridToggle", () => MapGridToggle.Create(canvas.transform));
@@ -104,6 +106,8 @@ public static class GameBootstrap
         Safe("SystemSummaryWindow", () => SystemSummaryWindow.Create(canvas.transform));
         Safe("ViewEditorWindow", () => ViewEditorWindow.Create(canvas.transform));
         Safe("ObjectVisibilityWindow", () => ObjectVisibilityWindow.Create(canvas.transform));   // Dev Mode: hide / delete anything in the galaxy
+        Safe("ShipDesignerWindow", () => ShipDesignerWindow.Create(canvas.transform));   // 2026-12-08: grid ship designer (HUD "Design")
+        Safe("SandboxWindow", () => SandboxWindow.Create(canvas.transform));             // 2026-12-08: Dev Mode balance editor + placement tools
         Safe("PlanetGlobeWindow", () => PlanetGlobeWindow.Create(canvas.transform));
         // Sibling order here does not matter — the menus are created after this. Open() calls
         // SetAsLastSibling(), which is what actually puts it in front of everything.

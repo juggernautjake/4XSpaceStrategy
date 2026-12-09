@@ -54,8 +54,12 @@ using UnityEngine;
 public static class SurfaceOutput
 {
     /// Siting x size x tech x condition x power x synergy: what a consumer-side output is scaled by.
+    ///
+    /// 2026-12-08: x the capital-range soft band (CapitalRange.OutputMult) and the road network's
+    /// specialisation bonus (CityLogistics) — both 1 / 0 on a world without a capitol or roads.
     public static float Run(CelestialBody b, PlacedBuilding p)
-        => p.OutputMult * PowerGrid.PowerFactor(b, p) * (1f + SurfaceSynergy.Bonus(b, p));
+        => p.OutputMult * PowerGrid.PowerFactor(b, p) * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p))
+         * CapitalRange.OutputMult(b, p);
 
     public static float Metal(CelestialBody b, PlacedBuilding p)
         => p?.Info == null || p.Info.metalPerSec <= 0f ? 0f : p.Info.metalPerSec * Run(b, p) * TechEffects.OreYieldMult;
@@ -70,7 +74,8 @@ public static class SurfaceOutput
     /// A generator's output. Plants are not throttled by the grid they feed; the switchyard is synergy.
     public static float Energy(CelestialBody b, PlacedBuilding p)
         => p?.Info == null || p.Info.energyPerSec <= 0f ? 0f
-         : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
+         : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p))
+           * CapitalRange.OutputMult(b, p);
 
     /// Storage ceiling this building adds. A drawn depot bigger than its authored footprint holds
     /// proportionally more (it used to hold the same whatever size it was drawn); never less than before.
@@ -139,7 +144,9 @@ public static class Industry
     public static float PotentialBonus(CelestialBody b) => Mathf.Min(MaxSpeedBonus, Points(b) * SpeedPerPoint);
 
     /// What construction on this world runs at: 1 + bonus x fed. 1 when nothing is building.
-    public static float SpeedMult(CelestialBody b) => Busy(b) ? 1f + PotentialBonus(b) * Fed(b) : 1f;
+    /// x roads (2026-12-08): a world whose cities are joined by road builds faster (CityLogistics).
+    public static float SpeedMult(CelestialBody b)
+        => (Busy(b) ? 1f + PotentialBonus(b) * Fed(b) : 1f) * (1f + CityLogistics.RoadSpeedBonus(b));
 
     /// Metal/s the factories ask for right now.
     public static float MetalDemand(CelestialBody b) => Busy(b) ? UsefulPoints(b) * MetalPerPoint : 0f;

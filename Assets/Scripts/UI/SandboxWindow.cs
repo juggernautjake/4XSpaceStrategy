@@ -1,0 +1,231 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+using TMPro;
+
+// ============================================================================================
+// SANDBOX / CREATIVE MODE (2026-12-08 outline §10) — Dev Mode only
+//
+// Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B. Four sections:
+//   BALANCE  — live sliders over DesignBalance: capital range and soft band, storage, sharing, roads,
+//              fleet logistics, planet HP, sensors, debris; a hull's size range and component capacity;
+//              a role's bonuses. Save writes persistentDataPath/design-balance.json (read on every start),
+//              Reset deletes it. Edits apply immediately to everything that reads DesignBalance.
+//   PLACE    — on the selected world: add an anomaly, drop a debris field, hand it to a rival empire
+//              (FactionAI.Settle), bombard it / strike it with a planetcracker (to test planet HP); add a
+//              whole new star system to the galaxy; spawn a test battle.
+//   DESIGNS  — save the designer's current designs as every hull's DEFAULT (ShipDesignLibrary).
+//   TEST     — reveal every hidden tech, toggle the fog tint, and each rival's research state (AI).
+// Closes itself when Dev Mode goes off, like the Objects window.
+// ============================================================================================
+public class SandboxWindow : MonoBehaviour
+{
+    public static SandboxWindow Instance;
+
+    GameObject root;
+    RectTransform list;
+    TMP_Text aiText, statusText;
+    int hullIndex, roleIndex;
+
+    public static void Create(Transform parent)
+    {
+        if (Instance != null) return;
+        var go = new GameObject("SandboxWindow");
+        go.transform.SetParent(parent, false);
+        Instance = go.AddComponent<SandboxWindow>();
+        Instance.Build(parent);
+    }
+
+    void Build(Transform parent)
+    {
+        var content = UIFactory.Window(parent, "Sandbox", new Vector2(560, 700), out root, out _);
+        root.GetComponent<RectTransform>().anchoredPosition = new Vector2(300, 0);
+        UIFactory.ScrollView(content, out list);
+        GameMode.OnChanged += OnModeChanged;
+        root.SetActive(false);
+    }
+
+    void OnDestroy() { GameMode.OnChanged -= OnModeChanged; }
+    void OnModeChanged() { if (!GameMode.DevMode && root != null) root.SetActive(false); }
+
+    public void Toggle()
+    {
+        if (!GameMode.DevMode)
+        {
+            NotificationManager.Instance?.Push("Sandbox", "The sandbox is part of Dev Mode — switch Dev Mode on first.", null, NotifKind.Info);
+            return;
+        }
+        bool show = !root.activeSelf;
+        root.SetActive(show);
+        if (show) { root.GetComponent<RectTransform>().SetAsLastSibling(); Rebuild(); }
+    }
+
+    void Update()
+    {
+        if (Input.GetKey(KeyCode.LeftControl) && Input.GetKey(KeyCode.LeftShift) && Input.GetKeyDown(KeyCode.B) && !UIFactory.IsTypingInField())
+            Toggle();
+        if (root != null && root.activeSelf && aiText != null && Time.frameCount % 30 == 0) aiText.text = AiReadout();
+    }
+
+    void Status(string s, bool good = true)
+    {
+        if (statusText == null) return;
+        statusText.text = s; statusText.color = good ? UITheme.Good : UITheme.Warn;
+    }
+
+    void Rebuild()
+    {
+        for (int i = list.childCount - 1; i >= 0; i--) Destroy(list.GetChild(i).gameObject);
+        var d = DesignBalance.Current;
+        statusText = UIFactory.WrapText(list, "", UITheme.SmallSize, UITheme.Good);
+
+        Section("BALANCE");
+        Int("Capital hard range (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
+        Int("Soft band past it (tiles)", d.softBand, 0, 6, v => d.softBand = v);
+        Float("Soft band output", d.softOutputMult, 0.2f, 1f, v => d.softOutputMult = v);
+        Int("Logistics Hub range", d.extenderRange, 1, 10, v => d.extenderRange = v);
+        Float("Capital minimum storage", d.capitalMinStorage, 1000f, 20000f, v => d.capitalMinStorage = v, "F0");
+        Float("Storage Facility storage", d.storageFacilityStorage, 100f, 5000f, v => d.storageFacilityStorage = v, "F0");
+        Float("Road-connected share", d.shareBase, 0f, 0.5f, v => d.shareBase = v, "F2");
+        Float("Road build speed bonus", d.roadBuildSpeed, 0f, 1f, v => d.roadBuildSpeed = v, "F2");
+        Float("Specialisation bonus per city", d.specialisationPerCity, 0f, 0.2f, v => d.specialisationPerCity = v, "F2");
+        Int("Support ships per flagship (base)", d.supportCapacityBase, 0, 20, v => d.supportCapacityBase = v);
+        Int("Designer components per Fleet Logistics", d.componentLimitPerTech, 0, 10, v => d.componentLimitPerTech = v);
+        Float("Planet HP per Earth mass", d.hpPerMass, 1000f, 50000f, v => d.hpPerMass = v, "F0");
+        Float("Severe-loss threshold", d.severeLossThreshold, 0.05f, 0.6f, v => d.severeLossThreshold = v, "F2");
+        Float("Planet HP regen per day", d.hpRegenPerDay, 0f, 0.1f, v => d.hpRegenPerDay = v, "F3");
+        Float("Debris study days", d.debrisStudyDays, 5f, 200f, v => d.debrisStudyDays = v, "F0");
+
+        // ---- one hull ----
+        var hulls = d.hulls;
+        hullIndex = Mathf.Clamp(hullIndex, 0, hulls.Count - 1);
+        var h = hulls[hullIndex];
+        Stepper($"Hull: {h.name}", () => { hullIndex = (hullIndex + hulls.Count - 1) % hulls.Count; roleIndex = 0; Rebuild(); },
+                                   () => { hullIndex = (hullIndex + 1) % hulls.Count; roleIndex = 0; Rebuild(); });
+        Int("  size", h.size, 1, 60, v => h.size = v);
+        Int("  min size", h.minSize, 1, 60, v => h.minSize = v);
+        Int("  max size", h.maxSize, 1, 80, v => h.maxSize = v);
+        Int("  component capacity", h.baseComponents, 1, 40, v => h.baseComponents = v);
+        Float("  base speed", h.baseSpeed, 1f, 20f, v => h.baseSpeed = v);
+        Float("  base evasion", h.baseEvasion, 0f, 0.6f, v => h.baseEvasion = v, "F2");
+
+        // ---- one role of that hull ----
+        var roles = new List<RoleBalance>(DesignBalance.RolesFor(h.id));
+        if (roles.Count > 0)
+        {
+            roleIndex = Mathf.Clamp(roleIndex, 0, roles.Count - 1);
+            var r = roles[roleIndex];
+            Stepper($"Role: {r.name}", () => { roleIndex = (roleIndex + roles.Count - 1) % roles.Count; Rebuild(); },
+                                       () => { roleIndex = (roleIndex + 1) % roles.Count; Rebuild(); });
+            Float("  damage", r.damage, -0.3f, 0.5f, v => r.damage = v, "F2");
+            Float("  accuracy", r.accuracy, -0.3f, 0.5f, v => r.accuracy = v, "F2");
+            Float("  evasion", r.evasion, -0.3f, 0.5f, v => r.evasion = v, "F2");
+            Float("  speed", r.speed, -0.3f, 0.5f, v => r.speed = v, "F2");
+            Float("  hull", r.hp, -0.3f, 0.5f, v => r.hp = v, "F2");
+            Float("  armour", r.armor, -0.3f, 0.5f, v => r.armor = v, "F2");
+            Float("  shields", r.shields, -0.3f, 0.5f, v => r.shields = v, "F2");
+            Float("  point defense", r.pointDefense, -0.3f, 0.5f, v => r.pointDefense = v, "F2");
+            Float("  range", r.range, -0.3f, 0.5f, v => r.range = v, "F2");
+        }
+
+        Row(("Save balance", () => { bool ok = DesignBalance.SaveUser(out string where); Status(ok ? $"Saved to {where}" : "Could not save (see console).", ok); }),
+            ("Reset to defaults", () => { DesignBalance.ResetUser(); Status("Balance reset to the defaults."); Rebuild(); }));
+
+        Section("PLACE (on the selected world)");
+        Row(("Add anomaly", () => WithWorld(b => { AnomalyResurvey.AddFind(b); Status($"Anomaly added on {b.name}."); })),
+            ("Drop debris", () => WithWorld(b =>
+            {
+                var at = b.visualObject != null ? b.visualObject.transform.position + Vector3.right * 3f : Vector3.zero;
+                DebrisManager.Spawn(at, "HID_ALIEN", "Sandbox wreckage");
+                Status($"Debris field placed beside {b.name}.");
+            })));
+        Row(("Bombard (500)", () => WithWorld(b => Status($"{b.name}: {PlanetHealth.Damage(b, 500f, WeaponFamily.Bombard):0} HP lost; surface damaged."))),
+            ("Planetcracker (5000)", () => WithWorld(b => Status($"{b.name}: {PlanetHealth.Damage(b, 5000f, WeaponFamily.PlanetBuster):0} HP lost."))));
+        Row(("Give to a rival empire", () => WithWorld(b =>
+            {
+                Faction f = null;
+                foreach (var x in FactionManager.All) if (x != null && x.relation != FactionRelation.Player && FactionAI.ProfileFor(x) != null && x != b.owner) { f = x; break; }
+                if (f == null) { Status("No rival empires in this galaxy.", false); return; }
+                FactionAI.Settle(b, f, FactionAI.SpeciesOf(f), true);
+                Status($"{b.name} now belongs to {f.name}.");
+            })),
+            ("Add a star system", AddSystem));
+        Row(("Spawn a test battle", () => { DevBattle.Spawn(); Status("Battle spawned (Ctrl+Shift+E does the same)."); }),
+            ("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
+
+        Section("DESIGNS");
+        Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
+            ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
+
+        Section("TEST");
+        Row(("Reveal hidden techs", () =>
+            {
+                foreach (var t in TechDatabase.All) if (t.hidden) TechManager.Reveal(t, "Sandbox.");
+                Status("Every hidden technology revealed.");
+            }),
+            ("Fog tint: " + (FogTint.Enabled ? "on" : "off"), () => { FogTint.Enabled = !FogTint.Enabled; Rebuild(); }));
+        UIFactory.WrapText(list, "<b>Rival research (AI)</b>", UITheme.SmallSize, UITheme.Accent);
+        aiText = UIFactory.WrapText(list, AiReadout(), UITheme.SmallSize, UITheme.Text);
+    }
+
+    static string AiReadout()
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var f in FactionManager.All)
+        {
+            if (f == null || f.relation == FactionRelation.Player || FactionAI.ProfileFor(f) == null) continue;
+            sb.Append($"<b>{f.name}</b>: {FactionResearch.Summary(f)}\n");
+        }
+        return sb.Length > 0 ? sb.ToString() : "<color=#9FB4C8>No rival empires.</color>";
+    }
+
+    void WithWorld(System.Action<CelestialBody> act)
+    {
+        var b = PlanetUI.Selected;
+        if (b == null) { Status("Select a world first.", false); return; }
+        act(b);
+    }
+
+    void AddSystem()
+    {
+        var gm = GameManager.Instance;
+        var g = SystemContext.Galaxy;
+        if (gm == null || g == null || gm.solarSystemGenerator == null) { Status("No galaxy to add to.", false); return; }
+        int i = g.systems.Count;
+        GalaxyGenerator.AddSystem(g, gm.solarSystemGenerator, i, i + 1);
+        SpeciesManager.RecomputeWorld();
+        gm.RebuildVisuals();
+        Status($"Added {g.systems[i].name} at the galaxy's rim (experimental: worlds are generated but not modifier-rolled).");
+    }
+
+    // ---- layout helpers ----
+    void Section(string title) => UIFactory.WrapText(list, $"\n<b>{title}</b>", UITheme.BodySize, UITheme.Accent);
+
+    void Int(string label, int value, int min, int max, System.Action<int> set)
+        => UIFactory.LabeledSlider(list, label, min, max, value, v => { set(Mathf.RoundToInt(v)); DesignBalance.NotifyChanged(); }, "F0")
+                    .wholeNumbers = true;
+
+    void Float(string label, float value, float min, float max, System.Action<float> set, string fmt = "F1")
+        => UIFactory.LabeledSlider(list, label, min, max, value, v => { set(v); DesignBalance.NotifyChanged(); }, fmt);
+
+    void Stepper(string label, System.Action prev, System.Action next)
+    {
+        var row = UIFactory.NewUI(list, "Stepper");
+        var hl = row.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 4; hl.childControlWidth = true; hl.childControlHeight = true; hl.childForceExpandWidth = false;
+        UIFactory.AddLayout(row, 28);
+        var a = UIFactory.Button(row.transform, "<", prev, 26); a.GetComponent<LayoutElement>().preferredWidth = 30;
+        var t = UIFactory.Text(row.transform, $"<b>{label}</b>", UITheme.BodySize, UITheme.Text, TextAlignmentOptions.Center);
+        t.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1;
+        var b = UIFactory.Button(row.transform, ">", next, 26); b.GetComponent<LayoutElement>().preferredWidth = 30;
+    }
+
+    void Row(params (string label, System.Action act)[] buttons)
+    {
+        var row = UIFactory.NewUI(list, "Row");
+        var hl = row.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 4; hl.childControlWidth = true; hl.childControlHeight = true; hl.childForceExpandWidth = true;
+        UIFactory.AddLayout(row, 28);
+        foreach (var (label, act) in buttons) UIFactory.Button(row.transform, label, act, 26);
+    }
+}

@@ -1,0 +1,174 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// SPACE DEBRIS (2026-12-08 outline §6)
+//
+// "Destroyed ships/stations leave researchable debris. Science ship grants percentage progress toward
+// unknown component techs, or research points to the matching field if already known."
+//
+// SPAWN: CombatManager.Destroy calls SpawnFrom(victim) for every ship or station destroyed. The field
+// remembers which TECH its wreckage teaches — a rival's or a derelict's hull points at the hidden
+// Xeno-Derived Components; otherwise the tech behind the dead hull's main weapon family, armour or class —
+// and which research pool that tech belongs to.
+//
+// STUDY: any of the player's ships that can research (UnitInfo.canResearch — science ships, research
+// vessels) within DesignBalance.debrisStudyRadius of a field studies it automatically; it takes
+// debrisStudyDays with one ship, faster with more. On completion:
+//   - the tech is UNKNOWN to the player  -> debrisTechProgress (25%) of it (TechManager.AddInsight), which
+//     reveals a hidden tech and finishes it outright at 100%;
+//   - the tech is already known          -> debrisResearchPoints (60) into that tech's pool.
+// The field is then used up. Fields are saved (CoreSystemsDTO.debris) and drawn as a dim scatter.
+// ============================================================================================
+public class DebrisField
+{
+    public int id;
+    public Vector3 position;
+    public string tech;            // what its wreckage can teach
+    public string source;          // "Cruiser wreckage", for the readout
+    public float progress;         // 0..1
+    [System.NonSerialized] public GameObject visual;
+}
+
+[System.Serializable]
+public class DebrisDTO
+{
+    public int id;
+    public float x, y, z, progress;
+    public string tech, source;
+}
+
+public static class DebrisManager
+{
+    static readonly List<DebrisField> fields = new List<DebrisField>();
+    static int nextId = 1;
+    static Transform root;
+
+    public static IReadOnlyList<DebrisField> All => fields;
+
+    public static void Reset()
+    {
+        foreach (var f in fields) if (f.visual != null) Object.Destroy(f.visual);
+        fields.Clear();
+        nextId = 1;
+    }
+
+    /// What a destroyed unit's wreckage can teach.
+    static string TechFor(Unit u)
+    {
+        if (u == null) return "EN_ARMOR1";
+        if (u.owner != FactionManager.Player) return "HID_ALIEN";
+        var info = u.Info;
+        if (info != null && info.isStation) return "EN_FOUNDRY";
+        switch (u.type)
+        {
+            case UnitType.Dreadnought: return "EN_HULL6";
+            case UnitType.Carrier: return "EN_HANGAR";
+            case UnitType.Cruiser: return "EN_HULL4";
+            case UnitType.Frigate: return "EN_HULL3";
+            default: return "EN_ARMOR2";
+        }
+    }
+
+    public static DebrisField SpawnFrom(Unit victim, Vector3 at)
+    {
+        if (victim == null) return null;
+        string what = victim.Info != null ? victim.Info.name : "vessel";
+        return Spawn(at, TechFor(victim), $"{what} wreckage");
+    }
+
+    public static DebrisField Spawn(Vector3 at, string tech, string source)
+    {
+        var f = new DebrisField { id = nextId++, position = at, tech = tech, source = source };
+        fields.Add(f);
+        Draw(f);
+        return f;
+    }
+
+    static void Draw(DebrisField f)
+    {
+        if (root == null) root = new GameObject("DebrisFields").transform;
+        var go = new GameObject("Debris_" + f.id);
+        go.transform.SetParent(root, false);
+        go.transform.position = f.position;
+        var rng = new System.Random(f.id * 7919);
+        var mat = SpaceMaterials.Unlit(new Color(0.55f, 0.50f, 0.45f));
+        for (int i = 0; i < 7; i++)
+        {
+            var bit = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var col = bit.GetComponent<Collider>();
+            if (col != null) Object.Destroy(col);   // clicks belong to the ships and worlds around it
+            bit.transform.SetParent(go.transform, false);
+            bit.transform.localPosition = new Vector3((float)rng.NextDouble() - 0.5f, ((float)rng.NextDouble() - 0.5f) * 0.3f, (float)rng.NextDouble() - 0.5f) * 1.6f;
+            bit.transform.localRotation = Quaternion.Euler((float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 360f, 0f);
+            bit.transform.localScale = Vector3.one * (0.08f + (float)rng.NextDouble() * 0.12f);
+            bit.GetComponent<Renderer>().sharedMaterial = mat;
+        }
+        f.visual = go;
+    }
+
+    public static void Tick(float dtDays)
+    {
+        if (fields.Count == 0 || UnitManager.Instance == null) return;
+        var bal = DesignBalance.Current;
+        float r2 = bal.debrisStudyRadius * bal.debrisStudyRadius;
+        List<DebrisField> done = null;
+        foreach (var f in fields)
+        {
+            int ships = 0;
+            foreach (var u in UnitManager.Instance.Units)
+            {
+                if (u == null || u.owner != FactionManager.Player || u.Info == null || !u.Info.canResearch) continue;
+                if ((CombatManager.PosOf(u) - f.position).sqrMagnitude <= r2) ships++;
+            }
+            if (ships == 0) continue;
+            f.progress += dtDays / Mathf.Max(1f, bal.debrisStudyDays) * Mathf.Sqrt(ships);
+            if (f.progress >= 1f) (done ??= new List<DebrisField>()).Add(f);
+        }
+        if (done == null) return;
+        foreach (var f in done) Complete(f);
+    }
+
+    static void Complete(DebrisField f)
+    {
+        var bal = DesignBalance.Current;
+        var t = TechDatabase.Get(f.tech);
+        string body;
+        if (t != null && !TechManager.IsResearched(t.id))
+        {
+            bool finished = TechManager.AddInsight(t.id, bal.debrisTechProgress, $"Studied from {f.source}.");
+            body = finished ? $"The wreckage completed our understanding of {t.name}."
+                            : $"+{bal.debrisTechProgress * 100f:0}% toward {t.name} ({TechManager.InsightOf(t.id) * 100f:0}% understood).";
+        }
+        else
+        {
+            var pool = t != null ? t.Pool : ResearchPool.Engineering;
+            ResearchManager.AddPoints(pool, bal.debrisResearchPoints);
+            body = $"+{bal.debrisResearchPoints} {pool} research from technology we already know.";
+        }
+        NotificationManager.Instance?.Push($"Debris studied: {f.source}", body, null, NotifKind.Research);
+        if (f.visual != null) Object.Destroy(f.visual);
+        fields.Remove(f);
+    }
+
+    public static List<DebrisDTO> Export()
+    {
+        var l = new List<DebrisDTO>();
+        foreach (var f in fields)
+            l.Add(new DebrisDTO { id = f.id, x = f.position.x, y = f.position.y, z = f.position.z, progress = f.progress, tech = f.tech, source = f.source });
+        return l;
+    }
+
+    public static void Import(List<DebrisDTO> list)
+    {
+        Reset();
+        if (list == null) return;
+        foreach (var d in list)
+        {
+            var f = new DebrisField { id = d.id, position = new Vector3(d.x, d.y, d.z), progress = d.progress, tech = d.tech, source = d.source };
+            fields.Add(f);
+            if (f.id >= nextId) nextId = f.id + 1;
+            Draw(f);
+        }
+    }
+}

@@ -81,6 +81,11 @@ public class ResearchWindow : MonoBehaviour
         sb.Append(GameMode.DevMode ? 'D' : '-').Append(DevCheats.AllTechGranted ? 'A' : '-').Append('|');
         sb.Append(EmpireTech.Level).Append('|').Append(AncientLore.SchematicsFound).Append('|');
         sb.Append(TechManager.TotalCapacity).Append('|');
+        // Hidden techs join the list the moment they are revealed; focus changes re-caption the buttons.
+        sb.Append(TechManager.RevealedCount).Append('|');
+        foreach (ResearchPool rp in System.Enum.GetValues(typeof(ResearchPool)))
+            sb.Append(Mathf.RoundToInt(ResearchManager.Focus(rp) * 100f)).Append(',');
+        sb.Append('|');
         foreach (var t in TechDatabase.All) if (TechManager.IsResearched(t.id)) sb.Append(t.id).Append(',');
         sb.Append('|');
         foreach (var info in OreDatabase.All())
@@ -330,7 +335,9 @@ public class ResearchWindow : MonoBehaviour
     {
         if (root == null || !root.activeSelf) return;
 
-        header.text = $"Research Points: <b>{ResearchManager.ResearchPoints}</b>";
+        header.text = $"Research: {GameHUD.PoolTag(ResearchPool.Physics)} <b>{ResearchManager.PoolPoints(ResearchPool.Physics)}</b>   " +
+                      $"{GameHUD.PoolTag(ResearchPool.Society)} <b>{ResearchManager.PoolPoints(ResearchPool.Society)}</b>   " +
+                      $"{GameHUD.PoolTag(ResearchPool.Engineering)} <b>{ResearchManager.PoolPoints(ResearchPool.Engineering)}</b>";
 
         if (!QueueDragHandle.Dragging)
         {
@@ -357,6 +364,7 @@ public class ResearchWindow : MonoBehaviour
         {
             case TechBranch.Expansion: return "Expansion & Terraforming";
             case TechBranch.Doctrine:  return "Doctrines";
+            case TechBranch.Hidden:    return "Rare Discoveries";
             case TechBranch.Ancients:  return $"Ancients — Precursor Secrets  <size=11><color=#9FB4C8>({AncientLore.SchematicsFound} schematic(s) recovered)</color></size>";
             default: return b.ToString();
         }
@@ -374,6 +382,14 @@ public class ResearchWindow : MonoBehaviour
             case TechBranch.Industry:    return new Color(0.82f, 0.52f, 0.30f);
             case TechBranch.Doctrine:    return new Color(0.80f, 0.62f, 1f);
             case TechBranch.Ancients:    return new Color(0.45f, 0.95f, 0.88f);
+            case TechBranch.Logistics:   return new Color(0.35f, 0.85f, 0.55f);
+            case TechBranch.Hulls:       return new Color(1f, 0.67f, 0.30f);
+            case TechBranch.Weapons:     return new Color(1f, 0.45f, 0.38f);
+            case TechBranch.Defense:     return new Color(0.62f, 0.78f, 0.95f);
+            case TechBranch.Propulsion:  return new Color(0.95f, 0.80f, 0.40f);
+            case TechBranch.Power:       return new Color(1f, 0.92f, 0.45f);
+            case TechBranch.Sensors:     return new Color(0.40f, 0.75f, 1f);
+            case TechBranch.Hidden:      return new Color(0.85f, 0.55f, 1f);
             default: return UITheme.Text;
         }
     }
@@ -391,21 +407,55 @@ public class ResearchWindow : MonoBehaviour
         if (t.shipyardPower != 0) p.Add($"+{t.shipyardPower} build power per shipyard");
         if (t.researchCap != 0) p.Add($"+{t.researchCap} research capacity per centre");
         if (t.surveySpeed != 0f) p.Add($"+{t.surveySpeed * 100f:F0}% survey speed");
+        if (t.capitalRange != 0) p.Add($"+{t.capitalRange} capital range");
+        if (t.shareBonus != 0f) p.Add($"+{t.shareBonus * 100f:F0}% shared between connected cities");
+        if (t.sensorRange != 0f) p.Add($"+{t.sensorRange * 100f:F0}% sensor range");
+        if (t.fleetLogistics != 0) p.Add("+Fleet Logistics level");
         return string.Join(" · ", p);
     }
 
     void BuildTechTree()
     {
         UIFactory.WrapText(list, "<b>TECHNOLOGY</b>", UITheme.SmallSize, UITheme.Accent);
+        BuildFocusRow();
         // The Ancients branch stays hidden until you've opened the path — by studying precursor ruins
         // (Xenoarchaeology) or recovering your first schematic in the field.
         bool ancientsUnlocked = AncientLore.SchematicsFound > 0 || TechManager.IsResearched("S3");
-        foreach (TechBranch br in System.Enum.GetValues(typeof(TechBranch)))
+        // THREE POOLS (2026-12-08): the tree is listed pool by pool, branch by branch inside each, and
+        // each tech is paid from its own pool. Hidden rare techs are not listed at all until revealed.
+        foreach (ResearchPool pool in System.Enum.GetValues(typeof(ResearchPool)))
         {
-            if (br == TechBranch.Ancients && !ancientsUnlocked) continue;
-            UIFactory.WrapText(list, $"<b>{BranchName(br)}</b>", UITheme.SmallSize, BranchColor(br));
-            foreach (var t in TechDatabase.InBranch(br)) BuildTechCard(t, BranchColor(br));
+            UIFactory.WrapText(list, $"<size=16>{GameHUD.PoolTag(pool)}</size> <b>{pool}</b>  <size=11><color=#9FB4C8>" +
+                $"{ResearchManager.PoolPoints(pool)} banked · {ResearchManager.Focus(pool) * 100f:0}% focus</color></size>",
+                UITheme.BodySize, UITheme.Text);
+            foreach (TechBranch br in System.Enum.GetValues(typeof(TechBranch)))
+            {
+                if (br == TechBranch.Ancients && !ancientsUnlocked) continue;
+                bool header = false;
+                foreach (var t in TechDatabase.InBranch(br))
+                {
+                    if (t.Pool != pool || !TechManager.IsVisible(t)) continue;
+                    if (!header) { UIFactory.WrapText(list, $"<b>{BranchName(br)}</b>", UITheme.SmallSize, BranchColor(br)); header = true; }
+                    BuildTechCard(t, BranchColor(br));
+                }
+            }
         }
+    }
+
+    // Research focus: how general research (labs, stations) is shared between the three pools.
+    // Specialising pays: a lab empire leaning Engineering gets hulls and armour sooner.
+    void BuildFocusRow()
+    {
+        UIFactory.WrapText(list, "<color=#9FB4C8>Research focus — how lab and station output is shared between the three pools:</color>",
+            UITheme.SmallSize, UITheme.SubText);
+        var row = UIFactory.NewUI(list, "FocusRow");
+        var h = row.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 4; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
+        UIFactory.AddLayout(row, 28);
+        UIFactory.Button(row.transform, "Balanced", () => ResearchManager.SetFocus(1, 1, 1), 26);
+        UIFactory.Button(row.transform, "Physics", () => ResearchManager.SetFocus(2, 0.5f, 0.5f), 26);
+        UIFactory.Button(row.transform, "Society", () => ResearchManager.SetFocus(0.5f, 2, 0.5f), 26);
+        UIFactory.Button(row.transform, "Engineering", () => ResearchManager.SetFocus(0.5f, 0.5f, 2), 26);
     }
 
     void BuildTechCard(Tech t, Color branchColor)
@@ -420,7 +470,7 @@ public class ResearchWindow : MonoBehaviour
 
         // Capacity cost sits alongside the point cost: it's what decides whether this can run beside
         // your other projects or needs the laboratories to itself.
-        string head = $"<b>{t.name}</b>  <size=11><color=#9FB4C8>T{t.tier} · {t.cost} RP</color>" +
+        string head = $"<b>{t.name}</b>  <size=11>{GameHUD.PoolTag(t.Pool)} <color=#9FB4C8>T{t.tier} · {t.cost} RP</color>" +
                       $" · <color=#8FD0FF>{t.CapacityCost} capacity</color></size>";
         UIFactory.WrapText(card.transform, head, UITheme.SmallSize, done ? UITheme.Good : branchColor);
 
@@ -455,7 +505,7 @@ public class ResearchWindow : MonoBehaviour
                 }
                 bool can = TechManager.CanQueue(t, out string reason);
                 group.alpha = can ? 1f : 0.45f;
-                return (can, can ? $"Queue ({t.cost} RP · {t.CapacityCost} capacity)" : $"Locked — {reason}");
+                return (can, can ? $"Queue ({t.cost} {GameHUD.PoolShort(t.Pool)} · {t.CapacityCost} capacity)" : $"Locked — {reason}");
             }
         });
     }

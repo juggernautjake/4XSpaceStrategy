@@ -584,7 +584,8 @@ public static class VisibilityService
         {
             if (p == null || p.owner != FactionManager.Player || p.IsDestroyed) continue;
             var info = p.Info;
-            float range = Mathf.Max(SquadronAI.SensorRange, info != null ? info.visionRange : 0);
+            // x the Sensors techs and the Deep Space Array (2026-12-08 outline §6: sensors push back the fog).
+            float range = Mathf.Max(SquadronAI.SensorRange, info != null ? info.visionRange : 0) * FogTint.SensorRangeMult;
             if ((um.UnitPos(p) - point).sqrMagnitude <= range * range) return true;
         }
         return false;

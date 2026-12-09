@@ -1,0 +1,264 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// CELESTIAL BODY RESOURCES AND HIT POINTS (2026-12-08 outline §5)
+//
+// Every major body (anything but an asteroid) has:
+//   World Material — linked to mass: mass x DesignBalance.materialPerMass. The stuff the world IS.
+//   Water          — the share of its surface under water x mass x waterPerFraction, plus whatever has
+//                    been shipped in or out (Water Convoy, PlanetProfile.TransferWater).
+//   Biomass        — only with a living biosphere: mass x biomassPerMass, scaled by how much of it is fertile.
+//   Hit Points     — derived from mass: mass x hpPerMass.
+//
+// THE RULES
+//   - Only PLANET-BUSTER weapons meaningfully damage HP / World Material (full damage).
+//   - BOMBARDMENT damages cities and buildings on the surface and passes only bombardHpFactor (2%) to the
+//     planet's HP — not cost-effective as a way to crack a world.
+//   - Every other weapon does nothing to a planet.
+//   - SEVERE LOSS: losing severeLossThreshold (20%) of max HP within one engagement permanently removes
+//     severeMaterialLoss (2%) of the World Material — once per crossing, the counter resets afterwards.
+//   - HP REGENERATES outside combat: hpRegenPerDay (1%) of max per day, after two quiet days.
+//   - DEEP CORE MINING (the Deep Core Mine building) is the only way to harvest World Material on purpose:
+//     each mine lifts deepCoreMinePerDay x its output multiplier per day, paid as metal (x MetalPerMaterial),
+//     and the world loses that material for good.
+//
+// State is kept OFF CelestialBody (a side table keyed by the body) so the body record and its DTO are
+// untouched; it saves in CoreSystemsDTO keyed by (system index, body id) — body ids are per-system.
+// Nothing is stored for an untouched world: every number above is derived until something happens to it.
+// ============================================================================================
+public class BodyHealthState
+{
+    public float hpLost;            // absolute HP currently missing
+    public float materialLostFrac;  // permanent World Material lost to severe damage, 0..1 of the original
+    public float materialMined;     // World Material lifted by deep core mines (absolute)
+    public float waterDelta;        // water shipped in (+) or out (-) (absolute)
+    public float fightLossFrac;     // HP fraction lost in the current engagement (for the severe rule)
+    public double lastHitDay = -999;
+}
+
+public static class PlanetHealth
+{
+    public const float MetalPerMaterial = 5f;
+    const double QuietDays = 2.0;
+
+    static readonly Dictionary<CelestialBody, BodyHealthState> states = new Dictionary<CelestialBody, BodyHealthState>();
+    static readonly Dictionary<CelestialBody, float> waterFracMemo = new Dictionary<CelestialBody, float>();
+
+    public static void Reset() { states.Clear(); waterFracMemo.Clear(); }
+
+    public static bool IsMajor(CelestialBody b) => b != null && b.type != CelestialBodyType.Asteroid;
+
+    static BodyHealthState Peek(CelestialBody b) => b != null && states.TryGetValue(b, out var s) ? s : null;
+    static BodyHealthState For(CelestialBody b)
+    {
+        if (!states.TryGetValue(b, out var s)) { s = new BodyHealthState(); states[b] = s; }
+        return s;
+    }
+
+    static float Mass(CelestialBody b) => Mathf.Max(0.01f, b.mass);
+
+    public static float MaxHP(CelestialBody b) => IsMajor(b) ? Mass(b) * DesignBalance.Current.hpPerMass : 0f;
+    public static float HP(CelestialBody b) { var s = Peek(b); return Mathf.Max(0f, MaxHP(b) - (s != null ? s.hpLost : 0f)); }
+    public static float HP01(CelestialBody b) { float m = MaxHP(b); return m > 0f ? HP(b) / m : 0f; }
+
+    public static float MaterialMax(CelestialBody b) => IsMajor(b) ? Mass(b) * DesignBalance.Current.materialPerMass : 0f;
+    public static float Material(CelestialBody b)
+    {
+        var s = Peek(b);
+        float m = MaterialMax(b);
+        if (s == null) return m;
+        return Mathf.Max(0f, m * (1f - s.materialLostFrac) - s.materialMined);
+    }
+
+    /// Share of the surface under water (0..1), cached — it walks the grid.
+    public static float WaterFraction(CelestialBody b)
+    {
+        if (b == null || b.surface == null || b.surface.tiles == null) return 0f;
+        if (waterFracMemo.TryGetValue(b, out float f)) return f;
+        int wet = 0, all = 0;
+        for (int x = 0; x < b.surface.width; x++)
+            for (int y = 0; y < b.surface.height; y++)
+            {
+                var t = b.surface.tiles[x, y];
+                if (t == null) continue;
+                all++;
+                if (PlanetTerrainGenerator.IsWater(t.type)) wet++;
+            }
+        f = all > 0 ? wet / (float)all : 0f;
+        waterFracMemo[b] = f;
+        return f;
+    }
+
+    /// Terrain changed (terraforming): forget the cached water share.
+    public static void InvalidateWater(CelestialBody b) { if (b != null) waterFracMemo.Remove(b); }
+
+    public static float Water(CelestialBody b)
+    {
+        if (!IsMajor(b)) return 0f;
+        var s = Peek(b);
+        return Mathf.Max(0f, WaterFraction(b) * Mass(b) * DesignBalance.Current.waterPerFraction + (s != null ? s.waterDelta : 0f));
+    }
+
+    public static bool HasBiomass(CelestialBody b) => IsMajor(b) && b.biosphereActive;
+
+    public static float Biomass(CelestialBody b)
+        => HasBiomass(b) ? Mass(b) * DesignBalance.Current.biomassPerMass * Mathf.Clamp01(0.3f + b.habitability / 140f) : 0f;
+
+    /// Move water between worlds (the Water Convoy). Returns what actually moved.
+    public static float TransferWater(CelestialBody from, CelestialBody to, float amount)
+    {
+        if (from == null || to == null || amount <= 0f) return 0f;
+        float moved = Mathf.Min(amount, Water(from));
+        if (moved <= 0f) return 0f;
+        For(from).waterDelta -= moved;
+        For(to).waterDelta += moved;
+        return moved;
+    }
+
+    // ---- damage ----
+    /// Apply weapon damage to a world. Returns HP actually removed.
+    public static float Damage(CelestialBody b, float amount, WeaponFamily family)
+    {
+        if (!IsMajor(b) || amount <= 0f) return 0f;
+        float toHp;
+        switch (family)
+        {
+            case WeaponFamily.PlanetBuster: toHp = amount; break;
+            case WeaponFamily.Bombard:
+                toHp = amount * DesignBalance.Current.bombardHpFactor;
+                DamageSurface(b, amount);
+                break;
+            default: return 0f;   // ship weapons do not dent a planet
+        }
+        var s = For(b);
+        float max = MaxHP(b);
+        toHp = Mathf.Min(toHp, max - s.hpLost);
+        if (toHp <= 0f) return 0f;
+        s.hpLost += toHp;
+        s.lastHitDay = GameCalendar.TotalDays;
+        s.fightLossFrac += toHp / max;
+        var bal = DesignBalance.Current;
+        if (s.fightLossFrac >= bal.severeLossThreshold)
+        {
+            s.fightLossFrac -= bal.severeLossThreshold;
+            s.materialLostFrac = Mathf.Min(0.95f, s.materialLostFrac + bal.severeMaterialLoss);
+            NotificationManager.Instance?.Push($"{b.name}: permanent damage",
+                $"Severe bombardment has cost {b.name} {bal.severeMaterialLoss * 100f:0}% of its World Material for good.", null, NotifKind.Danger);
+        }
+        return toHp;
+    }
+
+    /// Bombardment wrecks what stands on the surface: spread the damage over a few random buildings.
+    static void DamageSurface(CelestialBody b, float amount)
+    {
+        var list = SurfaceBuildManager.On(b);
+        if (list.Count == 0) return;
+        int hits = Mathf.Clamp(Mathf.CeilToInt(amount / 60f), 1, 6);
+        for (int i = 0; i < hits && list.Count > 0; i++)
+        {
+            var p = list[Random.Range(0, list.Count)];
+            if (p == null) continue;
+            p.health = Mathf.Clamp01(p.health - (amount / hits) / Mathf.Max(1f, p.MaxHealth));
+        }
+        if (b.population > 0) b.population = Mathf.Max(0, b.population - Mathf.CeilToInt(amount / 200f));
+    }
+
+    // ---- the clock ----
+    /// Regeneration and deep core mining. `dtDays` = game days since the last call.
+    public static void Tick(float dtDays)
+    {
+        if (dtDays <= 0f) return;
+        double now = GameCalendar.TotalDays;
+        var bal = DesignBalance.Current;
+        foreach (var kv in states)
+        {
+            var s = kv.Value;
+            if (now - s.lastHitDay < QuietDays) continue;
+            s.fightLossFrac = 0f;
+            if (s.hpLost > 0f) s.hpLost = Mathf.Max(0f, s.hpLost - MaxHP(kv.Key) * bal.hpRegenPerDay * dtDays);
+        }
+
+        if (SystemContext.Galaxy == null) return;
+        foreach (var b in SystemContext.AllBodies())
+        {
+            if (b == null || b.owner != FactionManager.Player || b.placedBuildings == null) continue;
+            foreach (var p in b.placedBuildings)
+            {
+                if (p == null || p.Type != SurfaceBuildingType.DeepCoreMine) continue;
+                float lift = bal.deepCoreMinePerDay * SurfaceOutput.Run(b, p) * dtDays;
+                lift = Mathf.Min(lift, Material(b));
+                if (lift <= 0f) continue;
+                For(b).materialMined += lift;
+                PlayerEconomy.Add(ResourceType.Metal, lift * MetalPerMaterial);
+            }
+        }
+    }
+
+    public static string Readout(CelestialBody b)
+    {
+        if (!IsMajor(b)) return "<color=#9FB4C8>Too small to have world-scale resources.</color>";
+        string hp = $"{HP(b):0} / {MaxHP(b):0}";
+        float hp01 = HP01(b);
+        string hpHex = hp01 > 0.8f ? "4DFF6E" : hp01 > 0.4f ? "FFC251" : "FF6659";
+        var s = Peek(b);
+        string lost = s != null && s.materialLostFrac > 0f ? $" <color=#FF8A7A>(-{s.materialLostFrac * 100f:0.#}% permanently)</color>" : "";
+        string mined = s != null && s.materialMined > 0f ? $" <color=#9FB4C8>({s.materialMined:0} mined)</color>" : "";
+        return $"<color=#9FB4C8>Hit points:</color> <color=#{hpHex}>{hp}</color>\n" +
+               $"<color=#9FB4C8>World Material:</color> {Material(b):0}{lost}{mined}\n" +
+               $"<color=#9FB4C8>Water:</color> {Water(b):0}" + (s != null && Mathf.Abs(s.waterDelta) > 0.5f ? $" <color=#9FB4C8>({(s.waterDelta > 0 ? "+" : "")}{s.waterDelta:0} shipped)</color>" : "") + "\n" +
+               $"<color=#9FB4C8>Biomass:</color> {(HasBiomass(b) ? Biomass(b).ToString("0") : "none (no biosphere)")}\n" +
+               "<color=#9FB4C8>Only planet-busting weapons really hurt a world; bombardment wrecks its cities. Deep Core Mines harvest World Material.</color>";
+    }
+
+    // ---- save / load ----
+    public static List<BodyHealthDTO> Export()
+    {
+        var list = new List<BodyHealthDTO>();
+        var g = SystemContext.Galaxy;
+        if (g == null) return list;
+        for (int si = 0; si < g.systems.Count; si++)
+        {
+            var sys = g.systems[si];
+            if (sys == null) continue;
+            foreach (var b in sys.AllBodies())
+            {
+                if (b == null || !states.TryGetValue(b, out var s)) continue;
+                list.Add(new BodyHealthDTO
+                {
+                    system = si, body = b.id, hpLost = s.hpLost, materialLostFrac = s.materialLostFrac,
+                    materialMined = s.materialMined, waterDelta = s.waterDelta
+                });
+            }
+        }
+        return list;
+    }
+
+    public static void Import(List<BodyHealthDTO> list)
+    {
+        Reset();
+        var g = SystemContext.Galaxy;
+        if (list == null || g == null) return;
+        foreach (var d in list)
+        {
+            if (d.system < 0 || d.system >= g.systems.Count || g.systems[d.system] == null) continue;
+            foreach (var b in g.systems[d.system].AllBodies())
+                if (b != null && b.id == d.body)
+                {
+                    states[b] = new BodyHealthState
+                    {
+                        hpLost = d.hpLost, materialLostFrac = d.materialLostFrac,
+                        materialMined = d.materialMined, waterDelta = d.waterDelta
+                    };
+                    break;
+                }
+        }
+    }
+}
+
+[System.Serializable]
+public class BodyHealthDTO
+{
+    public int system, body;
+    public float hpLost, materialLostFrac, materialMined, waterDelta;
+}

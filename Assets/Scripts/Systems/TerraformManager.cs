@@ -376,6 +376,15 @@ public class TerraformManager : MonoBehaviour
         switch (t)
         {
             case TerraformProjectType.HaulWater:
+                // 2026-12-08: the convoy carries REAL water from a source world (PlanetProfile.ConvoySource),
+                // so moving water between worlds takes it from one and gives it to the other.
+                {
+                    string moved = PlanetProfile.ConvoyArrived(b);
+                    if (!string.IsNullOrEmpty(moved)) Debug.Log($"[Terraform] Water Convoy to {b.name}: {moved}");
+                }
+                if (b.resources != null) b.resources.Add(ResourceType.Water, 220f);
+                PlanetHealth.InvalidateWater(b);
+                break;
             case TerraformProjectType.MeltIceCaps:
             case TerraformProjectType.TapAquifers:
             case TerraformProjectType.CometBombardment:

@@ -205,6 +205,28 @@ public partial class InspectorWindow
             WorldExplanationPanel.Build(why, () => b, Live);
         }
 
+        // 2026-12-08 core systems: what the world is made of (base + layers), its world-scale resources
+        // and hit points, and — on a world with cities — each city's storage and road network.
+        if (seen)
+        {
+            var prof = Card(p);
+            Header(prof, "Planet type");
+            var pt = UIFactory.WrapText(prof, "", UITheme.SmallSize, UITheme.Text);
+            live.Text(pt, () => PlanetProfile.Readout(b));
+
+            var res = Card(p);
+            Header(res, "World resources and integrity");
+            var rt = UIFactory.WrapText(res, "", UITheme.SmallSize, UITheme.Text);
+            live.Text(rt, () => PlanetHealth.Readout(b));
+        }
+        if (b.owner == FactionManager.Player && b.settled)
+        {
+            var cities = Card(p);
+            Header(cities, "Cities, storage and roads");
+            var ct = UIFactory.WrapText(cities, "", UITheme.SmallSize, UITheme.Text);
+            live.Text(ct, () => CityLogistics.Readout(b) + $"\n<color=#9FB4C8>Capital range {CapitalRange.HardRange(b)} tiles (+{DesignBalance.Current.softBand} at reduced output).</color>");
+        }
+
         // SURVEY STATUS, both levels — the same line and numbers as the Planet View's Survey card
         // (SurveyProgressUI.StatusLine): which level, who is working it, the ETA, or what to send next.
         {

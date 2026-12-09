@@ -105,6 +105,9 @@ public class SaveGame
     public List<FleetDTO> fleets = new List<FleetDTO>();
     public List<FactionAIDTO> factionAI = new List<FactionAIDTO>();   // each rival civilisation's race + personality
     public List<DerelictDTO> derelicts = new List<DerelictDTO>();     // ancient derelict stations and their contents
+    /// 2026-12-08 core systems: research pools and focus, hidden techs, ship designs, planet HP, debris,
+    /// rival research, empire-creation choices. An older save lacks it and loads with `present == false`.
+    public CoreSystemsDTO core = new CoreSystemsDTO();
 
     // Space background settings (kept constant per map).
     public int bgSeed = 12345;

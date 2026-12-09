@@ -1,0 +1,304 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// DESIGN BALANCE — every number the 2026-12-08 core-systems outline calls "tunable", in one place
+//
+// The outline says sizes, capacities and bonuses must stay data-driven "for easy balancing", and that
+// the sandbox must be able to change them. So nothing in the new systems (capital range, storage, roads,
+// research pools, hulls, roles, fleet logistics, planet HP) hard-codes its numbers: it reads them from
+// DesignBalance.Current.
+//
+// Three layers, last wins:
+//   1. the compiled defaults below (Defaults()),
+//   2. Resources/design-balance.json, if a designer ships one (laid OVER the defaults with
+//      FromJsonOverwrite, the RaceVfx pattern — a file that names one field changes one field),
+//   3. the sandbox's live edits, which can be saved to persistentDataPath/design-balance.json and are
+//      read back on the next start (SandboxWindow).
+//
+// Identifiers are STRINGS (hull "Cruiser", role "Carrier"), not enum ordinals: JsonUtility writes
+// enums as ints, and a balance file whose meaning shifts when somebody inserts a hull is worse than none.
+// ============================================================================================
+[Serializable]
+public class HullBalance
+{
+    public string id;               // HullClass name, e.g. "Cruiser"
+    public string name;             // shown to the player
+    public int size = 1;            // the outline's size number; drives grid, cost, HP and capacity
+    public int minSize = 1, maxSize = 1;   // the designer's "editable size" range
+    public bool flagship;           // may carry fleet-command components and lead a fleet
+    public bool support = true;     // may join a fleet as a support ship from the start
+    public string supportTech = ""; // tech that unlocks the support role on a flagship hull ("" = none)
+    public string unlockTech = "";  // tech that makes the hull available ("" = available from the start)
+    public float hpPerSize = 60f;
+    public float armorPerSize = 2f;
+    public float baseSpeed = 6f;    // map units per day before thrusters
+    public float baseEvasion = 0.10f;
+    public int metalPerSize = 30, energyPerSize = 12;
+    public int baseComponents = 3;  // component limit before Fleet Logistics
+    public bool hangarAllowed;      // hangar bays: capital and carrier hulls only
+    public string modelType = "Scout";   // existing UnitType whose model draws this hull
+}
+
+[Serializable]
+public class RoleBalance
+{
+    public string id;               // e.g. "Interceptor"
+    public string name;
+    public string hull;             // HullBalance.id this role belongs to
+    public string blurb;
+    // Modest bonuses, as fractions (0.10 = +10%). The outline: "typically 5–15%".
+    public float damage, accuracy, evasion, speed, sensors, hp, armor, shields, shieldRegen;
+    public float pointDefense, range, fireRate, tracking, hangar, command;
+    public float damageVsSmall, damageVsLarge, accuracyVsSmall;
+    public float fleetAura;         // titans: a small bonus to every ship in the fleet
+}
+
+[Serializable]
+public class DesignBalanceData
+{
+    // ---- Capital range (outline §2) --------------------------------------------------------------
+    public int capitalRange = 6;            // hard range in tiles, Chebyshev distance from the capitol
+    public int capitalRangePerTech = 1;     // each Civic Planning tech
+    public int softBand = 2;                // tiles past the hard range that are allowed, at a price
+    public float softCostMult = 1.35f;      // build cost inside the soft band
+    public float softOutputMult = 0.80f;    // output inside the soft band
+    public int extenderRange = 3;           // a Logistics Hub's own hard range
+    public int capitalPowerRange = 6;       // the capitol's power-supply disc (tiles)
+
+    // ---- Storage and Labor (outline §2, §7) -----------------------------------------------------
+    public float capitalMinStorage = 5000f;
+    public float storageFacilityStorage = 1000f;
+    public float storageFacilityLabor = 1f;
+    public float unsettledStorage = 3000f;  // the empire ceiling before any capitol stands
+
+    // ---- Roads and connected cities (outline §1) -------------------------------------------------
+    public float shareBase = 0.10f;         // connected cities share 10% of Labor and storage
+    public float sharePerTech = 0.05f;      // each Logistics Networks tech
+    public float roadBuildSpeed = 0.25f;    // build-speed bonus on a road-connected world
+    public float specialisationPerCity = 0.05f;   // output bonus per OTHER specialised city on the network
+    public float specialisationCap = 0.25f;
+
+    // ---- Research pools (outline §6) -------------------------------------------------------------
+    public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;
+
+    // ---- Fleet logistics (outline §6, §8) --------------------------------------------------------
+    public int supportCapacityBase = 4;     // support ships one flagship may lead
+    public int supportCapacityPerTech = 2;
+    public int componentLimitPerTech = 2;   // designer component limit per Fleet Logistics tech
+
+    // ---- Planet HP and world material (outline §5) ----------------------------------------------
+    public float hpPerMass = 10000f;
+    public float materialPerMass = 1000f;   // World Material units per Earth mass
+    public float waterPerFraction = 800f;   // Water units per Earth mass at 100% surface water
+    public float biomassPerMass = 250f;
+    public float severeLossThreshold = 0.20f;    // HP fraction lost in one fight that counts as severe
+    public float severeMaterialLoss = 0.02f;     // permanent World Material lost when it does
+    public float hpRegenPerDay = 0.01f;          // fraction of max HP regained per day out of combat
+    public float bombardHpFactor = 0.02f;        // bombardment's share of damage that reaches planet HP
+    public float deepCoreMinePerDay = 0.6f;      // World Material a Deep Core Mine lifts per day (→ metal)
+
+    // ---- Sensors (outline §6) --------------------------------------------------------------------
+    public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
+    public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys
+
+    // ---- Debris (outline §6) ---------------------------------------------------------------------
+    public float debrisStudyRadius = 18f;
+    public float debrisStudyDays = 40f;
+    public int debrisResearchPoints = 60;
+    public float debrisTechProgress = 0.25f;     // share of an unknown tech one field is worth
+
+    public List<HullBalance> hulls = new List<HullBalance>();
+    public List<RoleBalance> roles = new List<RoleBalance>();
+}
+
+public static class DesignBalance
+{
+    public const string OverridePath = "design-balance";      // Resources/design-balance.json
+    public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
+
+    static DesignBalanceData current;
+    public static event Action OnChanged;
+
+    public static DesignBalanceData Current { get { if (current == null) Reload(); return current; } }
+
+    public static HullBalance Hull(string id)
+    {
+        foreach (var h in Current.hulls) if (h.id == id) return h;
+        return null;
+    }
+
+    public static RoleBalance Role(string id)
+    {
+        foreach (var r in Current.roles) if (r.id == id) return r;
+        return null;
+    }
+
+    public static IEnumerable<RoleBalance> RolesFor(string hullId)
+    {
+        foreach (var r in Current.roles) if (r.hull == hullId) yield return r;
+    }
+
+    /// Rebuild from the compiled defaults, then the Resources file, then the sandbox's saved file.
+    public static void Reload()
+    {
+        var d = Defaults();
+        var asset = Resources.Load<TextAsset>(OverridePath);
+        if (asset != null)
+        {
+            try { JsonUtility.FromJsonOverwrite(asset.text, d); }
+            catch (Exception e) { Debug.LogWarning($"[DesignBalance] Resources/{OverridePath}.json unreadable ({e.Message}); using defaults."); d = Defaults(); }
+            Resources.UnloadAsset(asset);
+        }
+        try
+        {
+            string path = System.IO.Path.Combine(Application.persistentDataPath, UserFile);
+            if (System.IO.File.Exists(path)) JsonUtility.FromJsonOverwrite(System.IO.File.ReadAllText(path), d);
+        }
+        catch (Exception e) { Debug.LogWarning($"[DesignBalance] saved sandbox balance unreadable ({e.Message})."); }
+        // A file that lists hulls replaces the whole list; one that drops a hull would leave designs
+        // pointing at nothing, so any hull or role missing from the file comes back from the defaults.
+        RestoreMissing(d, Defaults());
+        current = d;
+        OnChanged?.Invoke();
+    }
+
+    /// The sandbox's "save balance" — written beside the saves, read back on the next start.
+    public static bool SaveUser(out string where)
+    {
+        where = System.IO.Path.Combine(Application.persistentDataPath, UserFile);
+        try { System.IO.File.WriteAllText(where, JsonUtility.ToJson(Current, true)); return true; }
+        catch (Exception e) { Debug.LogWarning($"[DesignBalance] could not save: {e.Message}"); return false; }
+    }
+
+    /// The sandbox's "reset" — forget the saved file and go back to defaults (+ the Resources file).
+    public static void ResetUser()
+    {
+        try
+        {
+            string path = System.IO.Path.Combine(Application.persistentDataPath, UserFile);
+            if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+        }
+        catch (Exception e) { Debug.LogWarning($"[DesignBalance] could not remove the saved balance: {e.Message}"); }
+        Reload();
+    }
+
+    /// Something was edited live (sandbox sliders): tell every reader.
+    public static void NotifyChanged() => OnChanged?.Invoke();
+
+    static void RestoreMissing(DesignBalanceData d, DesignBalanceData defaults)
+    {
+        if (d.hulls == null) d.hulls = new List<HullBalance>();
+        if (d.roles == null) d.roles = new List<RoleBalance>();
+        foreach (var h in defaults.hulls)
+        {
+            bool found = false;
+            foreach (var x in d.hulls) if (x.id == h.id) { found = true; break; }
+            if (!found) d.hulls.Add(h);
+        }
+        foreach (var r in defaults.roles)
+        {
+            bool found = false;
+            foreach (var x in d.roles) if (x.id == r.id) { found = true; break; }
+            if (!found) d.roles.Add(r);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The defaults: the outline's hull table, sizes and roles, word for word where it gave numbers.
+    // ---------------------------------------------------------------------------------------------
+    public static DesignBalanceData Defaults()
+    {
+        var d = new DesignBalanceData();
+
+        d.hulls.Add(H("Fighter", "Fighter / Bomber Squadron", 1, 1, 1, flagship: false, support: true,
+            evasion: 0.35f, speed: 12f, components: 2, model: "Fighter"));
+        d.hulls.Add(H("Corvette", "Corvette", 2, 2, 3, flagship: false, support: true,
+            evasion: 0.25f, speed: 10f, components: 3, model: "Scout"));
+        d.hulls.Add(H("MissileBoat", "Missile / Torpedo Boat", 4, 3, 5, flagship: false, support: true,
+            evasion: 0.18f, speed: 8f, components: 4, model: "FighterII", unlock: "EN_HULL2"));
+        d.hulls.Add(H("Gunship", "Gunship", 4, 3, 5, flagship: false, support: true,
+            evasion: 0.16f, speed: 8f, components: 4, model: "FighterIII", unlock: "EN_HULL2"));
+        d.hulls.Add(H("Destroyer", "Destroyer", 6, 5, 8, flagship: false, support: true,
+            evasion: 0.12f, speed: 7f, components: 5, model: "Frigate", unlock: "EN_HULL3"));
+        d.hulls.Add(H("Cruiser", "Cruiser", 10, 8, 12, flagship: true, support: false,
+            evasion: 0.08f, speed: 6f, components: 7, model: "Cruiser", unlock: "EN_HULL4", supportTech: "EN_FLEET2"));
+        d.hulls.Add(H("Battleship", "Battleship", 16, 13, 19, flagship: true, support: false,
+            evasion: 0.05f, speed: 5f, components: 9, model: "Carrier", unlock: "EN_HULL5", supportTech: "EN_FLEET3"));
+        d.hulls.Add(H("Dreadnought", "Dreadnought", 24, 20, 28, flagship: true, support: false,
+            evasion: 0.03f, speed: 4f, components: 12, model: "Dreadnought", unlock: "EN_HULL6"));
+        d.hulls.Add(H("Titan", "Titan", 30, 26, 36, flagship: true, support: false,
+            evasion: 0.02f, speed: 3.5f, components: 15, model: "MegaStation", unlock: "EN_HULL7"));
+        foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
+
+        // Fighter / Bomber
+        d.roles.Add(R("Interceptor", "Fighter", "Dogfighter: dodges and hits small craft.", evasion: 0.10f, accuracyVsSmall: 0.10f));
+        d.roles.Add(R("Strike", "Fighter", "Bomber: hits big hulls hard.", damageVsLarge: 0.15f));
+        // Corvette
+        d.roles.Add(R("ScoutRaider", "Corvette", "Fast and hard to pin down; sees far.", speed: 0.10f, evasion: 0.10f, sensors: 0.10f));
+        d.roles.Add(R("LightEscort", "Corvette", "Screens the fleet from missiles and craft.", pointDefense: 0.12f, accuracy: 0.05f));
+        // Missile / Torpedo boat
+        d.roles.Add(R("Saturation", "MissileBoat", "More ordnance in the air.", damage: 0.10f, fireRate: 0.10f));
+        d.roles.Add(R("Precision", "MissileBoat", "Every launch finds its mark.", tracking: 0.12f, accuracy: 0.10f));
+        // Gunship
+        d.roles.Add(R("Assault", "Gunship", "Closes in and hits hard.", damage: 0.10f, range: 0.08f));
+        d.roles.Add(R("FireSupport", "Gunship", "Steady, accurate fire from the second line.", accuracy: 0.10f, tracking: 0.08f, fireRate: 0.08f));
+        // Destroyer
+        d.roles.Add(R("Screen", "Destroyer", "Soaks hits and shoots down what's incoming.", hp: 0.10f, armor: 0.10f, pointDefense: 0.10f));
+        d.roles.Add(R("Hunter", "Destroyer", "Built to kill smaller ships.", damageVsSmall: 0.12f, accuracyVsSmall: 0.10f));
+        // Cruiser
+        d.roles.Add(R("LineCombatant", "Cruiser", "Balanced damage, armour and hull.", damage: 0.07f, armor: 0.07f, hp: 0.07f));
+        d.roles.Add(R("Carrier", "Cruiser", "Launches more craft; modest sensors and command.", hangar: 0.15f, sensors: 0.05f, command: 0.05f));
+        d.roles.Add(R("CruiserEscort", "Cruiser", "Point defense and faster shield recovery.", pointDefense: 0.10f, shieldRegen: 0.12f));
+        // Battleship
+        d.roles.Add(R("Firepower", "Battleship", "The heaviest guns in the line.", damage: 0.12f, range: 0.08f));
+        d.roles.Add(R("Bulwark", "Battleship", "A wall the enemy breaks itself on.", hp: 0.10f, armor: 0.10f, shields: 0.10f));
+        // Dreadnought / Titan (one role each)
+        d.roles.Add(R("HeavyAssault", "Dreadnought", "Overwhelming damage and staying power.", damage: 0.12f, hp: 0.12f, armor: 0.05f));
+        d.roles.Add(R("SiegeCommand", "Titan", "Out-ranges everything; steadies the whole fleet.", range: 0.12f, damage: 0.10f, fleetAura: 0.05f, command: 0.15f));
+        return d;
+    }
+
+    static HullBalance H(string id, string name, int size, int min, int max, bool flagship, bool support,
+        float evasion, float speed, int components, string model, string unlock = "", string supportTech = "")
+        => new HullBalance
+        {
+            id = id, name = name, size = size, minSize = min, maxSize = max, flagship = flagship, support = support,
+            baseEvasion = evasion, baseSpeed = speed, baseComponents = components, modelType = model,
+            unlockTech = unlock, supportTech = supportTech
+        };
+
+    static RoleBalance R(string id, string hull, string blurb,
+        float damage = 0, float accuracy = 0, float evasion = 0, float speed = 0, float sensors = 0,
+        float hp = 0, float armor = 0, float shields = 0, float shieldRegen = 0, float pointDefense = 0,
+        float range = 0, float fireRate = 0, float tracking = 0, float hangar = 0, float command = 0,
+        float damageVsSmall = 0, float damageVsLarge = 0, float accuracyVsSmall = 0, float fleetAura = 0)
+        => new RoleBalance
+        {
+            id = id, name = Pretty(id), hull = hull, blurb = blurb,
+            damage = damage, accuracy = accuracy, evasion = evasion, speed = speed, sensors = sensors,
+            hp = hp, armor = armor, shields = shields, shieldRegen = shieldRegen, pointDefense = pointDefense,
+            range = range, fireRate = fireRate, tracking = tracking, hangar = hangar, command = command,
+            damageVsSmall = damageVsSmall, damageVsLarge = damageVsLarge, accuracyVsSmall = accuracyVsSmall,
+            fleetAura = fleetAura
+        };
+
+    /// "ScoutRaider" → "Scout / Raider", "LineCombatant" → "Line Combatant".
+    static string Pretty(string id)
+    {
+        switch (id)
+        {
+            case "ScoutRaider": return "Scout / Raider";
+            case "CruiserEscort": return "Escort";
+            case "SiegeCommand": return "Siege / Command";
+        }
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < id.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(id[i])) sb.Append(' ');
+            sb.Append(id[i]);
+        }
+        return sb.ToString();
+    }
+}

@@ -472,3 +472,21 @@ public class HoverTip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
 
     public void OnPointerExit(PointerEventData e) => TooltipManager.Instance.Hide();
 }
+
+/// A hover tip whose text is computed when shown (live numbers), with an optional click action.
+/// HoverTip's text is fixed at build time; the HUD's research breakdown changes every second.
+public class LiveHoverTip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
+{
+    public System.Func<string> text;
+    public System.Action onClick;
+
+    public void OnPointerEnter(PointerEventData e)
+    {
+        string s = text != null ? text() : null;
+        if (!string.IsNullOrEmpty(s)) TooltipManager.Instance.ShowAtCursor(s);
+    }
+
+    public void OnPointerExit(PointerEventData e) => TooltipManager.Instance.Hide();
+
+    public void OnPointerClick(PointerEventData e) { onClick?.Invoke(); }
+}

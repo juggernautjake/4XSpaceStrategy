@@ -549,6 +549,8 @@ public class CombatManager : MonoBehaviour
 
         Vector3 at = PosOf(victim);
         float size = HullScale(victim);
+        // 2026-12-08: every destroyed ship or station leaves researchable debris (DebrisManager).
+        DebrisManager.SpawnFrom(victim, at);
 
         // A ship the player cannot see dies unseen and unheard (system fog of war, or any concealment).
         if (VisibilityService.ShownToPlayer(victim))

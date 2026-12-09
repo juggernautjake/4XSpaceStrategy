@@ -27,7 +27,7 @@ using TMPro;
 // of UI objects — a 40x20 world is 800 cells and building a GameObject per cell would be miserable.
 // Structures and the ghost are a handful of quads on top of that.
 // ============================================================================================
-public class PlanetViewWindow : MonoBehaviour
+public partial class PlanetViewWindow : MonoBehaviour
 {
     public static PlanetViewWindow Instance;
 
@@ -364,6 +364,7 @@ public class PlanetViewWindow : MonoBehaviour
             "<b>Power grid</b>\nShow where electricity reaches.", out powerFrame);
         ShortcutButton(2, PixelIcons.Heightmap, Color.white, ToggleContours,
             "<b>Terrain heightmap</b>\nShow or hide the elevation lines.", out contourFrame);
+        BuildToolbox();   // roads, storage, brush size and shape above these (PlanetViewToolbox.cs, 2026-12-08)
     }
 
     RawImage ShortcutButton(int slot, Texture2D icon, Color tint, System.Action onClick, string tip, out Image frame)
@@ -519,6 +520,7 @@ public class PlanetViewWindow : MonoBehaviour
         SetShortcutFrame(demolishFrame, demo, new Color(1f, 0.3f, 0.25f));
         SetShortcutFrame(powerFrame, showPowerOverlay, new Color(0.45f, 0.82f, 1.00f));
         SetShortcutFrame(contourFrame, SurfaceTextureRenderer.ShowContours, new Color(0.85f, 0.88f, 0.92f));
+        TickToolbox();
     }
 
     static void FrameEdge(RectTransform parent, Vector2 aMin, Vector2 aMax, Vector2 oMin, Vector2 oMax)
@@ -2054,6 +2056,7 @@ public class PlanetViewWindow : MonoBehaviour
         // every frame, so running first would draw one frame behind the mouse for the whole gesture.
         PollBuildDraw();
         PollDemolish();
+        PollPaintTool();   // the toolbox's road / storage brush (PlanetViewToolbox.cs)
         PollClickAway();
         DrawHoverFrame();
 
@@ -3643,6 +3646,10 @@ public class PlanetViewWindow : MonoBehaviour
         if (info.type == SurfaceBuildingType.ColonyShipBase)
             return GameMode.DevMode || (Instance != null && ColonyLanding.AwaitingOn(Instance.body));
         if (CityGrowth.IsSettlement(info.type) && !GameMode.DevMode) return false;
+        // 2026-12-08: roads come from the toolbox, not the Civil list; and only UNLOCKED structures are
+        // offered (outline §6: "only unlocked technologies appear in menus").
+        if (info.toolboxOnly) return false;
+        if (!string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode && !TechManager.IsResearched(info.requiredTech)) return false;
         return true;
     }
 
@@ -4613,6 +4620,8 @@ public class PlanetViewWindow : MonoBehaviour
 
     static Color SiteColor(PointOfInterest p)
     {
+        // A sensor re-survey's new find is bright yellow until explored (AnomalyResurvey, 2026-12-08).
+        if (AnomalyResurvey.IsNewFind(p)) return new Color(1f, 0.95f, 0.10f);
         switch (p.type)
         {
             case POIType.Settlement: return new Color(0.30f, 1f, 0.45f);

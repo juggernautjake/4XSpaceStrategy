@@ -124,6 +124,10 @@ public static class SurfaceBuildManager
             }
         }
 
+        // CAPITAL RANGE (2026-12-08): growth radiates from the capitol. Per CELL, like the index rule above,
+        // so the brush refuses the tile under the cursor rather than a whole shape at the end.
+        if (!GameMode.DevMode && !CapitalRange.CellAllowed(b, info, x, y, out why)) return false;
+
         return true;
     }
 
@@ -241,6 +245,11 @@ public static class SurfaceBuildManager
 
         if (info.uniquePerWorld && CountOf(b, t) > 0)
         { why = $"this world already has a {info.name.ToLower()}"; return false; }
+
+        // LIMITED PER EMPIRE (2026-12-08): the high-tier buildings, one across all your worlds — built
+        // or under construction.
+        if (info.empireUnique && !GameMode.DevMode && CoreBuildings.EmpireCount(t) > 0)
+        { why = $"your empire already has a {info.name} (limited: one per empire)"; return false; }
 
         // ...and one that is still GOING UP counts. Fixed structures are queued like everything else, so
         // without this a second shipyard could be confirmed while the first was under construction, and

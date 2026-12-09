@@ -26,16 +26,18 @@ public static class PlayerEconomy
         // same costs — which is what makes Dev Mode usable for testing anything economic at all. Dev
         // Mode's grant controls bypass this ceiling directly via SetStock rather than removing it.
         if (capFrame == Time.frameCount && capCache >= 0f) return capCache;
-        float cap = BaseCapacity;
+        // 2026-12-08 (outline §2/§7): STORAGE LIVES IN CITIES. The ceiling is the sum of every city's
+        // storage (CityLogistics.WorldStorage): a capital holds at least 5,000, each Storage Facility and
+        // depot adds to its city, and road-connected cities share a percentage. Before any capitol stands
+        // the empire gets DesignBalance.unsettledStorage, so the opening is never capped at zero.
+        float cap = 0f;
         if (SystemContext.Galaxy != null)
             foreach (var b in SystemContext.AllBodies())
             {
                 if (b == null || b.owner != FactionManager.Player || b.placedBuildings == null) continue;
-                // Scales with tech level, like every other surface output. A depot's siting is
-                // irrelevant (storageCapacity has no index), so this is purely its tier.
-                // SurfaceOutput.Storage also scales a depot drawn bigger than its authored footprint.
-                foreach (var p in b.placedBuildings) if (p != null) cap += SurfaceOutput.Storage(p);
+                cap += CityLogistics.WorldStorage(b);
             }
+        cap = Mathf.Max(cap, DesignBalance.Current.unsettledStorage);
         capCache = cap; capFrame = Time.frameCount;
         return cap;
     }

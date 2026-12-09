@@ -1,0 +1,194 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// RIVAL RESEARCH (2026-12-08 outline §9)
+//
+// "AI chooses research based on current needs across the three pools (not randomly). Personality weights
+// can bias toward energy, kinetic, economic, or balanced paths and toward certain ship roles."
+//
+// Every rival civilisation (a FactionAI profile) keeps its own three pools and researched set and studies
+// the same tech tree the player does. Each research step it:
+//   1. scores its NEEDS per pool — Engineering when it has few hulls/weapons or a hostile neighbour
+//      count is high, Society when it has room to expand (fewer worlds than its cap, low capital range),
+//      Physics when its sensors and drives lag;
+//   2. multiplies by its PERSONALITY (Energy favours Physics weapons/shields/power; Kinetic favours
+//      Engineering guns and armour; Economic favours Society and industry; Balanced none);
+//   3. picks the pool with the highest score, then the tech in that pool whose prerequisites it has met
+//      with the best value: personality match / cost.
+// Income comes from its worlds (1 + population/50 per world, per day) and 60% of it flows to the pool it
+// is working in, the rest evenly — so a need really does accelerate that field.
+//
+// It also has a PREFERRED SHIP ROLE (Screen, Hunter, Carrier…) for when rival fleets are built — the
+// outline's "toward certain ship roles". Rival empires do not yet build ships or surface buildings; their
+// research, choices and progress are real, saved, and shown in the Sandbox's AI section so the logic can
+// be watched in sandbox mode, which is the outline's recommendation.
+// ============================================================================================
+public enum AIPersonality { Balanced, Energy, Kinetic, Economic }
+
+public class FactionResearchState
+{
+    public int factionId;
+    public AIPersonality personality;
+    public string preferredRole;
+    public float[] pools = new float[3];
+    public HashSet<string> researched = new HashSet<string>();
+    public string current;
+    public string lastReason;
+}
+
+[System.Serializable]
+public class FactionResearchDTO
+{
+    public int factionId, personality;
+    public string preferredRole, current, lastReason;
+    public List<float> pools = new List<float>();
+    public List<string> researched = new List<string>();
+}
+
+public static class FactionResearch
+{
+    static readonly Dictionary<int, FactionResearchState> states = new Dictionary<int, FactionResearchState>();
+    static readonly string[] Roles = { "Screen", "Hunter", "Assault", "Carrier", "Saturation", "Firepower", "LineCombatant", "ScoutRaider" };
+
+    public static void Reset() => states.Clear();
+
+    public static IEnumerable<FactionResearchState> All => states.Values;
+
+    static FactionResearchState For(Faction f)
+    {
+        if (states.TryGetValue(f.id, out var s)) return s;
+        s = new FactionResearchState
+        {
+            factionId = f.id,
+            personality = (AIPersonality)((f.id * 7 + 3) % 4),
+            preferredRole = Roles[(f.id * 5 + 1) % Roles.Length],
+        };
+        // Everyone starts with the outline's basics, like the player.
+        foreach (var t in TechDatabase.All) if (t.starting) s.researched.Add(t.id);
+        s.researched.Add(s.personality == AIPersonality.Energy ? "PH_LASER" : s.personality == AIPersonality.Kinetic ? "EN_AUTOCANNON" : "EN_MISSILE");
+        states[f.id] = s;
+        return s;
+    }
+
+    public static void Tick(float dtDays)
+    {
+        if (SystemContext.Galaxy == null) return;
+        foreach (var f in FactionManager.All)
+        {
+            if (f == null || f.relation == FactionRelation.Player || FactionAI.ProfileFor(f) == null) continue;
+            var s = For(f);
+            int worlds = 0; float income = 0f;
+            foreach (var b in SystemContext.AllBodies())
+                if (b != null && b.owner == f) { worlds++; income += 1f + b.population / 50f; }
+            if (worlds == 0) continue;
+
+            if (string.IsNullOrEmpty(s.current) || s.researched.Contains(s.current)) Choose(s, f, worlds);
+            var t = TechDatabase.Get(s.current);
+            int focus = t != null ? (int)t.Pool : 0;
+            for (int i = 0; i < 3; i++) s.pools[i] += income * dtDays * (i == focus ? 0.6f : 0.2f);
+            if (t != null && s.pools[focus] >= t.cost)
+            {
+                s.pools[focus] -= t.cost;
+                s.researched.Add(t.id);
+                s.current = null;
+            }
+        }
+    }
+
+    static int Count(FactionResearchState s, TechBranch br)
+    {
+        int n = 0;
+        foreach (var id in s.researched) { var t = TechDatabase.Get(id); if (t != null && t.branch == br) n++; }
+        return n;
+    }
+
+    static void Choose(FactionResearchState s, Faction f, int worlds)
+    {
+        // ---- needs, per pool ----
+        float eng = 1f + Mathf.Max(0, 4 - Count(s, TechBranch.Hulls)) * 0.3f + Mathf.Max(0, 3 - Count(s, TechBranch.Weapons)) * 0.3f;
+        float soc = 1f + Mathf.Max(0, 6 - worlds) * 0.15f + Mathf.Max(0, 2 - Count(s, TechBranch.Logistics)) * 0.25f;
+        float phy = 1f + Mathf.Max(0, 2 - Count(s, TechBranch.Sensors)) * 0.35f + Mathf.Max(0, 2 - Count(s, TechBranch.Propulsion)) * 0.2f;
+        // A player that has out-teched this rival in hulls pushes it toward Engineering.
+        int playerHulls = 0;
+        foreach (var t in TechDatabase.InBranch(TechBranch.Hulls)) if (TechManager.IsResearched(t.id)) playerHulls++;
+        if (playerHulls > Count(s, TechBranch.Hulls)) eng += 0.4f;
+
+        // ---- personality ----
+        switch (s.personality)
+        {
+            case AIPersonality.Energy: phy *= 1.4f; break;
+            case AIPersonality.Kinetic: eng *= 1.4f; break;
+            case AIPersonality.Economic: soc *= 1.4f; break;
+        }
+        ResearchPool pool = eng >= soc && eng >= phy ? ResearchPool.Engineering : soc >= phy ? ResearchPool.Society : ResearchPool.Physics;
+
+        Tech best = null; float bestScore = 0f;
+        foreach (var t in TechDatabase.All)
+        {
+            if (t.Pool != pool || s.researched.Contains(t.id) || t.hidden) continue;
+            bool ok = true;
+            foreach (var p in t.prereqs) if (!s.researched.Contains(p)) { ok = false; break; }
+            if (!ok || t.reqSchematics > 0) continue;
+            float score = Match(s.personality, t) / Mathf.Max(20f, t.cost);
+            if (score > bestScore) { bestScore = score; best = t; }
+        }
+        s.current = best?.id;
+        s.lastReason = best == null ? $"nothing left in {pool}"
+            : $"{pool} need (eng {eng:0.0} / soc {soc:0.0} / phy {phy:0.0}), {s.personality} personality";
+    }
+
+    static float Match(AIPersonality p, Tech t)
+    {
+        string id = t.id;
+        switch (p)
+        {
+            case AIPersonality.Energy:
+                return id.StartsWith("PH_LASER") || id == "PH_ION" || id.StartsWith("PH_SHIELD") || id.StartsWith("PH_PWR") ? 2f : 1f;
+            case AIPersonality.Kinetic:
+                return id == "EN_AUTOCANNON" || id == "EN_RAILGUN" || id == "EN_KINETIC2" || id.StartsWith("EN_ARMOR") ? 2f : 1f;
+            case AIPersonality.Economic:
+                return id.StartsWith("SO_") || t.branch == TechBranch.Industry || t.branch == TechBranch.Expansion ? 2f : 1f;
+            default: return 1f;
+        }
+    }
+
+    public static string Summary(Faction f)
+    {
+        if (f == null || !states.TryGetValue(f.id, out var s)) return "no research yet";
+        var cur = TechDatabase.Get(s.current);
+        return $"{s.personality}, prefers {s.preferredRole} ships · {s.researched.Count} techs · " +
+               $"PHY {s.pools[0]:0} SOC {s.pools[1]:0} ENG {s.pools[2]:0} · studying {(cur != null ? cur.name : "nothing")}" +
+               (string.IsNullOrEmpty(s.lastReason) ? "" : $" ({s.lastReason})");
+    }
+
+    public static List<FactionResearchDTO> Export()
+    {
+        var l = new List<FactionResearchDTO>();
+        foreach (var s in states.Values)
+        {
+            var d = new FactionResearchDTO { factionId = s.factionId, personality = (int)s.personality, preferredRole = s.preferredRole, current = s.current, lastReason = s.lastReason };
+            d.pools.AddRange(s.pools);
+            d.researched.AddRange(s.researched);
+            l.Add(d);
+        }
+        return l;
+    }
+
+    public static void Import(List<FactionResearchDTO> list)
+    {
+        Reset();
+        if (list == null) return;
+        foreach (var d in list)
+        {
+            var s = new FactionResearchState
+            {
+                factionId = d.factionId, personality = (AIPersonality)Mathf.Clamp(d.personality, 0, 3),
+                preferredRole = d.preferredRole, current = d.current, lastReason = d.lastReason
+            };
+            for (int i = 0; i < 3 && d.pools != null && i < d.pools.Count; i++) s.pools[i] = d.pools[i];
+            if (d.researched != null) foreach (var id in d.researched) s.researched.Add(id);
+            states[d.factionId] = s;
+        }
+    }
+}

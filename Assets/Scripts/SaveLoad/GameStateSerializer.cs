@@ -75,6 +75,7 @@ public static class GameStateSerializer
         game.squadronOrders = Squadrons.Export();
         game.fleets = Fleets.Export();
         game.factionAI = FactionAI.ToDTOs();   // rival civilisations' races + personalities (their worlds save via body ownerId)
+        game.core = CoreSystems.Capture();     // 2026-12-08 core systems (see CoreSystems.cs)
 
         int bodyCount = 0;
         if (galaxy != null)
@@ -418,8 +419,11 @@ public static class GameStateSerializer
                     studied = dd.studied
                 });
 
+        // The three research pools (2026-12-08): a save without them splits its single bank evenly.
+        bool hasCore = game.core != null && game.core.present;
         ResearchManager.Import(game.research?.discovered, game.research?.researched,
-                               game.research != null ? game.research.points : 0);
+                               game.research != null ? game.research.points : 0,
+                               hasCore ? game.core.researchPools : null, hasCore ? game.core.researchFocus : null);
         EmpireTech.SetLevel(game.research != null ? game.research.empireLevel : 1);
         TechManager.Import(game.research?.tech);
 
@@ -484,6 +488,8 @@ public static class GameStateSerializer
         // read the facility levels off the restored bodies to work out the available power/capacity.
         UnitManager.Instance?.ImportBuildQueue(game.buildQueue);
         TechManager.ImportQueue(game.researchQueue, game.researchPaused);
+        // After research, the galaxy and the units: hidden techs, designs, planet HP, debris, rivals' research.
+        CoreSystems.Apply(game.core);
         GameConfig.SetOrganicCityGrowth(game.organicCityGrowth);
         TerraformManager.Instance?.Import(game.terraformJobs, byId);
         ControlGroups.Import(game.controlGroups);   // after the fleet exists, so members resolve

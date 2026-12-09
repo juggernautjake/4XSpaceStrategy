@@ -23,7 +23,11 @@ public enum SurfaceBuildingType
     // display name and the member name deliberately differ: the member's ORDINAL is in every save, so
     // renaming the type to match a caption would be a save-format change for the sake of a word.
     // Appended, like everything else here, for the same reason.
-    ResearchCenter
+    ResearchCenter,
+    // 2026-12-08 core-systems outline. Road is painted from the toolbox only (toolboxOnly); the Storage
+    // Facility is the 1x1 storage tile; the Logistics Hub extends capital range; the Deep Core Mine
+    // harvests World Material; the last three are the limited (one per empire) high-tier buildings.
+    Road, StorageFacility, LogisticsHub, DeepCoreMine, PlanetaryAdministration, OrbitalFoundry, DeepSpaceArray
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -202,6 +206,12 @@ public class SurfaceBuildingInfo
 
     // Hit points at level 1. Bigger, heavier structures are tougher.
     public int baseHealth = 100;
+
+    /// Placed from the surface toolbox, never from the Build tray (roads — outline §1: "placed from a
+    /// dedicated toolbox button, not civic buildings").
+    public bool toolboxOnly = false;
+    /// Limited: one per EMPIRE, not per world (the outline's high-tier research buildings).
+    public bool empireUnique = false;
 
     public Color color;                // how it reads on the map
 
@@ -668,8 +678,14 @@ public static class SurfaceBuildingDatabase
         // They MATCH each other deliberately. While the base was wide and the capitol narrow, upgrading
         // the base collapsed a colony's grid from fourteen tiles to one and blacked out everything built
         // inside the old radius — a trap laid for the player by their own progress.
-        Reactor(SurfaceBuildingType.ColonyShipBase, 0.8f, 1f);
-        Reactor(SurfaceBuildingType.PlanetCapitol, 1.2f, 1f);
+        //
+        // 2026-12-08: THE CORE-SYSTEMS OUTLINE REVERSES THIS. "Capitals define a build radius and power
+        // supply range" — the capital now lights its whole hard range (DesignBalance.capitalPowerRange,
+        // 6 tiles). What keeps plants worth building is OUTPUT: the capitol still makes only 0.8-1.2/s,
+        // so it lights the ground and a real plant is still what feeds an industrial district. Both seats
+        // still match, for the reason above.
+        Reactor(SurfaceBuildingType.ColonyShipBase, 0.8f, DesignBalance.Current.capitalPowerRange);
+        Reactor(SurfaceBuildingType.PlanetCapitol, 1.2f, DesignBalance.Current.capitalPowerRange);
 
         // Cities carry their own generation and light their own ground, so an inhabited world grows a
         // grid whether you planned one or not — and that grid is usually the one you end up hanging
@@ -799,6 +815,8 @@ public static class SurfaceBuildingDatabase
         // would be a rule with nothing to enforce it against — and a harmful one, since CityGrowth's
         // 2-tile settlement would fail a check it never asked to take.
 
+        BuildCoreSystems();
+
         // Fixed footprints must actually BE their authored footprint, or the shape rule and the shape
         // disagree and every placement of that class fails validation the player cannot fix. Data error,
         // so it fails loudly at startup like the power invariant below.
@@ -815,6 +833,68 @@ public static class SurfaceBuildingDatabase
             if (info != null && info.energyPerSec > 0f && info.powerRange <= 0f)
                 Debug.LogError($"SurfaceBuildingDatabase: {info.name} generates {info.energyPerSec}/s but has no " +
                                $"powerRange, so its output has no grid to land in. Give it Project(...).");
+    }
+
+    // ============================================================================================
+    // THE 2026-12-08 CORE-SYSTEMS BUILDINGS
+    //
+    // All FIXED footprints, so they go through the existing fixed-structure path (click, confirm, queue,
+    // Labor) with nothing new to learn. The 1x1 ones (Road, Storage Facility) are also what the toolbox
+    // brush paints — one queued job per cell (PlanetViewToolbox).
+    // ============================================================================================
+    static void BuildCoreSystems()
+    {
+        var bal = DesignBalance.Current;
+
+        var road = new SurfaceBuildingInfo(SurfaceBuildingType.Road, SurfaceBuildingCategory.Civil, "Road",
+            "Graded road. Cities whose footprints are joined by an unbroken road share Labor and storage, build faster, and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside capital range too.",
+            S(0, 0), SurfaceIndexKind.None, 2, 0, 1.5f, new Color(0.55f, 0.52f, 0.46f));
+        road.requiredTech = "SO_ROADS"; road.toolboxOnly = true; road.baseHealth = 40;
+        _all[(int)SurfaceBuildingType.Road] = road;
+
+        var store = new SurfaceBuildingInfo(SurfaceBuildingType.StorageFacility, SurfaceBuildingCategory.Civil, "Storage Facility",
+            $"A single yard of containers. +{bal.storageFacilityStorage:0} storage for this city and +{bal.storageFacilityLabor:0} Labor. Paint many at once with the toolbox brush.",
+            S(0, 0), SurfaceIndexKind.None, 25, 5, 4f, new Color(0.66f, 0.64f, 0.58f));
+        store.requiredTech = "SO_STORAGE"; store.storageCapacity = bal.storageFacilityStorage; store.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.StorageFacility] = store;
+
+        var hub = new SurfaceBuildingInfo(SurfaceBuildingType.LogisticsHub, SurfaceBuildingCategory.Civil, "Logistics Hub",
+            $"A depot with its own crews. Building may reach {bal.extenderRange} tiles out from it, as it does from the capital — the way to grow past capital range. Must itself be inside range.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 90, 40, 14f, new Color(0.80f, 0.70f, 0.40f));
+        hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.storageCapacity = 500f; hub.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.LogisticsHub] = hub;
+
+        var core = new SurfaceBuildingInfo(SurfaceBuildingType.DeepCoreMine, SurfaceBuildingCategory.Industry, "Deep Core Mine",
+            "Drills through the crust into the world itself. Turns World Material into metal — the only way to harvest it on purpose. The world loses that material for good.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 260, 160, 40f, new Color(0.55f, 0.35f, 0.28f));
+        core.requiredTech = "EN_DEEPCORE"; core.powerDraw = 2.0f;
+        _all[(int)SurfaceBuildingType.DeepCoreMine] = core;
+
+        var admin = new SurfaceBuildingInfo(SurfaceBuildingType.PlanetaryAdministration, SurfaceBuildingCategory.Civil, "Planetary Administration",
+            "A seat of government for the whole world. +3 capital range on this world. Limited: one per empire — and a target worth defending.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 400, 260, 60f, new Color(0.95f, 0.85f, 0.55f));
+        admin.requiredTech = "SO_ADMIN"; admin.powerDraw = 1.0f; admin.empireUnique = true; admin.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.PlanetaryAdministration] = admin;
+
+        var foundry = new SurfaceBuildingInfo(SurfaceBuildingType.OrbitalFoundry, SurfaceBuildingCategory.Military, "Orbital Foundry",
+            "Feeds every slipway in the empire. +2 build power at every shipyard you own. Limited: one per empire.",
+            S(0, 0, 1, 0, 2, 0, 0, 1, 1, 1, 2, 1, 0, 2, 1, 2, 2, 2), SurfaceIndexKind.None, 520, 300, 80f, new Color(0.85f, 0.55f, 0.35f));
+        foundry.requiredTech = "EN_FOUNDRY"; foundry.powerDraw = 1.5f; foundry.empireUnique = true;
+        _all[(int)SurfaceBuildingType.OrbitalFoundry] = foundry;
+
+        var array = new SurfaceBuildingInfo(SurfaceBuildingType.DeepSpaceArray, SurfaceBuildingCategory.Science, "Deep Space Array",
+            "A planet-sized ear. +50% sensor range across the empire, pushing back the fog of war. Limited: one per empire.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 420, 380, 60f, new Color(0.45f, 0.75f, 1.00f));
+        array.requiredTech = "PH_DEEPARRAY"; array.powerDraw = 1.5f; array.empireUnique = true; array.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.DeepSpaceArray] = array;
+
+        Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
+        Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
+        Drawn(SurfaceBuildingType.LogisticsHub, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.DeepCoreMine, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.PlanetaryAdministration, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.OrbitalFoundry, BuildDrawMode.Fixed, 9);
+        Drawn(SurfaceBuildingType.DeepSpaceArray, BuildDrawMode.Fixed, 4);
     }
 
     /// How this class is drawn, and the fewest tiles it may be built with. See BuildShapeRules.

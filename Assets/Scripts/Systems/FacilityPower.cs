@@ -15,7 +15,7 @@ public static class BuildPower
     // Power a single shipyard of this tier provides. Level 1 = 2, and each tier adds one.
     // Researched shipyard technologies add their bonus to EVERY shipyard you own.
     public static int ForLevel(int level)
-        => level < 1 ? 0 : level + 1 + TechEffects.ShipyardPowerBonus;
+        => level < 1 ? 0 : level + 1 + TechEffects.ShipyardPowerBonus + CoreBuildings.FoundryBonus;
 
     public static int ForBody(CelestialBody b)
         => b == null || b.shipyardLevel < 1 ? 0 : ForLevel(b.shipyardLevel);

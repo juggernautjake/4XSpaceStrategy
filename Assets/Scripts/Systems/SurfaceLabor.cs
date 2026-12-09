@@ -73,6 +73,16 @@ public static class SurfaceLabor
                     total += HousingEach * condition;
                     break;
 
+                // 2026-12-08: the 1x1 Storage Facility is +1 Labor each (outline §2), a Logistics Hub runs
+                // its own crews.
+                case SurfaceBuildingType.StorageFacility:
+                    total += DesignBalance.Current.storageFacilityLabor * condition;
+                    break;
+
+                case SurfaceBuildingType.LogisticsHub:
+                    total += 1f * condition;
+                    break;
+
                 case SurfaceBuildingType.StorageDepot:
                     // PER TILE, unlike the rest: a depot's whole contribution is throughput, and a
                     // bigger depot really does move more.

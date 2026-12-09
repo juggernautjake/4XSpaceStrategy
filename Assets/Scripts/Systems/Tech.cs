@@ -4,7 +4,11 @@ using UnityEngine;
 // The research branches. Foundations is the prerequisite spine; the next five are the core paths.
 // Doctrine holds the strategic doctrine paths (War/Science/Exploration/Expansion/Prosperity). Ancients
 // is the secret branch, gated by ancient schematics recovered from precursor ruins.
-public enum TechBranch { Foundations, Warfare, Science, Expansion, Exploration, Industry, Doctrine, Ancients }
+//
+// 2026-12-08: the branches after Ancients are the core-systems outline's tree (TechContent.cs). APPEND
+// ONLY is not required here (techs are saved by id, never by branch) but the order is the display order.
+public enum TechBranch { Foundations, Warfare, Science, Expansion, Exploration, Industry, Doctrine, Ancients,
+    Logistics, Hulls, Weapons, Defense, Propulsion, Power, Sensors, Hidden }
 
 // A single node in the tech tree. Researching it spends Research Points and applies its persistent,
 // stacking effects to the empire. Nodes require their prerequisite node(s), a minimum empire Tech
@@ -35,6 +39,23 @@ public class Tech
     public float surveySpeed;    // +fractional survey speed, both levels (0.35 = surveys 35% faster)
     public string unlockNote;    // human-readable "this also enables …" (hulls/stations land later)
 
+    // ---- 2026-12-08 core-systems outline -------------------------------------------------------
+    /// Which research pool pays for it. -1 = decided by branch (TechDatabase.PoolOf).
+    public int poolOverride = -1;
+    public ResearchPool Pool => poolOverride >= 0 ? (ResearchPool)poolOverride : TechDatabase.PoolOf(this);
+    /// A hidden rare technology: invisible (not listed, not queueable) until `revealWhen` first holds,
+    /// or debris/anomaly insight touches it. Once revealed it stays revealed (TechManager saves that).
+    public bool hidden;
+    public System.Func<bool> revealWhen;
+    public string revealHint;    // shown in the reveal notification: what found it
+    /// Granted free at the start of every game (the outline's "early game" list), or by an empire choice.
+    public bool starting;
+    public int capitalRange;     // +tiles on every capital's hard range (Civic Planning)
+    public float shareBonus;     // +fraction connected cities share (Logistics Networks)
+    public float sensorRange;    // +fractional sensor range
+    public int sensorTier;       // sensors level this reaches (re-surveys need DesignBalance.resurveySensorTier)
+    public int fleetLogistics;   // +1 Fleet Logistics level: support capacity and designer component limit
+
     // Research capacity this project occupies while it is being studied — the research-side twin of a
     // hull's build power. Derived from its point cost, so a cheap node is something a single small lab
     // can take on while a 480 RP precursor project needs most of your laboratories at once.
@@ -60,11 +81,19 @@ public static class TechEffects
     public static int ShipyardPowerBonus = 0;
     public static int ResearchCapacityBonus = 0;
 
+    // 2026-12-08 core-systems outline.
+    public static int CapitalRangeBonus = 0;      // tiles added to every capital's hard range
+    public static float ShareBonus = 0f;          // added to DesignBalance.shareBase
+    public static float SensorRangeMult = 1f;
+    public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
+    public static int FleetLogisticsLevel = 0;
+
     public static void Reset()
     {
         ResearchRateMult = 1f; BuildCostMult = 1f; BuildTimeMult = 1f;
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
+        CapitalRangeBonus = 0; ShareBonus = 0f; SensorRangeMult = 1f; SensorTier = 0; FleetLogisticsLevel = 0;
     }
 }
 
@@ -78,6 +107,31 @@ public static class TechDatabase
 
     public static IEnumerable<Tech> InBranch(TechBranch b)
     { foreach (var t in All) if (t.branch == b) yield return t; }
+
+    /// The research pool a tech is paid from when it doesn't name one. The outline's split: Physics =
+    /// FTL, energy weapons, shields, sensors, thrusters, science; Society = civic, logistics, terraforming,
+    /// economy; Engineering = hulls, components, stations, kinetics, armour, industry.
+    public static ResearchPool PoolOf(Tech t)
+    {
+        switch (t.branch)
+        {
+            case TechBranch.Foundations:
+                return t.id == "F2" || t.id == "F3" ? ResearchPool.Physics : ResearchPool.Engineering;
+            case TechBranch.Science:
+            case TechBranch.Exploration:
+            case TechBranch.Ancients:
+            case TechBranch.Propulsion:
+            case TechBranch.Power:
+            case TechBranch.Sensors:
+                return ResearchPool.Physics;
+            case TechBranch.Expansion:
+            case TechBranch.Doctrine:
+            case TechBranch.Logistics:
+                return ResearchPool.Society;
+            default:
+                return ResearchPool.Engineering;
+        }
+    }
 
     static Tech T(string id, string name, TechBranch br, int tier, int cost, int lvl, string[] pre, string desc)
         => new Tech(id, name, br, tier, cost, lvl, pre, desc);
@@ -328,6 +382,10 @@ public static class TechDatabase
         _all.Add(a4.With(researchRate: 0.35f, rangeMult: 0.35f, oreYield: 0.20f, terraSpeed: 0.25f,
             unlock: "The pinnacle of the tech tree — the legacy of the ancients is yours."));
 
+        // The 2026-12-08 core-systems tree: logistics, hulls, weapons, defenses, propulsion, power,
+        // sensors and the hidden rare technologies (TechContent.cs).
+        TechContent.AddTo(_all);
+
         _byId = new Dictionary<string, Tech>();
         foreach (var t in _all) _byId[t.id] = t;
     }
@@ -470,6 +528,7 @@ public static class TechManager
         if (t == null) { reason = "unknown"; return false; }
         if (researched.Contains(t.id)) { reason = "researched"; return false; }
         if (IsQueued(t.id)) { reason = "queued"; return false; }
+        if (!IsVisible(t)) { reason = "undiscovered"; return false; }
 
         // DEV MODE: everything is available. Only the two checks above survive, because they aren't
         // gates — "already researched" and "already queued" are statements about the queue itself, and
@@ -492,12 +551,91 @@ public static class TechManager
         // AFFORDABILITY, checked here rather than discovered by Enqueue failing silently. A project is
         // bought in full the moment it is queued, so "can I queue this" and "can I pay for this" are now
         // the same question and the button must say so.
-        if (ResearchManager.ResearchPoints < t.cost)
-        { reason = $"needs {t.cost} research points (have {ResearchManager.ResearchPoints})"; return false; }
+        if (ResearchManager.PoolPoints(t.Pool) < t.cost)
+        { reason = $"needs {t.cost} {t.Pool} points (have {ResearchManager.PoolPoints(t.Pool)})"; return false; }
         return true;
     }
 
     public static void NotifyChanged() => OnChanged?.Invoke();
+
+    static ResearchPool PoolOfId(string id) { var t = TechDatabase.Get(id); return t != null ? t.Pool : ResearchPool.Physics; }
+
+    // ---- Hidden rare technologies (outline §6) ---------------------------------------------------
+    //
+    // A hidden tech is not listed and cannot be queued until it is REVEALED: its condition (revealWhen)
+    // holds once, or debris / anomaly study puts insight into it. Revealing is sticky and saved, because
+    // several conditions are transient — a debris field gets studied away, a dreadnought gets destroyed.
+    static readonly HashSet<string> revealed = new HashSet<string>();
+    /// Study already done toward a tech (0..1) — from debris fields. Reaching 1 researches it outright.
+    static readonly Dictionary<string, float> insight = new Dictionary<string, float>();
+
+    public static bool IsVisible(Tech t) => t != null && (!t.hidden || revealed.Contains(t.id) || researched.Contains(t.id) || GameMode.DevMode);
+    public static bool IsRevealed(string id) => revealed.Contains(id);
+    public static int RevealedCount => revealed.Count;
+    public static float InsightOf(string id) => insight.TryGetValue(id, out var v) ? v : 0f;
+
+    public static void Reveal(Tech t, string because)
+    {
+        if (t == null || !t.hidden || revealed.Contains(t.id)) return;
+        revealed.Add(t.id);
+        NotificationManager.Instance?.Push($"Hidden technology discovered: {t.name}",
+            (string.IsNullOrEmpty(because) ? t.revealHint : because) + "  " + t.desc, null, NotifKind.Research);
+        OnChanged?.Invoke();
+    }
+
+    /// Poll every hidden tech's condition (TechReveal calls this a few times a second).
+    public static void CheckReveals()
+    {
+        foreach (var t in TechDatabase.All)
+        {
+            if (!t.hidden || revealed.Contains(t.id) || researched.Contains(t.id) || t.revealWhen == null) continue;
+            bool hit;
+            try { hit = t.revealWhen(); } catch { hit = false; }
+            if (hit) Reveal(t, t.revealHint);
+        }
+    }
+
+    /// Debris / anomaly study: put `amount` (0..1) of a tech's work in. Reveals a hidden tech; finishing
+    /// it researches it outright. Returns true if it finished.
+    public static bool AddInsight(string id, float amount, string because)
+    {
+        var t = TechDatabase.Get(id);
+        if (t == null || researched.Contains(id) || amount <= 0f) return false;
+        if (t.hidden) Reveal(t, because);
+        float v = Mathf.Clamp01(InsightOf(id) + amount);
+        insight[id] = v;
+        if (v >= 0.999f)
+        {
+            var o = Find(id); if (o != null) queue.Remove(o);
+            MarkResearched(t);
+            return true;
+        }
+        OnChanged?.Invoke();
+        return false;
+    }
+
+    /// Grant a tech outright (empire-creation choices, the starting list). No cost, no notification spam.
+    public static void Grant(string id)
+    {
+        var t = TechDatabase.Get(id);
+        if (t == null || researched.Contains(id)) return;
+        researched.Add(id);
+        Recompute();
+        OnChanged?.Invoke();
+    }
+
+    public static List<string> ExportRevealed() => new List<string>(revealed);
+    public static void ExportInsight(List<string> ids, List<float> vals)
+    { foreach (var kv in insight) { ids.Add(kv.Key); vals.Add(kv.Value); } }
+
+    public static void ImportHidden(List<string> rev, List<string> ids, List<float> vals)
+    {
+        revealed.Clear(); insight.Clear();
+        if (rev != null) foreach (var id in rev) revealed.Add(id);
+        if (ids != null && vals != null)
+            for (int i = 0; i < ids.Count && i < vals.Count; i++) insight[ids[i]] = vals[i];
+        OnChanged?.Invoke();
+    }
 
     public static bool Enqueue(string id)
     {
@@ -508,11 +646,11 @@ public static class TechManager
         int paid = 0;
         if (!GameMode.DevMode)
         {
-            if (ResearchManager.ResearchPoints < t.cost) return false;
-            ResearchManager.AddPoints(-t.cost);
+            if (!ResearchManager.SpendFrom(t.Pool, t.cost)) return false;
             paid = t.cost;
         }
-        queue.Add(new ResearchOrder { id = id, pointsPaid = paid });
+        // Debris insight is work already done: the project starts that far along.
+        queue.Add(new ResearchOrder { id = id, pointsPaid = paid, progress = InsightOf(id) * t.cost });
         Schedule();
         OnChanged?.Invoke();
         return true;
@@ -547,7 +685,7 @@ public static class TechManager
         if (index < 0 || index >= queue.Count) return;
         var o = queue[index];
         int refund = UnspentRefund(o);
-        if (refund > 0) ResearchManager.AddPoints(refund);
+        if (refund > 0) ResearchManager.AddPoints(PoolOfId(o.id), refund);
         queue.RemoveAt(index);
         PruneQueue();
         Schedule();
@@ -599,7 +737,7 @@ public static class TechManager
                 if (!ok)
                 {
                     int refund = UnspentRefund(queue[i]);
-                    if (refund > 0) ResearchManager.AddPoints(refund);
+                    if (refund > 0) ResearchManager.AddPoints(PoolOfId(queue[i].id), refund);
                     queue.RemoveAt(i); changed = true; break;
                 }
             }
@@ -675,7 +813,7 @@ public static class TechManager
         { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }
         if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
         { reason = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return false; }
-        if (ResearchManager.ResearchPoints < t.cost) { reason = $"need {t.cost} RP"; return false; }
+        if (ResearchManager.PoolPoints(t.Pool) < t.cost) { reason = $"need {t.cost} {t.Pool} RP"; return false; }
         return true;
     }
 
@@ -690,7 +828,7 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || !CanResearch(t, out _)) return false;
-        ResearchManager.AddPoints(-t.cost);
+        ResearchManager.SpendFrom(t.Pool, t.cost);
         MarkResearched(t);
         return true;
     }
@@ -711,6 +849,7 @@ public static class TechManager
         TechEffects.Reset();
         float rr = 0f, bc = 0f, bt = 0f, tc = 0f, ts = 0f, rm = 0f, oy = 0f, ss = 0f;
         int sp = 0, rc = 0;
+        int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
         foreach (var id in researched)
         {
             var t = TechDatabase.Get(id); if (t == null) continue;
@@ -718,6 +857,8 @@ public static class TechManager
             tc += t.terraCeiling; ts += t.terraSpeed; rm += t.rangeMult; oy += t.oreYield;
             sp += t.shipyardPower; rc += t.researchCap;
             ss += t.surveySpeed;
+            cr += t.capitalRange; sh += t.shareBonus; sr += t.sensorRange; fl += t.fleetLogistics;
+            if (t.sensorTier > st) st = t.sensorTier;
         }
         // THE VAEL LEGACY — recovering all ten Vael fragments grants their whole making as a broad, permanent
         // surge, folded straight into the same effect tables every system already reads (AncientClues).
@@ -734,12 +875,18 @@ public static class TechManager
         TechEffects.TerraformSpeedMult = 1f + ts;
         TechEffects.OreYieldMult = 1f + oy;
         TechEffects.SurveySpeedMult = 1f + ss;
+        TechEffects.CapitalRangeBonus = cr;
+        TechEffects.ShareBonus = sh;
+        TechEffects.SensorRangeMult = 1f + sr;
+        TechEffects.SensorTier = st;
+        TechEffects.FleetLogisticsLevel = fl;
         ShipUpgrades.TechRange = 1f + rm;   // multiplies the empire-level range bonus
     }
 
     public static void Reset()
     {
         researched.Clear();
+        revealed.Clear(); insight.Clear();
         queue.Clear(); Paused = false;
         Recompute();
         OnChanged?.Invoke();

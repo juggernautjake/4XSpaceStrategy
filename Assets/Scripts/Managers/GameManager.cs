@@ -144,6 +144,7 @@ public class GameManager : MonoBehaviour
         ResearchManager.NewGame();
         EmpireTech.Reset();
         TechManager.Reset();
+        CoreSystems.NewGame();   // starting techs + the empire-creation choices, designs, debris, planet HP (2026-12-08)
         AncientLore.Reset();
         AncientClues.Reset();
         GameCalendar.Reset();   // a new game starts on Year 0001, Month 01, Day 01
@@ -427,6 +428,7 @@ public class GameManager : MonoBehaviour
         ResearchManager.NewGame();
         EmpireTech.Reset();
         TechManager.Reset();
+        CoreSystems.NewGame();   // starting techs + the empire-creation choices, designs, debris, planet HP (2026-12-08)
         AncientLore.Reset();
         AncientClues.Reset();
         // AncientClues.Reset above re-scatters the ten Vael fragments (SeedGalaxy, in Generate).

@@ -28,7 +28,9 @@ public class GameHUD : MonoBehaviour
 
         BarButton(bar.transform, "Menu", 66, () => EscapeMenu.Instance?.Toggle());
         BarButton(bar.transform, "Species", 72, () => SpeciesWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Ore Codex", 84, () => ResearchWindow.Instance?.Toggle());
+        // "Research" (was "Ore Codex"): the window is the tech tree first now — three pools, the core-
+        // systems tree — with the ore codex below it. Same width, so the bar's budget is unchanged.
+        BarButton(bar.transform, "Research", 84, () => ResearchWindow.Instance?.Toggle());
         BarButton(bar.transform, "Tiles", 54, () => TileCatalogWindow.Instance?.Toggle());
         BarButton(bar.transform, "Codex", 58, () => AncientClueWindow.Instance?.Toggle());
         BarButton(bar.transform, "Notices", 70, () => NotificationManager.Instance?.ToggleHistory());
@@ -41,6 +43,9 @@ public class GameHUD : MonoBehaviour
         followBtn = BarButton(bar.transform, "Follow", 66, ToggleFollow);
         BarButton(bar.transform, "Fleet", 56, () => FleetWindow.Instance?.Toggle());
         BarButton(bar.transform, "Build", 56, () => ShipyardWindow.Instance?.Toggle());
+        // The grid ship designer (2026-12-08 outline §8). The Sandbox opens from inside it in Dev Mode,
+        // so this is the bar's one new button.
+        BarButton(bar.transform, "Design", 62, () => ShipDesignerWindow.Instance?.Toggle());
         BarButton(bar.transform, "Terraform", 84, () => TerraformWindow.Instance?.Toggle());
         BarButton(bar.transform, "Inspect", 68, () => InspectorWindow.Instance?.Toggle());
         BarButton(bar.transform, "Surface", 72, () => PlanetViewWindow.Instance?.Toggle());
@@ -77,6 +82,11 @@ public class GameHUD : MonoBehaviour
         statusText = UIFactory.Text(bar.transform, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Right);
         var stle = statusText.gameObject.AddComponent<LayoutElement>();
         stle.flexibleWidth = 1; stle.minWidth = 150;
+        // Hover for the research breakdown (three pools, their income and focus); click opens Research.
+        statusText.raycastTarget = true;
+        var tip = statusText.gameObject.AddComponent<LiveHoverTip>();
+        tip.text = ResearchBreakdown;
+        tip.onClick = () => ResearchWindow.Instance?.Toggle();
 
         PlanetUI.OnBodySelected += HandleSelected;
         PlanetUI.OnClosed += UpdateContext;
@@ -171,9 +181,33 @@ public class GameHUD : MonoBehaviour
     {
         if (statusText == null) return;
         // The income beside the bank, so a new laboratory visibly does something (ResearchManager.IncomePerSecond).
+        //
+        // THREE POOLS (2026-12-08): each with its own colour mark, then the TOTAL income. Hover breaks it
+        // down (ResearchBreakdown). Letters, not glyphs: the TMP default font has no pictographs (see
+        // SpeedLabel), so the "icon" is a coloured tag the same colour as the pool everywhere else.
         float rpIncome = ResearchManager.IncomePerSecond();
         string rpRate = rpIncome > 0.005f ? $" <color=#8FD0FF>(+{rpIncome:0.0}/day)</color>" : "";
-        statusText.text = $"{PlayerEconomy.Summary()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   RP <b>{ResearchManager.ResearchPoints}</b>{rpRate}";
+        statusText.text = $"{PlayerEconomy.Summary()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   " +
+            $"{PoolTag(ResearchPool.Physics)} <b>{ResearchManager.PoolPoints(ResearchPool.Physics)}</b> " +
+            $"{PoolTag(ResearchPool.Society)} <b>{ResearchManager.PoolPoints(ResearchPool.Society)}</b> " +
+            $"{PoolTag(ResearchPool.Engineering)} <b>{ResearchManager.PoolPoints(ResearchPool.Engineering)}</b>{rpRate}";
+    }
+
+    /// The pool's mark: a short coloured tag, used in the HUD, the research window and tooltips.
+    public static string PoolTag(ResearchPool p) => $"<color=#{PoolHex(p)}><b>{PoolShort(p)}</b></color>";
+    public static string PoolShort(ResearchPool p) => p == ResearchPool.Physics ? "PHY" : p == ResearchPool.Society ? "SOC" : "ENG";
+    public static string PoolHex(ResearchPool p) => p == ResearchPool.Physics ? "5AB4FF" : p == ResearchPool.Society ? "5AD88C" : "FFAA4D";
+
+    static string ResearchBreakdown()
+    {
+        var sb = new System.Text.StringBuilder();
+        float total = ResearchManager.IncomePerSecond();
+        sb.Append($"<b>Research</b>  total +{total:0.0}/day · {ResearchManager.ResearchPoints} banked\n");
+        foreach (ResearchPool p in System.Enum.GetValues(typeof(ResearchPool)))
+            sb.Append($"{PoolTag(p)} {p}: <b>{ResearchManager.PoolPoints(p)}</b> banked · +{ResearchManager.IncomePerSecond(p):0.0}/day " +
+                      $"<color=#9FB4C8>({ResearchManager.Focus(p) * 100f:0}% focus)</color>\n");
+        sb.Append("<color=#9FB4C8>Labs and stations are shared out by focus; surveys pay Physics. Click to open Research.</color>");
+        return sb.ToString();
     }
 
     void UpdateSpeed()
