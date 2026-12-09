@@ -205,6 +205,33 @@ public static class CityLogistics
         return best;
     }
 
+    // ---- WHERE THE STOCK IS (2026-12-09) -----------------------------------------------------------
+    // The empire's stockpile is one number, but it is STORED somewhere: each city holds the share of it
+    // that its storage is of the empire's. So a big capital with storage yards holds most of your metal,
+    // and a fresh colony with one storage facility holds a sliver — which is what MaterialDelivery reads
+    // when it decides whether a job's materials are on hand or must be imported.
+    public static float StockShare(float storage)
+    {
+        float cap = PlayerEconomy.Capacity(ResourceType.Metal);
+        return cap > 0f ? Mathf.Clamp01(storage / cap) : 0f;
+    }
+
+    /// The fraction of the empire's stock this world can draw on without importing: its own cities'
+    /// share, plus share% of its trade partners' (road-connected cities on a world are already in its
+    /// WorldStorage via sharedStorage).
+    public static float ReachableShare(CelestialBody b)
+    {
+        if (b == null) return 0f;
+        float own = StockShare(WorldStorage(b));
+        float viaRoutes = 0f;
+        foreach (var r in TradeRoutes.All)
+        {
+            var o = r.Other(b);
+            if (o != null) viaRoutes += StockShare(WorldStorage(o)) * SharePercent;
+        }
+        return Mathf.Clamp01(own + viaRoutes);
+    }
+
     // ---- queries ----
     public static List<City> CitiesOf(CelestialBody b) => b == null ? new List<City>() : State(b).cities;
 
@@ -253,7 +280,10 @@ public static class CityLogistics
         var sb = new System.Text.StringBuilder();
         foreach (var c in st.cities)
         {
+            float share = StockShare(c.Storage);
             sb.Append($"<b>{c.Name}</b>{(c.isCapital ? " (capital)" : "")}: storage {c.ownStorage:0}");
+            sb.Append($" <color=#9FB4C8>(holds ~{PlayerEconomy.Get(ResourceType.Metal) * share:0} metal, " +
+                      $"~{PlayerEconomy.Get(ResourceType.Energy) * share:0} energy)</color>");
             if (c.sharedStorage > 0.5f) sb.Append($" <color=#4DFF6E>+{c.sharedStorage:0} via roads</color>");
             if (c.specialisation != null) sb.Append($" · {c.specialisation}");
             sb.Append($" · network {c.network + 1}\n");

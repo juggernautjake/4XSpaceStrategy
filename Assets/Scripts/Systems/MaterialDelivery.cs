@@ -13,7 +13,8 @@ using UnityEngine;
 //      base, a Storage Depot / Facility, a Logistics Hub, or a grown settlement) to the site. Distance is
 //      the Chebyshev tile distance to the site's nearest cell. Vehicles cover DesignBalance roadHaulSpeed
 //      tiles a day when a road runs within a tile of the site AND of the source (the road network carries
-//      them), otherwise offRoadHaulSpeed. A job with no Labor granted hauls nothing (no crews, no trucks).
+//      them), otherwise offRoadHaulSpeed.
+//      Short of Labor the haul is slower (BuildScaling.TimeFactorFor), never stopped.
 //   2. BUILDING — exactly as before (Labor, Industry, roads' build-speed bonus).
 // The job's ETA includes the haul, and the queue reads "materials arriving in ~3 days from the Capitol".
 //
@@ -60,13 +61,36 @@ public static class MaterialDelivery
                 }
             if (d < bestD) { bestD = d; best = p; bestCells = cells; }
         }
-        if (best == null || bestD <= 1) { job.deliveryFrom = best?.Info?.name; return; }   // next door: carried by hand
-
         var bal = DesignBalance.Current;
-        bool byRoad = roads.Count > 0 && RoadNear(b, job.cells, roads) && RoadNear(b, bestCells, roads);
-        float speed = byRoad ? bal.roadHaulSpeed : bal.offRoadHaulSpeed;
-        job.deliveryLeft = Mathf.Min(bal.maxHaulDays, bestD / Mathf.Max(0.1f, speed));
-        job.deliveryFrom = $"{best.Info?.name ?? "storage"}, {bestD} tiles{(byRoad ? " by road" : " overland")}";
+        float days = 0f;
+        string from = best?.Info?.name;
+        if (best != null && bestD > 1)
+        {
+            bool byRoad = roads.Count > 0 && RoadNear(b, job.cells, roads) && RoadNear(b, bestCells, roads);
+            float speed = byRoad ? bal.roadHaulSpeed : bal.offRoadHaulSpeed;
+            days = Mathf.Min(bal.maxHaulDays, bestD / Mathf.Max(0.1f, speed));
+            from = $"{best.Info?.name ?? "storage"}, {bestD} tiles{(byRoad ? " by road" : " overland")}";
+        }
+
+        // IMPORTS: the empire's stock is held in its cities (CityLogistics.StockShare). If this world (with
+        // its road network and trade partners) holds less than the job needs, the rest is shipped in from
+        // other worlds — up to importDays more, in proportion to how much had to come from elsewhere.
+        float needM = job.metalPaid, needE = job.energyPaid;
+        if (needM + needE > 0f)
+        {
+            float reach = CityLogistics.ReachableShare(b);
+            float haveM = (PlayerEconomy.Get(ResourceType.Metal) + needM) * reach;
+            float haveE = (PlayerEconomy.Get(ResourceType.Energy) + needE) * reach;
+            float shortM = Mathf.Max(0f, needM - haveM), shortE = Mathf.Max(0f, needE - haveE);
+            float shortFrac = Mathf.Clamp01((shortM + shortE) / (needM + needE));
+            if (shortFrac > 0.01f)
+            {
+                days += bal.importDays * shortFrac;
+                from = (from == null ? "" : from + "; ") + $"{shortFrac * 100f:0}% imported from other worlds";
+            }
+        }
+        job.deliveryLeft = days;
+        job.deliveryFrom = from;
     }
 
     public static void Advance(CelestialBody b, SurfaceBuildJob job, float dt)

@@ -25,8 +25,9 @@ public static class RivalFleets
     const float BuildDays = 25f;
 
     static readonly Dictionary<int, float> clock = new Dictionary<int, float>();
+    static readonly HashSet<int> warned = new HashSet<int>();
 
-    public static void Reset() => clock.Clear();
+    public static void Reset() { clock.Clear(); warned.Clear(); }
 
     public static int Target(int worlds) => Mathf.Clamp(2 + worlds, 2, MaxPerFaction);
 
@@ -56,6 +57,12 @@ public static class RivalFleets
             var type = Pick(f);
             var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
             um.CreateUnit(type, f, at);
+            // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
+            // any of your ships — survey ships included — that come within range of its worlds.
+            if (f.relation == FactionRelation.Enemy && warned.Add(f.id))
+                NotificationManager.Instance?.Push($"{f.name} are arming",
+                    $"Warships now guard {f.name} worlds. Keep unarmed ships clear of them, or escort them in.",
+                    null, NotifKind.Danger);
         }
     }
 

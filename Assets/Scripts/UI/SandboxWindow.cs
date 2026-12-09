@@ -158,6 +158,8 @@ public class SandboxWindow : MonoBehaviour
                 Status($"{b.name} now belongs to {f.name}.");
             })),
             ("Add a star system", AddSystem));
+        Row(("Add a planet to this system", () => WithWorld(AddPlanet)),
+            ("Clear fog ghosts", () => { FogGhosts.Clear(); Status("Fog ghosts cleared."); }));
         Row(("Spawn a test battle", () => { DevBattle.Spawn(); Status("Battle spawned (Ctrl+Shift+E does the same)."); }),
             ("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
 
@@ -193,6 +195,45 @@ public class SandboxWindow : MonoBehaviour
         if (b == null) { Status("Select a world first.", false); return; }
         act(b);
     }
+
+    /// Sandbox: a new rocky planet on a fresh orbit just outside the selected world's system, built by the
+    /// same climate + surface pipeline generation uses (SolarSystemGenerator.ReconcileClimate).
+    void AddPlanet(CelestialBody near)
+    {
+        var sys = near.system ?? SystemPresence.SystemOf(near);
+        if (sys == null || sys.combinedStar == null) { Status("Can't find that world's system.", false); return; }
+        int id = 0; float outer = 0f;
+        foreach (var x in sys.AllBodies())
+        {
+            if (x == null) continue;
+            if (x.id >= id) id = x.id + 1;
+            if (x.parentBody == null && x.orbitRadius > outer) outer = x.orbitRadius;
+        }
+        float mass = MassRules.QuantizeTerrestrial(Random.Range(0.8f, 2.5f));
+        var b = new CelestialBody(CelestialBodyType.RockyPlanet)
+        {
+            id = id, name = $"{sys.name} {RomanNumeral(sys.bodies.Count + 1)}", mass = mass,
+            surfaceSize = MassRules.SurfaceSize(mass),
+        };
+        b.system = sys;
+        b.orbitRadius = outer + StarDatabase.AU * 0.6f;
+        b.distanceFromStar = b.orbitRadius;
+        b.orbitPhase = Random.Range(0f, 360f);
+        b.orbitSpeed = OrbitalMechanics.PlanetAngularSpeed(sys.combinedStar, b.orbitRadius);
+        b.spinSpeed = OrbitalMechanics.Spin(b, 0.3f);
+        b.terrainSeed = Random.Range(0f, 10000f);
+        b.continentFrequency = Mathf.Clamp(b.surfaceSize * 0.32f, 2.5f, 8f);
+        TerrainVariance.Apply(b);
+        SolarSystemGenerator.ReconcileClimate(b, sys.combinedStar);
+        sys.bodies.Add(b);
+        SpeciesManager.RecomputeWorld();
+        GameManager.Instance?.RebuildVisuals();
+        Status($"Added {b.name} ({b.type}, mass {mass:0.#}) at the edge of {sys.name}.");
+    }
+
+    static string RomanNumeral(int n) => n >= 1 && n <= 20
+        ? new[] { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX" }[n - 1]
+        : n.ToString();
 
     void AddSystem()
     {

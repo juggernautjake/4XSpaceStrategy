@@ -98,6 +98,9 @@ public class FogGhosts : MonoBehaviour
         if (g.mat != null) Destroy(g.mat);
     }
 
+    /// Sandbox: forget every ghost now.
+    public static void Clear() { if (Instance != null) Instance.ClearAll(); }
+
     void ClearAll()
     {
         foreach (var kv in ghosts) Kill(kv.Value);

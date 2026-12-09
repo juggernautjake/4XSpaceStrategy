@@ -10,8 +10,9 @@ using UnityEngine;
 //   unlock    — Interstellar Trade Routes (SO_TRADE). Capacity: 1 route, +1 per Logistics Networks tech.
 //   price     — OpenMetal / OpenEnergy to open; closing refunds nothing (the freighters are sold off).
 //   effect    — each world gets +RouteOutput (5%) output per route it is on (cap 15%: SurfaceOutput.Run),
-//               and borrows share% (the road-network share, 10% + Logistics Networks) of its partner's own
-//               Labor (SurfaceLabor.Max) — cargo, transport and civilians moving between them.
+//               and gains extra Labor equal to share% (the road-network share, 10% + Logistics Networks) of
+//               its partner's own Labor (SurfaceLabor.Max) — visiting crews and civilians. An addition, not a
+//               loan: the partner keeps its own.
 //   upkeep    — none in materials; a route whose world is lost or abandoned closes itself.
 // Drawn on the galaxy map as a line between the two worlds (TradeRouteRenderer); opened and closed from
 // the Inspector's planet Overview. Saved by (system index, body id) pairs in CoreSystemsDTO.

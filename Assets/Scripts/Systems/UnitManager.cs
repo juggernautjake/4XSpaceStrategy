@@ -354,7 +354,8 @@ public class UnitManager : MonoBehaviour
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
         return hpv != u.designHealth || armor != u.designArmor || attack != u.designAttack
-            || spd != u.designSpeed || sensor != u.designSensor || s.ShieldToUnit() != u.designShield;
+            || spd != u.designSpeed || sensor != u.designSensor || s.ShieldToUnit() != u.designShield
+            || s.WeaponsSnapshot() != (u.designWeapons ?? "");
     }
 
     public static void RefitPrice(ShipDesign d, out int metal, out int energy)

@@ -238,7 +238,7 @@ public partial class InspectorWindow
                 }
                 if (n == 0) sbt.Append("<color=#9FB4C8>No routes from this world.</color>\n");
                 sbt.Append($"<color=#9FB4C8>{TradeRoutes.All.Count}/{TradeRoutes.Capacity} routes in use. Each route: +5% output here " +
-                           $"(max +15%) and {CityLogistics.SharePercent * 100f:0}% of the partner's Labor. " +
+                           $"(max +15%) and extra Labor here equal to {CityLogistics.SharePercent * 100f:0}% of the partner's (visiting crews). " +
                            $"Opening one costs {TradeRoutes.OpenMetal} metal and {TradeRoutes.OpenEnergy} energy.</color>");
                 return sbt.ToString();
             });

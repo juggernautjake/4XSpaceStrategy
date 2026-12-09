@@ -405,7 +405,8 @@ public static class SurfaceBuildQueue
             // Nothing is built before the materials are on site: the crews' vehicles haul them first.
             if (!job.Delivered)
             {
-                MaterialDelivery.Advance(b, job, granted > 0f ? dt : 0f);
+                // Short-handed hauling is slower, like short-handed building — never stopped.
+                MaterialDelivery.Advance(b, job, dt / Mathf.Max(0.01f, BuildScaling.TimeFactorFor(job.labor, granted)));
                 continue;
             }
 

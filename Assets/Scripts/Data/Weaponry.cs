@@ -573,7 +573,12 @@ public static class Weaponry
     public static WeaponInfo[] For(Unit u)
     {
         if (u == null) return System.Array.Empty<WeaponInfo>();
-        if (u.FromDesign) return string.IsNullOrEmpty(u.designWeapons) ? System.Array.Empty<WeaponInfo>() : ParseDesignLoadout(u.designWeapons);
+        if (u.FromDesign)
+        {
+            if (!string.IsNullOrEmpty(u.designWeapons)) return ParseDesignLoadout(u.designWeapons);
+            // Built before weapon snapshots existed: armed by its class until refitted.
+            return u.designAttack > 0 ? For(u.type) : System.Array.Empty<WeaponInfo>();
+        }
         return For(u.type);
     }
 

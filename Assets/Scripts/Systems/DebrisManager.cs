@@ -58,7 +58,15 @@ public static class DebrisManager
     static string TechFor(Unit u)
     {
         if (u == null) return "EN_ARMOR1";
-        if (u.owner != FactionManager.Player) return "HID_ALIEN";
+        // Wreckage of ANOTHER SPECIES teaches Xeno-Derived Components (until it is known, then points):
+        // ownerless hulls, and rival empires whose race differs from yours. Your own wrecks, and those of
+        // a rival of your own species, teach their hull's technology.
+        if (u.owner == null) return "HID_ALIEN";
+        if (u.owner != FactionManager.Player)
+        {
+            var sp = FactionAI.SpeciesOf(u.owner);
+            if (sp == null || sp != SpeciesManager.Current) return "HID_ALIEN";
+        }
         var info = u.Info;
         if (info != null && info.isStation) return "EN_FOUNDRY";
         switch (u.type)

@@ -403,11 +403,11 @@ public static class Magazines
             null, NotifKind.Danger);
     }
 
-    /// Forget everything. Called from CombatManager.ResetAll when a galaxy is replaced — the keys are
-    /// Units that are about to stop existing, and this dictionary would otherwise hold them alive.
     /// Forget one ship's magazines (a refit changed its guns); they refill from the new loadout.
     public static void Forget(Unit u) { if (u != null) loads.Remove(u); }
 
+    /// Forget everything. Called from CombatManager.ResetAll when a galaxy is replaced — the keys are
+    /// Units that are about to stop existing, and this dictionary would otherwise hold them alive.
     public static void ResetAll()
     {
         loads.Clear();

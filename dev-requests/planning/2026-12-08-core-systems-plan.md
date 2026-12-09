@@ -169,11 +169,29 @@ gameplay." What the first pass left disconnected, now connected:
   carries its ships along; two designs can't share a name.
 - [x] **Soft band shown.** Cursor and confirm panels say "Just outside capital range: output 80%".
 
+## Pass 3 (2026-12-09): "keep building"
+
+- [x] **Designed ships fight with their designed weapons.** The design's weapon clusters are snapshotted on the ship
+  (`Unit.designWeapons`) and `Weaponry.For(unit)` turns them into real mounts — lasers fire pulses, torpedo boats torpedoes,
+  railguns railguns, missiles and hangars missile racks, point defence PD — each carrying its share of the ship's attack by
+  damage per day. A refit clears the old mounts and magazines.
+- [x] **Materials are hauled to build sites.** A surface job waits while crews' vehicles bring its materials from the
+  nearest storage point (capitol, depot, storage facility, hub, settlement): 8 tiles/day along roads, 2 overland, at most
+  12 days; nothing moves without Labor. The queue says "materials arriving in ~N days from <source>".
+- [x] **Interstellar trade routes.** Interstellar Trade Routes tech; 1 route + 1 per Logistics Networks. Two settled worlds
+  in different systems: +5% output each per route (max 15%) and a share of the partner's own Labor. Opened and closed in
+  the Inspector, drawn as gold lines on the map, saved.
+- [x] **Rival empires field ships.** Garrisons of 2 + one per world (max 8) at their worlds, one new ship every 25 days,
+  of the hulls their own research has reached, leaning toward their preferred role. Rivals at war with you defend.
+- [x] **Fog freezes the last-seen picture.** Foreign ships outside your sensors (and outside any system you hold a world
+  in) are hidden; a dim marker in their colour stays where each was last seen until your sensors cover that spot again.
+
 ## Still open (next steps)
-- Per-city item stockpiles and labour vehicles carrying materials to build sites.
-- Interstellar trade routes as a map object.
+- Per-city item STOCKPILES (separate ledgers). Storage capacity is per city, materials are hauled to sites and roads /
+  routes share Labor and storage, but the stock itself is still one empire pool. Splitting it touches every spend in the
+  game (ships, research samples, terraforming) — a design decision for Jacob: which spends are local, which empire-wide.
 - Procedural ship looks from the designer layout (designs use their hull's existing model).
-- Weapon LOADOUTS from designs: a designed ship's attack, shields and HP come from its design, but its gun mounts and
-  their visuals still follow its model class (Weaponry.LoadoutFor).
-- Frozen last-seen rival ships in the fog; rival empires building ships and surface buildings; placing single planets in
-  the sandbox.
+- Rival empires building SURFACE buildings (their worlds are abstract: population and cities, no surface grid
+  development); placing single planets in the sandbox.
+- Procedural ship looks — the outline asks to decide between existing models and procedural looks "before heavy art
+  production"; designs currently use the existing models.

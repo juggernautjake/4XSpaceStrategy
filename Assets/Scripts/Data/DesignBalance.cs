@@ -83,6 +83,7 @@ public class DesignBalanceData
     public float roadHaulSpeed = 8f;
     public float offRoadHaulSpeed = 2f;
     public float maxHaulDays = 12f;
+    public float importDays = 10f;      // extra haul when a job's materials must come from other worlds
 
     // ---- Research pools (outline §6) -------------------------------------------------------------
     public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;
