@@ -16,6 +16,9 @@ using UnityEngine.UI;
 //
 // "Scrollable" means the content actually overflows its viewport. A ScrollRect whose content fits has
 // nothing to scroll, so the wheel should pass through to the zoom behind it.
+//
+// A panel that uses the wheel for something of its own without being a ScrollRect (the ship designer's
+// grid turns a weapon's facing with it, 2026-12-09) carries a UIWheelOwner and counts as a scroller.
 public static class UIScroll
 {
     static readonly List<RaycastResult> _hits = new List<RaycastResult>();
@@ -33,6 +36,7 @@ public static class UIScroll
         {
             var go = _hits[i].gameObject;
             if (go == null) continue;
+            if (go.GetComponentInParent<UIWheelOwner>() != null) return true;
             var sr = go.GetComponentInParent<ScrollRect>();
             if (sr != null && CanScroll(sr)) return true;
         }
@@ -52,3 +56,7 @@ public static class UIScroll
                (sr.horizontal && content.rect.width  > vp.rect.width  + 1f);
     }
 }
+
+/// Marks a UI panel that consumes the mouse wheel itself (through IScrollHandler) although it is not a
+/// ScrollRect, so UIScroll.PointerOverScroller keeps the world camera from zooming behind it.
+public class UIWheelOwner : MonoBehaviour { }

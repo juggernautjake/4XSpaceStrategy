@@ -25,6 +25,17 @@ using UnityEngine;
 //      each, and a mount that fires a salvo keeps sending rounds for the next few frames.
 //   4. Let point-defence mounts swat down whatever is inbound.
 //
+// ---- FIRING ARCS (2026-12-09) ------------------------------------------------------------------
+//
+// A ship built from a design carries each weapon system's facing and arc (FiringArcs.ForMounts). A
+// mount fires, and a point-defence mount engages a round, only inside its arc measured against the
+// drawn hull's CURRENT heading — so where a ship points is now a combat question. Checked before the
+// magazine is asked, so an out-of-arc mount never spends a round or a charge, and keeps its cooldown
+// ready for the moment it bears. Rounds still owed from a salvo already paid for leave regardless.
+// Retargeting prefers a hostile some mount can bear on. Catalogue ships, and any ship with no drawn
+// hull (no heading to measure against), fire all-round exactly as before. An idle ship in open space
+// swings its heaviest narrow battery onto its target (WantsHeading, read by UnitModelRenderer).
+//
 // Damage does not land here. A shot is handed to ProjectileRenderer, which flies it and calls back
 // into ResolveHit when it arrives — so a missile crossing a gap really is in the air for that time,
 // and a target that dies first eats none of the volley already aimed at it.
@@ -93,6 +104,11 @@ public class CombatManager : MonoBehaviour
         // left and quietly fire one and a half.
         public int[] salvoLeft;       // rounds still to leave this mount from the current pull
         public float[] salvoTimer;    // seconds until the next one does
+
+        // ---- firing arcs -----------------------------------------------------------------------
+        public FiringArc[][] arcs;    // per mount; null (whole or entry) = all-round. See FiringArcs.
+        public bool hasWant;          // this frame: the heaviest narrow battery cannot bear, turn to...
+        public Vector3 wantBow;       // ...this bow direction (world, flat). Drawing only.
     }
 
     readonly Dictionary<Unit, Mounts> mounts = new Dictionary<Unit, Mounts>();
@@ -176,6 +192,7 @@ public class CombatManager : MonoBehaviour
             if (u.IsDestroyed) continue;
 
             var m = MountsFor(u);
+            m.hasWant = false;
             if (m.loadout.Length == 0) continue;
 
             // ---- cooldowns ----
@@ -197,7 +214,7 @@ public class CombatManager : MonoBehaviour
                               !InRange(u, m.target, Weaponry.MaxRange(m.loadout));
             if (needTarget)
             {
-                m.target = PickTarget(u, scratch, Weaponry.MaxRange(m.loadout));
+                m.target = PickTarget(u, m, scratch, Weaponry.MaxRange(m.loadout));
                 m.retargetIn = RetargetInterval;
             }
 
@@ -222,6 +239,12 @@ public class CombatManager : MonoBehaviour
             Vector3 from = PosOf(u), to = PosOf(m.target);
             Vector3 targetVel = UnitModelRenderer.VelocityOf(m.target);
 
+            // Where the target lies off the bow, if this ship has arcs and a drawn heading at all.
+            Vector3 bow = Vector3.zero, starboard = Vector3.zero;
+            bool headed = m.arcs != null && FiringArcs.TryHeading(u, out bow, out starboard);
+            float bearing = headed ? FiringArcs.Bearing(bow, starboard, to - from) : 0f;
+            if (headed) WantHeading(m, bearing, Vector3.Distance(from, to), to - from);
+
             // ---- fire everything that is ready ----
             for (int k = 0; k < m.loadout.Length; k++)
             {
@@ -230,6 +253,8 @@ public class CombatManager : MonoBehaviour
                 if (m.cooldown[k] > 0f) continue;
                 if (m.salvoLeft[k] > 0) continue;                    // still emptying the last pull
                 if (Vector3.Distance(from, to) > w.range) continue;
+                // Out of this mount's arc: it holds, spending nothing, ready the moment the hull turns.
+                if (headed && !FiringArcs.Covers(m.arcs[k], bearing)) continue;
                 if (ProjectileRenderer.Instance != null &&
                     ProjectileRenderer.Instance.LiveCount >= ProjectileCeiling) break;
 
@@ -363,7 +388,12 @@ public class CombatManager : MonoBehaviour
     /// KILL what it is screening against — so escorting works by winning the fight, not by standing in
     /// the way. Distance still breaks ties, so a ship does not ignore something shooting it in favour
     /// of a slightly scarier thing across the system.
-    Unit PickTarget(Unit self, List<Unit> pool, float reach)
+    ///
+    /// FIRING ARCS: a hostile none of this ship's mounts can bear on right now (out of every arc, or
+    /// only in the arc of a gun that cannot reach it) scores far below any that one can, so a ship with a
+    /// port battery shoots what is to port. It is still picked when nothing better exists, so the ship
+    /// stays engaged and turns toward it (WantHeading).
+    Unit PickTarget(Unit self, Mounts m, List<Unit> pool, float reach)
     {
         // ---- A DESIGNATED TARGET BEATS THE HEURISTIC -------------------------------------------
         //
@@ -379,6 +409,8 @@ public class CombatManager : MonoBehaviour
         Unit best = null;
         float bestScore = float.NegativeInfinity;
         Vector3 p = PosOf(self);
+        Vector3 hBow = Vector3.zero, hStarboard = Vector3.zero;
+        bool headed = m != null && m.arcs != null && FiringArcs.TryHeading(self, out hBow, out hStarboard);
 
         for (int i = 0; i < pool.Count; i++)
         {
@@ -393,6 +425,7 @@ public class CombatManager : MonoBehaviour
             // scores above zero so a transport alone in space is not ignored forever.
             float threat = o.EffectiveAttack * 1.0f + o.EffectiveHealth * 0.05f + 1f;
             float score = threat - d * 0.35f;
+            if (headed && !AnyMountBears(m, FiringArcs.Bearing(hBow, hStarboard, PosOf(o) - p), d)) score -= 100000f;
             if (score > bestScore) { bestScore = score; best = o; }
         }
         return best;
@@ -417,6 +450,50 @@ public class CombatManager : MonoBehaviour
         bool bEnemy = b.owner.relation == FactionRelation.Enemy;
 
         return (aPlayerSide && bEnemy) || (aEnemy && bPlayerSide);
+    }
+
+    /// Can any gun mount reach `dist` and hold this bearing in its arc?
+    static bool AnyMountBears(Mounts m, float bearing, float dist)
+    {
+        for (int k = 0; k < m.loadout.Length; k++)
+        {
+            var w = m.loadout[k];
+            if (w == null || w.attackShare <= 0f || dist > w.range) continue;
+            if (m.arcs == null || FiringArcs.Covers(m.arcs[k], bearing)) return true;
+        }
+        return false;
+    }
+
+    /// If the ship's heaviest arc-limited gun in reach cannot bear, record the bow direction that would
+    /// put the target in the middle of its arc. Drawing only: UnitModelRenderer turns an idle hull in
+    /// open space toward it (a docked or travelling ship keeps the heading its movement gives it).
+    static void WantHeading(Mounts m, float bearing, float dist, Vector3 toTarget)
+    {
+        int best = -1;
+        float bestShare = 0f;
+        for (int k = 0; k < m.loadout.Length; k++)
+        {
+            var w = m.loadout[k];
+            if (w == null || w.attackShare <= 0f || m.arcs[k] == null || dist > w.range) continue;
+            if (w.attackShare > bestShare) { bestShare = w.attackShare; best = k; }
+        }
+        if (best < 0 || m.arcs[best].Length == 0 || FiringArcs.Covers(m.arcs[best], bearing)) return;
+        toTarget.y = 0f;
+        if (toTarget.sqrMagnitude < 1e-6f) return;
+        // The mount looks `facing` clockwise of the bow, so the bow must sit that far ANTI-clockwise of
+        // the target (Euler about +Y turns +Z toward +X, i.e. clockwise seen from above: starboard).
+        m.wantBow = Quaternion.Euler(0f, -m.arcs[best][0].facing, 0f) * toTarget.normalized;
+        m.hasWant = true;
+    }
+
+    /// Does combat want this idle ship to turn so a narrow battery bears? (UnitModelRenderer.)
+    public static bool WantsHeading(Unit u, out Vector3 bowDir)
+    {
+        bowDir = Vector3.zero;
+        if (Instance == null || u == null) return false;
+        if (!Instance.mounts.TryGetValue(u, out var m) || m == null || !m.hasWant) return false;
+        bowDir = m.wantBow;
+        return true;
     }
 
     bool InRange(Unit a, Unit b, float reach)
@@ -445,6 +522,10 @@ public class CombatManager : MonoBehaviour
         var pr = ProjectileRenderer.Instance;
         if (pr == null) return;
 
+        // A screen turret only engages rounds inside its own arc, against the hull's heading now.
+        Vector3 bow = Vector3.zero, starboard = Vector3.zero;
+        bool headed = m.arcs != null && FiringArcs.TryHeading(u, out bow, out starboard);
+
         for (int k = 0; k < m.loadout.Length; k++)
         {
             var w = m.loadout[k];
@@ -456,7 +537,8 @@ public class CombatManager : MonoBehaviour
             // is the honest cost of being the hull everything is shooting at.
             if (!Magazines.CanFire(u, k, w)) continue;
 
-            int killed = pr.InterceptIncoming(u, PosOf(u), w.range, 2);
+            var gate = new ArcGate { active = headed && m.arcs[k] != null, arcs = m.arcs != null ? m.arcs[k] : null, bow = bow, starboard = starboard };
+            int killed = pr.InterceptIncoming(u, PosOf(u), w.range, 2, gate);
             if (killed > 0)
             {
                 m.cooldown[k] = w.cooldown;
@@ -642,6 +724,8 @@ public class CombatManager : MonoBehaviour
             cooldown = new float[loadout.Length],
             salvoLeft = new int[loadout.Length],
             salvoTimer = new float[loadout.Length],
+            // Arcs from the layout the ship was BUILT to; null for catalogue ships (all-round).
+            arcs = FiringArcs.ForMounts(u, loadout),
         };
         mounts[u] = m;
         return m;

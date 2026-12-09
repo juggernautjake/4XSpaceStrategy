@@ -119,6 +119,18 @@ public class DesignBalanceData
     public int debrisResearchPoints = 60;
     public float debrisTechProgress = 0.25f;     // share of an unknown tech one field is worth
 
+    // ---- Firing arcs (2026-12-09) ----------------------------------------------------------------
+    // Full arc WIDTH in degrees of a designed weapon / point-defence system, centred on its facing
+    // (ShipDesign.ArcOf). 360 = all-round. Turrets swing wide; a heavy fixed gun barely traverses; a
+    // spinal mount fires along the keel; guided rounds turn after launch, so their launchers care least.
+    public float arcTurret = 270f;               // autocannon, laser, ion, xeno mount
+    public float arcHeavy = 120f;                // railgun, bombardment battery
+    public float arcSpinal = 30f;                // spinal railgun / lance, planetcracker
+    public float arcGuided = 300f;               // missile launcher, torpedo tube
+    public float arcHangar = 360f;               // strike craft launch and fly round to their target
+    public float arcPointDefence = 270f;         // every point-defence turret
+    public float arcTurnDegPerDay = 25f;         // how fast an idle ship in open space swings a narrow battery onto its target (drawing)
+
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
 }

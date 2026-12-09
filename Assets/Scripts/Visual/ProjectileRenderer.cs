@@ -611,8 +611,14 @@ public class ProjectileRenderer : MonoBehaviour
 
     /// Delete rounds a point-defence mount managed to catch. Returns how many were destroyed.
     public int InterceptIncoming(Unit owner, Vector3 screenCentre, float radius, int maxKills)
+        => InterceptIncoming(owner, screenCentre, radius, maxKills, default(ArcGate));
+
+    /// The same, for a mount with a firing arc (2026-12-09): it only engages rounds whose direction from
+    /// the screen's centre lies inside `gate` — a turret on the port side cannot swat a torpedo coming in
+    /// to starboard. An inactive gate (the default: catalogue ships, no drawn heading) covers everything.
+    public int InterceptIncoming(Unit owner, Vector3 screenCentre, float radius, int maxKills, ArcGate gate)
     {
-        int killed = Sweep(owner, owner, screenCentre, radius, maxKills);
+        int killed = Sweep(owner, owner, screenCentre, radius, maxKills, gate);
         if (killed >= maxKills) return killed;
 
         float escortRadius = radius * EscortRangeFraction;
@@ -624,6 +630,7 @@ public class ProjectileRenderer : MonoBehaviour
             // Only for hulls on the same side, so a mount can never shoot down a round aimed at an enemy.
             if (owner == null || s.target.owner != owner.owner) continue;
             if (Vector3.Distance(s.pos, screenCentre) > escortRadius) continue;
+            if (!gate.Covers(s.pos - screenCentre)) continue;
 
             Intercepted(owner, s);
             shots.RemoveAt(i); Retire(s); killed++;
@@ -631,7 +638,7 @@ public class ProjectileRenderer : MonoBehaviour
         return killed;
     }
 
-    int Sweep(Unit owner, Unit protectedUnit, Vector3 centre, float radius, int maxKills)
+    int Sweep(Unit owner, Unit protectedUnit, Vector3 centre, float radius, int maxKills, ArcGate gate)
     {
         int killed = 0;
         for (int i = shots.Count - 1; i >= 0 && killed < maxKills; i--)
@@ -640,6 +647,7 @@ public class ProjectileRenderer : MonoBehaviour
             if (!Catchable(s)) continue;
             if (s.target != protectedUnit) continue;
             if (Vector3.Distance(s.pos, centre) > radius) continue;
+            if (!gate.Covers(s.pos - centre)) continue;
 
             Intercepted(owner, s);
             shots.RemoveAt(i); Retire(s); killed++;

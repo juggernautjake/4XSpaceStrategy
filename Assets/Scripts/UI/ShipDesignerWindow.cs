@@ -17,6 +17,10 @@ using TMPro;
 //           of one component can touch and stay separate; a wall is drawn between them. Right-drag
 //           erases. In Move mode, drag a system's primary onto another of its own tiles. Under the grid:
 //           a hint line and the interior-space bar (component slots used / limit).
+//           FIRING ARCS (2026-12-09): the hovered weapon / point-defence system's arc is drawn as a
+//           translucent wedge from its main tile (the "Arcs" toggle draws every one), and the MOUSE WHEEL
+//           over such a system turns its facing 45° a notch, in either tool. The grid carries a
+//           UIWheelOwner so the wheel there never also zooms the galaxy camera behind the window.
 //   Right:  the design's totals (only stats with a mechanic behind them: ShipDesignStats), then the
 //           HOVERED SYSTEM (its size-scaled numbers) and HOVERED TILE.
 //
@@ -32,7 +36,13 @@ public class ShipDesignerWindow : MonoBehaviour
     TMP_Text hullLabel, roleLabel, sizeLabel, costText, statusText, powerText, statsText, hoverText, problemsText, hintText, spaceText;
     RectTransform listHolder, paletteHolder, gridHolder, powerFill, spaceFill;
     Image powerFillImg, spaceFillImg;
-    UnityEngine.UI.Button paintButton, moveButton;
+    UnityEngine.UI.Button paintButton, moveButton, arcsButton;
+    bool showAllArcs;
+    // The wheel's undo step covers a whole burst of turning one system, not one step per notch.
+    int wheelGroup = -1;
+    float wheelTime;
+    readonly List<RawImage> wedges = new List<RawImage>();
+    static readonly Dictionary<int, Texture2D> wedgeTex = new Dictionary<int, Texture2D>();
     ShipDesign working;          // the design on the bench (a copy until saved)
     ShipDesign source;           // the library design it came from, or null for a new one
     string selectedComponent = "arm_composite";
@@ -131,6 +141,8 @@ public class ShipDesignerWindow : MonoBehaviour
         Btn(row2, "Undo", Undo, 56f);
         Btn(row2, "Redo", Redo, 56f);
         Btn(row2, "Clear", ClearAll, 56f);
+        arcsButton = Btn(row2, "Arcs", () => { showAllArcs = !showAllArcs; RefreshTools(); RefreshGrid(); }, 52f);
+        UIFactory.Tooltip(arcsButton.gameObject, "Show every weapon and point-defence firing arc (hover one to see just its own). Mouse wheel over a system turns it.");
         Spacer(row2, 14f);
         Btn(row2, "New", NewDesign, 56f);
         Btn(row2, "Save", SaveDesign, 56f);
@@ -166,6 +178,7 @@ public class ShipDesignerWindow : MonoBehaviour
         // ---- middle: grid, hint line, interior space ----
         gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 54f);
         gridHolder.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.05f, 0.08f, 0.9f);
+        gridHolder.gameObject.AddComponent<UIWheelOwner>();   // the wheel turns facings here; the camera must not zoom too
 
         hintText = UIFactory.Text(content, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
         var hrt = hintText.rectTransform;
@@ -317,12 +330,13 @@ public class ShipDesignerWindow : MonoBehaviour
     {
         if (paintButton != null) paintButton.GetComponent<Image>().color = paintMode ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (moveButton != null) moveButton.GetComponent<Image>().color = !paintMode ? UITheme.ButtonActive : UITheme.ButtonBg;
+        if (arcsButton != null) arcsButton.GetComponent<Image>().color = showAllArcs ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (hintText != null)
             hintText.text = paintMode
                 ? "PAINT: drag from an empty tile to lay out a NEW system (its first tile is the main one); drag from inside a system to grow it. " +
-                  "Right-drag erases. Weapons and drives start on the outer edge; the bow is on the right."
+                  "Right-drag erases. Weapons, point defence and drives start on the outer edge; the bow is on the right. Wheel over a weapon turns its arc."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
-                  "A weapon's or drive's main tile stays on the outer edge. Right-drag erases.";
+                  "A weapon's, point defence's or drive's main tile stays on the outer edge. Wheel over a weapon turns its arc. Right-drag erases.";
     }
 
     // ---- hull / role / size ----
@@ -484,6 +498,7 @@ public class ShipDesignerWindow : MonoBehaviour
     void PushUndo()
     {
         if (working == null) return;
+        wheelGroup = -1;   // any other edit ends a burst of wheel-turning
         undo.Add(working.LayoutSnapshot());
         if (undo.Count > UndoDepth) undo.RemoveAt(0);
         redo.Clear();
@@ -515,7 +530,8 @@ public class ShipDesignerWindow : MonoBehaviour
 
     void Restore(string snap)
     {
-        var d = ShipDesign.FromLayout(snap, working.name);
+        // No load-time migration: stepping back must not move a tile the player left where it was.
+        var d = ShipDesign.FromLayout(snap, working.name, false);
         if (d == null) return;
         working.hull = d.hull; working.role = d.role; working.size = d.size; working.parts = d.parts;
     }
@@ -643,6 +659,9 @@ public class ShipDesignerWindow : MonoBehaviour
         if (c.command > 0) sb.Append($"\nFleet command +{c.command:0}");
         if (c.flagshipOnly) sb.Append("\nFlagship hulls only.");
         if (c.hangarOnly) sb.Append("\nCapital and carrier hulls only.");
+        if (ShipDesign.HasArc(c))
+            sb.Append(c.spinal ? $"\nFiring arc {ShipDesign.ArcOf(c):0}°, along the keel (always ahead)."
+                               : $"\nFiring arc {ShipDesign.ArcOf(c):0}°, facing out from its edge; the mouse wheel turns it.");
         if (c.spinal) sb.Append("\nSpinal: one tile on the bow edge, one per design, grows with hull size.");
         else if (ShipDesign.NeedsExterior(c)) sb.Append($"\n<color=#FFB070>Faces space:</color> start it on the outer edge — its {ShipDesign.MountName(c)} must be an edge tile.");
         else sb.Append("\nMay sit anywhere, even fully enclosed.");
@@ -664,6 +683,7 @@ public class ShipDesignerWindow : MonoBehaviour
         if (!force && cells != null && w == cellsW && ht == cellsH && Mathf.Abs(cell - cellSize) < 0.5f) return;
         stroke = Stroke.None;   // the cells under a stroke are about to go
         for (int i = gridHolder.childCount - 1; i >= 0; i--) Destroy(gridHolder.GetChild(i).gameObject);
+        wedges.Clear();   // they were children of the grid too
         cellsW = w; cellsH = ht; cellSize = cell;
         cells = new CellView[w, ht];
         float ox = (area.x - cell * w) * 0.5f, oy = (area.y - cell * ht) * 0.5f + 8f;
@@ -703,6 +723,7 @@ public class ShipDesignerWindow : MonoBehaviour
                 click.onEnter = () => CellEnter(cx, cy);
                 click.onExit = () => CellExit(cx, cy);
                 click.onUp = EndStroke;
+                click.onScroll = delta => CellScroll(cx, cy, delta);
                 cells[x, y] = view;
             }
 
@@ -774,7 +795,88 @@ public class ShipDesignerWindow : MonoBehaviour
                     v.walls[s].color = part.group == hoverGroup ? HoverWall : n == null ? HullWall : n.id == part.id ? TwinWall : SysWall;
                 }
             }
+        RefreshWedges(hoverGroup);
         if (cursor != null) cursor.transform.SetAsLastSibling();
+    }
+
+    // ---- firing-arc wedges ----
+    /// Draw the arc of the hovered weapon / point-defence system (and, with "Arcs" on, every one, fainter)
+    /// as a wedge from its main tile, Star Ruler 2-style. Pooled RawImages over the cells; never raycast,
+    /// so they don't steal the cells' pointer events.
+    void RefreshWedges(int hoverGroup)
+    {
+        int used = 0;
+        if (cells != null && working != null)
+            foreach (var sys in working.Systems())
+            {
+                var c = ShipComponents.Get(sys[0].id);
+                if (!ShipDesign.HasArc(c)) continue;
+                bool hovered = sys[0].group == hoverGroup;
+                if (!hovered && !showAllArcs) continue;
+                var prim = ShipDesign.PrimaryOf(sys);
+                if (prim == null || prim.x < 0 || prim.y < 0 || prim.x >= cellsW || prim.y >= cellsH) continue;
+                var img = WedgeAt(used++);
+                img.texture = WedgeTexture(ShipDesign.ArcOf(c));
+                var col = ShipComponentArt.Colour(c);
+                img.color = new Color(col.r, col.g, col.b, hovered ? 0.55f : 0.22f);
+                var rt = img.rectTransform;
+                var cellRt = cells[prim.x, prim.y].bg.rectTransform;
+                rt.anchoredPosition = cellRt.anchoredPosition + new Vector2(cellSize * 0.5f, -cellSize * 0.5f);
+                float diameter = Mathf.Max(3f, Mathf.Max(cellsW, cellsH) * 1.1f) * cellSize;
+                rt.sizeDelta = new Vector2(diameter, diameter);
+                // Facing is clockwise on screen (the grid's +y is down = starboard); UI z turns anticlockwise.
+                rt.localRotation = Quaternion.Euler(0f, 0f, -working.FacingOf(sys));
+                img.enabled = true;
+                if (hovered) img.transform.SetAsLastSibling();   // the one being looked at reads on top
+            }
+        for (int i = used; i < wedges.Count; i++) if (wedges[i] != null) wedges[i].enabled = false;
+    }
+
+    RawImage WedgeAt(int i)
+    {
+        while (wedges.Count <= i)
+        {
+            var img = UIFactory.NewUI(gridHolder, "ArcWedge").AddComponent<RawImage>();
+            img.raycastTarget = false;
+            var rt = img.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0, 1); rt.pivot = new Vector2(0.5f, 0.5f);
+            wedges.Add(img);
+        }
+        return wedges[i];
+    }
+
+    /// A white wedge of `width` degrees pointing right (+x), fading outward, with a brighter rim and
+    /// edges; tinted per system by the RawImage colour. One texture per arc width, made once.
+    static Texture2D WedgeTexture(float width)
+    {
+        int key = Mathf.Clamp(Mathf.RoundToInt(width), 1, 360);
+        if (wedgeTex.TryGetValue(key, out var tex) && tex != null) return tex;
+        const int N = 128;
+        tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color32[N * N];
+        float half = key * 0.5f, R = N * 0.5f;
+        for (int py = 0; py < N; py++)
+            for (int pxi = 0; pxi < N; pxi++)
+            {
+                float dx = pxi + 0.5f - R, dy = py + 0.5f - R;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = 0f;
+                if (r < R - 0.5f)
+                {
+                    float ang = Mathf.Abs(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg);
+                    if (key >= 360 || ang <= half)
+                    {
+                        a = Mathf.Lerp(0.55f, 0.15f, r / R);
+                        if (r > R - 3f) a = 0.9f;
+                        else if (key < 360 && r * Mathf.Sin((half - ang) * Mathf.Deg2Rad) < 1.5f) a = 0.9f;
+                    }
+                }
+                px[py * N + pxi] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(Mathf.Clamp01(a) * 255f));
+            }
+        tex.SetPixels32(px);
+        tex.Apply(false, true);
+        wedgeTex[key] = tex;
+        return tex;
     }
 
     // ---- pointer ----
@@ -813,6 +915,28 @@ public class ShipDesignerWindow : MonoBehaviour
         bool painting = (stroke == Stroke.Paint && Input.GetMouseButton(0)) || (stroke == Stroke.Erase && Input.GetMouseButton(1));
         if (painting) { StrokeTo(x, y); RefreshEdit(); }
         else { RefreshGrid(); UpdateHover(); }
+    }
+
+    /// The wheel over a weapon or point-defence system turns its facing 45° a notch (wheel up =
+    /// anticlockwise), in either tool. Over anything else it does nothing — and, through the grid's
+    /// UIWheelOwner, zooms nothing either.
+    void CellScroll(int x, int y, float delta)
+    {
+        if (working == null || stroke != Stroke.None || Mathf.Abs(delta) < 0.01f) return;
+        var at = working.At(x, y);
+        var c = at != null ? ShipComponents.Get(at.id) : null;
+        if (!ShipDesign.HasArc(c)) return;
+        if (c.spinal) { SetStatus("A spinal mount fires along the keel: it always faces ahead.", false); return; }
+        int group = at.group;
+        bool burst = group == wheelGroup && Time.unscaledTime - wheelTime < 1.5f;
+        if (!burst) PushUndo();
+        wheelGroup = group;
+        wheelTime = Time.unscaledTime;
+        working.RotateFacing(x, y, delta > 0f ? -1 : 1);
+        hover = new Vector2Int(x, y);
+        int deg = working.FacingOf(working.SystemAt(x, y));
+        SetStatus($"{c.name} faces {ShipDesign.FacingName(deg)} ({deg}°), arc {ShipDesign.ArcOf(c):0}°.", true);
+        RefreshEdit();
     }
 
     void CellExit(int x, int y)
@@ -947,7 +1071,30 @@ public class ShipDesignerWindow : MonoBehaviour
             string hex = wc != null ? ShipComponentArt.Hex(wc) : "FFFFFF";
             sb.Append($"<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
             if (!w.exposed) sb.Append(" <color=#FF6659>(no edge tile)</color>");
-            sb.Append('\n');
+            sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(w.facing, w.arc)}</color></size>\n");
+        }
+        if (s.pdSystems.Count > 0)
+        {
+            sb.Append("<b>Point-defence systems</b>\n");
+            foreach (var pd in s.pdSystems)
+            {
+                var pc0 = ShipComponents.Get(pd.id);
+                string hex = pc0 != null ? ShipComponentArt.Hex(pc0) : "FFFFFF";
+                sb.Append($"<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
+                if (!pd.exposed) sb.Append(" <color=#FF6659>(no edge tile)</color>");
+                sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(pd.facing, pd.arc)}</color></size>\n");
+            }
+        }
+        // Arc coverage: the ship-to-ship damage per day that can bear dead ahead, abeam and astern.
+        if (s.damagePerDay > 0.5f)
+        {
+            float Bears(float bearing)
+            {
+                float sum = 0f;
+                foreach (var w in s.weapons) if (ShipDesign.InArc(bearing, w.facing, w.arc)) sum += w.perDay;
+                return sum;
+            }
+            sb.Append($"<size=10><color=#9FB4C8>Bears per day: ahead {Bears(0f):0} · port {Bears(270f):0} · starboard {Bears(90f):0} · astern {Bears(180f):0}</color></size>\n");
         }
         if (s.roleBonuses.Count > 0) sb.Append("\n<b>Role bonuses</b>\n").Append(string.Join("\n", s.roleBonuses)).Append('\n');
         var extras = new System.Text.StringBuilder();
@@ -975,6 +1122,9 @@ public class ShipDesignerWindow : MonoBehaviour
         spaceFillImg.color = used <= limit ? new Color(0.20f, 0.55f, 0.30f, 1f) : new Color(0.65f, 0.20f, 0.18f, 1f);
         spaceText.text = $"Interior Space: {used} / {limit} slots   <size=10>· {working.parts.Count} of {working.Width * working.Height} tiles · two armour tiles fill one slot · Fleet Logistics adds slots</size>";
     }
+
+    static string ArcText(int facing, float arc)
+        => arc >= 359.9f ? "all-round (360°)" : $"{arc:0}° facing {ShipDesign.FacingName(facing)}";
 
     void UpdateHover()
     {
@@ -1034,13 +1184,20 @@ public class ShipDesignerWindow : MonoBehaviour
             }
         }
         bool faces = working.SystemExposed(sys);
+        if (ShipDesign.HasArc(c))
+        {
+            int fdeg = working.FacingOf(sys);
+            bool auto = c.spinal || prim.facing <= 0;
+            sb.Append($"{L("Facing")}{ShipDesign.FacingName(fdeg)} ({fdeg}°){(auto ? " <color=#9FB4C8>auto</color>" : "")}\n");
+            sb.Append($"{L("Arc")}{ShipDesign.ArcOf(c):0}°{(c.spinal ? " along the keel" : " <color=#9FB4C8>· wheel turns it</color>")}\n");
+        }
         if (c.thrust > 0f) sb.Append($"{L("Thrust")}{c.thrust * n:0.#} · evasion +{c.evasion * n * 100f:0}%{(faces ? "" : " <color=#FF6659>(no edge tile: no push)</color>")}\n");
         if (c.armor > 0f) sb.Append($"{L("Armour")}{c.armor * n:0}\n");
         if (c.hp > 0f) sb.Append($"{L("Health")}+{c.hp * n:0}\n");
         if (c.shield > 0f) sb.Append($"{L("Shields")}{c.shield * n:0} (+{c.shieldRegen * n:0.#}/day)\n");
         else if (c.shieldRegen > 0f) sb.Append($"{L("Self-repair")}+{c.shieldRegen * n:0.#}\n");
         if (c.sensor > 0f) sb.Append($"{L("Sensors")}+{c.sensor * n:0}\n");
-        if (c.pdValue > 0f) sb.Append($"{L("Point Defense")}{c.pdValue * n:0} ({c.pd})\n");
+        if (c.pdValue > 0f) sb.Append($"{L("Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(no edge tile: screens nothing)</color>")}\n");
         if (c.labor > 0f) sb.Append($"{L("Labor")}+{c.labor * n:0.#}\n");
         if (c.mining > 0f) sb.Append($"{L("Mining")}{c.mining * n:0.#}\n");
         if (c.survey > 0f) sb.Append($"{L("Survey")}+{c.survey * n * 100f:0}%\n");
@@ -1063,13 +1220,16 @@ public class ShipDesignerWindow : MonoBehaviour
 }
 
 /// A designer grid cell: press (either button), release, and the pointer entering and leaving — the
-/// last two keep arriving while a button is held, which is what lets a press-and-drag paint.
-public class DesignerCell : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler
+/// last two keep arriving while a button is held, which is what lets a press-and-drag paint — and the
+/// wheel (turns a weapon's firing arc).
+public class DesignerCell : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler, IScrollHandler
 {
     public System.Action<PointerEventData.InputButton> onDown;
     public System.Action onUp, onEnter, onExit;
+    public System.Action<float> onScroll;
     public void OnPointerDown(PointerEventData e) => onDown?.Invoke(e.button);
     public void OnPointerUp(PointerEventData e) => onUp?.Invoke();
     public void OnPointerEnter(PointerEventData e) => onEnter?.Invoke();
     public void OnPointerExit(PointerEventData e) => onExit?.Invoke();
+    public void OnScroll(PointerEventData e) => onScroll?.Invoke(e.scrollDelta.y);
 }

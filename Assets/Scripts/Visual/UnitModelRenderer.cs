@@ -1551,6 +1551,12 @@ public class UnitModelRenderer : MonoBehaviour
             pos += new Vector3(Mathf.PerlinNoise(t, seed) - 0.5f, 0f, Mathf.PerlinNoise(seed, t) - 0.5f) * 0.16f;
 
             if (!m.idleRotSet) { m.idleRot = m.go.transform.rotation * Quaternion.Inverse(m.entry.modelRotation); m.idleRotSet = true; }
+            // Firing arcs (2026-12-09): in a fight, a ship whose heaviest narrow battery cannot bear
+            // swings its rest heading round until it does. Slowly — a hull, not a turret — and only
+            // here, where nothing else owns the heading (docked and travelling ships keep theirs).
+            if (CombatManager.WantsHeading(u, out Vector3 arcBow) && arcBow.sqrMagnitude > 1e-6f)
+                m.idleRot = Quaternion.RotateTowards(m.idleRot, Quaternion.LookRotation(arcBow, Vector3.up),
+                                                     DesignBalance.Current.arcTurnDegPerDay * dt);
             float yaw = (Mathf.PerlinNoise(t * 0.7f, seed + 3.1f) - 0.5f) * 6f;
             float roll = Mathf.Sin(OrbitClock * 0.6f + seed) * 3f;
             Quaternion sway = Quaternion.Euler(0f, yaw, roll);

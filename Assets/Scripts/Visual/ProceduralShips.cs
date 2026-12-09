@@ -67,6 +67,10 @@ public static class ProceduralShips
         // A keel plate under the whole grid, so empty cells still read as hull.
         var keel = Block(root.transform, hullMat, new Vector3(0f, -0.2f, 0f), new Vector3(h, 0.3f, w));
 
+        // Each system's facing, read once: a barrel points down its firing arc (2026-12-09).
+        var facingOf = new Dictionary<int, int>();
+        foreach (var sys in d.Systems()) facingOf[sys[0].group] = d.FacingOf(sys);
+
         foreach (var p in d.parts)
         {
             var c = ShipComponents.Get(p.id);
@@ -76,10 +80,19 @@ public static class ProceduralShips
             float x = p.y - (h - 1) * 0.5f;
             float height = c.kind == ComponentKind.Armor ? 0.9f : c.IsWeapon ? 0.6f : 0.7f;
             Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.5f, z), new Vector3(0.9f, height, 0.9f));
-            // A system's PRIMARY tile is its turret or nozzle (the designer's rule): guns get a barrel
-            // pointing at the bow there, drives a nozzle pointing astern; the rest of a system is hull.
+            // A system's PRIMARY tile is its turret or nozzle (the designer's rule): guns and point
+            // defence get a barrel pointing down their firing arc (grid facing is clockwise from the bow,
+            // and Euler about +Y turns +Z toward +X — starboard — the same way), drives a nozzle
+            // pointing astern; the rest of a system is hull.
             if (!p.primary) continue;
-            if (c.IsWeapon) Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.8f, z + 0.55f), new Vector3(0.2f, 0.2f, c.spinal ? 2.2f : 0.7f));
+            if (ShipDesign.HasArc(c))
+            {
+                float deg = facingOf.TryGetValue(p.group, out int fd) ? fd : 0f;
+                Vector3 dir = Quaternion.Euler(0f, deg, 0f) * Vector3.forward;
+                var barrel = Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.8f, z) + dir * 0.55f,
+                                   new Vector3(0.2f, 0.2f, c.spinal ? 2.2f : c.IsWeapon ? 0.7f : 0.45f));
+                barrel.transform.localRotation = Quaternion.Euler(0f, deg, 0f);
+            }
             if (c.kind == ComponentKind.Thruster) Block(root.transform, MatFor(c.kind), new Vector3(x, 0.3f, z - 0.6f), new Vector3(0.5f, 0.5f, 0.4f));
         }
         if (keel == null) { Object.Destroy(root); return null; }

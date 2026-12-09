@@ -566,6 +566,19 @@ public class ShipLights : MonoBehaviour
     /// The centre of the hull in world space.
     public Vector3 CentreWorld => transform.TransformPoint(hullBounds.center);
 
+    /// The hull's heading in world space: its bow and its starboard side, as unit vectors, recovered from
+    /// modelRotation like everything else here (so a bank or a mesh's odd import axes do not fool it).
+    /// False before Init. Read by the firing arcs (FiringArcs.TryHeading): what a mount can bear on is
+    /// decided by where the DRAWN hull points, because that is the ship the player sees turning.
+    public bool TryHeading(out Vector3 bowWorld, out Vector3 starboardWorld)
+    {
+        bowWorld = starboardWorld = Vector3.zero;
+        if (bow.sqrMagnitude < 1e-6f || right.sqrMagnitude < 1e-6f) return false;
+        bowWorld = transform.TransformDirection(bow).normalized;
+        starboardWorld = transform.TransformDirection(right).normalized;
+        return true;
+    }
+
     /// The gun this round leaves from: one of the baked hardpoints that faces the target, taken in turn
     /// mount by mount so a broadside reads as several guns. Always succeeds on a built rig; false only
     /// for a hull too degenerate to have bounds.

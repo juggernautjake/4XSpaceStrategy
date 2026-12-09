@@ -16,10 +16,20 @@ using UnityEngine;
 // them). A system is always one connected run of one component; Normalize keeps it that way.
 //
 // THE GRID RULES, all in Problems/Stats:
-//   - Weapons and thrusters face OUTWARD: their primary tile must be on the grid's outer edge (the grid
-//     is the whole hull — empty cells are still hull, the keel runs under them — so the edge is the
-//     only place a muzzle or nozzle meets space). A system with no edge tile does not fire / push.
-//     Reactors, shields, bridges, armour and the rest may be fully enclosed.
+//   - Weapons, point defence and thrusters face OUTWARD: their primary tile must be on the grid's outer
+//     edge (the grid is the whole hull — empty cells are still hull, the keel runs under them — so the
+//     edge is the only place a muzzle or nozzle meets space). A system with no edge tile does not fire /
+//     screen / push. Reactors, shields, bridges, armour and the rest may be fully enclosed. (Point
+//     defence joined the rule 2026-12-09, with firing arcs: a screen turret buried in the hull could
+//     never have had a field of fire to give it.)
+//   - FIRING ARCS (2026-12-09). Every weapon and point-defence system has a FACING — eight steps of 45°,
+//     clockwise from the bow as the designer draws it (bow right, +y down = starboard), stored on its
+//     primary tile — and an ARC width from its component (ArcOf: turrets wide, heavy guns narrow, spinal
+//     along the keel, guided launchers widest; numbers in DesignBalance). Facing 0 on the tile means
+//     AUTO: outward from the edge the primary sits on (bow edge ahead, side edges abeam, stern astern,
+//     corners diagonal), so it follows the primary when it moves, and every layout saved before arcs
+//     reads as auto. A spinal mount always faces ahead. Combat (FiringArcs, CombatManager) fires a mount
+//     only at a target inside its arc, measured against the hull's current heading.
 //   - A weapon system's size scales it: n tiles fire as n guns, and every extra tile adds +10% damage
 //     and +3% accuracy to the whole system (cap +50% / +15%) — the old "cluster" bonus, now per painted
 //     system rather than per contiguous blob, so an old layout keeps its numbers (see Normalize).
@@ -38,8 +48,12 @@ public class ShipDesignPart
     public int group;
     /// The system's main tile (turret, nozzle, core). Exactly one per system after Normalize.
     public bool primary;
+    /// Firing-arc facing of the system, on its PRIMARY tile only: 0 = auto (outward from its edge, the
+    /// value every older save reads as — JsonUtility fills a missing int with 0), 1..8 = (facing-1)·45°
+    /// clockwise from the bow. See ShipDesign.FacingOf.
+    public int facing;
 
-    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary };
+    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary, facing = facing };
 }
 
 public class ShipDesign
@@ -72,8 +86,91 @@ public class ShipDesign
     /// Does this tile face space? The grid's outer edge (see the header for why only the edge).
     public bool Exterior(int x, int y) => InGrid(x, y) && OnEdge(x, y);
 
-    /// Weapons and drives must face outward; everything else may be buried in the hull.
-    public static bool NeedsExterior(ComponentDef c) => c != null && (c.IsWeapon || c.kind == ComponentKind.Thruster);
+    /// Weapons, point defence and drives must face outward; everything else may be buried in the hull.
+    public static bool NeedsExterior(ComponentDef c)
+        => c != null && (c.IsWeapon || c.kind == ComponentKind.Thruster || c.kind == ComponentKind.PointDefense);
+
+    // ---- Firing arcs ----
+    /// Does a system of this component have a facing and a firing arc? Guns and point defence.
+    public static bool HasArc(ComponentDef c) => c != null && (c.IsWeapon || c.kind == ComponentKind.PointDefense);
+
+    /// Full arc width in degrees (360 = all-round), from DesignBalance so it can be tuned in one place.
+    public static float ArcOf(ComponentDef c)
+    {
+        if (c == null) return 360f;
+        var b = DesignBalance.Current;
+        float a;
+        if (c.kind == ComponentKind.PointDefense) a = b.arcPointDefence;
+        else if (!c.IsWeapon) a = 360f;
+        else if (c.spinal) a = b.arcSpinal;
+        else if (c.family == WeaponFamily.Hangar) a = b.arcHangar;
+        else if (c.family == WeaponFamily.Explosive) a = b.arcGuided;
+        else if (c.heavyMount) a = b.arcHeavy;
+        else a = b.arcTurret;
+        return Mathf.Clamp(a, 1f, 360f);
+    }
+
+    /// The AUTO facing of a primary at (x, y): outward from the edge it sits on, in 45° steps clockwise
+    /// from the bow (+x). Atan2 on the grid's own axes, where +y (down) is starboard, gives exactly that;
+    /// an interior tile (a primary that should not be there) faces ahead.
+    public int AutoFacing(int x, int y)
+    {
+        int dx = x == Width - 1 ? 1 : x == 0 ? -1 : 0;
+        int dy = y == Height - 1 ? 1 : y == 0 ? -1 : 0;
+        if (dx == 0 && dy == 0) return 0;
+        int deg = Mathf.RoundToInt(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg / 45f) * 45;
+        return ((deg % 360) + 360) % 360;
+    }
+
+    /// A system's facing in degrees clockwise from the bow (0, 45 … 315).
+    public int FacingOf(List<ShipDesignPart> sys)
+    {
+        var prim = PrimaryOf(sys);
+        if (prim == null) return 0;
+        var c = ShipComponents.Get(prim.id);
+        if (c != null && c.spinal) return 0;    // a spinal gun IS the keel
+        if (prim.facing >= 1 && prim.facing <= 8) return (prim.facing - 1) * 45;
+        return AutoFacing(prim.x, prim.y);
+    }
+
+    /// Turn the weapon / point-defence system at (x, y) by `steps` × 45° (+ = clockwise). False if there
+    /// is nothing there that turns (no arc, or a spinal mount).
+    public bool RotateFacing(int x, int y, int steps)
+    {
+        var sys = SystemAt(x, y);
+        if (sys.Count == 0) return false;
+        var c = ShipComponents.Get(sys[0].id);
+        if (!HasArc(c) || c.spinal || steps == 0) return false;
+        int step = FacingOf(sys) / 45;
+        step = ((step + steps) % 8 + 8) % 8;
+        var prim = PrimaryOf(sys);
+        foreach (var m in sys) m.facing = 0;
+        // Turned back to where auto would point it: store AUTO (0), not an explicit facing, so the layout
+        // text is what it was and built ships are not flagged outdated for a change that changes nothing.
+        prim.facing = step * 45 == AutoFacing(prim.x, prim.y) ? 0 : step + 1;
+        return true;
+    }
+
+    /// "ahead", "starboard bow" … for readouts.
+    public static string FacingName(int deg)
+    {
+        switch (((deg % 360) + 360) % 360)
+        {
+            case 0: return "ahead";
+            case 45: return "starboard bow";
+            case 90: return "starboard";
+            case 135: return "starboard quarter";
+            case 180: return "astern";
+            case 225: return "port quarter";
+            case 270: return "port";
+            case 315: return "port bow";
+            default: return deg + "°";
+        }
+    }
+
+    /// Is a bearing (degrees clockwise from the bow) inside an arc of `width` centred on `facing`?
+    public static bool InArc(float bearing, float facing, float width)
+        => width >= 359.9f || Mathf.Abs(Mathf.DeltaAngle(bearing, facing)) <= width * 0.5f + 0.01f;
 
     /// May a system of `c` have its primary tile here?
     public bool PrimaryOk(ComponentDef c, int x, int y)
@@ -116,9 +213,11 @@ public class ShipDesign
     }
 
     /// A compact copy of the layout, stored on every ship built to it (Unit.designLayout):
-    /// "hull|role|size|id@x,y#g*;id@x,y#g;..." — `#g` is the tile's system, `*` marks its primary.
-    /// Ids never contain '|', '@', ',', ';', '#' or '*'. Layouts from before systems have no `#g`; FromLayout
-    /// reads both.
+    /// "hull|role|size|id@x,y#g*/f;id@x,y#g;..." — `#g` is the tile's system, `*` marks its primary, `/f`
+    /// its firing-arc facing (ShipDesignPart.facing, written only when set — an auto facing writes
+    /// nothing, so a design nobody turned snapshots exactly as before arcs and is not "outdated").
+    /// Ids never contain '|', '@', ',', ';', '#', '*' or '/'. Layouts from before systems have no `#g`;
+    /// FromLayout reads every form.
     public string LayoutSnapshot()
     {
         var sb = new StringBuilder();
@@ -130,13 +229,16 @@ public class ShipDesign
             sb.Append(p.id).Append('@').Append(p.x).Append(',').Append(p.y);
             if (p.group > 0) sb.Append('#').Append(p.group);
             if (p.primary) sb.Append('*');
+            if (p.primary && p.facing > 0) sb.Append('/').Append(p.facing);
         }
         return sb.ToString();
     }
 
     /// Rebuild a design from LayoutSnapshot's text (null if it can't be read). Old, group-less layouts
-    /// come back with their systems rebuilt by Normalize, so their stats are what they were.
-    public static ShipDesign FromLayout(string text, string name)
+    /// come back with their systems rebuilt by Normalize, so their stats are what they were. `migrate`
+    /// applies the load-time rule updates (MigrateRules); the designer's undo passes false, so stepping
+    /// back through an edit never moves a tile the player left where it was.
+    public static ShipDesign FromLayout(string text, string name, bool migrate = true)
     {
         if (string.IsNullOrEmpty(text)) return null;
         var f = text.Split('|');
@@ -147,6 +249,13 @@ public class ShipDesign
             {
                 int at = item.IndexOf('@'); if (at <= 0) continue;
                 string rest = item.Substring(at + 1);
+                int facing = 0;
+                int slash = rest.IndexOf('/');
+                if (slash >= 0)
+                {
+                    if (!int.TryParse(rest.Substring(slash + 1), out facing) || facing < 0 || facing > 8) facing = 0;
+                    rest = rest.Substring(0, slash);
+                }
                 bool primary = rest.EndsWith("*");
                 if (primary) rest = rest.Substring(0, rest.Length - 1);
                 int group = 0;
@@ -158,10 +267,25 @@ public class ShipDesign
                 }
                 var xy = rest.Split(',');
                 if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
-                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary });
+                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary, facing = facing });
             }
         d.Normalize();
+        if (migrate) d.MigrateRules();
         return d;
+    }
+
+    /// Rules that changed under saved designs, applied when a design or a built ship's layout is LOADED
+    /// (FromDTO, FromLayout) — never during editing, where moving a tile behind the player's back would
+    /// be a bug. Both the library copy and every ship's built layout go through the same steps from the
+    /// same text, so they still compare equal (UnitManager.Outdated). True if anything moved.
+    ///   2026-12-09: point defence must reach the outer edge. An enclosed PD run is moved to a free edge
+    ///   cell, or swapped with an edge tile that has no facing rule — PD counts per tile, so moving it
+    ///   changes nothing but where its turret looks out (the same RehomeEnclosed step that moves a legacy layout's buried drives).
+    public bool MigrateRules()
+    {
+        bool moved = RehomeEnclosed(c => c.kind == ComponentKind.PointDefense);
+        if (moved) Normalize();
+        return moved;
     }
 
     /// Drop parts that fell outside the grid after a size change (or name a component that no longer
@@ -250,7 +374,7 @@ public class ShipDesign
         ShipDesignPart Get(int x, int y) => cell.TryGetValue(Key(x, y), out var hit) ? hit : null;
 
         bool legacy = parts.Count > 0 && parts.TrueForAll(p => p.group <= 0);
-        if (legacy && RehomeEnclosedThrusters())
+        if (legacy && RehomeEnclosed(c => c.kind == ComponentKind.Thruster))
         {
             cell.Clear();
             foreach (var p in parts) cell[Key(p.x, p.y)] = p;
@@ -307,15 +431,17 @@ public class ShipDesign
         ShipDesignPart cur = null;
         foreach (var m in sys)
         {
-            if (!m.primary) continue;
-            if (cur == null) cur = m; else m.primary = false;
+            if (!m.primary) { m.facing = 0; continue; }   // a facing lives on the primary only
+            if (cur == null) cur = m; else { m.primary = false; m.facing = 0; }
         }
         if (cur != null && PrimaryOk(c, cur.x, cur.y)) return;
         var best = BestPrimary(sys, c);
         // Keep the player's primary when no tile would be any better; else move it.
         if (cur != null && !PrimaryOk(c, best.x, best.y)) return;
-        if (cur != null) cur.primary = false;
+        int keepFacing = 0;
+        if (cur != null) { keepFacing = cur.facing; cur.primary = false; cur.facing = 0; }
         best.primary = true;
+        best.facing = keepFacing;   // a turned battery stays turned when its turret moves
     }
 
     /// Where a system's primary should go: a tile meeting the facing rule if there is one — guns as far
@@ -337,14 +463,15 @@ public class ShipDesign
         return best;
     }
 
-    /// Step 1 of Normalize. True if anything moved.
-    bool RehomeEnclosedThrusters()
+    /// Step 1 of Normalize (thrusters, legacy layouts) and MigrateRules (point defence): every tile of
+    /// a `which` component whose run never reaches the edge moves to the edge. True if anything moved.
+    bool RehomeEnclosed(System.Predicate<ComponentDef> which)
     {
         bool moved = false;
         foreach (var t in parts)
         {
             var c = ShipComponents.Get(t.id);
-            if (c == null || c.kind != ComponentKind.Thruster || RunReachesEdge(t)) continue;
+            if (c == null || !which(c) || RunReachesEdge(t)) continue;
             // A free edge cell, stern first; else an edge tile with no facing rule, stern first.
             Vector2Int? to = null; ShipDesignPart swap = null;
             for (int x = 0; x < Width && to == null; x++)
@@ -370,7 +497,7 @@ public class ShipDesign
         return moved;
     }
 
-    /// Does this tile's same-component run touch the edge?
+    /// Does this tile's same-component run (within its own system, once it has one) touch the edge?
     bool RunReachesEdge(ShipDesignPart start)
     {
         var seen = new HashSet<int>();
@@ -385,7 +512,7 @@ public class ShipDesign
                 int nx = c.x + d.x, ny = c.y + d.y;
                 if (!InGrid(nx, ny) || !seen.Add(Key(nx, ny))) continue;
                 var p = At(nx, ny);
-                if (p != null && p.id == start.id) q.Enqueue(new Vector2Int(nx, ny));
+                if (p != null && p.id == start.id && (start.group <= 0 || p.group == start.group)) q.Enqueue(new Vector2Int(nx, ny));
             }
         }
         return false;
@@ -505,7 +632,11 @@ public class ShipDesign
         var c = ShipComponents.Get(to.id);
         if (!PrimaryOk(c, toX, toY))
         { why = c != null && c.spinal ? "a spinal muzzle stays on the bow" : $"the {MountName(c)} must face space: pick a tile on the outer edge"; return false; }
-        foreach (var m in PartsOf(to.group)) m.primary = m == to;
+        // The facing rides with the turret: a battery the player turned stays turned; an auto one now
+        // faces out of its new edge.
+        int keep = from.facing;
+        foreach (var m in PartsOf(to.group)) { m.primary = m == to; m.facing = 0; }
+        to.facing = keep;
         return true;
     }
 
@@ -593,6 +724,18 @@ public class WeaponClusterStats
     public int group;            // the design system it came from (ShipDesignPart.group), for the designer's readout
     public float damage, fireRate, accuracy, tracking, range, perDay;   // perDay = expected damage per day vs evasion 0
     public bool exposed;
+    public int facing;           // firing arc: degrees clockwise from the bow (ShipDesign.FacingOf)
+    public float arc;            // full arc width in degrees, 360 = all-round (ShipDesign.ArcOf)
+}
+
+/// One point-defence system: its screen value and its field of fire. Combat hands each PD mount of the
+/// built ship the arcs of the systems it stands for (FiringArcs.ForMounts).
+public class PdSystemStats
+{
+    public string id, name;
+    public int group, count, facing;
+    public float value, arc;
+    public bool exposed;
 }
 
 public class ShipDesignStats
@@ -605,6 +748,7 @@ public class ShipDesignStats
     public int metal, energy;
     public float damagePerDay;
     public List<WeaponClusterStats> weapons = new List<WeaponClusterStats>();
+    public List<PdSystemStats> pdSystems = new List<PdSystemStats>();
     public List<string> roleBonuses = new List<string>();
 
     public static ShipDesignStats Of(ShipDesign d)
@@ -620,12 +764,19 @@ public class ShipDesignStats
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
 
         // Per TILE, as always: a system's size scales its effect linearly. The only system-level rule
-        // here is facing: a drive system with no tile on the outer edge pushes nothing (it still costs,
-        // draws power and burns supply — it is installed, just useless).
+        // here is facing: a drive or point-defence system with no tile on the outer edge pushes / screens
+        // nothing (it still costs, draws power and burns supply — it is installed, just useless).
         var systems = d.Systems();
         foreach (var sys in systems)
         {
             bool facing = d.SystemExposed(sys);
+            var sc = ShipComponents.Get(sys[0].id);
+            if (sc != null && sc.kind == ComponentKind.PointDefense)
+                s.pdSystems.Add(new PdSystemStats
+                {
+                    id = sc.id, name = sc.name, group = sys[0].group, count = sys.Count, exposed = facing,
+                    value = facing ? sc.pdValue * sys.Count : 0f, facing = d.FacingOf(sys), arc = ShipDesign.ArcOf(sc)
+                });
             foreach (var p in sys)
             {
                 var c = ShipComponents.Get(p.id); if (c == null) continue;
@@ -637,9 +788,11 @@ public class ShipDesignStats
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth;
-                if (c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
-                else if (c.pd == PdType.Flak) s.pdFlak += c.pdValue;
-                else if (c.pd == PdType.Pdc) s.pdPdc += c.pdValue;
+                // A buried point-defence turret has no field of fire, so it screens nothing.
+                bool screens = c.kind != ComponentKind.PointDefense || facing;
+                if (screens && c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
+                else if (screens && c.pd == PdType.Flak) s.pdFlak += c.pdValue;
+                else if (screens && c.pd == PdType.Pdc) s.pdPdc += c.pdValue;
                 if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
             }
         }
@@ -662,6 +815,7 @@ public class ShipDesignStats
         s.command *= 1f + r.command;
         float pdMult = 1f + r.pointDefense;
         s.pdTracking *= pdMult; s.pdFlak *= pdMult; s.pdPdc *= pdMult;
+        foreach (var pds in s.pdSystems) pds.value *= pdMult;
 
         foreach (var cl in systems)
         {
@@ -680,7 +834,7 @@ public class ShipDesignStats
             {
                 id = c.id, name = c.name, family = c.family, count = n, group = cl[0].group, damage = dmg, fireRate = rate,
                 accuracy = acc, tracking = Mathf.Clamp01(c.tracking + r.tracking), range = c.range * (1f + r.range),
-                exposed = exposed
+                exposed = exposed, facing = d.FacingOf(cl), arc = ShipDesign.ArcOf(c)
             };
             // Planet weapons are not ship guns: a Planetcracker and a Bombardment Battery hit worlds
             // (Bombardment), not hulls, so neither adds to the ship's attack. (The battery used to count, and
@@ -994,6 +1148,7 @@ public static class ShipDesignLibrary
         var d = new ShipDesign { name = dto.name, hull = dto.hull, role = dto.role, size = dto.size, isDefault = dto.isDefault };
         if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
         d.Trim();   // and Normalize: a pre-systems library design gets its systems here
+        d.MigrateRules();   // e.g. enclosed point defence moves to the edge (same steps FromLayout takes)
         return d;
     }
 

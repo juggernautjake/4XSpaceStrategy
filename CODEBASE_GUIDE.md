@@ -1227,6 +1227,22 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   limit `CountWith` unchanged (tile = slot, armour half). `Problems()`. Layout snapshot `id@x,y#group*` (`*` = primary);
   old group-less layouts/DTOs: each contiguous same-id run becomes one system (= the old cluster, same stats), and an
   enclosed thruster is moved to a free/swappable edge cell. `UnitManager.Outdated` compares via `BuiltDesign`.
+  **Point defence** obeys the edge rule too (2026-12-09): `NeedsExterior` includes it, a buried PD system screens nothing,
+  and `MigrateRules()` (run by `FromDTO`/`FromLayout`, not by the designer's undo) moves enclosed PD to the edge.
+- **Firing arcs** (2026-12-09): each weapon/PD system has a facing — `ShipDesignPart.facing` on its primary, 0 = auto
+  (outward from its edge: bow ahead, sides abeam, stern astern, corners diagonal), 1..8 = 45° steps clockwise from the
+  bow (grid +y = starboard); spinal always ahead — and an arc width `ArcOf(c)` from `DesignBalance` (`arcTurret` 270,
+  `arcHeavy` 120 railgun/bombard via `ComponentDef.heavyMount`, `arcSpinal` 30, `arcGuided` 300, `arcHangar` 360,
+  `arcPointDefence` 270). `FacingOf(sys)`, `RotateFacing`, `InArc`, `FacingName`. Snapshot writes `/f` after `*` only
+  when set, so unturned designs snapshot as before. Stats: `WeaponClusterStats.facing/arc`, `ShipDesignStats.pdSystems`.
+  Designer: wheel over a weapon/PD system turns it (grid has `UIWheelOwner`, so `UIScroll` stops the camera zooming);
+  hovered system's arc drawn as a wedge ("Arcs" shows all); stats list arcs per system and damage that bears ahead /
+  abeam / astern. **Combat**: `Systems/FiringArcs.cs` maps a built ship's mounts to its systems (gun entries of
+  `designWeapons` matched by id in order to `BuiltStats.weapons`; PD mounts share PD systems round-robin; unmatched or
+  catalogue = all-round). `CombatManager` fires a mount / lets PD engage (`ProjectileRenderer.InterceptIncoming(..,
+  ArcGate)`) only inside its arc vs the drawn hull's heading (`ShipLights.TryHeading`; no drawn hull = all-round), before
+  any ammo is spent; `PickTarget` prefers targets a mount can bear on; `WantsHeading` turns an idle open-space hull
+  (`UnitModelRenderer`, `arcTurnDegPerDay`). Future: real ship AI/manoeuvre for arcs (docked/travelling ships don't turn).
 - `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, speed (thrusters with no edge
   tile push nothing), evasion, per-weapon-SYSTEM damage/accuracy/tracking/fire rate/per-day (`WeaponClusterStats.group`),
   PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.

@@ -37,6 +37,7 @@ public class ComponentDef
     public float damage, fireRate, accuracy, tracking, range;
     public bool spinal;          // one large weapon along the bow; scales with hull size; one per design
     public bool hangarOnly;      // Hangar: only on hulls with hangarAllowed
+    public bool heavyMount;      // a big fixed gun that barely traverses: the narrow DesignBalance.arcHeavy firing arc
     // defence
     public float pdValue, hp, armor, shield, shieldRegen;
     public float vsKinetic = 1f, vsEnergy = 1f, vsExplosive = 1f;   // armour effectiveness by damage kind
@@ -99,13 +100,15 @@ public static class ShipComponents
         // ---- Kinetic ----
         W("autocannon", "Autocannon", WeaponFamily.Kinetic, "EN_AUTOCANNON", 6f, 8f, 0.70f, 0.25f, 30f, 1f, 18, 4,
             "Rapid kinetic fire. Accuracy drops against evasive targets.");
-        W("railgun", "Railgun", WeaponFamily.Kinetic, "EN_RAILGUN", 24f, 2f, 0.72f, 0.10f, 55f, 3f, 30, 10,
-            "Long range, heavy slugs; poor against fast targets.");
+        var rail = W("railgun", "Railgun", WeaponFamily.Kinetic, "EN_RAILGUN", 24f, 2f, 0.72f, 0.10f, 55f, 3f, 30, 10,
+            "Long range, heavy slugs; poor against fast targets. A narrow firing arc.");
+        rail.heavyMount = true;
         var spinalRail = W("spinal_rail", "Spinal Railgun", WeaponFamily.Kinetic, "EN_RAILGUN", 90f, 0.6f, 0.75f, 0.05f, 75f, 10f, 90, 40,
             "One enormous gun along the keel. Bow edge only; damage grows with hull size.");
         spinalRail.spinal = true;
-        W("bombard", "Bombardment Battery", WeaponFamily.Bombard, "EN_BOMBARD", 40f, 1f, 0.9f, 0f, 20f, 3f, 40, 10,
+        var bombard = W("bombard", "Bombardment Battery", WeaponFamily.Bombard, "EN_BOMBARD", 40f, 1f, 0.9f, 0f, 20f, 3f, 40, 10,
             "Hits cities and buildings from orbit; barely scratches the planet itself.");
+        bombard.heavyMount = true;
 
         // ---- Energy ----
         W("laser", "Laser", WeaponFamily.Energy, "PH_LASER", 8f, 4f, 0.95f, 0.6f, 35f, 3f, 14, 12,

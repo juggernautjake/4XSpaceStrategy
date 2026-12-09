@@ -563,7 +563,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// Texels a single open MOON pane may spend on its map. A quarter of the host's, because several
     /// moons can be open at once and each is a fraction of the window — a moon-sized grid still gets the
     /// tile art at its native resolution, which is the point.
-    const int MoonPaneTexelBudget = 2 * 1024 * 1024;
+    const int MoonPaneTexelBudget = 512 * 1024;   // quartered 2026-12-09 with the main map
 
     bool showPowerOverlay;
     // Not readonly: BuildQueueSection points it at queueLive while the queue's rows are made, so the
@@ -5733,13 +5733,12 @@ public partial class PlanetViewWindow : MonoBehaviour
     // So every world anyone actually sites a building on gets the sixteenth the spec asks for, and the
     // two sizes above that trade it for not spending eighty megabytes on one overlay. The outline stays
     // ONE texel throughout — the fraction changes because the cell does, never because the line does.
-    static int OverlaySub(int w, int h)
-    {
-        long cells = (long)w * h;
-        if (cells <= 20_000) return 16;    // up to 200x100 — the spec, exactly
-        if (cells <= 90_000) return 8;     // up to 400x200
-        return 4;                          // enormous
-    }
+    //
+    // LOWERED 2026-12-09 to FOUR texels a side everywhere (Jacob: "surface map resolutions don't need
+    // to be very high, as long as they're easily identifiable"). The overlay is a band map; a quarter-
+    // tile outline still reads as an outline, and a 200x100 world's overlay drops from 20 MB to 1.3 MB
+    // and paints sixteen times faster — the single biggest cost the surface window had left.
+    static int OverlaySub(int w, int h) => 4;
 
     /// How much of a tile the band outline may eat, as a fraction of the tile. The texel count follows
     /// from `sub` so the line is the same visual weight whichever tier a world falls into, rather than
@@ -6486,10 +6485,10 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     /// Texels per tile for the power overlay. See the rim note in RefreshPowerOverlay for why this is
     /// coarser than the index overlays' — this one repaints on a timer, they repaint on a change.
+    // Halved 2026-12-09 with OverlaySub, for the same reason.
     static int PowerSub(int w, int h)
     {
         long cells = (long)w * h;
-        if (cells <= 20_000) return 8;
         if (cells <= 90_000) return 4;
         return 2;
     }

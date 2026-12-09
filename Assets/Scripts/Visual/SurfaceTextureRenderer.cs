@@ -110,7 +110,9 @@ public static class SurfaceTextureRenderer
 
     /// Texels the textured map may spend. 8M is 32 MB at RGBA32 — one texture, for one body, freed when
     /// the window closes. At this budget a 400x200 world renders at 8 texels per cell (3200x1600).
-    public const int MapTexelBudget = 8 * 1024 * 1024;
+    // Quartered 2026-12-09 (was 8M): the surface map only needs to be identifiable, not fine. A 200x100
+    // world now draws at 8 texels per cell, a 400x200 at 4 — 8 MB of texture, not 32.
+    public const int MapTexelBudget = 2 * 1024 * 1024;
 
     /// Draw the 500 m elevation contours into the textured surface maps. A view setting, not saved.
     public static bool ShowContours = true;
