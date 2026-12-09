@@ -136,6 +136,7 @@ public class BuildOrderDTO
 
     /// A design order (2026-12-08): the design's name and the stats snapshot the ship will roll out with.
     public string design = "";
+    public string designWeapons = "";
     public int power;
     /// A refit of an existing ship (2026-12-09): the ship's id. `isRefit` because an older save loads the id as 0.
     public bool isRefit;
@@ -531,6 +532,9 @@ public class UnitDTO
     public int id;
     public int type;
     public bool isPlayer = true;
+    /// The owning faction's id for a non-player ship (2026-12-09: rival garrisons). -1 in older saves,
+    /// whose non-player ships loaded ownerless, as they always did.
+    public int ownerId = -1;
     public int locationId = -1;      // body it is at (-1 = in open space)
     public bool inSpace;
     public float px, py, pz;         // park position when in open space
@@ -550,6 +554,7 @@ public class UnitDTO
     /// saves, which load as catalogue ships — exactly what they were.
     public string designName = "";
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
+    public string designWeapons = "";
 
     /// The ship's name. It used to be rebuilt on load as "<class> <id>", which is what a ship is
     /// called when it rolls off the stocks — so a renamed ship lost its name, and any ship whose id

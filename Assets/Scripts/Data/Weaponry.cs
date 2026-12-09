@@ -513,6 +513,70 @@ public static class Weaponry
         }
     }
 
+    // ============================================================================================
+    // A DESIGNED SHIP'S GUNS (2026-12-09)
+    //
+    // A ship built from a design flies the design's weapons, not its model class's: Unit.designWeapons
+    // ("laser:91.2;missile:40;pd:2", snapshotted when it was built or refitted) becomes one mount per
+    // weapon cluster, each carrying its share of the ship's attack budget by damage per day — so the
+    // shares still sum to 1 and `attack` still decides how hard the hull hits, exactly as for the
+    // catalogue. Designer components map onto the existing mounts (and their visuals): autocannon ->
+    // Autocannon, railguns and bombardment batteries -> Railgun, lasers and xeno mounts -> Pulse Laser,
+    // ion cannons and spinal lances -> Beam Laser, missiles and hangars (strike craft) -> Missile Rack,
+    // torpedoes -> Torpedo Tube, point defence -> Point Defence (up to 3). Parsed once per distinct
+    // snapshot and shared.
+    // ============================================================================================
+    static readonly System.Collections.Generic.Dictionary<string, WeaponInfo[]> designLoadouts =
+        new System.Collections.Generic.Dictionary<string, WeaponInfo[]>();
+
+    static WeaponInfo TemplateFor(string componentId)
+    {
+        switch (componentId)
+        {
+            case "autocannon": return Autocannon;
+            case "railgun": case "spinal_rail": case "bombard": return Railgun;
+            case "laser": case "xeno_mount": return Pulse;
+            case "ion": case "spinal_lance": return Beam;
+            case "missile": case "hangar": return Missiles;
+            case "torpedo": return Torpedo;
+            default: return Pulse;
+        }
+    }
+
+    static WeaponInfo[] ParseDesignLoadout(string snap)
+    {
+        if (designLoadouts.TryGetValue(snap, out var cached)) return cached;
+        var guns = new System.Collections.Generic.List<(WeaponInfo w, float weight)>();
+        int pd = 0;
+        float total = 0f;
+        foreach (var entry in snap.Split(';'))
+        {
+            int colon = entry.IndexOf(':');
+            if (colon <= 0) continue;
+            string id = entry.Substring(0, colon);
+            if (!float.TryParse(entry.Substring(colon + 1), System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out float v)) continue;
+            if (id == "pd") { pd = Mathf.Clamp(Mathf.RoundToInt(v), 0, 3); continue; }
+            if (v <= 0f) continue;
+            guns.Add((TemplateFor(id), v));
+            total += v;
+        }
+        var list = new System.Collections.Generic.List<WeaponInfo>();
+        foreach (var (w, weight) in guns) list.Add(Clone(w, total > 0f ? weight / total : 0f));
+        for (int i = 0; i < pd; i++) list.Add(PointDefence);
+        var arr = list.ToArray();
+        designLoadouts[snap] = arr;
+        return arr;
+    }
+
+    /// The loadout THIS ship flies with: its design's guns if it was built from one, else its class's.
+    public static WeaponInfo[] For(Unit u)
+    {
+        if (u == null) return System.Array.Empty<WeaponInfo>();
+        if (u.FromDesign) return string.IsNullOrEmpty(u.designWeapons) ? System.Array.Empty<WeaponInfo>() : ParseDesignLoadout(u.designWeapons);
+        return For(u.type);
+    }
+
     /// The loadout a unit actually flies with. Never null; an unarmed hull returns an empty array.
     public static WeaponInfo[] For(UnitType t)
     {

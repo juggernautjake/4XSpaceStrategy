@@ -351,7 +351,7 @@ public class ControlGroupInput : MonoBehaviour
 
         foreach (var s in shooters)
         {
-            float reach = Weaponry.MaxRange(Weaponry.For(s.type));
+            float reach = Weaponry.MaxRange(Weaponry.For(s));
             if (reach <= 0f) continue;
             Vector3 p = CombatManager.PosOf(s);
 

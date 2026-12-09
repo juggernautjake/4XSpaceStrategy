@@ -169,6 +169,9 @@ public class Unit
     // next ship, not the ones already flying. 0 = not from a design: the class's catalogue values apply.
     public string designName = "";
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
+    /// The design's guns as built: "laser:91.2;missile:40;pd:2" (component id : share of damage per day;
+    /// pd = point-defence mounts). Weaponry.For(unit) turns it into the ship's real mounts.
+    public string designWeapons = "";
     public bool FromDesign => !string.IsNullOrEmpty(designName);
 
     // Effective stats (rank boosts the role-relevant ones). A designed ship's own numbers replace its

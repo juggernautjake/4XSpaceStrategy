@@ -116,7 +116,7 @@ public static class Magazines
         if (u == null) return null;
         if (loads.TryGetValue(u, out var l) && l.loadout != null) return l;
 
-        var loadout = Weaponry.For(u.type);
+        var loadout = Weaponry.For(u);
         float scale = MagazineScale(u);
         l = new Load
         {
@@ -405,6 +405,9 @@ public static class Magazines
 
     /// Forget everything. Called from CombatManager.ResetAll when a galaxy is replaced — the keys are
     /// Units that are about to stop existing, and this dictionary would otherwise hold them alive.
+    /// Forget one ship's magazines (a refit changed its guns); they refill from the new loadout.
+    public static void Forget(Unit u) { if (u != null) loads.Remove(u); }
+
     public static void ResetAll()
     {
         loads.Clear();

@@ -370,7 +370,7 @@ public partial class InspectorWindow : MonoBehaviour
             sb.Append(b.moons != null ? b.moons.Count : 0).Append('|');
             // The ships the Orbit tab lists (ShipRoster): docked here or at a moon, or holding in the
             // field — a set body.units alone does not track, so a rival drifting in rebuilds the list.
-            sb.Append(ShipRoster.Signature(b)).Append('|');
+            sb.Append(ShipRoster.Signature(b)).Append('|').Append(TradeRoutes.Version).Append('|');
             if (b.terraformProjects != null) foreach (int p in b.terraformProjects) sb.Append(p).Append(',');
         }
         if (target.unit != null)

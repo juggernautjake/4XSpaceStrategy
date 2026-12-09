@@ -79,6 +79,10 @@ public class DesignBalanceData
     public float roadBuildSpeed = 0.25f;    // build-speed bonus on a road-connected world
     public float specialisationPerCity = 0.05f;   // output bonus per OTHER specialised city on the network
     public float specialisationCap = 0.25f;
+    // Material delivery (MaterialDelivery): tiles per day the crews' vehicles haul.
+    public float roadHaulSpeed = 8f;
+    public float offRoadHaulSpeed = 2f;
+    public float maxHaulDays = 12f;
 
     // ---- Research pools (outline §6) -------------------------------------------------------------
     public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;

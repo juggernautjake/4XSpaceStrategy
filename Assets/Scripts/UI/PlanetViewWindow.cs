@@ -3621,6 +3621,10 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         if (job.paused) return "held";
         if (job.Progress >= 1f) return "finishing";
+        // Materials still on the road (MaterialDelivery): say so, and from where.
+        if (!job.Delivered)
+            return $"materials arriving in ~{GameCalendar.Duration(Mathf.Max(0.1f, MaterialDelivery.DaysLeft(body, job)))}" +
+                   (string.IsNullOrEmpty(job.deliveryFrom) ? "" : $" from {job.deliveryFrom}");
 
         float s = SurfaceBuildQueue.Eta(body, job);
         if (float.IsInfinity(s) || float.IsNaN(s)) return "held";

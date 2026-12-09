@@ -365,7 +365,7 @@ public class UnitInfoPanel : MonoBehaviour
         // one number a player needs before committing to a fight is how many of the scarce thing is
         // left.
         string armsLine = "";
-        var loadout = Weaponry.For(u.type);
+        var loadout = Weaponry.For(u);
         if (loadout != null && loadout.Length > 0)
         {
             armsLine = "\n<color=#8FD0FF>Armament:</color>";

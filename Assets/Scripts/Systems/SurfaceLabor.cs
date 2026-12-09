@@ -36,8 +36,12 @@ public static class SurfaceLabor
     static readonly Dictionary<CelestialBody, float> maxCache = new Dictionary<CelestialBody, float>();
     static int cachedFrame = -1;
 
-    /// Everything this world's buildings can put to work.
-    public static float Max(CelestialBody b)
+    /// Everything this world can put to work: its own (BaseMax) plus what its trade routes lend it.
+    public static float Max(CelestialBody b) => BaseMax(b) + TradeRoutes.LaborFrom(b);
+
+    /// This world's OWN workforce — its buildings and the bays of ships docked there. Trade routes lend a
+    /// share of THIS (never of Max), so two linked worlds can't feed each other in a loop.
+    public static float BaseMax(CelestialBody b)
     {
         if (b?.placedBuildings == null) return 0f;
 

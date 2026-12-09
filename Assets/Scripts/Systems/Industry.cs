@@ -58,7 +58,8 @@ public static class SurfaceOutput
     /// 2026-12-08: x the capital-range soft band (CapitalRange.OutputMult) and the road network's
     /// specialisation bonus (CityLogistics) — both 1 / 0 on a world without a capitol or roads.
     public static float Run(CelestialBody b, PlacedBuilding p)
-        => p.OutputMult * PowerGrid.PowerFactor(b, p) * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p))
+        => p.OutputMult * PowerGrid.PowerFactor(b, p)
+         * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p) + TradeRoutes.OutputBonus(b))
          * CapitalRange.OutputMult(b, p);
 
     public static float Metal(CelestialBody b, PlacedBuilding p)

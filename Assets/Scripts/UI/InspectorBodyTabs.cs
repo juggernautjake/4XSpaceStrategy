@@ -219,6 +219,48 @@ public partial class InspectorWindow
             var rt = UIFactory.WrapText(res, "", UITheme.SmallSize, UITheme.Text);
             live.Text(rt, () => PlanetHealth.Readout(b));
         }
+        if (b.owner == FactionManager.Player && b.settled && TradeRoutes.Unlocked)
+        {
+            // INTERSTELLAR TRADE ROUTES (2026-12-09): this world's routes, and buttons to open new ones.
+            var tr = Card(p);
+            Header(tr, "Trade routes");
+            var tt = UIFactory.WrapText(tr, "", UITheme.SmallSize, UITheme.Text);
+            live.Text(tt, () =>
+            {
+                var sbt = new System.Text.StringBuilder();
+                int n = 0;
+                foreach (var r in TradeRoutes.All)
+                {
+                    var o = r.Other(b);
+                    if (o == null) continue;
+                    n++;
+                    sbt.Append($"To <b>{o.name}</b>\n");
+                }
+                if (n == 0) sbt.Append("<color=#9FB4C8>No routes from this world.</color>\n");
+                sbt.Append($"<color=#9FB4C8>{TradeRoutes.All.Count}/{TradeRoutes.Capacity} routes in use. Each route: +5% output here " +
+                           $"(max +15%) and {CityLogistics.SharePercent * 100f:0}% of the partner's Labor. " +
+                           $"Opening one costs {TradeRoutes.OpenMetal} metal and {TradeRoutes.OpenEnergy} energy.</color>");
+                return sbt.ToString();
+            });
+            foreach (var r in TradeRoutes.All)
+            {
+                var rr = r;
+                var o = r.Other(b);
+                if (o == null) continue;
+                UIFactory.Button(tr, $"Close route to {o.name}", () => TradeRoutes.Close(rr), 22);
+            }
+            int offered = 0;
+            if (SystemContext.Galaxy != null)
+                foreach (var w in SystemContext.AllBodies())
+                {
+                    if (w == null || w == b || w.owner != FactionManager.Player || !w.settled || TradeRoutes.Linked(b, w)) continue;
+                    if (++offered > 6) break;
+                    var ww = w;
+                    var ob = UIFactory.Button(tr, "", () => TradeRoutes.Open(b, ww), 22);
+                    live.Button(ob, () => (TradeRoutes.CanOpen(b, ww, out _),
+                        TradeRoutes.CanOpen(b, ww, out string why2) ? $"Open route to {ww.name}" : $"Route to {ww.name} — {why2}"));
+                }
+        }
         if (b.owner == FactionManager.Player && b.settled)
         {
             var cities = Card(p);

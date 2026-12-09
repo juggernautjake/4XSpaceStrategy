@@ -125,6 +125,12 @@ public class CombatManager : MonoBehaviour
 
     void Awake() { Instance = this; }
 
+    /// Forget one ship's mounts (its loadout changed — a refit). They rebuild on its next shot.
+    public static void Forget(Unit u)
+    {
+        if (Instance != null && u != null) Instance.mounts.Remove(u);
+    }
+
     /// Forget every ship's firing state. Called when a galaxy is replaced — the keys are Units that
     /// are about to stop existing, and this dictionary would otherwise hold them alive forever, the
     /// same hazard GameManager clears the other per-object caches for.
@@ -598,7 +604,7 @@ public class CombatManager : MonoBehaviour
     Mounts MountsFor(Unit u)
     {
         if (mounts.TryGetValue(u, out var m) && m.loadout != null) return m;
-        var loadout = Weaponry.For(u.type);
+        var loadout = Weaponry.For(u);
         m = new Mounts
         {
             loadout = loadout,

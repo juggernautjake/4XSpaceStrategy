@@ -33,6 +33,7 @@ public class BuildOrder
     /// A ship from a player design (ShipDesignerWindow): its name, the build power it takes, and the stats
     /// it will roll out with — fixed when queued, like the price. Empty for a catalogue hull.
     public string design = "";
+    public string designWeapons = "";
     public int powerOverride;
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 
@@ -304,6 +305,10 @@ public class UnitManager : MonoBehaviour
         u.designName = o.design;
         u.designHealth = o.designHealth; u.designArmor = o.designArmor; u.designAttack = o.designAttack;
         u.designSpeed = o.designSpeed; u.designSensor = o.designSensor; u.designShield = o.designShield;
+        u.designWeapons = o.designWeapons ?? "";
+        // New guns: forget the old mounts' cooldowns and magazines so both rebuild from the new loadout.
+        CombatManager.Forget(u);
+        Magazines.Forget(u);
         u.hp = -1f;       // full, at the design's own hull
         u.shield = -1f;   // and its own shields (renderers may have cached the class's)
     }
@@ -398,7 +403,7 @@ public class UnitManager : MonoBehaviour
             yardBodyId = u.location != null ? u.location.id : -1,
             design = d.name, powerOverride = DesignPower(d),
             designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
-            designShield = s.ShieldToUnit(),
+            designShield = s.ShieldToUnit(), designWeapons = s.WeaponsSnapshot(),
             isRefit = true, refitUnitId = u.id
         });
         Schedule();
@@ -428,7 +433,7 @@ public class UnitManager : MonoBehaviour
             yardBodyId = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? at.id : -1,
             design = d.name, powerOverride = DesignPower(d),
             designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
-            designShield = shield
+            designShield = shield, designWeapons = s.WeaponsSnapshot()
         });
         Schedule();
         OnBuildChanged?.Invoke();
@@ -1768,6 +1773,7 @@ public class UnitManager : MonoBehaviour
                 id = u.id,
                 type = (int)u.type,
                 isPlayer = u.owner == FactionManager.Player,
+                ownerId = u.owner != null ? u.owner.id : -1,
                 locationId = u.location != null ? u.location.id : -1,
                 experience = u.experience,
                 hp = u.hp,                       // -1 if this ship has never been touched; see Unit.Health
@@ -1789,7 +1795,7 @@ public class UnitManager : MonoBehaviour
                 toX = u.travelTo.x, toY = u.travelTo.y, toZ = u.travelTo.z,
                 missionTimer = u.missionTimer,
                 researchTimer = u.researchTimer,
-                designName = u.designName ?? "",
+                designName = u.designName ?? "", designWeapons = u.designWeapons ?? "",
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
                 designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield
             };
@@ -1813,7 +1819,7 @@ public class UnitManager : MonoBehaviour
                 type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
                 paused = o.paused, metalPaid = o.metalPaid, energyPaid = o.energyPaid,
                 squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0,
-                design = o.design ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
+                design = o.design ?? "", designWeapons = o.designWeapons ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
                 designHealth = o.designHealth, designArmor = o.designArmor, designAttack = o.designAttack,
                 designSpeed = o.designSpeed, designSensor = o.designSensor, designShield = o.designShield
             });
@@ -1835,7 +1841,7 @@ public class UnitManager : MonoBehaviour
                     id = nextOrderId++, type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
                     paused = d.paused, metalPaid = d.metalPaid, energyPaid = d.energyPaid,
                     squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1,
-                    design = d.design ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
+                    design = d.design ?? "", designWeapons = d.designWeapons ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
                     designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
                     designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });
@@ -1876,7 +1882,7 @@ public class UnitManager : MonoBehaviour
                 {
                     id = d.id,
                     type = (UnitType)d.type,
-                    owner = d.isPlayer ? FactionManager.Player : null,
+                    owner = d.isPlayer ? FactionManager.Player : (d.ownerId > 0 ? FactionManager.Get(d.ownerId) : null),
                     location = at,
                     experience = d.experience,
                     hp = d.hp,                   // -1 from an older save, which Unit.Health fills to full
@@ -1894,6 +1900,7 @@ public class UnitManager : MonoBehaviour
                 // used to compute unconditionally, renaming every ship the player had renamed.
                 u.name = string.IsNullOrEmpty(d.name) ? $"{UnitDatabase.Get(u.type).name} {u.id}" : d.name;
                 u.designName = d.designName ?? "";
+                u.designWeapons = d.designWeapons ?? "";
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
 

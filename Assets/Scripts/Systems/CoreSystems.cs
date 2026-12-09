@@ -22,6 +22,8 @@ public static class CoreSystems
         CityLogistics.Reset();
         FactionResearch.Reset();
         AnomalyResurvey.Reset();
+        RivalFleets.Reset();
+        TradeRoutes.Reset();
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -39,6 +41,7 @@ public static class CoreSystems
             debris = DebrisManager.Export(),
             factionResearch = FactionResearch.Export(),
             resurveyed = AnomalyResurvey.Export(),
+            tradeRoutes = TradeRoutes.Export(),
         };
         foreach (var v in ResearchManager.ExportPools()) d.researchPools.Add(v);
         foreach (var v in ResearchManager.ExportFocus()) d.researchFocus.Add(v);
@@ -54,6 +57,8 @@ public static class CoreSystems
         CityLogistics.Reset();
         FactionResearch.Reset();
         AnomalyResurvey.Reset();
+        RivalFleets.Reset();
+        TradeRoutes.Reset();
         if (d == null || !d.present)
         {
             // A save from before the core systems: forget the last session's hidden-tech state and choices,
@@ -74,6 +79,7 @@ public static class CoreSystems
         DebrisManager.Import(d.debris);
         FactionResearch.Import(d.factionResearch);
         AnomalyResurvey.Import(d.resurveyed);
+        TradeRoutes.Import(d.tradeRoutes);
         GrantFlownHulls();
     }
 
@@ -107,6 +113,7 @@ public class CoreSystemsDTO
     public List<DebrisDTO> debris = new List<DebrisDTO>();
     public List<FactionResearchDTO> factionResearch = new List<FactionResearchDTO>();
     public List<string> resurveyed = new List<string>();
+    public List<TradeRouteDTO> tradeRoutes = new List<TradeRouteDTO>();
 }
 
 // ============================================================================================
@@ -192,6 +199,8 @@ public class CoreSystemsTicker : MonoBehaviour
         Bombardment.Tick(dt);
         DebrisManager.Tick(dt);
         FactionResearch.Tick(dt);
+        RivalFleets.Tick(dt);
+        TradeRoutes.Tick(dt);
         AnomalyResurvey.Tick(dt);
     }
 }

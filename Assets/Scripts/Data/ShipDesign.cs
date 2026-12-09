@@ -361,6 +361,22 @@ public class ShipDesignStats
         sensorOut = Mathf.RoundToInt(sensor * 1.5f);   // a sensor suite lifts a hull past the fleet default (74)
     }
 
+    /// The design's armament, for Weaponry.For(unit): every exposed, ship-to-ship weapon cluster as
+    /// "id:damagePerDay", and the point-defence mounts as "pd:N". Planet weapons are not ship guns.
+    public string WeaponsSnapshot()
+    {
+        var sb = new StringBuilder();
+        foreach (var w in weapons)
+        {
+            if (!w.exposed || w.family == WeaponFamily.PlanetBuster || w.perDay <= 0f) continue;
+            if (sb.Length > 0) sb.Append(';');
+            sb.Append(w.id).Append(':').Append(w.perDay.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        int pd = Mathf.Clamp(Mathf.RoundToInt((pdTracking + pdFlak + pdPdc) / 7f), 0, 3);
+        if (pd > 0) { if (sb.Length > 0) sb.Append(';'); sb.Append("pd:").Append(pd); }
+        return sb.ToString();
+    }
+
     /// Shield points on the catalogue's scale. -1 = the design has no shield generator: the ship gets
     /// none (Shields.MaxFor), rather than the class's default share — a designer choice must count.
     public int ShieldToUnit() => shield > 0.5f ? Mathf.Max(1, Mathf.RoundToInt(shield * HealthToUnit)) : -1;

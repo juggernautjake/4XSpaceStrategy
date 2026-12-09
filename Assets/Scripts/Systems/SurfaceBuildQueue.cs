@@ -56,6 +56,14 @@ public class SurfaceBuildJob
     public Vector2Int origin;
     public int rotation;
 
+    // ---- MATERIAL DELIVERY (2026-12-09 outline §1/§7: "labor vehicles deliver materials to construction
+    // sites once a build order is placed") ----
+    /// Days of hauling still needed before work can start; -1 = not yet worked out (MaterialDelivery).
+    public float deliveryLeft = -1f;
+    /// Where the materials come from, for the readout ("from the Capitol, 9 tiles, by road").
+    public string deliveryFrom;
+    public bool Delivered => deliveryLeft == 0f;
+
     public int Tiles => cells != null ? cells.Count : 0;
     public float Progress => duration > 0f ? Mathf.Clamp01(elapsed / duration) : 1f;
     public float Remaining => Mathf.Max(0f, duration - elapsed);
@@ -335,7 +343,8 @@ public static class SurfaceBuildQueue
     {
         if (job == null) return 0f;
         if (job.paused) return float.PositiveInfinity;
-        return job.Remaining * BuildScaling.TimeFactorFor(job.labor, LaborGranted(b, job))
+        return MaterialDelivery.DaysLeft(b, job)
+               + job.Remaining * BuildScaling.TimeFactorFor(job.labor, LaborGranted(b, job))
                / Mathf.Max(0.01f, Industry.SpeedMult(b));
     }
 
@@ -392,6 +401,13 @@ public static class SurfaceBuildQueue
 
             float granted = Mathf.Min(job.labor, Mathf.Max(0f, free));
             free -= granted;
+
+            // Nothing is built before the materials are on site: the crews' vehicles haul them first.
+            if (!job.Delivered)
+            {
+                MaterialDelivery.Advance(b, job, granted > 0f ? dt : 0f);
+                continue;
+            }
 
             // Short-handed work is slower, not stopped. The world's factories speed every job (Industry).
             float factor = BuildScaling.TimeFactorFor(job.labor, granted);

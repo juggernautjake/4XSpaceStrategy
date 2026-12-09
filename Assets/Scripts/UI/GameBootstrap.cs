@@ -63,7 +63,9 @@ public static class GameBootstrap
         Safe("ZoomFieldRenderer", () => ZoomFieldRenderer.Create());      // each planet's orbital / camera-lock field
         Safe("SystemFog", () => SystemFog.Create());                      // unexplored systems: star only, revealed live on arrival
         Safe("CoreSystemsTicker", () => CoreSystemsTicker.Create());      // 2026-12-08: reveals, planet HP, debris, rival research, re-surveys
-        Safe("FogTint", () => FogTint.Create());                          // 2026-12-08: grey tint outside sensor range, lighter where seen before
+        Safe("FogTint", () => FogTint.Create());
+        Safe("FogGhosts", () => FogGhosts.Create());                      // 2026-12-09: frozen last-seen markers for foreign ships
+        Safe("TradeRouteRenderer", () => TradeRouteRenderer.Create());    // 2026-12-09: interstellar trade routes drawn on the map                          // 2026-12-08: grey tint outside sensor range, lighter where seen before
         // Bottom-right Gravity Wells switch. Built BEFORE the windows so any window dragged over the
         // corner draws on top of it rather than under it.
         Safe("MapGridToggle", () => MapGridToggle.Create(canvas.transform));

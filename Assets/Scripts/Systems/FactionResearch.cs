@@ -164,6 +164,12 @@ public static class FactionResearch
         }
     }
 
+    public static bool Has(Faction f, string techId)
+        => f != null && states.TryGetValue(f.id, out var s) && s.researched.Contains(techId);
+
+    public static string PreferredRole(Faction f)
+        => f != null && states.TryGetValue(f.id, out var s) ? s.preferredRole : "";
+
     // ---- What a rival's research does for it (read by FactionAI) ----------------------------------
     static int CountOf(Faction f, string prefix)
     {

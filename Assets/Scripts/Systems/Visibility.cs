@@ -621,9 +621,28 @@ public static class VisibilityService
     public static bool FoggedForPlayer(Unit u)
     {
         if (u == null || GameMode.DevMode || u.owner == FactionManager.Player) return false;
-        if (u.location != null) return Unexplored(u.location);
+        if (u.location != null && Unexplored(u.location)) return true;
         var um = UnitManager.Instance;
-        return um != null && FoggedAt(um.UnitPos(u));
+        if (um == null) return false;
+        if (u.location == null && FoggedAt(um.UnitPos(u))) return true;
+        // EXPLORED but out of sight (2026-12-09 outline §6): a foreign ship is only drawn while the
+        // player's sensors cover it, or while it sits in a system where the player holds a world. Where it
+        // was last seen, FogGhosts leaves a frozen marker until sensors come back.
+        return !SensedNow(u);
+    }
+
+    /// Does the player see this ship right now — inside sensor reach, or in a system they hold a world in?
+    public static bool SensedNow(Unit u)
+    {
+        var um = UnitManager.Instance;
+        if (u == null || um == null) return false;
+        if (u.owner == FactionManager.Player) return true;
+        if (PlayerSensorsSee(um.UnitPos(u))) return true;
+        var sys = u.location != null ? SystemOfBody(u.location) : null;
+        if (sys != null)
+            foreach (var b in sys.AllBodies())
+                if (b != null && b.owner == FactionManager.Player) return true;
+        return false;
     }
 
     /// The body's system: the back-reference when the generator set one, else the indexed lookup.
