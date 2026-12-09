@@ -444,10 +444,15 @@ Concealment is a **game mechanic** with a dev tool on top, not a boolean.
   DERIVED concealment folded into `Apply(body)` / `Apply(unit)` on top of any stored reason; NOT in
   `IsHidden`/`ReasonFor` (FactionAI and the clues ask those about the world, not the player's view) and never
   saved. **`SystemFog`** (Systems/SystemFog.cs) polls 4×/s and re-applies a system the moment its answer flips
-  (a ship crosses the detection circle; Dev Mode toggles) — no reload. **`CameraController.EnforceFogFloor`**
-  holds the zoom just above `GalaxyLOD.SystemViewCeiling` whenever the look-at point is inside an unexplored
-  system's circle, which covers every way in (wheel, Focus, F, zoom lock, Go-to, ViewSystem, notifications,
-  loads); `JumpTo` applies it up front. The ROOT CAUSE of "I can zoom into unvisited systems" was
+  (a ship crosses the detection circle; Dev Mode toggles) — no reload. **No camera barrier any more
+  (2026-12-09):** `EnforceFogFloor` / `ResistPanIntoFog` were removed; the player can zoom into ANY system and
+  an unexplored one is drawn fogged — its star, its name plate (no owner colours), and nothing else except
+  a very large gas giant (`VisibilityService.FogSilhouette`: top-level GasGiant, mass >= 30) left as a black
+  BodyFog silhouette with no orbit line, no name and its collider off. Discovery = `SystemPresence.Known`
+  (sticky `sys.visited`, saved in `SystemDTO.visited`): a player ship inside the detection circle, a player
+  world there, OR the player's sensors reaching the star. Star Inspector / summary / hover show class, sun
+  count and "at a glance" only; everything else reads Unknown. Debris fields in explored-but-unsensed space
+  stay undrawn until seen (`DebrisField.seen`, `VisibilityService.SensedAt`). The ROOT CAUSE of "I can zoom into unvisited systems" was
   `SystemPresence.Scan` counting ANY settled world as the player's presence — FactionAI settles every rival
   capital, so every rival system was stamped `visited` (sticky, saved). Now only the player's own (or an
   ownerless legacy colony) counts.
@@ -469,9 +474,11 @@ Concealment is a **game mechanic** with a dev tool on top, not a boolean.
     world are re-examined, and one stays visited if anything saved shows the player there (a player-owned
     or player-claimed world, any survey/deep-survey progress, a player ship there now). Otherwise it
     returns to the fog. Format 2 saves are never touched.
-  - **Panning** at close zoom toward an unexplored system meets soft resistance at its circle
-    (`CameraController.ResistPanIntoFog`: the inward part of the move fades to zero across a band outside
-    the edge, the along-edge part is kept) with a throttled hint, instead of crossing and being lifted out.
+  - **The galaxy <-> system swap** is one fixed band (`GalaxyLOD.SystemSwapHeight` = 900: climbing past it
+    shows star proxies; system view returns below 0.88 x = 792). Raised only if the largest system's circle
+    needs it (1.5 x its framing height), lowered only if the whole galaxy frames below it. Proxies keep their
+    old on-screen size (scaled against the old galaxy-relative height, `cProxyRef`). `SystemViewFloor` is
+    what `CameraController.ViewSystem` aims under.
 - Generation seeds a **rare undiscovered world** (`GalaxyGenerator.SeedUndiscoveredWorlds`, ~1.2% of
   unclaimed non-home planets), concealed as `Undiscovered` so a later discovery event can reveal
   exactly those and nothing a developer hid by hand.
@@ -1100,12 +1107,23 @@ power from.
 `LiveSet` — the "refresh in place" half of the rebuild rule. `Text / Button / Bar / Custom` bindings,
 `Tick()` once per frame. A `Button` binding dims and re-captions itself when it can't be used.
 
-### ResearchWindow.cs  *(Ore Codex, tech tree + research queue)*
-- **`Toggle()`**, `Signature()`/`Rebuild()`, `BuildResearchQueuePanel`, `BuildTechTree`, `BuildCard(ore)`.
+### ResearchWindow.cs  *(radial tech tree + side panel: selected tech, queue, focus, Empire Tech, dev, Ore Codex)*
+- **Radial tree (2026-12-09):** three wedges round a "Starting Tech" circle — Engineering up (30–150°), Society
+  lower-left (150–270°), Physics lower-right (270–390°), names along the boundary lines. `LayoutTree`: depth =
+  longest visible prerequisite chain (no prereq = ring 1, joined to the centre); ring by ring each node wants the
+  circular mean angle of its parents; ring radius = max(last + `RingGap`, room for the most crowded wedge at
+  `NodeSpacing`); prereqs from exactly two pools → the node sits on that boundary line (`SlotOf`); wedge nodes are
+  spread by a cluster-merge pass (`Spread`). Hidden techs/Ancients filtered exactly as before.
+- Nodes grey until researched (then pool colour); border = queueable now / queued / researching / selected; under
+  each: price, pool, `~GameCalendar.Duration(price / IncomePerSecond(pool))` or "no income". Click = select
+  (detail card in the side panel), double-click = queue/remove. Lines are rotated Images; wedges/rings/centre disc
+  are `RadialSectors` (a MaskableGraphic). Pan = a ScrollRect (Unrestricted, `ClampPan`), wheel zoom = `TreeZoom`
+  on the viewport (zooms about the cursor); a ScrollRect also stops the galaxy camera zooming (UIScroll).
+- Rebuild discipline: `TreeSignature` (Dev Mode, Ancients, reveals, researched set) rebuilds the nodes, also once
+  per open; node borders/labels refresh in place 4×/s (`RefreshNodes`). The side panel rebuilds on `Signature()`
+  (incl. the selection); point-dependent captions refresh in place via `dynamics`.
 - The **research queue** is the laboratory twin of the shipyard stocks: capacity readout, per-project
   drag-reorder / pause / abandon (refunds sunk RP), progress bars. Several technologies study at once.
-- Rebuilds only on a **signature** change (researched set, empire level, capacity, discovered ores).
-  Point-dependent captions refresh in place via `dynamics` — this is what stops the button strobe.
 
 ### ShipyardWindow.cs  *(catalogue + live stocks)*
 - Top: stockpile, pooled **build power** (free/total) and the selected yard's own contribution.
@@ -1189,7 +1207,8 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, four FTL types, lasers/ion, shields, tracking PD, thruster
   line, power line, science modules), Hidden (crystalline, living, lumen, monolith, stealth, ZPE-link, xeno).
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
-  Research. The research window lists pool → branch, hides unrevealed hidden techs, has focus buttons.
+  Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
+  unrevealed hidden techs, has focus buttons in its side panel.
 
 ### EmpireStart.cs
 `StartingWeapon` (Energy/Ballistic/Launcher) and `StartingFtl` (Hyperlane/JumpDrive/WormholeGenerators/FlingBeacons),
@@ -1199,11 +1218,23 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 - `ComponentDef` / `ShipComponents.All` — weapons (kinetic, energy, explosive, hangar, planet-buster, bombard, spinal),
   PD (tracking/flak/PDC), power, thrusters, armour (vs kinetic/energy/explosive), shields, sensors, bays, command.
   `Unlocked(c)` (tech gate — only unlocked items are offered), `AllowedOn(c, hull)`.
-- `ShipDesign` — hull, role, size, parts on a grid (`GridFor(size)`); rules: weapons exposed to the edge (or via a
-  same-weapon cluster), clusters (+10% dmg/+3% acc per extra cell), one spinal on the bow, component limit (armour free;
-  + Fleet Logistics). `Problems()`.
-- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, speed, evasion, per-cluster
-  damage/accuracy/tracking/fire rate/per-day, PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
+- `ShipDesign` — hull, role, size, parts on a grid (`GridFor(size)`). **Component systems** (2026-12-09, SR2 on square
+  tiles): each `ShipDesignPart` has a `group` (its system) and a `primary` flag (the turret/nozzle/core tile). `Paint(id,
+  x, y, group, ...)` starts a system (group 0; the tile must meet `PrimaryOk`) or grows one; `Remove`, `MovePrimary`;
+  `Normalize()` after every edit/load keeps one connected run per system and one valid primary. Rules: weapons and
+  thrusters (`NeedsExterior`) need a tile on the grid's outer edge (`Exterior`, `SystemExposed`) and their primary on it;
+  one spinal (single tile) on the bow; weapon system size = n guns + 10% dmg / 3% acc per extra tile (cap 50/15%);
+  limit `CountWith` unchanged (tile = slot, armour half). `Problems()`. Layout snapshot `id@x,y#group*` (`*` = primary);
+  old group-less layouts/DTOs: each contiguous same-id run becomes one system (= the old cluster, same stats), and an
+  enclosed thruster is moved to a free/swappable edge cell. `UnitManager.Outdated` compares via `BuiltDesign`.
+- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, speed (thrusters with no edge
+  tile push nothing), evasion, per-weapon-SYSTEM damage/accuracy/tracking/fire rate/per-day (`WeaponClusterStats.group`),
+  PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
+- **ShipDesignerWindow** — top bar (name/hull/role/size/cost; Paint/Move/Undo/Redo/Clear; New/Save/Copy/Delete),
+  collapsible component categories on the left (+ the hull's designs), grid with walls between systems and an
+  interior-space bar, right panel of totals + hovered system + hovered tile. Cells are re-coloured, not rebuilt, per
+  edit (`EnsureGrid`/`RefreshGrid`); `DesignerCell` relays down/up/enter/exit for drag painting. Art: **ShipComponentArt**
+  (procedural 24px pixel art per component: `Primary(c)` main image, `Filler(c)` sub-grid texture, `Colour(c)`).
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`); the last design of a
   hull can't be deleted; `CanSupport(hull)`, `SupportCapacity(flagship)`.
 - **Built at the shipyard** (pass 2): `UnitManager.CanBuildDesign / QueueDesign` (yard level and build power from size,
