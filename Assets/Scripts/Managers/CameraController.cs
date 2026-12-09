@@ -170,14 +170,18 @@ public class CameraController : MonoBehaviour
 
         // Hold it below the system/galaxy boundary, or asking for "System" would hand you the galaxy
         // overview — the systems are laid out far enough apart that a large one can frame above it.
-        want = Mathf.Min(want, SystemModeCeiling());
+        want = Mathf.Min(want, SystemModeCeiling(sys));
 
         JumpTo(sys.galaxyPosition, want);
     }
 
     /// The highest height that is still system mode, with a margin off the boundary.
-    float SystemModeCeiling()
+    float SystemModeCeiling(StarSystemData sys = null)
     {
+        // Per system since the option-4 swap (GalaxyLOD.SwapHeightFor): aim under THIS system's return
+        // edge, so "System" lands in system view for a small system as well as a large one.
+        if (sys != null && GalaxyLOD.Instance != null)
+            return Mathf.Max(50f, GalaxyLOD.SwapHeightFor(sys) * GalaxyLOD.SystemSwapReturnFrac * 0.95f);
         // Read from GalaxyLOD rather than mirrored here: the swap is ONE band (GalaxyLOD.SystemSwapHeight)
         // and a copy of its formula is how the two drifted apart before. Aimed under the RETURN edge, so
         // "System" lands in system view whichever side of the band the camera started on.

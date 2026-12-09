@@ -94,7 +94,26 @@ public class GalaxyLOD : MonoBehaviour
     // fit with room before the swap. A Dev-enlarged system raises it (SwapSystemFrames x the largest
     // detection circle's framing height); a small galaxy lowers it, because framing the whole galaxy must
     // still land in galaxy view (see RecomputeBoundaries).
-    const float SystemSwapHeight = 900f;
+    const float SystemSwapHeight = 900f;   // now only the FALLBACK — see "PER-SYSTEM SWAP" below
+
+    // ---- PER-SYSTEM SWAP (2026-12-09, Jacob's "option 4") ---------------------------------------------
+    //
+    // "Systems should be able to vary in size and composition." A fixed swap height treats every system
+    // as the largest one: a two-planet system had shrunk to a speck in the middle of the screen long
+    // before the camera reached 900. So the swap is now measured against the system UNDER THE CAMERA:
+    // you go to galaxy view once that system has shrunk to SwapScreenShare of the screen, whatever its
+    // size. A large system (reach ~200, framed at ~285) swaps near 855; a small one (framed at ~120)
+    // near 360. Every system looks the same size at the moment of the swap.
+    //
+    // RE-EVALUATED ONLY WHEN THE ZOOM CHANGES. If panning re-picked the system, a camera parked at 500
+    // over a large system would flip to galaxy view by being panned over a small one, with no zoom at
+    // all. So the system (and its swap height) is chosen when the camera's height moves, and panning
+    // keeps whichever view you are in. The hysteresis band (SystemSwapReturnFrac) applies as before.
+    //
+    // "Under the camera" is the system whose reach the camera's view point falls in, else the nearest by
+    // distance to its edge — so open space between systems uses the closest one.
+    const float SwapScreenShare = 1f / 3f;   // the one knob: smaller = stay in system view longer
+    const float SwapMinHeight = 150f;        // never so low that a tiny system swaps right on top of you
     const float SwapSystemFrames = 1.5f;
     /// Coming back down, system view returns at this fraction of the swap height (the hysteresis band).
     public const float SystemSwapReturnFrac = 0.88f;
@@ -226,6 +245,53 @@ public class GalaxyLOD : MonoBehaviour
     /// galaxy is built.
     public static float SystemViewCeiling => Instance != null ? Instance.cB1 : 0f;
 
+    /// The swap height for a given system (option 4): the height at which it fills SwapScreenShare of
+    /// the screen, held under the galaxy-framing cap. Falls back to the fixed SystemSwapHeight before
+    /// the camera exists.
+    public static float SwapHeightFor(StarSystemData sys)
+    {
+        var cc = CameraController.Instance;
+        float h = cc != null && sys != null ? cc.HeightToFrame(SystemReach(sys)) / SwapScreenShare : SystemSwapHeight;
+        h = Mathf.Max(SwapMinHeight, h);
+        if (Instance != null && Instance.cB1Cap > 0f) h = Mathf.Min(h, Instance.cB1Cap);
+        return h;
+    }
+
+    /// How far a system's content reaches from its star: its outermost orbit plus what orbits out there
+    /// (the same measure CameraController.ViewSystem frames). Composition, not a minimum circle, so a
+    /// small system really is small here.
+    public static float SystemReach(StarSystemData sys)
+    {
+        float reach = 12f;
+        if (sys?.bodies != null)
+            foreach (var b in sys.bodies)
+                if (b != null) reach = Mathf.Max(reach, b.orbitRadius + OrbitSafety.SystemReach(b));
+        return reach;
+    }
+
+    /// The system the camera is looking at: the one whose reach contains the view point, else the one
+    /// whose edge is nearest.
+    static StarSystemData SystemUnderView(Vector3 look)
+    {
+        var g = SystemContext.Galaxy;
+        if (g == null || g.systems == null) return null;
+        StarSystemData best = null;
+        float bestScore = float.MaxValue;
+        foreach (var sys in g.systems)
+        {
+            if (sys == null) continue;
+            Vector3 c = sys.pivot != null ? sys.pivot.position : sys.galaxyPosition;
+            float dx = look.x - c.x, dz = look.z - c.z;
+            float edge = Mathf.Sqrt(dx * dx + dz * dz) - SystemReach(sys);   // < 0 inside
+            if (edge < bestScore) { bestScore = edge; best = sys; }
+        }
+        return best;
+    }
+
+    float cB1Cap;              // the galaxy-framing cap on any swap height (see RecomputeBoundaries)
+    float swapEvalHeight = -1f;
+    StarSystemData swapSystem;
+
     /// The camera height below which galaxy view gives way to system view again (descending). Anything
     /// that wants to LAND in system view (CameraController.ViewSystem) should aim below this.
     public static float SystemViewFloor => SystemViewCeiling * SystemSwapReturnFrac;
@@ -257,7 +323,9 @@ public class GalaxyLOD : MonoBehaviour
         // nothing else guarantees the relationship if the layout is retuned.)
         // The 0.999 keeps the clamp strictly below cFrame rather than landing a float ULP either side of
         // it, so "frame the whole galaxy" is unambiguously in galaxy mode at every galaxy size.
-        cB1 = Mathf.Min(b1, Mathf.Max(1f, cFrame / (1f + BlendFrac) * 0.999f));
+        cB1Cap = Mathf.Max(1f, cFrame / (1f + BlendFrac) * 0.999f);
+        cB1 = Mathf.Min(b1, cB1Cap);   // the fixed fallback until Update picks the system under the view
+        swapEvalHeight = -1f;          // re-pick on the next frame
 
         // Kept clear of the galaxy boundary so the two crossfades never overlap — if they did, all three
         // representations would be partly visible at once and the screen would fog.
@@ -294,6 +362,18 @@ public class GalaxyLOD : MonoBehaviour
         if (g == null) return;
 
         float h = cam.transform.position.y;
+
+        // Option 4: the swap height of the system under the view, re-picked only when the ZOOM moves
+        // (half a percent of height), never by panning alone. See "PER-SYSTEM SWAP".
+        if (swapEvalHeight < 0f || Mathf.Abs(h - swapEvalHeight) > swapEvalHeight * 0.005f)
+        {
+            swapEvalHeight = h;
+            var t = cam.transform;
+            Vector3 look = new Vector3(t.position.x, 0f, t.position.z);
+            if (t.forward.y < -0.05f) look = t.position + t.forward * (-t.position.y / t.forward.y);
+            swapSystem = SystemUnderView(look);
+            if (swapSystem != null) cB1 = SwapHeightFor(swapSystem);
+        }
         float b1 = cB1;
         float b2 = cB2;
 

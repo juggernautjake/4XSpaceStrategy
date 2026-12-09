@@ -280,7 +280,7 @@ Done:
 - Storage Depot retired. Old saves convert each depot tile into a Storage Facility. The Facility uses the depot's warehouse art and joins with neighbouring facilities, and it inherits the depot's +10% industry adjacency bonus.
 - Surface map lag: each building's art is now kept between redraws, and the overlays, ghost, placement, hover and status text are cached. The queue now redraws in place instead of rebuilding the whole side panel.
 - Galaxy and system views:
-  - Fixed swap heights: above 900 you are in galaxy view, below 792 you return to system view.
+  - Galaxy/system swap is per system (Jacob chose option 4): galaxy view once the system under the camera fills a third of the screen, re-checked only on zoom. (Was a fixed 900 / 792.)
   - Unexplored systems no longer block zooming or panning. They show only the star, plus a black silhouette for very large gas giants (mass ≥ 30).
   - A system counts as discovered once you visit it, settle in it, or your sensors reach it. After that it stays discovered.
   - Out of sensor range, a discovered system is frozen at what you last saw: ownership rings show the last-known owner, foreign ships are hidden, and new wreckage is hidden.
@@ -300,4 +300,4 @@ Open for Jacob:
 - Turret firing arcs and scroll-wheel facing in the designer. These were not built, because turret facing has no combat mechanic behind it yet.
 - The index overlay is drawn at 16 texels per surface tile. Dropping to 8 would cut its memory and CPU cost to a quarter.
 - Point defence has no outer-edge requirement. Should it?
-- Several numbers need judging on screen in Unity: the 900 swap height, the sound-range heights in SimpleAudio, and the research tree's default zoom.
+- Several numbers need judging on screen in Unity: the swap share (a third of the screen), the sound-range heights in SimpleAudio, and the research tree's default zoom.

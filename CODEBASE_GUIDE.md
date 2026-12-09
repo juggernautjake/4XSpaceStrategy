@@ -474,11 +474,14 @@ Concealment is a **game mechanic** with a dev tool on top, not a boolean.
     world are re-examined, and one stays visited if anything saved shows the player there (a player-owned
     or player-claimed world, any survey/deep-survey progress, a player ship there now). Otherwise it
     returns to the fog. Format 2 saves are never touched.
-  - **The galaxy <-> system swap** is one fixed band (`GalaxyLOD.SystemSwapHeight` = 900: climbing past it
-    shows star proxies; system view returns below 0.88 x = 792). Raised only if the largest system's circle
-    needs it (1.5 x its framing height), lowered only if the whole galaxy frames below it. Proxies keep their
-    old on-screen size (scaled against the old galaxy-relative height, `cProxyRef`). `SystemViewFloor` is
-    what `CameraController.ViewSystem` aims under.
+  - **The galaxy <-> system swap is per system** (2026-12-09, "option 4"): you go to galaxy view once the
+    system under the camera's view point has shrunk to `SwapScreenShare` (1/3) of the screen, i.e. at
+    `HeightToFrame(SystemReach(sys)) * 3` (`GalaxyLOD.SwapHeightFor`), floored at 150 and capped below the
+    galaxy-framing height; system view returns at 0.88 x that. The system is re-picked only when the zoom
+    changes, never by panning, so panning keeps the current view. `SystemSwapHeight` (900) is only the
+    fallback before a camera exists. Proxies keep their old on-screen size (`cProxyRef`).
+    `CameraController.ViewSystem` aims under the focused system's own return edge; combat audio
+    (`SimpleAudio.Audibility`) scales with the current swap height.
 - Generation seeds a **rare undiscovered world** (`GalaxyGenerator.SeedUndiscoveredWorlds`, ~1.2% of
   unclaimed non-home planets), concealed as `Undiscovered` so a later discovery event can reveal
   exactly those and nothing a developer hid by hand.
