@@ -133,6 +133,11 @@ public class BuildOrderDTO
     /// this as 0, which is a real body id; without the flag every old order would roll out at body 0.
     public int yardBodyId;
     public bool hasYard;
+
+    /// A design order (2026-12-08): the design's name and the stats snapshot the ship will roll out with.
+    public string design = "";
+    public int power;
+    public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 }
 
 // One technology under study (see ResearchOrder). Order in the list is the capacity-allocation order.
@@ -537,6 +542,11 @@ public class UnitDTO
     public bool queuePaused;
     public List<int> samples = new List<int>();
     public List<OrderDTO> orders = new List<OrderDTO>();
+
+    /// Built from a player design (2026-12-08): the design's name and its stats snapshot. Absent in older
+    /// saves, which load as catalogue ships — exactly what they were.
+    public string designName = "";
+    public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 
     /// The ship's name. It used to be rebuilt on load as "<class> <id>", which is what a ship is
     /// called when it rolls off the stocks — so a renamed ship lost its name, and any ship whose id

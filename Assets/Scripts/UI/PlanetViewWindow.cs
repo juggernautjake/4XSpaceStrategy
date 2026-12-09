@@ -2328,6 +2328,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                         sb.Append($"<b>{SurfaceBuildManager.PredictedYield(body, selected.Value, hoverCell.x, hoverCell.y, rotation)}</b>");
                         string under = UnderwaterNote(new[] { hoverCell }, info);
                         if (under != null) sb.Append($"\n{under}");
+                        string zone = RangeNote(new[] { hoverCell }, info);
+                        if (zone != null) sb.Append($"\n{zone}");
 
                         if (info.index != SurfaceIndexKind.None)
                         {
@@ -6741,6 +6743,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         string underFixed = UnderwaterNote(
             SurfaceBuildingDatabase.Footprint(pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation), info);
         if (underFixed != null) csb.Append($"\n<size=10>{underFixed}</size>");
+        string zoneFixed = RangeNote(
+            SurfaceBuildingDatabase.Footprint(pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation), info);
+        if (zoneFixed != null) csb.Append($"\n<size=10>{zoneFixed}</size>");
         confirmText.text = csb.ToString();
         FitPanelToText(confirmPanel, confirmText, 212f);
 
@@ -7580,6 +7585,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                   $"x{BuildScaling.OutputMultiplier(tiles):0.0} output</color></size>");
         string underDrawn = UnderwaterNote(BuildPlacement.Cells, info);
         if (underDrawn != null) sb.Append($"\n<size=10>{underDrawn}</size>");
+        string zoneDrawn = RangeNote(BuildPlacement.Cells, info);
+        if (zoneDrawn != null) sb.Append($"\n<size=10>{zoneDrawn}</size>");
         if (!string.IsNullOrEmpty(placePlan)) sb.Append($"\n<size=10>{placePlan}</size>");
         // The refusal leads with "Can't build:" so it reads as the reason Confirm is greyed, not as one
         // more figure in the list above it.
@@ -8022,6 +8029,16 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (wet == 0) return null;
         string where = wet == all ? "Underwater" : $"{wet} of {all} tiles underwater";
         return $"<color=#{UnderwaterHex}>{where} \u00b7 {note}</color>";
+    }
+
+    /// "Just outside capital range: output 80%" when any of these cells is in the soft band (2026-12-08).
+    string RangeNote(IEnumerable<Vector2Int> cells, SurfaceBuildingInfo info)
+    {
+        if (body == null || cells == null || info == null || CapitalRange.Exempt(info.type)) return null;
+        foreach (var c in cells)
+            if (CapitalRange.ZoneAt(body, c.x, c.y) == RangeZone.Soft)
+                return $"<color=#{ColorUtility.ToHtmlStringRGB(UITheme.Warn)}>{CapitalRange.ZoneNote(body, info, c.x, c.y)}</color>";
+        return null;
     }
 
     /// A structure's footprint, drawn with its pixel art: one RawImage per cell showing that cell's slice

@@ -24,7 +24,11 @@ public partial class InspectorWindow
         var u = target.unit;
 
         var card = Card(p);
-        Stat(card, "Class", () => u.Info.name);
+        Stat(card, "Class", () => u.FromDesign
+            ? $"{u.designName} <color=#9FB4C8>(design, drawn as {u.Info.name})</color>" : u.Info.name);
+        if (u.FromDesign)
+            Stat(card, "Design stats", () => $"HP {u.EffectiveHealth} · Armour {u.Armor} · Attack {u.EffectiveAttack} · " +
+                $"Speed {u.Speed} · Shields {u.MaxShield} · Sensors {u.SensorRange}");
         Stat(card, "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");
         Stat(card, "Owner", () =>
         {

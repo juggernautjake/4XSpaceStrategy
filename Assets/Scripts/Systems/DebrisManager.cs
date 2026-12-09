@@ -140,7 +140,8 @@ public static class DebrisManager
             int ships = 0;
             foreach (var u in UnitManager.Instance.Units)
             {
-                if (u == null || u.owner != FactionManager.Player || u.Info == null || !u.Info.canResearch) continue;
+                if (u == null || u.owner != FactionManager.Player || u.Info == null) continue;
+                if (!u.Info.canResearch && !ShipBays.IsScience(u)) continue;   // a designed ship with a science lab counts
                 if ((CombatManager.PosOf(u) - f.position).sqrMagnitude <= r2) ships++;
             }
             if (ships == 0) continue;

@@ -630,8 +630,24 @@ public static class TechManager
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id)) return;
         researched.Add(id);
+        CompleteTwin(t);
         Recompute();
         OnChanged?.Invoke();
+    }
+
+    /// The other tree's copy of the same discovery is done too (TechContent.TwinOf); a queued copy is
+    /// refunded in full, since nothing more needs studying.
+    static void CompleteTwin(Tech t)
+    {
+        string twin = TechContent.TwinOf(t.id);
+        if (twin == null || researched.Contains(twin) || TechDatabase.Get(twin) == null) return;
+        var o = Find(twin);
+        if (o != null)
+        {
+            if (o.pointsPaid > 0) ResearchManager.AddPoints(PoolOfId(twin), o.pointsPaid);
+            queue.Remove(o);
+        }
+        researched.Add(twin);
     }
 
     public static List<string> ExportRevealed() => new List<string>(revealed);
@@ -853,6 +869,7 @@ public static class TechManager
     static void MarkResearched(Tech t)
     {
         researched.Add(t.id);
+        CompleteTwin(t);
         Recompute();
         SimpleAudio.Instance?.PlayNotify(NotifKind.Research);
         NotificationManager.Instance?.Push($"Researched: {t.name}",

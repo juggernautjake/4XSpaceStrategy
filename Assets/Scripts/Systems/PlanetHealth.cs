@@ -263,3 +263,63 @@ public class BodyHealthDTO
     public int system, body;
     public float hpLost, materialLostFrac, materialMined, waterDelta;
 }
+
+// ============================================================================================
+// BOMBARDMENT (2026-12-08 outline §5) — designed ships with planet weapons attack the world they're at
+//
+// A player ship built from a design (Unit.designName) that carries Bombardment Batteries or a
+// Planetcracker, docked at a world held by an ENEMY faction, fires on it continuously: bombardment
+// wrecks buildings and population and chips the planet's HP (PlanetHealth.Damage's 2% rule); a
+// planetcracker hits HP and World Material at full strength. Damage per day = the weapons' damage x fire
+// rate x count (the designer's numbers, unexposed mounts excluded). One notification per world per
+// engagement; the design's weapons are read live, cached per second.
+// ============================================================================================
+public static class Bombardment
+{
+    static readonly Dictionary<string, (float bombard, float crack)> perDesign = new Dictionary<string, (float, float)>();
+    static float cachedAt = -10f;
+    static readonly HashSet<CelestialBody> announced = new HashSet<CelestialBody>();
+
+    static (float bombard, float crack) WeaponsOf(string design)
+    {
+        if (Time.unscaledTime - cachedAt > 1f) { perDesign.Clear(); cachedAt = Time.unscaledTime; }
+        if (perDesign.TryGetValue(design, out var v)) return v;
+        var d = ShipDesignLibrary.Find(design);
+        float bomb = 0f, crack = 0f;
+        if (d != null)
+            foreach (var w in ShipDesignStats.Of(d).weapons)
+            {
+                if (!w.exposed) continue;
+                float perDay = w.damage * w.fireRate * w.count;
+                if (w.family == WeaponFamily.Bombard) bomb += perDay;
+                else if (w.family == WeaponFamily.PlanetBuster) crack += perDay;
+            }
+        v = (bomb, crack);
+        perDesign[design] = v;
+        return v;
+    }
+
+    public static void Tick(float dtDays)
+    {
+        var um = UnitManager.Instance;
+        if (um == null || dtDays <= 0f) return;
+        var hitThisTick = new HashSet<CelestialBody>();
+        foreach (var u in um.Units)
+        {
+            if (u == null || u.owner != FactionManager.Player || !u.FromDesign || u.IsDestroyed) continue;
+            var b = u.location;
+            if (b == null || b.owner == null || b.owner.relation != FactionRelation.Enemy) continue;
+            var (bomb, crack) = WeaponsOf(u.designName);
+            if (bomb <= 0f && crack <= 0f) continue;
+            if (bomb > 0f) PlanetHealth.Damage(b, bomb * dtDays, WeaponFamily.Bombard);
+            if (crack > 0f) PlanetHealth.Damage(b, crack * dtDays, WeaponFamily.PlanetBuster);
+            hitThisTick.Add(b);
+            if (announced.Add(b))
+                NotificationManager.Instance?.Push($"Bombarding {b.name}",
+                    crack > 0f ? "Planetcracker strikes are breaking the world itself." : "Our batteries are hitting its cities and buildings.",
+                    null, NotifKind.Danger);
+        }
+        // A world no longer under fire can be announced again next time.
+        announced.RemoveWhere(x => !hitThisTick.Contains(x));
+    }
+}

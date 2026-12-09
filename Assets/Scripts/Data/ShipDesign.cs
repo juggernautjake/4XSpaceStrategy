@@ -346,6 +346,25 @@ public class ShipDesignStats
         }
     }
 
+    /// The stats a built ship carries, on the catalogue's scale (Fighter HP 80 / attack 10, Cruiser 340 /
+    /// 48, Dreadnought 950 / 92; speed 3-15). Designer HP and armour are about twice the catalogue's per
+    /// size and damage-per-day about four times its attack, so those are the factors. Speed is the
+    /// designer's map speed, rounded into the catalogue's band.
+    public const float HealthToUnit = 0.5f, ArmorToUnit = 0.5f, AttackToUnit = 0.25f;
+
+    public void ToUnit(out int health, out int armorOut, out int attack, out int speedOut, out int sensorOut)
+    {
+        health = Mathf.Max(10, Mathf.RoundToInt(hp * HealthToUnit));
+        armorOut = Mathf.Max(1, Mathf.RoundToInt(armor * ArmorToUnit));
+        attack = Mathf.Max(0, Mathf.RoundToInt(damagePerDay * AttackToUnit));
+        speedOut = Mathf.Clamp(Mathf.RoundToInt(speed), 2, 15);
+        sensorOut = Mathf.RoundToInt(sensor);
+    }
+
+    /// Shield points on the catalogue's scale. -1 = the design has no shield generator: the ship gets
+    /// none (Shields.MaxFor), rather than the class's default share — a designer choice must count.
+    public int ShieldToUnit() => shield > 0.5f ? Mathf.RoundToInt(shield * HealthToUnit) : -1;
+
     /// One-paragraph readout, used for tooltips and the shipyard catalogue.
     public string Summary()
     {
@@ -387,6 +406,13 @@ public static class ShipDesignLibrary
     { foreach (var d in designs) if (d.hull == hull) yield return d; }
 
     public static bool Contains(ShipDesign d) => d != null && designs.Contains(d);
+
+    public static ShipDesign Find(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        foreach (var d in designs) if (d.name == name) return d;
+        return null;
+    }
 
     public static int CountFor(string hull) { int n = 0; foreach (var d in designs) if (d.hull == hull) n++; return n; }
 

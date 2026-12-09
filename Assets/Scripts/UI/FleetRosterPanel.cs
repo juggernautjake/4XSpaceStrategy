@@ -108,6 +108,7 @@ public class FleetRosterPanel : MonoBehaviour
             AddRow(0, $"{(open ? "▼" : "▶")} <b>{Fleets.NameOf(f)}</b>", ships.Count,
                    Fleets.ConditionOf(ships),
                    $"{Fleets.NameOf(f)} — {squads.Count} squadron(s), {ships.Count} ship(s).\n" +
+                   FleetLogistics.Readout(f) + "\n" +
                    "Click the name to select the whole fleet; click the arrow to open it.",
                    () => UnitSelection.Set(ships),
                    () => { if (!openFleets.Remove(f)) openFleets.Add(f); Refresh(); },

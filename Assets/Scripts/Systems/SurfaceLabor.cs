@@ -91,6 +91,10 @@ public static class SurfaceLabor
             }
         }
 
+        // Designed ships with Construction / Factory Bays lend their crews to the world they're docked at
+        // (2026-12-08 outline §8: "Labor for construction ships").
+        total += ShipBays.LaborAt(b);
+
         maxCache[b] = total;
         return total;
     }

@@ -270,6 +270,44 @@ public static class TechContent
         return false;
     }
 
+    // ---- TWINS: the original tree and the core-systems tree overlap in places ----------------------
+    // The same discovery reached from either tree. Researching one completes the other, so there is never
+    // a second bill for a shield you already have, and either path unlocks what both promise.
+    static readonly string[][] Twins =
+    {
+        new[] { "W1", "EN_AUTOCANNON" },     // Ballistics: mass-driver weaponry
+        new[] { "W3", "PH_SHIELD1" },        // Energy Shields / Deflector Shields
+        new[] { "W4", "PH_PD" },             // Point-Defence Grids / Tracking Point Defense
+        new[] { "F2", "PH_PWR_FUSION" },     // Fusion Power / Fusion Reactors
+        new[] { "E1", "PH_THR_ION" },        // Ion Drives / Ion Thrusters
+        new[] { "E4", "PH_FTL_JUMP" },       // Jump Drives / Jump Drive
+        new[] { "E7", "PH_FTL_WORM" },       // Wormhole Cartography / Wormhole Generators
+        new[] { "S1", "PH_SENS2" },          // Deep Sensors / Sensors II
+    };
+
+    public static string TwinOf(string id)
+    {
+        foreach (var p in Twins)
+        {
+            if (p[0] == id) return p[1];
+            if (p[1] == id) return p[0];
+        }
+        return null;
+    }
+
+    /// The hull tech a catalogue warship needs (one progression path for designs and the catalogue).
+    public static string HullTechFor(UnitType t)
+    {
+        switch (t)
+        {
+            case UnitType.Frigate: return "EN_HULL3";
+            case UnitType.Cruiser: return "EN_HULL4";
+            case UnitType.Carrier: return "EN_HULL5";
+            case UnitType.Dreadnought: return "EN_HULL6";
+            default: return null;
+        }
+    }
+
     public static string Roman(int i)
     {
         switch (i) { case 1: return "I"; case 2: return "II"; case 3: return "III"; case 4: return "IV"; case 5: return "V"; default: return i.ToString(); }

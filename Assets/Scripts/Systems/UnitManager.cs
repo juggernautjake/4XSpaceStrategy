@@ -30,11 +30,18 @@ public class BuildOrder
     /// out docked there — in that planet's orbital field — and waits for orders (2026-10-09).
     public int yardBodyId = -1;
 
+    /// A ship from a player design (ShipDesignerWindow): its name, the build power it takes, and the stats
+    /// it will roll out with — fixed when queued, like the price. Empty for a catalogue hull.
+    public string design = "";
+    public int powerOverride;
+    public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
+
     // Set by the scheduler each tick; the UI reads it rather than recomputing the allocation.
     public BuildState state = BuildState.WaitingForPower;
     public bool Active => state == BuildState.Building;
 
-    public int Power => UnitDatabase.Get(type).buildPower;
+    public int Power => powerOverride > 0 ? powerOverride : UnitDatabase.Get(type).buildPower;
+    public string DisplayName => string.IsNullOrEmpty(design) ? UnitDatabase.Get(type).name : design;
     public float Progress => duration > 0f ? Mathf.Clamp01(elapsed / duration) : 1f;
     public float Remaining => Mathf.Max(0f, duration - elapsed);
 }
@@ -171,6 +178,13 @@ public class UnitManager : MonoBehaviour
             reason = $"needs a level-{info.minShipyardLevel} shipyard (yours: {Colony.PlayerMaxShipyardLevel()})";
             return false;
         }
+        // One progression path (2026-12-08): catalogue warships need the same hull tech as designs.
+        string hullTech = TechContent.HullTechFor(type);
+        if (hullTech != null && !GameMode.DevMode && !TechManager.IsResearched(hullTech))
+        {
+            reason = $"research {TechDatabase.Get(hullTech)?.name ?? hullTech} first";
+            return false;
+        }
         if (info.isProbe && !GameMode.DevMode && !EmpireTech.ProbesUnlocked)
         {
             reason = "reach Empire Tech Level 2 to build probes";
@@ -232,6 +246,74 @@ public class UnitManager : MonoBehaviour
     }
 
     public bool QueueBuild(UnitType type) => QueueBuild(type, null);
+
+    // ============================================================================================
+    // BUILDING A PLAYER DESIGN (2026-12-08)
+    //
+    // A design rolls out as its hull's model class (HullBalance.modelType — the outline's "assign existing
+    // models"), carrying the design's own HP, armour, attack, speed and sensors (ShipDesignStats.ToUnit).
+    // Gates follow the hull: it must be researched, the yards must be big enough (DesignYardLevel), and
+    // the pooled build power must hold it (DesignPower). The price is the designer's, through the same
+    // discount every other hull gets.
+    // ============================================================================================
+    public static int DesignYardLevel(ShipDesign d) => d.size <= 4 ? 1 : d.size <= 10 ? 2 : 3;
+    public static int DesignPower(ShipDesign d) => Mathf.Clamp(1 + d.size / 5, 1, 8);
+
+    public static bool DesignModelType(ShipDesign d, out UnitType type)
+    {
+        type = UnitType.Fighter;
+        var h = d?.Hull;
+        return h != null && System.Enum.TryParse(h.modelType, out type);
+    }
+
+    public bool CanBuildDesign(ShipDesign d, out string reason)
+    {
+        reason = null;
+        if (d == null || d.Hull == null) { reason = "unknown design"; return false; }
+        if (!ShipDesignLibrary.HullUnlocked(d.Hull)) { reason = $"research {TechDatabase.Get(d.Hull.unlockTech)?.name ?? d.Hull.unlockTech} first"; return false; }
+        if (!DesignModelType(d, out _)) { reason = $"no model for {d.Hull.name}"; return false; }
+        var problems = d.Problems();
+        problems.RemoveAll(p => p.StartsWith("underpowered"));
+        if (problems.Count > 0) { reason = problems[0]; return false; }
+        int level = GameMode.DevMode ? Colony.MaxShipyardLevel : Colony.PlayerMaxShipyardLevel();
+        int need = DesignYardLevel(d);
+        if (level < need) { reason = $"needs a level-{need} shipyard (yours: {Colony.PlayerMaxShipyardLevel()})"; return false; }
+        int power = BuildPower.PlayerTotal();
+        if (DesignPower(d) > power && !GameMode.DevMode) { reason = $"needs {DesignPower(d)} build power (your yards total {power})"; return false; }
+        var s = ShipDesignStats.Of(d);
+        int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
+        return true;
+    }
+
+    public bool QueueDesign(ShipDesign d, CelestialBody at = null)
+    {
+        if (!CanBuildDesign(d, out _) || !DesignModelType(d, out var type)) return false;
+        var s = ShipDesignStats.Of(d);
+        int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;
+        int level = Mathf.Max(1, Colony.PlayerMaxShipyardLevel());
+        float speed = 1f + 0.15f * (level - 1);
+        s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
+        int shield = s.ShieldToUnit();
+        buildQueue.Add(new BuildOrder
+        {
+            id = nextOrderId++,
+            type = type,
+            duration = (6f + 3f * d.size) * TechEffects.BuildTimeMult / speed,
+            metalPaid = GameMode.DevMode ? 0 : cm,
+            energyPaid = GameMode.DevMode ? 0 : ce,
+            squadron = ReinforceSquadron,
+            yardBodyId = at != null && at.owner == FactionManager.Player && at.shipyardLevel > 0 ? at.id : -1,
+            design = d.name, powerOverride = DesignPower(d),
+            designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
+            designShield = shield
+        });
+        Schedule();
+        OnBuildChanged?.Invoke();
+        if (GameMode.DevMode) CompleteDevBuilds();
+        return true;
+    }
 
     /// Queue a hull at a particular world's shipyard. `at` null (or not a yard of the player's) means
     /// "wherever the best yard is when it finishes", which is what the empire-wide catalogue does.
@@ -395,6 +477,14 @@ public class UnitManager : MonoBehaviour
             buildQueue.RemoveAt(i);
             var yard = YardFor(o);
             var built = CreateUnit(o.type, FactionManager.Player, yard);
+            if (!string.IsNullOrEmpty(o.design) && built != null)
+            {
+                built.designName = o.design;
+                built.designHealth = o.designHealth; built.designArmor = o.designArmor;
+                built.designAttack = o.designAttack; built.designSpeed = o.designSpeed; built.designSensor = o.designSensor; built.designShield = o.designShield;
+                built.hp = -1f;   // full, at the design's own hull
+                built.name = $"{o.design} {built.id}";
+            }
 
             // Called before the notification is composed rather than inside it: Reinforce MOVES the
             // ship as well as describing what it did, and a side effect buried in a message argument
@@ -402,7 +492,7 @@ public class UnitManager : MonoBehaviour
             string joined = Reinforce(built, o.squadron);
 
             SimpleAudio.Instance?.PlayNotify(NotifKind.Info);
-            NotificationManager.Instance?.Push($"{UnitDatabase.Get(o.type).name} built",
+            NotificationManager.Instance?.Push($"{o.DisplayName} built",
                 $"Ready at {(yard != null ? yard.name : "home")}. {o.Power} build power freed." + joined,
                 null, NotifKind.Info);
             completed = true;
@@ -1552,7 +1642,10 @@ public class UnitManager : MonoBehaviour
                 fromX = u.travelFrom.x, fromY = u.travelFrom.y, fromZ = u.travelFrom.z,
                 toX = u.travelTo.x, toY = u.travelTo.y, toZ = u.travelTo.z,
                 missionTimer = u.missionTimer,
-                researchTimer = u.researchTimer
+                researchTimer = u.researchTimer,
+                designName = u.designName ?? "",
+                designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
+                designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield
             };
             if (u.location == null) { var p = UnitPos(u); d.inSpace = true; d.px = p.x; d.py = p.y; d.pz = p.z; }
             foreach (var s in u.samples) d.samples.Add(s);
@@ -1573,7 +1666,10 @@ public class UnitManager : MonoBehaviour
             {
                 type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
                 paused = o.paused, metalPaid = o.metalPaid, energyPaid = o.energyPaid,
-                squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0
+                squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0,
+                design = o.design ?? "", power = o.powerOverride,
+                designHealth = o.designHealth, designArmor = o.designArmor, designAttack = o.designAttack,
+                designSpeed = o.designSpeed, designSensor = o.designSensor, designShield = o.designShield
             });
         return list;
     }
@@ -1592,7 +1688,10 @@ public class UnitManager : MonoBehaviour
                 {
                     id = nextOrderId++, type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
                     paused = d.paused, metalPaid = d.metalPaid, energyPaid = d.energyPaid,
-                    squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1
+                    squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1,
+                    design = d.design ?? "", powerOverride = d.power,
+                    designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
+                    designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });
         Schedule();
         OnBuildChanged?.Invoke();
@@ -1648,6 +1747,9 @@ public class UnitManager : MonoBehaviour
                 // have had is the one the shipyard gives a hull of this class — which is what this line
                 // used to compute unconditionally, renaming every ship the player had renamed.
                 u.name = string.IsNullOrEmpty(d.name) ? $"{UnitDatabase.Get(u.type).name} {u.id}" : d.name;
+                u.designName = d.designName ?? "";
+                u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
+                u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
 
                 // ---- Put it back mid-journey ----
                 //

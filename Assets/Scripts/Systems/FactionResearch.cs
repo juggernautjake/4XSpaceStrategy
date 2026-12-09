@@ -164,6 +164,22 @@ public static class FactionResearch
         }
     }
 
+    // ---- What a rival's research does for it (read by FactionAI) ----------------------------------
+    static int CountOf(Faction f, string prefix)
+    {
+        if (f == null || !states.TryGetValue(f.id, out var s)) return 0;
+        int n = 0;
+        foreach (var id in s.researched) if (id.StartsWith(prefix)) n++;
+        return n;
+    }
+
+    /// Civic Planning and Logistics Networks let it hold more worlds (+1 each).
+    public static int ExtraWorlds(Faction f) => CountOf(f, "SO_CIVIC") + CountOf(f, "SO_LOGI");
+    /// Drives and FTL make it expand sooner (+10% per propulsion tech, up to +60%).
+    public static float ExpansionSpeed(Faction f) => 1f + Mathf.Min(0.6f, 0.1f * (CountOf(f, "PH_FTL") + CountOf(f, "PH_THR")));
+    /// Terraforming and agriculture grow its people faster (+5% per Expansion tech, up to +50%).
+    public static float GrowthMult(Faction f) => 1f + Mathf.Min(0.5f, 0.05f * (CountOf(f, "X") + CountOf(f, "SO_STORAGE")));
+
     public static string Summary(Faction f)
     {
         if (f == null || !states.TryGetValue(f.id, out var s)) return "no research yet";

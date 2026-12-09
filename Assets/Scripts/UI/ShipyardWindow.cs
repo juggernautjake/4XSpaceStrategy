@@ -61,6 +61,18 @@ public class ShipyardWindow : MonoBehaviour
     }
 
     readonly List<ShipCard> cards = new List<ShipCard>();
+
+    // A player design in the catalogue (2026-12-08): same card shape, bound to the design.
+    class DesignCard
+    {
+        public ShipDesign design;
+        public Button button;
+        public CanvasGroup group;
+        public TMP_Text costLine, buttonLabel;
+        public string lastButtonText, lastCostText;
+        public bool? lastCan;
+    }
+    readonly List<DesignCard> designCards = new List<DesignCard>();
     readonly List<QueueRow> rows = new List<QueueRow>();
     readonly List<ReinforceButton> reinforce = new List<ReinforceButton>();
     string lastReinforceSig = null;
@@ -276,12 +288,31 @@ public class ShipyardWindow : MonoBehaviour
     // handled per-frame in UpdateCardStates instead, so a ticking economy never rebuilds anything.
     void RebuildCatalogueIfChanged(UnitManager um)
     {
-        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}";
+        // The designs and the hull techs are part of the catalogue's shape now (2026-12-08).
+        var dsb = new System.Text.StringBuilder();
+        foreach (var d in ShipDesignLibrary.All) dsb.Append(d.name).Append(d.hull).Append(d.parts.Count).Append(d.size).Append(',');
+        foreach (var hb in DesignBalance.Current.hulls) dsb.Append(ShipDesignLibrary.HullUnlocked(hb) ? '1' : '0');
+        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{dsb}";
         if (sig == lastCatalogueSig && catalogue.childCount > 0) return;
         lastCatalogueSig = sig;
 
         cards.Clear();
+        designCards.Clear();
         for (int i = catalogue.childCount - 1; i >= 0; i--) Destroy(catalogue.GetChild(i).gameObject);
+
+        // YOUR DESIGNS first: what the designer made, for every hull you have researched.
+        bool designHeader = false;
+        foreach (var d in ShipDesignLibrary.All)
+        {
+            if (!ShipDesignLibrary.HullUnlocked(d.Hull)) continue;
+            if (!designHeader)
+            {
+                var h = UIFactory.WrapText(catalogue, "<b>Your designs</b>  <size=11><color=#9FB4C8>(edit them in Design)</color></size>", UITheme.HeaderSize, UITheme.Accent);
+                UIFactory.Ensure<LayoutElement>(h.gameObject).minHeight = 24;
+                designHeader = true;
+            }
+            BuildDesignCard(d);
+        }
 
         foreach (var cat in Categories)
         {
@@ -344,12 +375,56 @@ public class ShipyardWindow : MonoBehaviour
         });
     }
 
+    void BuildDesignCard(ShipDesign d)
+    {
+        var card = UIFactory.Panel(catalogue, "DesignCard", UITheme.RowBg);
+        var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(8, 8, 6, 6); vlg.spacing = 2;
+        vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true;
+        var fit = card.gameObject.AddComponent<ContentSizeFitter>(); fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        var group = card.gameObject.AddComponent<CanvasGroup>();
+
+        var h = d.Hull; var r = d.Role;
+        string flag = h != null && h.flagship ? "  <size=11><color=#D98CFF>[flagship]</color></size>" : "";
+        UIFactory.WrapText(card.transform, $"<b>{d.name}</b>{flag}  <size=11><color=#9FB4C8>{(h != null ? h.name : d.hull)} · {(r != null ? r.name : "no role")} · size {d.size}" +
+            $" · Lv{UnitManager.DesignYardLevel(d)} shipyard</color></size>", UITheme.BodySize, UITheme.Text);
+        var cost = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.SubText);
+        var s = ShipDesignStats.Of(d);
+        s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
+        UIFactory.WrapText(card.transform, $"HP {hpv}  Armor {armor}  Speed {spd}  Attack {attack}  Shields {Mathf.Max(0, s.ShieldToUnit())}  Sensors {sensor}",
+            UITheme.SmallSize, UITheme.SubText);
+
+        var dd = d;
+        var btn = UIFactory.Button(card.transform, "Build", () => { UnitManager.Instance?.QueueDesign(dd); MarkDirty(); }, 26);
+        designCards.Add(new DesignCard { design = d, button = btn, group = group, costLine = cost, buttonLabel = btn.GetComponentInChildren<TMP_Text>() });
+    }
+
+    void UpdateDesignCards(UnitManager um)
+    {
+        foreach (var c in designCards)
+        {
+            bool can = um.CanBuildDesign(c.design, out string why);
+            if (c.lastCan != can) { c.lastCan = can; c.group.alpha = can ? 1f : 0.45f; c.button.interactable = can; }
+            string btnText = can ? "Build" : why;
+            if (c.buttonLabel != null && btnText != c.lastButtonText) { c.lastButtonText = btnText; c.buttonLabel.text = btnText; }
+            var s = ShipDesignStats.Of(c.design);
+            int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
+            bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce);
+            string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
+            string costText = $"<color=#{costHex}>{cm} metal · {ce} energy</color>   " +
+                              $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
+                              $"<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
+            if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
+        }
+    }
+
     // Bright and clickable when you can afford it; dimmed and inert when you can't, with the reason on
     // the button so it's obvious what's missing.
     // Every write below is guarded by a change check. Without the guards this dirtied the layout of
     // every card every frame, which is what made the buttons flash and the whole game stutter.
     void UpdateCardStates(UnitManager um)
     {
+        UpdateDesignCards(um);
         foreach (var c in cards)
         {
             var info = UnitDatabase.Get(c.type);
@@ -535,7 +610,7 @@ public class ShipyardWindow : MonoBehaviour
                 ? $"  <size=10><color=#7FE0A0>-> {Squadrons.NameOf(o.squadron)}</color></size>"
                 : "";
 
-            string text = $"<b>{info.name}</b>  <size=10><color=#8FD0FF>{o.Power}p</color></size>{bound}  <size=10>{state}</size>";
+            string text = $"<b>{o.DisplayName}</b>  <size=10><color=#8FD0FF>{o.Power}p</color></size>{bound}  <size=10>{state}</size>";
             if (text != r.lastLabel) { r.lastLabel = text; r.label.text = text; }
 
             string pause = o.paused ? "»" : "||";

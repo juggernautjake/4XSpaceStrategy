@@ -48,6 +48,8 @@ public static class Shields
     {
         var info = u?.Info;
         if (info == null || info.isProbe) return 0;
+        // A ship built from a design carries exactly the shields its designer gave it (none = -1).
+        if (u.FromDesign && u.designShield != 0) return Mathf.Max(0, u.designShield);
         float share = info.isStation ? StationShare
                     : (info.attack > 0 && !info.isWorker && !info.canColonize) ? WarshipShare
                     : CivilShare;

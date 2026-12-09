@@ -157,9 +157,11 @@ public class FactionAI : MonoBehaviour
             prof.expandCooldown -= step;
             if (prof.expandCooldown <= 0f)
             {
-                if (worlds < MaxWorldsPerFaction) TryExpand(f, prof, species);
+                // Its research matters (2026-12-08): Society logistics raise how many worlds it can hold.
+                if (worlds < MaxWorldsPerFaction + FactionResearch.ExtraWorlds(f)) TryExpand(f, prof, species);
                 // More expansionist civilisations come back around sooner.
-                prof.expandCooldown = Mathf.Lerp(90f, 30f, prof.expansionism) * Random.Range(0.85f, 1.15f);
+                prof.expandCooldown = Mathf.Lerp(90f, 30f, prof.expansionism) * Random.Range(0.85f, 1.15f)
+                                      / FactionResearch.ExpansionSpeed(f);
             }
         }
     }
@@ -185,7 +187,8 @@ public class FactionAI : MonoBehaviour
                 float room = 1f - (float)b.population / Mathf.Max(1, cap);
                 // A logistic term (fast in the middle, tapering near the cap) plus a small constant crawl so
                 // a young colony of a handful of people still gets going.
-                float grow = (Mathf.Max(1f, b.population) * room * 0.02f + 0.15f) * prof.growthDrive * habF * step;
+                float grow = (Mathf.Max(1f, b.population) * room * 0.02f + 0.15f) * prof.growthDrive * habF * step
+                             * FactionResearch.GrowthMult(f);
                 b.popAccum += grow;   // NonSerialized fractional carry; ColonyManager never touches non-player worlds
                 if (b.popAccum >= 1f)
                 {

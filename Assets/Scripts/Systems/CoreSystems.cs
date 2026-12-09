@@ -63,6 +63,15 @@ public static class CoreSystems
             EmpireStart.Ftl = StartingFtl.Hyperlane;
             ShipDesignLibrary.Clear();
             EmpireStart.Apply();
+            // Catalogue warships are now gated by hull techs: an old campaign keeps every class it
+            // already flies, so loading it never takes away a ship it could build before.
+            if (UnitManager.Instance != null)
+                foreach (var u in UnitManager.Instance.Units)
+                {
+                    if (u == null || u.owner != FactionManager.Player) continue;
+                    string hullTech = TechContent.HullTechFor(u.type);
+                    if (hullTech != null) TechManager.Grant(hullTech);
+                }
             return;
         }
         EmpireStart.Weapon = (StartingWeapon)Mathf.Clamp(d.startWeapon, 0, 2);
@@ -174,8 +183,52 @@ public class CoreSystemsTicker : MonoBehaviour
 
         if (dt <= 0f) return;
         PlanetHealth.Tick(dt);
+        Bombardment.Tick(dt);
         DebrisManager.Tick(dt);
         FactionResearch.Tick(dt);
         AnomalyResurvey.Tick(dt);
+    }
+}
+
+// ============================================================================================
+// WHAT A DESIGNED SHIP'S BAYS DO IN THE WORLD (2026-12-08 outline §8, role extras)
+//   Construction / Factory Bays: Labor on the world the ship is docked at (SurfaceLabor.Max).
+//   Science Lab / Deep Sensor Array: the ship counts as a science ship for debris study (DebrisManager).
+// Read from the ship's design (by name), cached per second.
+// ============================================================================================
+public static class ShipBays
+{
+    static readonly Dictionary<string, ShipDesignStats> stats = new Dictionary<string, ShipDesignStats>();
+    static float at = -10f;
+
+    static ShipDesignStats StatsOf(Unit u)
+    {
+        if (u == null || !u.FromDesign) return null;
+        if (Time.unscaledTime - at > 1f) { stats.Clear(); at = Time.unscaledTime; }
+        if (stats.TryGetValue(u.designName, out var s)) return s;
+        var d = ShipDesignLibrary.Find(u.designName);
+        s = d != null ? ShipDesignStats.Of(d) : null;
+        stats[u.designName] = s;
+        return s;
+    }
+
+    public static bool IsScience(Unit u)
+    {
+        var s = StatsOf(u);
+        return s != null && (s.survey > 0f || s.anomaly > 0f);
+    }
+
+    public static float LaborAt(CelestialBody b)
+    {
+        var um = UnitManager.Instance;
+        if (b == null || um == null) return 0f;
+        float labor = 0f;
+        foreach (var u in um.Units)
+        {
+            if (u == null || u.location != b || u.owner != FactionManager.Player || !u.FromDesign) continue;
+            var s = StatsOf(u);
+            if (s != null) labor += s.labor;
+        }
+        return labor;
     }
 }
