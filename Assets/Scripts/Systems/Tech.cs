@@ -629,9 +629,10 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id)) return;
-        // No twin here: a GRANT is a gift (starting techs, the empire's choices), and a gift of one node
-        // must not quietly hand over another from the other tree.
+        // The twin too (pairs are the same discovery at the same tier), so a reload — which completes
+        // twins for older saves — never hands over something the live game didn't.
         researched.Add(id);
+        CompleteTwin(t);
         Recompute();
         OnChanged?.Invoke();
     }

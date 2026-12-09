@@ -373,7 +373,13 @@ public partial class InspectorWindow : MonoBehaviour
             sb.Append(ShipRoster.Signature(b)).Append('|');
             if (b.terraformProjects != null) foreach (int p in b.terraformProjects) sb.Append(p).Append(',');
         }
-        if (target.unit != null) sb.Append('|').Append(target.unit.id).Append('|').Append((int)target.unit.type);
+        if (target.unit != null)
+        {
+            sb.Append('|').Append(target.unit.id).Append('|').Append((int)target.unit.type);
+            // The REFIT card's options follow the design library and the ship's own design (2026-12-09).
+            sb.Append('|').Append(target.unit.designName).Append('|').Append(ShipDesignLibrary.All.Count)
+              .Append('|').Append(ShipDesignLibrary.Version);
+        }
         // A GALAXY target also carries a `star` (the core), but it must not take the star branch: that
         // appends the FOCUSED SYSTEM's body count, which this panel never shows — so changing focused
         // system would throw away the galaxy panel's scroll position for a number that is not on it,

@@ -363,7 +363,7 @@ public class ShipDesignStats
 
     /// Shield points on the catalogue's scale. -1 = the design has no shield generator: the ship gets
     /// none (Shields.MaxFor), rather than the class's default share — a designer choice must count.
-    public int ShieldToUnit() => shield > 0.5f ? Mathf.RoundToInt(shield * HealthToUnit) : -1;
+    public int ShieldToUnit() => shield > 0.5f ? Mathf.Max(1, Mathf.RoundToInt(shield * HealthToUnit)) : -1;
 
     /// One-paragraph readout, used for tooltips and the shipyard catalogue.
     public string Summary()
@@ -399,6 +399,9 @@ public static class ShipDesignLibrary
     public const string DefaultsFile = "ship-defaults.json";
     static readonly List<ShipDesign> designs = new List<ShipDesign>();
     public static event System.Action OnChanged;
+    /// Bumped on every change, for signatures that need to notice an in-place edit.
+    public static int Version { get; private set; }
+    static void Changed() { Version++; OnChanged?.Invoke(); }
 
     public static IReadOnlyList<ShipDesign> All => designs;
 
@@ -439,8 +442,11 @@ public static class ShipDesignLibrary
         // Underpowered is a warning, not a refusal: a ship that fires at 80% is a legitimate choice.
         problems.RemoveAll(p => p.StartsWith("underpowered"));
         if (problems.Count > 0) { why = problems[0]; return false; }
+        // Ships remember their design by NAME, so two designs may not share one.
+        foreach (var other in designs)
+            if (other != d && other.name == d.name) { why = $"another design is already called \"{d.name}\""; return false; }
         if (!designs.Contains(d)) designs.Add(d);
-        OnChanged?.Invoke();
+        Changed();
         return true;
     }
 
@@ -456,11 +462,21 @@ public static class ShipDesignLibrary
     {
         if (!CanDelete(d, out why)) return false;
         designs.Remove(d);
-        OnChanged?.Invoke();
+        Changed();
         return true;
     }
 
-    public static void Clear() { designs.Clear(); OnChanged?.Invoke(); }
+    public static void Clear() { designs.Clear(); Changed(); }
+
+    /// A saved design was renamed: every ship built from it, and every order for it, follows the name.
+    public static void Renamed(string oldName, string newName)
+    {
+        if (string.IsNullOrEmpty(oldName) || oldName == newName) return;
+        var um = UnitManager.Instance;
+        if (um == null) return;
+        foreach (var u in um.Units) if (u != null && u.designName == oldName) u.designName = newName;
+        foreach (var o in um.BuildQueue) if (o != null && o.design == oldName) o.design = newName;
+    }
 
     /// Every hull gets at least one design: the sandbox's saved default if there is one, otherwise a
     /// generated one built from the empire's best starting components.
@@ -474,7 +490,7 @@ public static class ShipDesignLibrary
             if (saved != null) foreach (var s in saved) if (s.hull == h.id) { pick = s; break; }
             designs.Add(pick ?? Generate(h));
         }
-        OnChanged?.Invoke();
+        Changed();
     }
 
     /// A sensible default: weapons on the edge (the empire's starting family), power to match, a

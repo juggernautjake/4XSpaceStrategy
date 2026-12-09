@@ -281,8 +281,11 @@ public class ShipDesignerWindow : MonoBehaviour
         if (source != null)
         {
             var backup = source.Clone();
+            string oldName = source.name;
             CopyInto(working, source);
             if (!ShipDesignLibrary.Save(source, out string why)) { CopyInto(backup, source); SetStatus("Can't save: " + why, false); return; }
+            // Ships remember their design by name: a rename takes them (and queued orders) along.
+            ShipDesignLibrary.Renamed(oldName, source.name);
         }
         else
         {

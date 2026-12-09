@@ -173,14 +173,14 @@ public class Unit
 
     // Effective stats (rank boosts the role-relevant ones). A designed ship's own numbers replace its
     // class's, and rank applies to them the same way.
-    public int BaseAttack => designAttack > 0 ? designAttack : Info.attack;
-    public int BaseHealth => designHealth > 0 ? designHealth : Info.health;
+    public int BaseAttack => FromDesign ? designAttack : Info.attack;
+    public int BaseHealth => FromDesign && designHealth > 0 ? designHealth : Info.health;
     public int EffectiveResearch => Mathf.RoundToInt(Info.research * (Info.canResearch ? RankMultiplier : 1f));
     // x the fleet's command factor (FleetLogistics): support ships past capacity fight worse, a titan's aura better.
     public int EffectiveAttack => Mathf.RoundToInt(BaseAttack * (BaseAttack > 0 ? RankMultiplier : 1f) * FleetLogistics.AttackFactor(this));
     public int EffectiveHealth => Mathf.RoundToInt(BaseHealth * (1f + (int)Rank * 0.1f));
-    public int Armor => (designArmor > 0 ? designArmor : Info.armor) + (int)Rank;
-    public int Speed => designSpeed > 0 ? designSpeed : Info.speed;
+    public int Armor => (FromDesign ? designArmor : Info.armor) + (int)Rank;
+    public int Speed => FromDesign && designSpeed > 0 ? designSpeed : Info.speed;
     /// Sensor reach: a design's sensors, else 0 (the fleet-wide default applies — see PlayerSensorsSee).
     public int SensorRange => designSensor;
 

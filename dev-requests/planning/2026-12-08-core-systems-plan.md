@@ -161,6 +161,12 @@ gameplay." What the first pass left disconnected, now connected:
   makes a designed ship a debris-studying science ship; a design's sensors extend player sensor reach (the fog).
 - [x] **Rival research matters.** Society logistics raise a rival's world cap, propulsion/FTL speeds its expansion,
   expansion/terraforming speeds its growth.
+- [x] **Refits (upgrading ships you have).** Jacob: "make it so that we can actually build ships … and have the whole
+  upgrading". A ship docked at one of your shipyard worlds can be rebuilt to the newest version of its design (edits and
+  new research reach it) or to another design of the same model class: half price, half time, build power, shown as
+  "Refit: <design>" on the stocks, keeps name/rank/XP. The Inspector's ship Overview flags out-of-date ships and lists
+  the refit options. A ship that leaves the yard or is lost before the refit finishes is refunded. Renaming a design
+  carries its ships along; two designs can't share a name.
 - [x] **Soft band shown.** Cursor and confirm panels say "Just outside capital range: output 80%".
 
 ## Still open (next steps)

@@ -344,6 +344,8 @@ public class UnitManager : MonoBehaviour
         if (u == null || !u.FromDesign) return false;
         var d = ShipDesignLibrary.Find(u.designName);
         if (d == null) return false;
+        // Edited onto another hull class: this ship can't follow it, so it isn't "behind" it.
+        if (!DesignModelType(d, out var t) || t != u.type) return false;
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
         return hpv != u.designHealth || armor != u.designArmor || attack != u.designAttack
@@ -361,6 +363,7 @@ public class UnitManager : MonoBehaviour
     {
         reason = null;
         if (u == null || d == null) { reason = "nothing to refit"; return false; }
+        if (!ShipDesignLibrary.Contains(d)) { reason = "that design was deleted"; return false; }
         if (u.owner != FactionManager.Player || u.IsDestroyed) { reason = "not your ship"; return false; }
         if (IsRefitting(u)) { reason = "already on the stocks for a refit"; return false; }
         if (!DesignModelType(d, out var t) || t != u.type) { reason = $"{d.name} is a different hull class"; return false; }
@@ -599,11 +602,23 @@ public class UnitManager : MonoBehaviour
             {
                 Unit ship = null;
                 foreach (var cand in units) if (cand != null && cand.id == o.refitUnitId) { ship = cand; break; }
-                if (ship != null && !ship.IsDestroyed)
+                bool atYard = ship != null && !ship.IsDestroyed && ship.location != null && ship.location.id == o.yardBodyId;
+                if (atYard)
                 {
                     ApplyDesign(ship, o);
                     NotificationManager.Instance?.Push($"{ship.name} refitted",
                         $"Now built to the current {o.design} design. {o.Power} build power freed.", null, NotifKind.Info);
+                }
+                else
+                {
+                    // The ship was lost, or left the yard before the work was done: nothing to refit, so
+                    // the price comes back, and the player is told why.
+                    if (o.metalPaid > 0) PlayerEconomy.Add(ResourceType.Metal, o.metalPaid);
+                    if (o.energyPaid > 0) PlayerEconomy.Add(ResourceType.Energy, o.energyPaid);
+                    NotificationManager.Instance?.Push("Refit abandoned",
+                        ship == null || ship.IsDestroyed ? "The ship was lost before its refit finished. Refunded."
+                                                         : $"{ship.name} left the shipyard before its refit finished. Refunded — dock it and refit again.",
+                        null, NotifKind.Info);
                 }
                 completed = true;
                 continue;
