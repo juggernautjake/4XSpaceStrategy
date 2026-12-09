@@ -218,15 +218,20 @@ public class SandboxWindow : MonoBehaviour
             surfaceSize = MassRules.SurfaceSize(mass),
         };
         b.system = sys;
+        b.hostStar = sys.combinedStar;   // climate, habitability and indexes all read the host star
         b.orbitRadius = outer + StarDatabase.AU * 0.6f;
         b.distanceFromStar = b.orbitRadius;
         b.orbitPhase = Random.Range(0f, 360f);
         b.orbitSpeed = OrbitalMechanics.PlanetAngularSpeed(sys.combinedStar, b.orbitRadius);
-        b.spinSpeed = OrbitalMechanics.Spin(b, 0.3f);
         b.terrainSeed = Random.Range(0f, 10000f);
         b.continentFrequency = Mathf.Clamp(b.surfaceSize * 0.32f, 2.5f, 8f);
         TerrainVariance.Apply(b);
+        // Rotation, field and plates first: the atmosphere ReconcileClimate rolls depends on the field.
+        b.spinSpeed = RotationRules.Roll(b.mass, false);
+        b.hasMagneticField = RotationRules.GeneratesField(b.type, b.mass, b.spinSpeed);
+        b.hasTectonics = TectonicsRules.Roll(b.type, b.mass);
         SolarSystemGenerator.ReconcileClimate(b, sys.combinedStar);
+        POIGenerator.Populate(b);
         sys.bodies.Add(b);
         SpeciesManager.RecomputeWorld();
         GameManager.Instance?.RebuildVisuals();

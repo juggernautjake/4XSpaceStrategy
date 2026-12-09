@@ -19,7 +19,8 @@ using UnityEngine;
 // The job's ETA includes the haul, and the queue reads "materials arriving in ~3 days from the Capitol".
 //
 // Dev Mode skips it (the instant-build path sets the job's elapsed past its duration and completes it).
-// A world with no storage point at all (a fresh landing) hauls from the job's own site: nothing to wait for.
+// A world with no storage point hauls from the job's own site (no local haul) — but it holds none of the
+// empire's stock either, so its materials are IMPORTED (up to importDays; see Plan).
 // Queue jobs are not saved (they are refunded on load), so nothing here is persisted.
 // ============================================================================================
 public static class MaterialDelivery

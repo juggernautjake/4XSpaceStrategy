@@ -103,7 +103,10 @@ public static class SurfaceBuildManager
         // ============================================================================================
         if (info.index != SurfaceIndexKind.None && !GameMode.DevMode)
         {
-            if (!SurfaceIndex.Unlocked(b, info.index))
+            // A rival builds on its own world from its own knowledge of it (RivalFleets.Develop): the
+            // survey gate is about what the PLAYER has read, so it only applies to the player's builds.
+            bool rivalWorld = b.owner != null && b.owner != FactionManager.Player;
+            if (!rivalWorld && !SurfaceIndex.Unlocked(b, info.index))
             {
                 why = $"{SurfaceIndex.ShortName(info.index)} not surveyed — {SurfaceIndex.LockReason(b, info.index)}";
                 return false;

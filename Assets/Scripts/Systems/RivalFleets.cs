@@ -36,8 +36,9 @@ public static class RivalFleets
     //
     // Each rival world grows a real surface, one structure per DevelopDays, in the order a colony needs
     // them: its capitol, then farm, power, mine, housing and storage, repeating until the world holds
-    // 3 + population/15 structures (max 14). Placed with the same rules as the player's
-    // (SurfaceBuildManager.FindSpot + ForcePlace: dry ground, the right index, capital range, free cells);
+    // 3 + population/15 structures (max 14). Placed with the player's rules (SurfaceBuildManager.FindSpot
+    // + ForcePlace: dry ground, the right index ground, capital range, free cells) — except the survey
+    // gate, which is about what the PLAYER has read: a rival knows its own world.
     // a structure that fits nowhere is skipped for the next. They produce nothing for anyone — rival
     // economies are abstract — but they stand on the map when the world is surveyed, and bombardment and
     // planetcrackers wreck them like any other building.
@@ -57,7 +58,8 @@ public static class RivalFleets
         {
             if (b == null || b.surface == null || !b.settled || b.owner == null
                 || b.owner == FactionManager.Player || FactionAI.ProfileFor(b.owner) == null) continue;
-            devClock.TryGetValue(b, out float t);
+            // Staggered by world id, so every rival world doesn't develop in the same frame.
+            if (!devClock.TryGetValue(b, out float t)) t = Mathf.Abs(b.id * 7919) % (int)DevelopDays;
             t += dtDays;
             if (t < DevelopDays) { devClock[b] = t; continue; }
             devClock[b] = 0f;
@@ -71,10 +73,15 @@ public static class RivalFleets
             }
             int cap = Mathf.Min(14, 3 + b.population / 15);
             if (built.Count >= cap) continue;
-            int start = built.Count % DevOrder.Length;
+            // The capitol isn't in DevOrder: count from the first building after it, so the farm comes first.
+            int start = Mathf.Max(0, built.Count - 1) % DevOrder.Length;
             for (int k = 0; k < DevOrder.Length; k++)
             {
                 var type = DevOrder[(start + k) % DevOrder.Length];
+                // Don't spiral the whole map for ground this world doesn't have anywhere.
+                var info = SurfaceBuildingDatabase.Get(type);
+                if (info != null && info.index != SurfaceIndexKind.None
+                    && SurfaceIndex.Best(b, info.index) < SurfaceIndex.Floor(info.index)) continue;
                 if (SurfaceBuildManager.FindSpot(b, type, out int x, out int y)
                     && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) break;
             }
@@ -110,7 +117,7 @@ public static class RivalFleets
             um.CreateUnit(type, f, at);
             // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
             // any of your ships — survey ships included — that come within range of its worlds.
-            if (f.relation == FactionRelation.Enemy && warned.Add(f.id))
+            if (f.relation == FactionRelation.Enemy && have == 0 && warned.Add(f.id))
                 NotificationManager.Instance?.Push($"{f.name} are arming",
                     $"Warships now guard {f.name} worlds. Keep unarmed ships clear of them, or escort them in.",
                     null, NotifKind.Danger);

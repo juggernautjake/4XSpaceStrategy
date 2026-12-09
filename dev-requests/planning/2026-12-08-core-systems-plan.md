@@ -186,12 +186,23 @@ gameplay." What the first pass left disconnected, now connected:
 - [x] **Fog freezes the last-seen picture.** Foreign ships outside your sensors (and outside any system you hold a world
   in) are hidden; a dim marker in their colour stays where each was last seen until your sensors cover that spot again.
 
-## Still open (next steps)
-- Per-city item STOCKPILES (separate ledgers). Storage capacity is per city, materials are hauled to sites and roads /
-  routes share Labor and storage, but the stock itself is still one empire pool. Splitting it touches every spend in the
-  game (ships, research samples, terraforming) — a design decision for Jacob: which spends are local, which empire-wide.
-- Procedural ship looks from the designer layout (designs use their hull's existing model).
-- Rival empires building SURFACE buildings (their worlds are abstract: population and cities, no surface grid
-  development); placing single planets in the sandbox.
-- Procedural ship looks — the outline asks to decide between existing models and procedural looks "before heavy art
-  production"; designs currently use the existing models.
+- [x] **Stock lives in cities.** The empire's stock is held by its cities in proportion to their storage (shown per
+  city in the Inspector). A surface job whose world — with its road network and trade partners — holds less than the job
+  needs waits up to 10 more days while the rest is imported from other worlds.
+- [x] **Rival worlds develop.** Rival colonies grow a capitol and then farms, power, mines, housing, storage, labs and
+  factories (one every 18 days, by the same placement rules as yours). Abstract economies — they produce nothing — but they
+  stand on the map when surveyed and can be bombarded.
+- [x] **Procedural ship looks, testable.** Sandbox → "Ship looks": existing models (default) or procedural — every designed
+  ship drawn from its own grid (a block per component, coloured by kind, gun barrels, drive nozzles). The outline's
+  "decide before heavy art production; test both in sandbox" — both are there to compare.
+- [x] **Sandbox: add a planet** to the selected world's system (the generation climate + surface pipeline), clear fog ghosts.
+- [x] Wreckage of another species teaches Xeno-Derived Components; hostile rivals announce when they arm; hauling without
+  Labor is slow rather than stopped.
+
+## Decisions for Jacob (built, but worth a look)
+- **One stockpile, held in cities.** Stock is located proportionally rather than kept as separate per-city ledgers that
+  ships, research and terraforming would each have to draw from. If true separate ledgers are wanted, the next step is to
+  decide which spends are local (surface construction) and which stay empire-wide.
+- **Model vs procedural looks** — compare in the Sandbox and pick one before more ship art is made.
+- **Rivals at war shoot.** From about day 25, garrisons of rivals at war with you engage any of your ships near their
+  worlds, survey ships included (a notice warns when each one arms).
