@@ -43,6 +43,7 @@ public static class DebrisManager
     static readonly List<DebrisField> fields = new List<DebrisField>();
     static int nextId = 1;
     static Transform root;
+    static Material sharedMat;   // one material for every field, so studied fields leak nothing
 
     public static IReadOnlyList<DebrisField> All => fields;
 
@@ -74,7 +75,18 @@ public static class DebrisManager
     {
         if (victim == null) return null;
         string what = victim.Info != null ? victim.Info.name : "vessel";
+        // A wreck inside an existing field's study radius joins it rather than starting another, so a
+        // battle leaves one field to study, not fifty.
+        float r2 = DesignBalance.Current.debrisStudyRadius * DesignBalance.Current.debrisStudyRadius;
+        foreach (var f in fields)
+            if ((f.position - at).sqrMagnitude <= r2) return f;
         return Spawn(at, TechFor(victim), $"{what} wreckage");
+    }
+
+    /// Fields are only drawn where the player can see: no wreckage marking an unseen fight.
+    static void ApplyVisibility(DebrisField f)
+    {
+        if (f.visual != null) f.visual.SetActive(!VisibilityService.FoggedAt(f.position));
     }
 
     public static DebrisField Spawn(Vector3 at, string tech, string source)
@@ -92,7 +104,8 @@ public static class DebrisManager
         go.transform.SetParent(root, false);
         go.transform.position = f.position;
         var rng = new System.Random(f.id * 7919);
-        var mat = SpaceMaterials.Unlit(new Color(0.55f, 0.50f, 0.45f));
+        if (sharedMat == null) sharedMat = SpaceMaterials.Unlit(new Color(0.55f, 0.50f, 0.45f));
+        var mat = sharedMat;
         for (int i = 0; i < 7; i++)
         {
             var bit = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -105,6 +118,7 @@ public static class DebrisManager
             bit.GetComponent<Renderer>().sharedMaterial = mat;
         }
         f.visual = go;
+        ApplyVisibility(f);
     }
 
     public static void Tick(float dtDays)
@@ -115,6 +129,7 @@ public static class DebrisManager
         List<DebrisField> done = null;
         foreach (var f in fields)
         {
+            ApplyVisibility(f);
             int ships = 0;
             foreach (var u in UnitManager.Instance.Units)
             {

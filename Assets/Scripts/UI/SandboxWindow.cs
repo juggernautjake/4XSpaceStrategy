@@ -102,9 +102,10 @@ public class SandboxWindow : MonoBehaviour
         var h = hulls[hullIndex];
         Stepper($"Hull: {h.name}", () => { hullIndex = (hullIndex + hulls.Count - 1) % hulls.Count; roleIndex = 0; Rebuild(); },
                                    () => { hullIndex = (hullIndex + 1) % hulls.Count; roleIndex = 0; Rebuild(); });
-        Int("  size", h.size, 1, 60, v => h.size = v);
-        Int("  min size", h.minSize, 1, 60, v => h.minSize = v);
-        Int("  max size", h.maxSize, 1, 80, v => h.maxSize = v);
+        // The three stay consistent: min <= size <= max whichever one moves.
+        Int("  size", h.size, 1, 80, v => { h.size = v; h.minSize = Mathf.Min(h.minSize, v); h.maxSize = Mathf.Max(h.maxSize, v); });
+        Int("  min size", h.minSize, 1, 80, v => { h.minSize = v; h.maxSize = Mathf.Max(h.maxSize, v); h.size = Mathf.Clamp(h.size, h.minSize, h.maxSize); });
+        Int("  max size", h.maxSize, 1, 80, v => { h.maxSize = v; h.minSize = Mathf.Min(h.minSize, v); h.size = Mathf.Clamp(h.size, h.minSize, h.maxSize); });
         Int("  component capacity", h.baseComponents, 1, 40, v => h.baseComponents = v);
         Float("  base speed", h.baseSpeed, 1f, 20f, v => h.baseSpeed = v);
         Float("  base evasion", h.baseEvasion, 0f, 0.6f, v => h.baseEvasion = v, "F2");
@@ -132,7 +133,14 @@ public class SandboxWindow : MonoBehaviour
             ("Reset to defaults", () => { DesignBalance.ResetUser(); Status("Balance reset to the defaults."); Rebuild(); }));
 
         Section("PLACE (on the selected world)");
-        Row(("Add anomaly", () => WithWorld(b => { AnomalyResurvey.AddFind(b); Status($"Anomaly added on {b.name}."); })),
+        Row(("Add anomaly", () => WithWorld(b =>
+            {
+                if (b.surface == null) { Status("This world has no surface map.", false); return; }
+                int before = b.pointsOfInterest != null ? b.pointsOfInterest.Count : 0;
+                AnomalyResurvey.AddFind(b);
+                int after = b.pointsOfInterest != null ? b.pointsOfInterest.Count : 0;
+                Status(after > before ? $"Anomaly added on {b.name}." : "No dry land found for it — try again.", after > before);
+            })),
             ("Drop debris", () => WithWorld(b =>
             {
                 var at = b.visualObject != null ? b.visualObject.transform.position + Vector3.right * 3f : Vector3.zero;
@@ -146,7 +154,7 @@ public class SandboxWindow : MonoBehaviour
                 Faction f = null;
                 foreach (var x in FactionManager.All) if (x != null && x.relation != FactionRelation.Player && FactionAI.ProfileFor(x) != null && x != b.owner) { f = x; break; }
                 if (f == null) { Status("No rival empires in this galaxy.", false); return; }
-                FactionAI.Settle(b, f, FactionAI.SpeciesOf(f), true);
+                FactionAI.Settle(b, f, FactionAI.SpeciesOf(f), false);
                 Status($"{b.name} now belongs to {f.name}.");
             })),
             ("Add a star system", AddSystem));
@@ -163,7 +171,7 @@ public class SandboxWindow : MonoBehaviour
                 foreach (var t in TechDatabase.All) if (t.hidden) TechManager.Reveal(t, "Sandbox.");
                 Status("Every hidden technology revealed.");
             }),
-            ("Fog tint: " + (FogTint.Enabled ? "on" : "off"), () => { FogTint.Enabled = !FogTint.Enabled; Rebuild(); }));
+            ("Fog tint in Dev Mode: " + (FogTint.ForceInDev ? "on" : "off"), () => { FogTint.ForceInDev = !FogTint.ForceInDev; Rebuild(); }));
         UIFactory.WrapText(list, "<b>Rival research (AI)</b>", UITheme.SmallSize, UITheme.Accent);
         aiText = UIFactory.WrapText(list, AiReadout(), UITheme.SmallSize, UITheme.Text);
     }

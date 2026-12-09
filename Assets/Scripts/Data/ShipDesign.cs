@@ -99,6 +99,8 @@ public class ShipDesign
         if (!InGrid(x, y)) { why = "outside the hull"; return false; }
         if (!ShipComponents.Unlocked(c)) { why = $"not researched"; return false; }
         if (!ShipComponents.AllowedOn(c, h, out why)) return false;
+        // The DESIGN's size, not the hull's nominal one: a size-5 destroyer is too small for a spinal mount.
+        if (c.spinal && size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
         var existing = At(x, y);
         if (c.spinal)
         {
@@ -191,6 +193,7 @@ public class ShipDesign
             if (c == null) continue;
             if (c.IsWeapon && !c.spinal && !Exposed(p.x, p.y)) list.Add($"{c.name} at {p.x + 1},{p.y + 1} is not exposed to the hull edge");
             if (c.spinal && !OnBow(p.x)) list.Add($"{c.name} must be on the bow edge");
+            if (c.spinal && size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
             if (!ShipComponents.AllowedOn(c, h, out string why)) list.Add($"{c.name}: {why}");
         }
         var s = ShipDesignStats.Of(this);
@@ -383,6 +386,8 @@ public static class ShipDesignLibrary
     public static IEnumerable<ShipDesign> ForHull(string hull)
     { foreach (var d in designs) if (d.hull == hull) yield return d; }
 
+    public static bool Contains(ShipDesign d) => d != null && designs.Contains(d);
+
     public static int CountFor(string hull) { int n = 0; foreach (var d in designs) if (d.hull == hull) n++; return n; }
 
     public static bool HullUnlocked(HullBalance h)
@@ -468,11 +473,22 @@ public static class ShipDesignLibrary
         for (int y = 0; y < ht; y++) for (int x = 0; x < w; x++) if (d.At(x, y) == null) inner.Add(new Vector2Int(x, y));
         int ii = 0;
         void Put(string id) { if (ii < inner.Count) { d.parts.Add(new ShipDesignPart { x = inner[ii].x, y = inner[ii].y, id = id }); ii++; } }
-        var tmp = ShipDesignStats.Of(d);
-        while (tmp.powerGen < tmp.powerUse + 1f && counted < limit && ii < inner.Count) { Put("pwr_fission"); counted++; tmp = ShipDesignStats.Of(d); }
+        // Drives and the sensor first, so the reactors below are sized for everything that draws power.
         int thrusters = Mathf.Max(1, h.size / 6);
-        for (int i = 0; i < thrusters && counted < limit; i++) { Put("thr_chem"); counted++; }
-        if (counted < limit) { Put("sensor"); counted++; }
+        for (int i = 0; i < thrusters && counted < limit - 1; i++) { Put("thr_chem"); counted++; }
+        if (counted < limit - 1) { Put("sensor"); counted++; }
+        var tmp = ShipDesignStats.Of(d);
+        while (tmp.powerGen < tmp.powerUse && ii < inner.Count)
+        {
+            // Out of slots: give one weapon's cell to a reactor rather than ship an underpowered default.
+            if (counted >= limit)
+            {
+                int wi = d.parts.FindLastIndex(p => p.id == weapon);
+                if (wi < 0 || placed <= 1) break;
+                d.parts.RemoveAt(wi); placed--; counted--;
+            }
+            Put("pwr_fission"); counted++; tmp = ShipDesignStats.Of(d);
+        }
         int armour = (inner.Count - ii) / 3;
         for (int i = 0; i < armour; i++) Put("arm_composite");
         return d;

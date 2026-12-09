@@ -2139,6 +2139,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Not while the pause menu is up: there Esc closes the menu, and must not also restore a pane.
         bool escForPanes = Input.GetKeyDown(KeyCode.Escape) && !pendingType.HasValue
             && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen)
+            && !paintTool.HasValue
             && !(tab == Tab.Build && (selected.HasValue || BuildDemolition.IsFor(body)
                                       || (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0)));
 
@@ -8174,7 +8175,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (b != null && !OverMapChrome(p))
             {
                 Activate(b);
-                bool leftPans = b != body || (!selected.HasValue && !BuildDemolition.IsFor(body));
+                bool leftPans = b != body || (!selected.HasValue && !BuildDemolition.IsFor(body) && !paintTool.HasValue);
                 var frame = FrameOf(b);
                 if (((leftPans && Input.GetMouseButtonDown(0)) || Input.GetMouseButtonDown(2)) && frame != null
                     && RectTransformUtility.ScreenPointToLocalPointInRectangle(frame, p, null, out panGrabLocal))
@@ -8842,6 +8843,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // without this, every drag of the map would also select (or deselect) whatever was under where
         // you grabbed it.
         if (panDragged) return;
+        if (paintTool.HasValue) return;   // the toolbox brush owns the click (PlanetViewToolbox)
 
         // In Demolition Mode the click has already been handled by the brush (PollDemolish). Selecting
         // the building underneath as well would move the marker to something the player is in the middle

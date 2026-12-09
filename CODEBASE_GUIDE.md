@@ -1159,6 +1159,94 @@ special cases.
 
 ---
 
+## Core systems (2026-12-08 design outline)
+
+The ten-part outline in `dev-requests/planning/2026-12-08-core-systems-design-outline.txt`; the plan, with what was
+and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tunable reads **`DesignBalance`**.
+
+### DesignBalance.cs *(Data — every tunable number)*
+`DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
+`persistentDataPath/design-balance.json`. Capital range/soft band, storage, sharing, roads, research focus, fleet
+logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
+supportTech, unlockTech, base stats, component capacity, `modelType` = the existing UnitType drawn for it) and **role
+table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinals. `Hull(id)`, `Role(id)`, `RolesFor(hull)`,
+`SaveUser`, `ResetUser`, `NotifyChanged`.
+
+### Research pools *(ResearchManager, Tech, TechContent, ResearchWindow, GameHUD)*
+- `enum ResearchPool { Physics, Society, Engineering }`. `ResearchManager` banks three pools; **`ResearchPoints` is now
+  their total (get-only)**. `AddPoints(pool, p)`; `AddPoints(p)` shares general research by **focus** (`SetFocus`,
+  carried fractions); a negative amount or `SpendAny` spends fullest-pool-first (ore samples, anomalies, Empire Tech
+  level). Surveys and ore finds pay Physics. `IncomePerSecond(pool)`.
+- `Tech.Pool` (`poolOverride` or `TechDatabase.PoolOf` by branch); `TechManager.CanQueue/Enqueue/refund` use it.
+- New `Tech` fields: `hidden`, `revealWhen`, `revealHint`, `starting`, `capitalRange`, `shareBonus`, `sensorRange`,
+  `sensorTier`, `fleetLogistics` → `TechEffects.CapitalRangeBonus / ShareBonus / SensorRangeMult / SensorTier /
+  FleetLogisticsLevel`. **Don't use `Tech.With` on new nodes** — it rewrites every effect field and the unlock note.
+- Hidden techs: `TechManager.IsVisible`, `CheckReveals` (CoreSystemsTicker, 4×/s), `Reveal`, `AddInsight` (debris;
+  reaching 1 researches it), `Grant` (starting list), saved revealed/insight.
+- `TechContent.AddTo` — the outline's tree: Society (roads, storage, Civic Planning I–IV = +1 capital range each, hubs,
+  Logistics Networks I–III, cargo, trade, Planetary Administration), Engineering (hulls corvette→titan, Fleet Logistics
+  I–III, kinetic/explosive weapons, hangars, planetcracker, bombard, flak/PDC, armour line, bays, deep core mining,
+  Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, four FTL types, lasers/ion, shields, tracking PD, thruster
+  line, power line, science modules), Hidden (crystalline, living, lumen, monolith, stealth, ZPE-link, xeno).
+- HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
+  Research. The research window lists pool → branch, hides unrevealed hidden techs, has focus buttons.
+
+### EmpireStart.cs
+`StartingWeapon` (Energy/Ballistic/Launcher) and `StartingFtl` (Hyperlane/JumpDrive/WormholeGenerators/FlingBeacons),
+chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two choices + default designs.
+
+### Ship designs *(ShipComponents.cs, ShipDesign.cs, UI/ShipDesignerWindow.cs)*
+- `ComponentDef` / `ShipComponents.All` — weapons (kinetic, energy, explosive, hangar, planet-buster, bombard, spinal),
+  PD (tracking/flak/PDC), power, thrusters, armour (vs kinetic/energy/explosive), shields, sensors, bays, command.
+  `Unlocked(c)` (tech gate — only unlocked items are offered), `AllowedOn(c, hull)`.
+- `ShipDesign` — hull, role, size, parts on a grid (`GridFor(size)`); rules: weapons exposed to the edge (or via a
+  same-weapon cluster), clusters (+10% dmg/+3% acc per extra cell), one spinal on the bow, component limit (armour free;
+  + Fleet Logistics). `Problems()`.
+- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, speed, evasion, per-cluster
+  damage/accuracy/tracking/fire rate/per-day, PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
+- `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`); the last design of a
+  hull can't be deleted; `CanSupport(hull)`, `SupportCapacity(flagship)`.
+- **Designs are not yet built at the shipyard** — the yard still builds catalogue `UnitType`s (next step).
+
+### Surface: capital range, cities, roads, toolbox
+- **CapitalRange** — hard range from the seat (6 + Civic Planning + 3 with an Administration), extenders (Logistics Hub
+  3, City 2, Town 1), soft band at `softOutputMult`. Gate in `SurfaceBuildManager.CellBuildable`; output in
+  `SurfaceOutput.Run/Energy`. Exempt: seat, settlements, roads, power nodes. The capitol and colony base now light
+  `capitalPowerRange` (6) tiles.
+- **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (capital ≥ 5k), road
+  networks (union-find over Road cells), sharing, specialisation bonus, road build speed (`Industry.SpeedMult`).
+  `PlayerEconomy.Capacity` = Σ `WorldStorage` (≥ `unsettledStorage`).
+- New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
+  DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
+  limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).
+- The Build tray hides `toolboxOnly` and tech-locked structures.
+- **PlanetViewToolbox.cs** (`partial class PlanetViewWindow`) — shortcut slots 3–6: Road, Storage, brush size, brush
+  shape; `PollPaintTool` queues one `EnqueueFixed` per brushed cell.
+
+### Planets *(PlanetHealth.cs, PlanetProfile.cs)*
+- `PlanetHealth` — HP / World Material / Water / Biomass from mass; `Damage(body, amount, family)` (planet-buster full,
+  bombard 2% + surface damage, anything else nothing); severe-loss rule; regen; Deep Core Mine (`Tick`). Side table,
+  saved by (system index, body id).
+- `PlanetProfile` — average °C + 2–3 dominant base (`ground`) types + water/ice/biosphere layers; Water Convoy now
+  draws from `ConvoySource` (`TerraformManager` HaulWater). `AnomalyResurvey` — at Sensors III, re-reads surveyed worlds
+  and may add a yellow "Re-survey find" (`PlanetViewWindow.SiteColor`).
+- Inspector planet Overview: Planet type, World resources and integrity, Cities/storage/roads cards.
+
+### Fog, debris, AI, sandbox
+- **FogTint** (Visual) — per-system disc: none in sensors, light grey seen, dark grey never seen. `SensorRangeMult` scales
+  `VisibilityService.PlayerSensorsSee`.
+- **DebrisManager** — `CombatManager.Destroy` spawns a field; nearby `canResearch` ships study it → insight toward its
+  tech or points to its pool.
+- **FactionResearch** — rivals' own pools and tree; need-scored pool choice × personality (Balanced/Energy/Kinetic/
+  Economic); preferred ship role.
+- **CoreSystems** — `NewGame`, `Capture/Apply` (`SaveGame.core`, `CoreSystemsDTO.present` false in old saves),
+  `CoreSystemsTicker` (game-time tick).
+- **SandboxWindow** (Dev Mode; Designer's Sandbox button or Ctrl+Shift+B) — balance sliders, hull/role editing,
+  save/reset balance, place anomaly/debris/rival empire/new system, bombard/planetcracker tests, save default designs,
+  reveal hidden techs, fog toggle, rival research readout.
+
+---
+
 ## Save / Load (`Assets/Scripts/SaveLoad/`)
 
 ### SaveData.cs

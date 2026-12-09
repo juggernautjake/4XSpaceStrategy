@@ -50,7 +50,8 @@ public class ShipDesignerWindow : MonoBehaviour
     public void Open()
     {
         ShipDesignLibrary.EnsureDefaults();
-        if (working == null) LoadFirstUnlocked();
+        // A new game or a load replaces the whole library: drop a bench design from the old one.
+        if (working == null || (source != null && !ShipDesignLibrary.Contains(source))) LoadFirstUnlocked();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
         RefreshAll();
@@ -116,6 +117,8 @@ public class ShipDesignerWindow : MonoBehaviour
 
         GameMode.OnChanged += OnDevChanged;
         TechManager.OnChanged += OnTechChanged;
+        DesignBalance.OnChanged += OnDevChanged;       // sandbox sliders change limits and bonuses live
+        ShipDesignLibrary.OnChanged += OnLibraryChanged;
         root.SetActive(false);
     }
 
@@ -123,6 +126,24 @@ public class ShipDesignerWindow : MonoBehaviour
     {
         GameMode.OnChanged -= OnDevChanged;
         TechManager.OnChanged -= OnTechChanged;
+        DesignBalance.OnChanged -= OnDevChanged;
+        ShipDesignLibrary.OnChanged -= OnLibraryChanged;
+    }
+
+    void OnLibraryChanged()
+    {
+        if (root == null || !root.activeSelf) return;
+        if (source != null && !ShipDesignLibrary.Contains(source)) LoadFirstUnlocked();
+        else RefreshAll();
+    }
+
+    Vector2 lastGridSize;
+    void Update()
+    {
+        // The window can be resized by its grip: re-fit the grid when the area really changes.
+        if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
+        var sz = gridHolder.rect.size;
+        if ((sz - lastGridSize).sqrMagnitude > 1f) { lastGridSize = sz; BuildGrid(); }
     }
 
     void OnDevChanged() { if (root != null && root.activeSelf) RefreshAll(); }
@@ -149,6 +170,8 @@ public class ShipDesignerWindow : MonoBehaviour
     static TMP_Text Stepper(Transform parent, System.Action prev, System.Action next)
     {
         var row = Row(parent, 28);
+        // The arrows keep their 30px: a forced-expand row would hand them a share of the label's width.
+        row.GetComponent<HorizontalLayoutGroup>().childForceExpandWidth = false;
         var a = UIFactory.Button(row, "<", prev, 26);
         a.GetComponent<LayoutElement>().preferredWidth = 30; a.GetComponent<LayoutElement>().flexibleWidth = 0;
         var label = UIFactory.Text(row, "", UITheme.BodySize, UITheme.Text, TextAlignmentOptions.Center);
@@ -206,7 +229,19 @@ public class ShipDesignerWindow : MonoBehaviour
     void StepSize(int dir)
     {
         var h = working?.Hull; if (h == null) return;
+        int oldW = working.Width, oldH = working.Height;
         working.size = Mathf.Clamp(working.size + dir, h.minSize, h.maxSize);
+        // Parts on the far edges ride with them, so a bow battery stays on the bow when the grid grows.
+        int dw = working.Width - oldW, dh = working.Height - oldH;
+        var taken = new HashSet<int>();
+        var moved = new List<ShipDesignPart>();
+        foreach (var p in working.parts)
+        {
+            if (p.x == oldW - 1) p.x += dw;
+            if (p.y == oldH - 1) p.y += dh;
+            if (taken.Add(p.x * 1000 + p.y)) moved.Add(p);
+        }
+        working.parts = moved;
         working.Trim();
         RefreshAll();
     }
@@ -350,11 +385,13 @@ public class ShipDesignerWindow : MonoBehaviour
         foreach (var c in ShipComponents.All)
         {
             if (!ShipComponents.Unlocked(c) || !ShipComponents.AllowedOn(c, h, out _)) continue;
-            if (row == null || inRow >= 4) { row = Row(paletteHolder, 26); inRow = 0; }
+            if (row == null || inRow >= 3) { row = Row(paletteHolder, 26); inRow = 0; }
             var cc = c;
             bool sel = c.id == selectedComponent;
             var b = UIFactory.Button(row, $"<color=#{KindHex(c.kind)}>{Short(c)}</color> {c.name}", () => { selectedComponent = cc.id; BuildPalette(); }, 24);
-            b.GetComponentInChildren<TMP_Text>().fontSize = 11;
+            var bt = b.GetComponentInChildren<TMP_Text>();
+            bt.fontSize = 11; bt.enableAutoSizing = true; bt.fontSizeMin = 8; bt.fontSizeMax = 11;
+            bt.textWrappingMode = TextWrappingModes.NoWrap; bt.overflowMode = TextOverflowModes.Ellipsis;
             if (sel) b.GetComponent<Image>().color = UITheme.ButtonActive;
             UIFactory.Tooltip(b.gameObject, ComponentTip(c));
             inRow++;

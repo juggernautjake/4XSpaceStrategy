@@ -176,6 +176,7 @@ public static class AnomalyResurvey
 
     public static void AddFind(CelestialBody b)
     {
+        if (b == null || b.surface == null || b.surface.tiles == null) return;
         // A land cell, so the site can actually be reached by a surface expedition.
         int w = b.surface.width, h = b.surface.height;
         for (int tries = 0; tries < 40; tries++)

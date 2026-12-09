@@ -286,8 +286,19 @@ public static class PowerGrid
         var cells = SurfaceBuildingDatabase.Footprint(p);
         foreach (var c in cells)
             if (c.x >= 0 && c.y >= 0 && c.x < b.surface.width && c.y < b.surface.height) set.Add(c);
-        if (Projects(p.Info)) AddDisc(b, cells, p.Info.powerRange * p.LevelMult, set);
+        if (Projects(p.Info)) AddDisc(b, cells, ReachOf(b, p), set);
         return set;
+    }
+
+    /// How far a projector lights ground. THE SEATS OF GOVERNMENT (2026-12-08 outline §2: "capitals define a
+    /// build radius and power supply range") light their whole hard build range — a square, so the disc
+    /// is its circumscribed circle (x1.42), and it follows Civic Planning and the Administration rather
+    /// than the seat's tier. Everything else: powerRange x tier, as before.
+    public static float ReachOf(CelestialBody b, PlacedBuilding p)
+    {
+        if (p == null || p.Info == null) return 0f;
+        if (CapitalRange.IsSeat(p.Type) && b != null) return CapitalRange.HardRange(b) * 1.42f;
+        return p.Info.powerRange * p.LevelMult;
     }
 
     static void AddDisc(CelestialBody b, List<Vector2Int> cells, float r, HashSet<Vector2Int> into)
@@ -367,7 +378,7 @@ public static class PowerGrid
                 anyGen = true;
                 live[i] = true;
                 disc[i] = new HashSet<Vector2Int>();
-                AddDisc(b, own[i], info.powerRange * all[i].LevelMult, disc[i]);
+                AddDisc(b, own[i], ReachOf(b, all[i]), disc[i]);
             }
         }
         if (!anyGen) return t;   // NO PLANT, NO GRID
@@ -409,7 +420,7 @@ public static class PowerGrid
                 {
                     live[i] = true;
                     disc[i] = new HashSet<Vector2Int>();
-                    AddDisc(b, own[i], all[i].Info.powerRange * all[i].LevelMult, disc[i]);
+                    AddDisc(b, own[i], ReachOf(b, all[i]), disc[i]);
                     grew = true;
                 }
             if (!grew) break;
@@ -533,7 +544,7 @@ public static class PowerGrid
             foreach (var p in net.generators)
                 // Matches SurfaceOutput.Energy exactly, synergy (the switchyard) included — the number the
                 // grid runs on has to be the number the card shows.
-                net.generation += p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
+                net.generation += SurfaceOutput.Energy(b, p);   // the one formula (incl. range + roads, 2026-12-08)
             foreach (var p in net.capacitors) net.storage += p.Info.powerStorage * p.LevelMult;
             foreach (var p in net.consumers) net.draw += DrawOf(p);
             net.served = net.SteadyServed;
@@ -813,7 +824,7 @@ public static class PowerGrid
                 var pb = relays[j];
                 var na = NetOf(b, pa);
                 if (na == null || na != NetOf(b, pb)) continue;
-                float r = Mathf.Max(pa.Info.powerRange * pa.LevelMult, pb.Info.powerRange * pb.LevelMult);
+                float r = Mathf.Max(ReachOf(b, pa), ReachOf(b, pb));
                 var ca = new Vector2Int(pa.x, pa.y);
                 var cb = new Vector2Int(pb.x, pb.y);
                 float dx = ca.x - cb.x, dy = ca.y - cb.y;

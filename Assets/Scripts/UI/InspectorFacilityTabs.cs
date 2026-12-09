@@ -397,7 +397,8 @@ public partial class InspectorWindow
             bool headerAdded = false;
             foreach (var tech in TechDatabase.InBranch(br))
             {
-                if (TechManager.IsResearched(tech.id)) continue;
+                // Unrevealed hidden techs are not listed anywhere (2026-12-08).
+                if (TechManager.IsResearched(tech.id) || !TechManager.IsVisible(tech)) continue;
                 if (!headerAdded) { Header(p, br.ToString().ToUpper()); headerAdded = true; }
 
                 var id = tech.id;

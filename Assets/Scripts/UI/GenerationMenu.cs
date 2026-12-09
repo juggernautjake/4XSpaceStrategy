@@ -93,7 +93,7 @@ public class GenerationMenu : MonoBehaviour
             "mass of its own star: brighter suns and multiple-star systems build larger systems.</color></size>",
             UITheme.SmallSize, UITheme.Text, 34);
 
-        summary = UIFactory.Label(col, "", UITheme.SmallSize, UITheme.Text, 40);
+        summary = UIFactory.Label(col, "", UITheme.SmallSize, UITheme.Text, 56);
 
         // Start Game pinned to the bottom of the window (outside the scroll), always visible.
         var start = UIFactory.Button(content, "Start Game", StartGame, 40);

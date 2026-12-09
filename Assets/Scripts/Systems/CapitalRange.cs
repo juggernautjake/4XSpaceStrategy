@@ -30,6 +30,7 @@ public static class CapitalRange
     // Memoised per world per frame: the placement cursor and every output readout ask, many times a frame.
     static readonly Dictionary<CelestialBody, List<Anchor>> memo = new Dictionary<CelestialBody, List<Anchor>>();
     static readonly Dictionary<CelestialBody, bool> seatMemo = new Dictionary<CelestialBody, bool>();
+    static readonly Dictionary<PlacedBuilding, float> multMemo = new Dictionary<PlacedBuilding, float>();
     static int memoFrame = -1;
 
     public static int HardRange(CelestialBody b)
@@ -58,7 +59,7 @@ public static class CapitalRange
 
     static List<Anchor> Anchors(CelestialBody b)
     {
-        if (memoFrame != Time.frameCount) { memo.Clear(); seatMemo.Clear(); memoFrame = Time.frameCount; }
+        if (memoFrame != Time.frameCount) { memo.Clear(); seatMemo.Clear(); multMemo.Clear(); memoFrame = Time.frameCount; }
         if (memo.TryGetValue(b, out var list)) return list;
         list = new List<Anchor>();
         int hard = HardRange(b);
@@ -127,13 +128,18 @@ public static class CapitalRange
     public static float OutputMult(CelestialBody b, PlacedBuilding p)
     {
         if (b == null || p == null || Exempt(p.Type) || GameMode.DevMode || !HasSeat(b)) return 1f;
+        // Memoised per frame (cleared with the anchors in Anchors): the output formulas ask several times
+        // per building per frame, and this walks footprint x anchors.
+        if (multMemo.TryGetValue(p, out float cached)) return cached;
         int best = int.MaxValue;
         foreach (var c in SurfaceBuildingDatabase.Footprint(p))
         {
             int e = Excess(b, c.x, c.y);
             if (e < best) best = e;
         }
-        return best > 0 ? DesignBalance.Current.softOutputMult : 1f;
+        float mult = best > 0 ? DesignBalance.Current.softOutputMult : 1f;
+        multMemo[p] = mult;
+        return mult;
     }
 
     /// The cursor's words for a cell: null inside range, a warning in the soft band.

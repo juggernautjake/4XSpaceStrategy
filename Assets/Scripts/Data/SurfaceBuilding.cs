@@ -680,8 +680,9 @@ public static class SurfaceBuildingDatabase
         // inside the old radius — a trap laid for the player by their own progress.
         //
         // 2026-12-08: THE CORE-SYSTEMS OUTLINE REVERSES THIS. "Capitals define a build radius and power
-        // supply range" — the capital now lights its whole hard range (DesignBalance.capitalPowerRange,
-        // 6 tiles). What keeps plants worth building is OUTPUT: the capitol still makes only 0.8-1.2/s,
+        // supply range" — the capital now lights its whole hard build range (PowerGrid.ReachOf reads
+        // CapitalRange.HardRange live, so Civic Planning and the sandbox move it; this powerRange is only
+        // the value for anything that asks the database directly). What keeps plants worth building is OUTPUT: the capitol still makes only 0.8-1.2/s,
         // so it lights the ground and a real plant is still what feeds an industrial district. Both seats
         // still match, for the reason above.
         Reactor(SurfaceBuildingType.ColonyShipBase, 0.8f, DesignBalance.Current.capitalPowerRange);

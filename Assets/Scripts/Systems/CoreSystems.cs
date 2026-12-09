@@ -56,7 +56,11 @@ public static class CoreSystems
         AnomalyResurvey.Reset();
         if (d == null || !d.present)
         {
-            // A save from before the core systems: grant the basics so the new menus aren't empty.
+            // A save from before the core systems: forget the last session's hidden-tech state and choices,
+            // then grant the basics so the new menus aren't empty.
+            TechManager.ImportHidden(null, null, null);
+            EmpireStart.Weapon = StartingWeapon.Energy;
+            EmpireStart.Ftl = StartingFtl.Hyperlane;
             ShipDesignLibrary.Clear();
             EmpireStart.Apply();
             return;

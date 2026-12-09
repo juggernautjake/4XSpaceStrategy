@@ -43,7 +43,8 @@ public static class PlanetHealth
     const double QuietDays = 2.0;
 
     static readonly Dictionary<CelestialBody, BodyHealthState> states = new Dictionary<CelestialBody, BodyHealthState>();
-    static readonly Dictionary<CelestialBody, float> waterFracMemo = new Dictionary<CelestialBody, float>();
+    // Keyed with the surface it was measured on: terraforming regenerates surfaces, and a new grid is a new answer.
+    static readonly Dictionary<CelestialBody, (PlanetSurface surface, float frac)> waterFracMemo = new Dictionary<CelestialBody, (PlanetSurface, float)>();
 
     public static void Reset() { states.Clear(); waterFracMemo.Clear(); }
 
@@ -75,7 +76,7 @@ public static class PlanetHealth
     public static float WaterFraction(CelestialBody b)
     {
         if (b == null || b.surface == null || b.surface.tiles == null) return 0f;
-        if (waterFracMemo.TryGetValue(b, out float f)) return f;
+        if (waterFracMemo.TryGetValue(b, out var entry) && ReferenceEquals(entry.surface, b.surface)) return entry.frac;
         int wet = 0, all = 0;
         for (int x = 0; x < b.surface.width; x++)
             for (int y = 0; y < b.surface.height; y++)
@@ -85,8 +86,8 @@ public static class PlanetHealth
                 all++;
                 if (PlanetTerrainGenerator.IsWater(t.type)) wet++;
             }
-        f = all > 0 ? wet / (float)all : 0f;
-        waterFracMemo[b] = f;
+        float f = all > 0 ? wet / (float)all : 0f;
+        waterFracMemo[b] = (b.surface, f);
         return f;
     }
 

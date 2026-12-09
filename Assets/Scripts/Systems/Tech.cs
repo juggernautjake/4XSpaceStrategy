@@ -103,7 +103,7 @@ public static class TechDatabase
     static Dictionary<string, Tech> _byId;
 
     public static List<Tech> All { get { if (_all == null) Build(); return _all; } }
-    public static Tech Get(string id) { if (_byId == null) Build(); return _byId.TryGetValue(id, out var t) ? t : null; }
+    public static Tech Get(string id) { if (_byId == null) Build(); return id != null && _byId.TryGetValue(id, out var t) ? t : null; }
 
     public static IEnumerable<Tech> InBranch(TechBranch b)
     { foreach (var t in All) if (t.branch == b) yield return t; }
@@ -551,12 +551,15 @@ public static class TechManager
         // AFFORDABILITY, checked here rather than discovered by Enqueue failing silently. A project is
         // bought in full the moment it is queued, so "can I queue this" and "can I pay for this" are now
         // the same question and the button must say so.
-        if (ResearchManager.PoolPoints(t.Pool) < t.cost)
-        { reason = $"needs {t.cost} {t.Pool} points (have {ResearchManager.PoolPoints(t.Pool)})"; return false; }
+        if (ResearchManager.PoolPoints(t.Pool) < PriceOf(t))
+        { reason = $"needs {PriceOf(t)} {t.Pool} points (have {ResearchManager.PoolPoints(t.Pool)})"; return false; }
         return true;
     }
 
     public static void NotifyChanged() => OnChanged?.Invoke();
+
+    /// What queueing a tech costs: its price less any debris insight already put into it.
+    public static int PriceOf(Tech t) => t == null ? 0 : Mathf.CeilToInt(t.cost * (1f - InsightOf(t.id)));
 
     static ResearchPool PoolOfId(string id) { var t = TechDatabase.Get(id); return t != null ? t.Pool : ResearchPool.Physics; }
 
@@ -606,7 +609,14 @@ public static class TechManager
         insight[id] = v;
         if (v >= 0.999f)
         {
-            var o = Find(id); if (o != null) queue.Remove(o);
+            // Already queued: the study finished it, so its full price comes back and its capacity frees.
+            var o = Find(id);
+            if (o != null)
+            {
+                if (o.pointsPaid > 0) ResearchManager.AddPoints(t.Pool, o.pointsPaid);
+                queue.Remove(o);
+                Schedule();
+            }
             MarkResearched(t);
             return true;
         }
@@ -646,8 +656,10 @@ public static class TechManager
         int paid = 0;
         if (!GameMode.DevMode)
         {
-            if (!ResearchManager.SpendFrom(t.Pool, t.cost)) return false;
-            paid = t.cost;
+            // Debris insight is work already done, so it is not billed again: the price is the rest.
+            int price = PriceOf(t);
+            if (!ResearchManager.SpendFrom(t.Pool, price)) return false;
+            paid = price;
         }
         // Debris insight is work already done: the project starts that far along.
         queue.Add(new ResearchOrder { id = id, pointsPaid = paid, progress = InsightOf(id) * t.cost });
@@ -808,6 +820,7 @@ public static class TechManager
         if (t == null) { reason = "unknown"; return false; }
         if (researched.Contains(t.id)) { reason = "researched"; return false; }
         if (EmpireTech.Level < t.minEmpireLevel) { reason = $"needs Empire Tech Level {t.minEmpireLevel}"; return false; }
+        if (!IsVisible(t)) { reason = "undiscovered"; return false; }
         if (!PrereqsMet(t)) { reason = "needs " + PrereqNames(t); return false; }
         if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre))
         { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }

@@ -84,7 +84,7 @@ public static class FactionResearch
             if (worlds == 0) continue;
 
             if (string.IsNullOrEmpty(s.current) || s.researched.Contains(s.current)) Choose(s, f, worlds);
-            var t = TechDatabase.Get(s.current);
+            var t = TechDatabase.Get(s.current);   // null-safe: null when there is nothing left to study
             int focus = t != null ? (int)t.Pool : 0;
             for (int i = 0; i < 3; i++) s.pools[i] += income * dtDays * (i == focus ? 0.6f : 0.2f);
             if (t != null && s.pools[focus] >= t.cost)
@@ -121,21 +121,32 @@ public static class FactionResearch
             case AIPersonality.Kinetic: eng *= 1.4f; break;
             case AIPersonality.Economic: soc *= 1.4f; break;
         }
-        ResearchPool pool = eng >= soc && eng >= phy ? ResearchPool.Engineering : soc >= phy ? ResearchPool.Society : ResearchPool.Physics;
-
-        Tech best = null; float bestScore = 0f;
-        foreach (var t in TechDatabase.All)
+        // Pools in order of need; a pool with nothing researchable right now hands over to the next, so a
+        // prerequisite that lives in another pool can never stall a rival for good.
+        var order = new List<(ResearchPool pool, float need)>
         {
-            if (t.Pool != pool || s.researched.Contains(t.id) || t.hidden) continue;
-            bool ok = true;
-            foreach (var p in t.prereqs) if (!s.researched.Contains(p)) { ok = false; break; }
-            if (!ok || t.reqSchematics > 0) continue;
-            float score = Match(s.personality, t) / Mathf.Max(20f, t.cost);
-            if (score > bestScore) { bestScore = score; best = t; }
+            (ResearchPool.Engineering, eng), (ResearchPool.Society, soc), (ResearchPool.Physics, phy)
+        };
+        order.Sort((x, y) => y.need.CompareTo(x.need));
+
+        Tech best = null; ResearchPool chosen = order[0].pool;
+        foreach (var (pool, _) in order)
+        {
+            float bestScore = 0f;
+            foreach (var t in TechDatabase.All)
+            {
+                if (t.Pool != pool || s.researched.Contains(t.id) || t.hidden) continue;
+                bool ok = true;
+                foreach (var p in t.prereqs) if (!s.researched.Contains(p)) { ok = false; break; }
+                if (!ok || t.reqSchematics > 0) continue;
+                float score = Match(s.personality, t) / Mathf.Max(20f, t.cost);
+                if (score > bestScore) { bestScore = score; best = t; }
+            }
+            if (best != null) { chosen = pool; break; }
         }
         s.current = best?.id;
-        s.lastReason = best == null ? $"nothing left in {pool}"
-            : $"{pool} need (eng {eng:0.0} / soc {soc:0.0} / phy {phy:0.0}), {s.personality} personality";
+        s.lastReason = best == null ? "nothing left to research"
+            : $"{chosen} need (eng {eng:0.0} / soc {soc:0.0} / phy {phy:0.0}), {s.personality} personality";
     }
 
     static float Match(AIPersonality p, Tech t)

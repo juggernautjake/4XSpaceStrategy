@@ -425,8 +425,9 @@ public class ResearchWindow : MonoBehaviour
         // each tech is paid from its own pool. Hidden rare techs are not listed at all until revealed.
         foreach (ResearchPool pool in System.Enum.GetValues(typeof(ResearchPool)))
         {
+            // Banked points are live in the window header; this heading only carries what changes the shape.
             UIFactory.WrapText(list, $"<size=16>{GameHUD.PoolTag(pool)}</size> <b>{pool}</b>  <size=11><color=#9FB4C8>" +
-                $"{ResearchManager.PoolPoints(pool)} banked · {ResearchManager.Focus(pool) * 100f:0}% focus</color></size>",
+                $"{ResearchManager.Focus(pool) * 100f:0}% focus</color></size>",
                 UITheme.BodySize, UITheme.Text);
             foreach (TechBranch br in System.Enum.GetValues(typeof(TechBranch)))
             {

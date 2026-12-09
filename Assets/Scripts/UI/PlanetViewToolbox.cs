@@ -31,7 +31,7 @@ public partial class PlanetViewWindow
     bool painting;
 
     const int ToolboxSlots = 7;
-    static readonly string[] ShapeNames = { "SQ", "RD", "LN" };
+    static readonly string[] ShapeNames = { "SQ", "O", "LN" };
     static readonly string[] ShapeWords = { "square", "round", "line" };
 
     void BuildToolbox()
@@ -110,6 +110,13 @@ public partial class PlanetViewWindow
             return;
         }
         if (BuildDemolition.IsFor(body)) ExitDemolition();
+        // Same hand-off as EnterDemolition: put down whatever is held and go to Build, where the map draws
+        // queued work and refusals.
+        tab = Tab.Build;
+        selected = null;
+        CancelPlace();
+        BuildPlacement.Cancel();
+        lastSig = null;
         paintTool = t;
         painting = false;
         strokeCells.Clear();
@@ -132,7 +139,7 @@ public partial class PlanetViewWindow
             for (int dx = lo; dx <= hi; dx++) yield return new Vector2Int(at.x + dx, at.y);
             yield break;
         }
-        float r = n * 0.5f;
+        float r = n * 0.5f - 0.25f;   // 1.25 at 3x3: keeps the edges, drops the corners
         for (int dy = lo; dy <= hi; dy++)
             for (int dx = lo; dx <= hi; dx++)
             {
@@ -149,7 +156,12 @@ public partial class PlanetViewWindow
     {
         if (!paintTool.HasValue) { painting = false; return; }
         if (body == null || body.surface == null) { paintTool = null; return; }
-        if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)) { paintTool = null; painting = false; return; }
+        if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1))
+        {
+            // The Esc that puts the tool down is spent: it must not also open the pause menu.
+            if (Input.GetKeyDown(KeyCode.Escape)) escSwallowedOnFrame = Time.frameCount;
+            paintTool = null; painting = false; return;
+        }
         if (selected.HasValue || pendingType.HasValue) return;
 
         if (!Input.GetMouseButton(0)) { painting = false; strokeCells.Clear(); return; }
@@ -163,6 +175,7 @@ public partial class PlanetViewWindow
         if (!HasHoverCell) return;
 
         string firstWhy = null;
+        bool queued = false;
         var firstAt = hoverCell;
         int w = body.surface.width, h = body.surface.height;
         foreach (var c in BrushCells(hoverCell))
@@ -171,7 +184,8 @@ public partial class PlanetViewWindow
             if (!strokeCells.Add(c)) continue;
             if (SurfaceBuildManager.At(body, c.x, c.y) != null) continue;
             var job = SurfaceBuildQueue.EnqueueFixed(body, paintTool.Value, c.x, c.y, 0, out string why);
-            if (job == null && firstWhy == null) { firstWhy = why; firstAt = c; }
+            if (job != null) queued = true;
+            else if (firstWhy == null) { firstWhy = why; firstAt = c; }
         }
         // Said where the player is looking, once per press — a drag along a coast must not chatter.
         if (press && firstWhy != null)
@@ -179,7 +193,6 @@ public partial class PlanetViewWindow
             BuildPlacement.Flash(firstAt, firstWhy);
             SimpleAudio.Instance?.PlayTick();
         }
-        if (!press && firstWhy == null) return;
-        lastSig = null;   // the queue changed: let the panel redraw its construction list
+        if (queued) lastSig = null;   // the queue changed: let the panel redraw its construction list
     }
 }

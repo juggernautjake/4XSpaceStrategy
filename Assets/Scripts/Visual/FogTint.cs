@@ -25,6 +25,8 @@ public class FogTint : MonoBehaviour
 {
     public static FogTint Instance;
     public static bool Enabled = true;
+    /// Dev Mode normally clears the tint (it sees everything); the sandbox can keep it on for testing.
+    public static bool ForceInDev = false;
 
     public static float SensorRangeMult => TechEffects.SensorRangeMult * CoreBuildings.SensorMult;
 
@@ -55,15 +57,20 @@ public class FogTint : MonoBehaviour
 
         // Systems that left the galaxy (new game, deletion) lose their discs.
         List<StarSystemData> gone = null;
-        foreach (var kv in discs) if (!g.systems.Contains(kv.Key) || kv.Key.pivot == null) (gone ??= new List<StarSystemData>()).Add(kv.Key);
-        if (gone != null) foreach (var s in gone) { if (discs[s].go != null) Destroy(discs[s].go); discs.Remove(s); }
+        // (A disc whose GameObject died is dropped too — GalaxyTrash rebuilds pivots in one frame.)
+        foreach (var kv in discs)
+            if (!g.systems.Contains(kv.Key) || kv.Key.pivot == null || kv.Value.go == null)
+                (gone ??= new List<StarSystemData>()).Add(kv.Key);
+        if (gone != null) foreach (var s in gone) { Kill(discs[s]); discs.Remove(s); }
 
-        bool off = !Enabled || GameMode.DevMode || (GameManager.Instance != null && GameManager.Instance.IsGenerating);
+        bool off = !Enabled || (GameMode.DevMode && !ForceInDev) || (GameManager.Instance != null && GameManager.Instance.IsGenerating);
         foreach (var sys in g.systems)
         {
             if (sys == null || sys.pivot == null) continue;
             int state = off ? 0 : StateOf(sys);
             if (!discs.TryGetValue(sys, out var d)) { d = MakeDisc(sys); discs[sys] = d; }
+            // Follow the system (discs live under this object, not the pivot, so galaxy zoom keeps them).
+            d.go.transform.position = sys.pivot.position + Vector3.up * 0.05f;
             if (d.state == state) continue;
             d.state = state;
             d.go.SetActive(state != 0);
@@ -84,9 +91,11 @@ public class FogTint : MonoBehaviour
     Disc MakeDisc(StarSystemData sys)
     {
         if (discMesh == null) discMesh = BuildDiscMesh(48);
+        // Parented to THIS object, not the system's pivot: GalaxyLOD switches the systems' parent off above
+        // system zoom, and the galaxy view is exactly where the fog matters most.
         var go = new GameObject("FogTint_" + sys.name);
-        go.transform.SetParent(sys.pivot, false);
-        go.transform.localPosition = new Vector3(0f, 0.05f, 0f);
+        go.transform.SetParent(transform, false);
+        go.transform.position = sys.pivot.position + Vector3.up * 0.05f;
         float r = Mathf.Max(4f, SystemPresence.DetectionRadius(sys));
         go.transform.localScale = new Vector3(r, 1f, r);
         go.AddComponent<MeshFilter>().sharedMesh = discMesh;
@@ -119,7 +128,13 @@ public class FogTint : MonoBehaviour
 
     void Clear()
     {
-        foreach (var kv in discs) if (kv.Value.go != null) Destroy(kv.Value.go);
+        foreach (var kv in discs) Kill(kv.Value);
         discs.Clear();
+    }
+
+    static void Kill(Disc d)
+    {
+        if (d.go != null) Destroy(d.go);
+        if (d.mat != null) Destroy(d.mat);   // SpaceMaterials.Unlit makes a new material; free it with the disc
     }
 }
