@@ -235,12 +235,17 @@ public class ShipDesignerWindow : MonoBehaviour
         int dw = working.Width - oldW, dh = working.Height - oldH;
         var taken = new HashSet<int>();
         var moved = new List<ShipDesignPart>();
+        var rest = new List<ShipDesignPart>();
+        // Edge parts first, so on a shrink the moved bow/edge part wins the cell it lands on.
         foreach (var p in working.parts)
         {
+            bool edge = p.x == oldW - 1 || p.y == oldH - 1;
             if (p.x == oldW - 1) p.x += dw;
             if (p.y == oldH - 1) p.y += dh;
-            if (taken.Add(p.x * 1000 + p.y)) moved.Add(p);
+            if (edge) { if (taken.Add(p.x * 1000 + p.y)) moved.Add(p); }
+            else rest.Add(p);
         }
+        foreach (var p in rest) if (taken.Add(p.x * 1000 + p.y)) moved.Add(p);
         working.parts = moved;
         working.Trim();
         RefreshAll();
@@ -310,8 +315,12 @@ public class ShipDesignerWindow : MonoBehaviour
     void DeleteDesign()
     {
         if (source == null) { SetStatus("This design isn't saved yet.", false); return; }
-        if (!ShipDesignLibrary.Delete(source, out string why)) { SetStatus("Can't delete: " + why, false); return; }
+        // Read the hull, then let go of the design BEFORE deleting: the library's change event would
+        // otherwise see a missing bench design and jump to another hull.
         string hull = source.hull;
+        var doomed = source;
+        source = null;
+        if (!ShipDesignLibrary.Delete(doomed, out string why)) { source = doomed; SetStatus("Can't delete: " + why, false); return; }
         SetStatus("Deleted.", true);
         foreach (var d in ShipDesignLibrary.ForHull(hull)) { Load(d); return; }
     }

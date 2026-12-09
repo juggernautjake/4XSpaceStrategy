@@ -689,7 +689,11 @@ public static class TechManager
     static int UnspentRefund(ResearchOrder o)
     {
         if (o == null || o.pointsPaid <= 0) return 0;
-        return Mathf.Clamp(Mathf.RoundToInt(o.pointsPaid * (1f - o.Progress01)), 0, o.pointsPaid);
+        // pointsPaid covers only the part not already done by debris insight (PriceOf), so the refund is
+        // the unfinished share OF THAT PART — not of the whole bar.
+        float covered = Mathf.Max(0.001f, 1f - InsightOf(o.id));
+        float unpaidDone = Mathf.Clamp01((o.Progress01 - (1f - covered)) / covered);
+        return Mathf.Clamp(Mathf.RoundToInt(o.pointsPaid * (1f - unpaidDone)), 0, o.pointsPaid);
     }
 
     public static void RemoveFromQueue(int index)
@@ -826,7 +830,7 @@ public static class TechManager
         { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }
         if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
         { reason = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return false; }
-        if (ResearchManager.PoolPoints(t.Pool) < t.cost) { reason = $"need {t.cost} {t.Pool} RP"; return false; }
+        if (ResearchManager.PoolPoints(t.Pool) < PriceOf(t)) { reason = $"need {PriceOf(t)} {t.Pool} RP"; return false; }
         return true;
     }
 
@@ -841,7 +845,7 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || !CanResearch(t, out _)) return false;
-        ResearchManager.SpendFrom(t.Pool, t.cost);
+        ResearchManager.SpendFrom(t.Pool, PriceOf(t));
         MarkResearched(t);
         return true;
     }

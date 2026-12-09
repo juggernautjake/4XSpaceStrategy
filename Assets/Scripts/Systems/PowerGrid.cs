@@ -253,6 +253,8 @@ public static class PowerGrid
     {
         long h = 1469598103934665603L;
         h = Mix(h, b.surface.width); h = Mix(h, b.surface.height); h = Mix(h, all.Count);
+        // The seats' reach follows the capital's hard range (ReachOf), which research and the sandbox move.
+        h = Mix(h, CapitalRange.HardRange(b));
         for (int i = 0; i < all.Count; i++)
         {
             var p = all[i];

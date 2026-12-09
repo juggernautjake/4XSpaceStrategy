@@ -2,7 +2,7 @@
 
 **Source:** `2026-12-08-core-systems-design-outline.txt` (next to this file)
 **Branch:** `design-outline-core-systems` (not `main` — nothing here is compiled; build it before merging)
-**Status:** In progress
+**Status:** First pass complete (see the closing note for what is still open)
 
 ## What was asked for
 
@@ -31,87 +31,118 @@ How I read it, against what the game already has (mapped 2026-12-08):
 ## Slices
 
 ### 1. Balance data (everything tunable in one place)
-- [ ] `DesignBalance` holds capital range, soft band, storage, sharing %, hull sizes, role bonuses, fleet capacity
-- [ ] Optional override file `Resources/design-balance.json`, laid over the defaults like RaceVfx
+- [x] `DesignBalance` holds capital range, soft band, storage, sharing %, hull sizes, role bonuses, fleet capacity
+- [x] Optional override file `Resources/design-balance.json`, laid over the defaults like RaceVfx
 
 ### 2. Three research pools
-- [ ] Physics / Society / Engineering banks in `ResearchManager`; the old single bank becomes their total
-- [ ] Every tech belongs to a pool and is paid from it; refunds go back to it
-- [ ] Income split by source, with an empire focus split for general lab output
-- [ ] HUD shows total research income; hover shows the per-pool breakdown and banks
-- [ ] Saves keep the three banks; an older save's single bank is split on load
+- [x] Physics / Society / Engineering banks in `ResearchManager`; the old single bank becomes their total
+- [x] Every tech belongs to a pool and is paid from it; refunds go back to it
+- [x] Income split by source, with an empire focus split for general lab output
+- [x] HUD shows total research income; hover shows the per-pool breakdown and banks
+- [x] Saves keep the three banks; an older save's single bank is split on load
 
 ### 3. Tech tree content, hidden techs, unlocked-only menus
-- [ ] Society techs: Civic Planning (+1 capital range each), roads, logistics sharing, storage, cargo, trade routes
-- [ ] Engineering techs: hull line (corvette → titan), kinetic and explosive weapons, armor line, bays, Fleet Logistics I–III
-- [ ] Physics techs: sensors I–IV, FTL types, energy weapons, shields, thruster line, power generator line
-- [ ] Hidden techs invisible until their condition is met, then announced
-- [ ] The research window lists only techs that are visible
+- [x] Society techs: Civic Planning (+1 capital range each), roads, logistics sharing, storage, cargo, trade routes
+- [x] Engineering techs: hull line (corvette → titan), kinetic and explosive weapons, armor line, bays, Fleet Logistics I–III
+- [x] Physics techs: sensors I–IV, FTL types, energy weapons, shields, thruster line, power generator line
+- [x] Hidden techs invisible until their condition is met, then announced
+- [x] The research window lists only techs that are visible
 
 ### 4. Empire creation choices
-- [ ] New-game menu: starting weapon (energy / ballistic / launcher) and starting FTL
-- [ ] The choices grant their starting techs, and are saved
+- [x] New-game menu: starting weapon (energy / ballistic / launcher) and starting FTL
+- [x] The choices grant their starting techs, and are saved
 
 ### 5. Ship design data
-- [ ] Hull classes with size, grid, support/flagship and roles with modest bonuses (data-driven)
-- [ ] Components: weapons (kinetic, energy, explosive, hangar), point defense (tracking, flak, PDC), power, thrusters, armor, shields, sensors, bays, command
-- [ ] Grid rules: weapons on the hull edge, matching adjacent weapons cluster, spinal mounts
-- [ ] Live stats: power, sensors, HP, armor, shields + regen, speed, evasion, weapon clusters, PD, role extras
-- [ ] Design library: a default for every hull, the last design of a hull can't be deleted, saved with the game
+- [x] Hull classes with size, grid, support/flagship and roles with modest bonuses (data-driven)
+- [x] Components: weapons (kinetic, energy, explosive, hangar), point defense (tracking, flak, PDC), power, thrusters, armor, shields, sensors, bays, command
+- [x] Grid rules: weapons on the hull edge, matching adjacent weapons cluster, spinal mounts
+- [x] Live stats: power, sensors, HP, armor, shields + regen, speed, evasion, weapon clusters, PD, role extras
+- [x] Design library: a default for every hull, the last design of a hull can't be deleted, saved with the game
 
 ### 6. Ship designer window
-- [ ] Name field + random name, hull dropdown, role dropdown, editable size
-- [ ] Component palette and grid, live stats panel, save / delete / new
-- [ ] HUD button to open it
+- [x] Name field + random name, hull dropdown, role dropdown, editable size
+- [x] Component palette and grid, live stats panel, save / delete / new
+- [x] HUD button to open it
 
 ### 7. Fleet logistics
-- [ ] Support-fleet capacity from Fleet Logistics techs; cruiser and battleship support roles unlock from them
-- [ ] Designer component limit raised by Fleet Logistics
+- [x] Support-fleet capacity from Fleet Logistics techs; cruiser and battleship support roles unlock from them
+  - Computed and shown in the designer; the existing fleets do not enforce it yet (fleets are still built from catalogue ships).
+- [x] Designer component limit raised by Fleet Logistics
 
 ### 8. Capital range, storage facility, labor
-- [ ] Capital hard range (6 + Civic Planning) gates placement, logistics buildings extend it
-- [ ] Soft band just outside: allowed with a cost and output penalty
-- [ ] Capital storage at least 5k; new 1×1 Storage Facility: +1k storage, +1 Labor
-- [ ] Per-city storage capacity readout; empire ceiling = sum of cities
+- [x] Capital hard range (6 + Civic Planning) gates placement, logistics buildings extend it
+- [x] Soft band just outside: allowed with an output penalty (80%)
+  - The outline allowed "efficiency drop or higher cost"; I did the efficiency drop only (`softOutputMult`).
+- [x] Capital storage at least 5k; new 1×1 Storage Facility: +1k storage, +1 Labor
+- [x] Per-city storage capacity readout; empire ceiling = sum of cities
 
 ### 9. Roads, connected cities, toolbox
-- [ ] Road building (1×1, painted from the toolbox only, not in the Civil list)
-- [ ] Cities joined by roads form a network: Labor sharing (10%, raised by Society tech) and a specialisation bonus
-- [ ] Toolbox at the map's bottom right: road button and brush size 1×1 / 2×2 / 3×3 next to topography and bulldozer
+- [x] Road building (1×1, painted from the toolbox only, not in the Civil list)
+- [x] Cities joined by roads form a network: storage sharing (10%, +5% per Logistics Networks), +25% build speed, and a specialisation bonus
+  - Labor is still per WORLD (it already pools every city on a world), so the share applies to storage.
+- [x] Toolbox at the map's bottom right: road button and brush size 1×1 / 2×2 / 3×3 next to topography and bulldozer
 
 ### 10. Planet HP, world material, water, biomass
-- [ ] Every major body has World Material (from mass), Water, optional Biomass, HP from mass
-- [ ] Damage rules: planet-busters hurt HP/material; bombardment hits buildings and chips HP only slightly
-- [ ] Severe loss (≥20%) permanently removes a little world material; HP regenerates out of combat
-- [ ] Deep Core Mine building harvests world material
-- [ ] Shown on the planet overview; saved
+- [x] Every major body has World Material (from mass), Water, optional Biomass, HP from mass
+- [x] Damage rules: planet-busters hurt HP/material; bombardment hits buildings and chips HP only slightly
+  - `PlanetHealth.Damage` is the rule; ships do not yet fire at planets in combat (test it from the Sandbox: Bombard / Planetcracker).
+- [x] Severe loss (≥20%) permanently removes a little world material; HP regenerates out of combat
+- [x] Deep Core Mine building harvests world material
+- [x] Shown on the planet overview; saved
 
 ### 11. Planet profile and modifier layers
-- [ ] Average temperature + 2–3 dominant base tile types, with water/ice/biosphere as layer coverage
-- [ ] Water Convoy draws water from a real source world
-- [ ] Sensor tech re-surveys anomalies: yellow highlight on the surface grid + notification
+- [x] Average temperature + 2–3 dominant base tile types, with water/ice/biosphere as layer coverage
+- [x] Water Convoy draws water from a real source world
+- [x] Sensor tech re-surveys anomalies: yellow highlight on the surface grid + notification
 
 ### 12. Sensors and fog tint
-- [ ] Sensor range from techs (and ship designs)
-- [ ] Dark-grey tint on systems outside current sensor range; lighter grey on previously seen ones
+- [x] Sensor range from techs (and ship designs)
+- [x] Dark-grey tint on systems outside current sensor range; lighter grey on previously seen ones
+- [ ] Freeze the last-seen picture of rival ships in a seen-but-unsensed system (next step)
 
 ### 13. Space debris
-- [ ] Destroyed ships and stations leave a debris field (saved)
-- [ ] A science ship near debris studies it: progress toward a hidden/unknown tech, or points to the matching pool
+- [x] Destroyed ships and stations leave a debris field (saved)
+- [x] A science ship near debris studies it: progress toward a hidden/unknown tech, or points to the matching pool
 
 ### 14. Empire AI research and personality
-- [ ] Rival empires research from three pools, picking by need, not at random
-- [ ] Personality weights: energy, kinetic, economic, balanced, plus a preferred ship role
+- [x] Rival empires research from three pools, picking by need, not at random
+- [x] Personality weights: energy, kinetic, economic, balanced, plus a preferred ship role
+- [ ] Rival empires build ships and surface buildings (they still only expand and research)
 
 ### 15. Sandbox
-- [ ] Sandbox window (Dev Mode): edit balance values live, save/load them
-- [ ] Place debris and anomalies; save the current designs as hull defaults
+- [x] Sandbox window (Dev Mode): edit balance values live, save/load them
+- [x] Place debris, anomalies, a rival empire on a world, a new star system (experimental); save the current designs as hull defaults
+- [ ] Place individual planets into a system (next step)
 
 ### 16. Wrap-up
-- [ ] Review the whole diff together; update CODEBASE_GUIDE.md; closing note
+- [x] Review the whole diff together; update CODEBASE_GUIDE.md; closing note
+
+## Closing note (2026-12-09)
+
+Built on branch `design-outline-core-systems` in two commits, then merged to `main` for Raptok to test.
+**Nothing here has been compiled** — there is no Unity on the machine this was written on. Three review agents went over
+everything (34 findings, all fixed) and a fourth over the fixes, and `tools/Check-Scripts.ps1` is clean, but the first
+Unity build is the real test. If it doesn't build, paste the console errors into a request file.
+
+Look at first:
+1. **New Game** — the Starting Weapon / Starting FTL buttons, then the HUD: three pool tags (PHY / SOC / ENG); hover them.
+2. **Research** (the button was "Ore Codex") — listed by pool, focus buttons, the new branches.
+3. **Design** (new HUD button) — pick hulls with `<` `>`, place components, read the stats panel.
+4. **Surface** — the four new buttons above the bulldozer (RD roads, ST storage, brush size, brush shape); the capital-range
+   refusal when building far from the capitol; Inspector Overview's new Planet type / World resources / Cities cards.
+5. **Dev Mode → Design → Sandbox** (or Ctrl+Shift+B) — balance sliders, bombard/planetcracker, debris, anomalies.
+
+Deliberate changes to existing behaviour:
+- The capitol (and colony ship base) now light their whole hard build range with power — the outline says capitals
+  define a power supply range. Their OUTPUT is unchanged, so plants are still needed.
+- The empire storage ceiling is now the sum of city storage (capital at least 5,000) instead of 3,000 + buildings.
+- Tech-locked buildings are hidden from the Build tray instead of shown as locked ("only unlocked technologies appear").
+- `ResearchManager.ResearchPoints` is the total of the three pools; old saves split their bank evenly.
 
 ## Not in this pass (next steps)
 - Per-city item stockpiles and labor vehicles carrying materials to build sites.
 - Interstellar trade routes as a map object.
 - Building ships from custom designs at the shipyard (designs exist, are saved and priced; the yard still builds catalogue ships).
+- Ships firing on planets in combat (the planet HP rules exist; nothing in combat calls them yet).
+- Frozen last-seen rival ships in the fog; rivals building ships and buildings; placing single planets in the sandbox.
 - Procedural ship looks from the designer layout.

@@ -78,12 +78,19 @@ public static class DebrisManager
         // A wreck inside an existing field's study radius joins it rather than starting another, so a
         // battle leaves one field to study, not fifty.
         float r2 = DesignBalance.Current.debrisStudyRadius * DesignBalance.Current.debrisStudyRadius;
+        string tech = TechFor(victim);
         foreach (var f in fields)
-            if ((f.position - at).sqrMagnitude <= r2) return f;
+            if ((f.position - at).sqrMagnitude <= r2)
+            {
+                // Alien wreckage is the rarer lesson: it upgrades a field started by our own wrecks.
+                if (tech == "HID_ALIEN") f.tech = tech;
+                return f;
+            }
         return Spawn(at, TechFor(victim), $"{what} wreckage");
     }
 
-    /// Fields are only drawn where the player can see: no wreckage marking an unseen fight.
+    /// Fields in unexplored, unsensed space are not drawn (VisibilityService.FoggedAt) — wreckage must not
+    /// mark a fight in a system the player has never seen.
     static void ApplyVisibility(DebrisField f)
     {
         if (f.visual != null) f.visual.SetActive(!VisibilityService.FoggedAt(f.position));

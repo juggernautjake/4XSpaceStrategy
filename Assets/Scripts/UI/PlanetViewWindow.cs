@@ -2139,7 +2139,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Not while the pause menu is up: there Esc closes the menu, and must not also restore a pane.
         bool escForPanes = Input.GetKeyDown(KeyCode.Escape) && !pendingType.HasValue
             && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen)
-            && !paintTool.HasValue
+            && escSwallowedOnFrame != Time.frameCount   // the paint tool already spent this Esc
             && !(tab == Tab.Build && (selected.HasValue || BuildDemolition.IsFor(body)
                                       || (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0)));
 
@@ -9082,7 +9082,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     public static bool SwallowsEscape
         => Instance != null && Instance.IsOpen
            && (Instance.escSwallowedOnFrame == Time.frameCount
-               || (Instance.maximised != null && Input.GetKeyDown(KeyCode.Escape)
+               || ((Instance.maximised != null || Instance.paintTool.HasValue) && Input.GetKeyDown(KeyCode.Escape)
                    // ...but never the Esc that closes an open pause menu, or the menu could not be shut.
                    && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen)));
 
