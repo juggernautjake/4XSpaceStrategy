@@ -279,6 +279,10 @@ public static class Bombardment
     static readonly Dictionary<string, (float bombard, float crack)> perDesign = new Dictionary<string, (float, float)>();
     static float cachedAt = -10f;
     static readonly HashSet<CelestialBody> announced = new HashSet<CelestialBody>();
+    // Damage is gathered per world and landed once per game day: the tick runs every frame, and the
+    // surface rules (population, building hits) are written in whole units per strike.
+    static readonly Dictionary<CelestialBody, (float days, float bomb, float crack)> pending =
+        new Dictionary<CelestialBody, (float, float, float)>();
 
     static (float bombard, float crack) WeaponsOf(string design)
     {
@@ -311,15 +315,32 @@ public static class Bombardment
             if (b == null || b.owner == null || b.owner.relation != FactionRelation.Enemy) continue;
             var (bomb, crack) = WeaponsOf(u.designName);
             if (bomb <= 0f && crack <= 0f) continue;
-            if (bomb > 0f) PlanetHealth.Damage(b, bomb * dtDays, WeaponFamily.Bombard);
-            if (crack > 0f) PlanetHealth.Damage(b, crack * dtDays, WeaponFamily.PlanetBuster);
             hitThisTick.Add(b);
+            pending.TryGetValue(b, out var shipAcc);
+            shipAcc.bomb += bomb * dtDays; shipAcc.crack += crack * dtDays;
+            pending[b] = shipAcc;
             if (announced.Add(b))
                 NotificationManager.Instance?.Push($"Bombarding {b.name}",
                     crack > 0f ? "Planetcracker strikes are breaking the world itself." : "Our batteries are hitting its cities and buildings.",
                     null, NotifKind.Danger);
         }
-        // A world no longer under fire can be announced again next time.
+        // Each world under fire: count the day once (not once per ship), land a day's damage when due.
+        foreach (var b in hitThisTick)
+        {
+            pending.TryGetValue(b, out var acc);
+            acc.days += dtDays;
+            if (acc.days >= 1f)
+            {
+                if (acc.bomb > 0f) PlanetHealth.Damage(b, acc.bomb, WeaponFamily.Bombard);
+                if (acc.crack > 0f) PlanetHealth.Damage(b, acc.crack, WeaponFamily.PlanetBuster);
+                acc = (0f, 0f, 0f);
+            }
+            pending[b] = acc;
+        }
+        // A world no longer under fire drops its partial day and can be announced again next time.
+        var calm = new List<CelestialBody>();
+        foreach (var kv in pending) if (!hitThisTick.Contains(kv.Key)) calm.Add(kv.Key);
+        foreach (var b in calm) pending.Remove(b);
         announced.RemoveWhere(x => !hitThisTick.Contains(x));
     }
 }

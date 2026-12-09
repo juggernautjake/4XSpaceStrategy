@@ -1206,7 +1206,15 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   damage/accuracy/tracking/fire rate/per-day, PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`); the last design of a
   hull can't be deleted; `CanSupport(hull)`, `SupportCapacity(flagship)`.
-- **Designs are not yet built at the shipyard** — the yard still builds catalogue `UnitType`s (next step).
+- **Built at the shipyard** (pass 2): `UnitManager.CanBuildDesign / QueueDesign` (yard level and build power from size,
+  price from the stats); `BuildOrder.design` + stats; on completion the `Unit` gets `designName` and the snapshot
+  (`designHealth/Armor/Attack/Speed/Sensor/Shield`, from `ShipDesignStats.ToUnit` / `ShieldToUnit`). `Unit.BaseAttack /
+  BaseHealth / Armor / Speed / SensorRange` and `Shields.MaxFor` prefer them. Saved in `UnitDTO` / `BuildOrderDTO`.
+- `FleetLogistics` — per fleet: flagships, support, capacity, aura → `AttackFactor(unit)` (read by `Unit.EffectiveAttack`).
+- `Bombardment` (in PlanetHealth.cs) — designed ships with planet weapons at an enemy world. `ShipBays` (CoreSystems.cs) —
+  bay Labor (`SurfaceLabor.Max`) and science labs (`DebrisManager`).
+- `TechContent.TwinOf` — old/new tech pairs completed together (`TechManager.CompleteTwin`); `HullTechFor` gates the
+  catalogue warships in `UnitManager.CanBuildShip`.
 
 ### Surface: capital range, cities, roads, toolbox
 - **CapitalRange** — hard range from the seat (6 + Civic Planning + 3 with an Administration), extenders (Logistics Hub

@@ -49,7 +49,8 @@ public static class FleetLogistics
                 }
                 else c.support++;
             }
-            if (c.support > c.capacity) c.factor = Mathf.Max(0.6f, c.capacity / (float)Mathf.Max(1, c.support));
+            // A fleet with no flagship is a loose group, not an over-stretched command: no penalty.
+            if (c.flagships > 0 && c.support > c.capacity) c.factor = Mathf.Max(0.6f, c.capacity / (float)Mathf.Max(1, c.support));
             c.factor *= 1f + c.aura;
             fleets[f] = c;
             if (Mathf.Abs(c.factor - 1f) > 0.001f)
@@ -74,7 +75,7 @@ public static class FleetLogistics
     {
         var c = Of(fleet);
         if (c.flagships == 0 && c.support == 0) return "Command: no warships.";
-        string over = c.support > c.capacity
+        string over = c.flagships > 0 && c.support > c.capacity
             ? $" <color=#FF8A7A>over capacity: attack {c.factor * 100f:0}%</color>"
             : (c.aura > 0f ? $" <color=#4DFF6E>command aura +{c.aura * 100f:0}%</color>" : "");
         return $"Command: {c.flagships} flagship(s) leading {c.support}/{c.capacity} support ships.{over} " +

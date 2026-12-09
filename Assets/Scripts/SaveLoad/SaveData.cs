@@ -137,6 +137,9 @@ public class BuildOrderDTO
     /// A design order (2026-12-08): the design's name and the stats snapshot the ship will roll out with.
     public string design = "";
     public int power;
+    /// A refit of an existing ship (2026-12-09): the ship's id. `isRefit` because an older save loads the id as 0.
+    public bool isRefit;
+    public int refitUnitId;
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 }
 

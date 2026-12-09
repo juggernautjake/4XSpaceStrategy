@@ -30,6 +30,37 @@ public partial class InspectorWindow
             Stat(card, "Design stats", () => $"HP {u.EffectiveHealth} · Armour {u.Armor} · Attack {u.EffectiveAttack} · " +
                 $"Speed {u.Speed} · Shields {u.MaxShield} · Sensors {u.SensorRange}");
         Stat(card, "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");
+
+        // REFIT (2026-12-09): upgrade this ship to the newest version of its design, or another design of
+        // the same hull class, at one of your shipyards. One button per option; each says why it can't.
+        if (u.owner == FactionManager.Player && UnitManager.Instance != null)
+        {
+            var options = UnitManager.RefitOptions(u);
+            if (options.Count > 0)
+            {
+                Header(p, "REFIT");
+                var rc = Card(p);
+                var status = UIFactory.WrapText(rc, "", UITheme.SmallSize, UITheme.SubText);
+                live.Text(status, () =>
+                    UnitManager.Instance != null && UnitManager.Instance.IsRefitting(u) ? "<color=#8FD0FF>On the stocks for a refit — see Build.</color>"
+                    : UnitManager.Outdated(u) ? "<color=#FFC251>Out of date: its design or your research has moved on. Refit to upgrade.</color>"
+                    : "Rebuild to another design of this hull class at one of your shipyards (half price, half time).");
+                foreach (var d in options)
+                {
+                    var dd = d;
+                    var b = UIFactory.Button(rc, "", () => UnitManager.Instance?.QueueRefit(u, dd), 24);
+                    live.Button(b, () =>
+                    {
+                        var um = UnitManager.Instance;
+                        if (um == null) return (false, dd.name);
+                        UnitManager.RefitPrice(dd, out int cm, out int ce);
+                        bool ok = um.CanRefit(u, dd, out string why);
+                        string label = dd.name == u.designName ? $"Refit to latest {dd.name}" : $"Refit to {dd.name}";
+                        return (ok, ok ? $"{label}  ({cm} metal, {ce} energy)" : $"{label} — {why}");
+                    });
+                }
+            }
+        }
         Stat(card, "Owner", () =>
         {
             string hex = "#" + ColorUtility.ToHtmlStringRGB(FactionManager.OwnerColor(u.owner));

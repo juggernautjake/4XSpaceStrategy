@@ -139,10 +139,35 @@ Deliberate changes to existing behaviour:
 - Tech-locked buildings are hidden from the Build tray instead of shown as locked ("only unlocked technologies appear").
 - `ResearchManager.ResearchPoints` is the total of the three pools; old saves split their bank evenly.
 
-## Not in this pass (next steps)
-- Per-city item stockpiles and labor vehicles carrying materials to build sites.
+## Pass 2 (2026-12-09): making it one game
+
+Jacob: "keep working on stuff to try and make it consistent and congruent so that everything works as consistent fluid
+gameplay." What the first pass left disconnected, now connected:
+
+- [x] **Designs build real ships.** Shipyard → "Your designs" (every saved design of a researched hull). A design rolls out
+  as its hull's model class and carries its own HP, armour, attack, speed, shields and sensors (`ShipDesignStats.ToUnit`,
+  scaled to the catalogue: HP and armour x0.5, damage/day x0.25), snapshotted on the ship and saved. Combat, shields, travel
+  and the Inspector read them. Editing a design changes the next ship, not the ones flying.
+- [x] **One progression path.** Catalogue Frigate / Cruiser / Carrier / Dreadnought need the same hull techs as designs
+  (Destroyer / Cruiser / Battleship / Dreadnought Hulls); an old save keeps every class it already flies.
+- [x] **No duplicate research.** Where the original tree and the new one name the same thing (Ballistics/Autocannons,
+  Energy Shields/Deflector Shields, Point-Defence Grids/Tracking PD, Fusion Power/Fusion Reactors, Ion Drives/Ion
+  Thrusters, Jump Drives, Wormholes, Deep Sensors/Sensors II), researching one completes the other and refunds a queued copy.
+- [x] **Fleet Logistics enforced.** Flagships lead `SupportCapacity` support ships; past capacity the fleet's attack falls
+  (to capacity/support, min 60%); a Titan's command aura adds +5%. Fleet roster tooltip shows it.
+- [x] **Ships fire on planets.** Designed ships with Bombardment Batteries / a Planetcracker docked at an ENEMY world attack it
+  every day (cities and buildings / HP and World Material).
+- [x] **Role extras do things.** Construction and Factory Bays add Labor to the world the ship is docked at; a Science Lab
+  makes a designed ship a debris-studying science ship; a design's sensors extend player sensor reach (the fog).
+- [x] **Rival research matters.** Society logistics raise a rival's world cap, propulsion/FTL speeds its expansion,
+  expansion/terraforming speeds its growth.
+- [x] **Soft band shown.** Cursor and confirm panels say "Just outside capital range: output 80%".
+
+## Still open (next steps)
+- Per-city item stockpiles and labour vehicles carrying materials to build sites.
 - Interstellar trade routes as a map object.
-- Building ships from custom designs at the shipyard (designs exist, are saved and priced; the yard still builds catalogue ships).
-- Ships firing on planets in combat (the planet HP rules exist; nothing in combat calls them yet).
-- Frozen last-seen rival ships in the fog; rivals building ships and buildings; placing single planets in the sandbox.
-- Procedural ship looks from the designer layout.
+- Procedural ship looks from the designer layout (designs use their hull's existing model).
+- Weapon LOADOUTS from designs: a designed ship's attack, shields and HP come from its design, but its gun mounts and
+  their visuals still follow its model class (Weaponry.LoadoutFor).
+- Frozen last-seen rival ships in the fog; rival empires building ships and surface buildings; placing single planets in
+  the sandbox.

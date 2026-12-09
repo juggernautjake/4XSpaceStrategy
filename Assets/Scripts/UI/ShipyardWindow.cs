@@ -290,7 +290,12 @@ public class ShipyardWindow : MonoBehaviour
     {
         // The designs and the hull techs are part of the catalogue's shape now (2026-12-08).
         var dsb = new System.Text.StringBuilder();
-        foreach (var d in ShipDesignLibrary.All) dsb.Append(d.name).Append(d.hull).Append(d.parts.Count).Append(d.size).Append(',');
+        foreach (var d in ShipDesignLibrary.All)
+        {
+            dsb.Append(d.name).Append(d.hull).Append(d.role).Append(d.size).Append(':');
+            foreach (var part in d.parts) dsb.Append(part.id).Append(part.x).Append('.').Append(part.y).Append(';');
+            dsb.Append(',');
+        }
         foreach (var hb in DesignBalance.Current.hulls) dsb.Append(ShipDesignLibrary.HullUnlocked(hb) ? '1' : '0');
         string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{dsb}";
         if (sig == lastCatalogueSig && catalogue.childCount > 0) return;
@@ -399,8 +404,13 @@ public class ShipyardWindow : MonoBehaviour
         designCards.Add(new DesignCard { design = d, button = btn, group = group, costLine = cost, buttonLabel = btn.GetComponentInChildren<TMP_Text>() });
     }
 
+    float nextDesignUpdate;
+
     void UpdateDesignCards(UnitManager um)
     {
+        // Four times a second is plenty for affordability, and each card computes the design's stats.
+        if (Time.unscaledTime < nextDesignUpdate) return;
+        nextDesignUpdate = Time.unscaledTime + 0.25f;
         foreach (var c in designCards)
         {
             bool can = um.CanBuildDesign(c.design, out string why);

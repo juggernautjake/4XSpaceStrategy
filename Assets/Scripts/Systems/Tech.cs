@@ -629,8 +629,9 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id)) return;
+        // No twin here: a GRANT is a gift (starting techs, the empire's choices), and a gift of one node
+        // must not quietly hand over another from the other tree.
         researched.Add(id);
-        CompleteTwin(t);
         Recompute();
         OnChanged?.Invoke();
     }
@@ -644,7 +645,9 @@ public static class TechManager
         var o = Find(twin);
         if (o != null)
         {
-            if (o.pointsPaid > 0) ResearchManager.AddPoints(PoolOfId(twin), o.pointsPaid);
+            // Refund only a copy that hasn't finished on its own this same tick.
+            var tt = TechDatabase.Get(twin);
+            if (o.pointsPaid > 0 && tt != null && o.progress < tt.cost) ResearchManager.AddPoints(PoolOfId(twin), o.pointsPaid);
             queue.Remove(o);
         }
         researched.Add(twin);
@@ -815,6 +818,7 @@ public static class TechManager
         {
             foreach (var t in finished)
             {
+                if (researched.Contains(t.id)) continue;   // its twin finished it earlier this tick
                 var done = Find(t.id);
                 if (done != null) queue.Remove(done);
                 MarkResearched(t);
@@ -933,6 +937,8 @@ public static class TechManager
         researched.Clear();
         queue.Clear(); Paused = false;
         if (ids != null) foreach (var id in ids) researched.Add(id);
+        // An older save researched one half of a twin pair before twins existed: complete the other.
+        foreach (var id in new List<string>(researched)) { var t = TechDatabase.Get(id); if (t != null) CompleteTwin(t); }
         Recompute();
         OnChanged?.Invoke();
     }

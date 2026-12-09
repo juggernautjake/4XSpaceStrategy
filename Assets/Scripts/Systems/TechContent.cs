@@ -275,14 +275,11 @@ public static class TechContent
     // a second bill for a shield you already have, and either path unlocks what both promise.
     static readonly string[][] Twins =
     {
-        new[] { "W1", "EN_AUTOCANNON" },     // Ballistics: mass-driver weaponry
-        new[] { "W3", "PH_SHIELD1" },        // Energy Shields / Deflector Shields
-        new[] { "W4", "PH_PD" },             // Point-Defence Grids / Tracking Point Defense
-        new[] { "F2", "PH_PWR_FUSION" },     // Fusion Power / Fusion Reactors
-        new[] { "E1", "PH_THR_ION" },        // Ion Drives / Ion Thrusters
-        new[] { "E4", "PH_FTL_JUMP" },       // Jump Drives / Jump Drive
-        new[] { "E7", "PH_FTL_WORM" },       // Wormhole Cartography / Wormhole Generators
-        new[] { "S1", "PH_SENS2" },          // Deep Sensors / Sensors II
+        // Only pairs that are the same discovery at the same tier and a similar price — a cheap old node
+        // must never hand out an expensive new one.
+        new[] { "W1", "EN_AUTOCANNON" },     // Ballistics: mass-driver weaponry (70 / 60)
+        new[] { "W3", "PH_SHIELD1" },        // Energy Shields / Deflector Shields (140 / 90)
+        new[] { "W4", "PH_PD" },             // Point-Defence Grids / Tracking Point Defense (160 / 90)
     };
 
     public static string TwinOf(string id)

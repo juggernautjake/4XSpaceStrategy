@@ -36,12 +36,17 @@ public class BuildOrder
     public int powerOverride;
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
 
+    /// A REFIT rather than a new hull (2026-12-09): the existing ship with this id is rebuilt to `design`
+    /// when the order completes, instead of a new ship rolling out.
+    public bool isRefit;
+    public int refitUnitId = -1;
+
     // Set by the scheduler each tick; the UI reads it rather than recomputing the allocation.
     public BuildState state = BuildState.WaitingForPower;
     public bool Active => state == BuildState.Building;
 
     public int Power => powerOverride > 0 ? powerOverride : UnitDatabase.Get(type).buildPower;
-    public string DisplayName => string.IsNullOrEmpty(design) ? UnitDatabase.Get(type).name : design;
+    public string DisplayName => (isRefit ? "Refit: " : "") + (string.IsNullOrEmpty(design) ? UnitDatabase.Get(type).name : design);
     public float Progress => duration > 0f ? Mathf.Clamp01(elapsed / duration) : 1f;
     public float Remaining => Mathf.Max(0f, duration - elapsed);
 }
@@ -271,7 +276,14 @@ public class UnitManager : MonoBehaviour
         reason = null;
         if (d == null || d.Hull == null) { reason = "unknown design"; return false; }
         if (!ShipDesignLibrary.HullUnlocked(d.Hull)) { reason = $"research {TechDatabase.Get(d.Hull.unlockTech)?.name ?? d.Hull.unlockTech} first"; return false; }
-        if (!DesignModelType(d, out _)) { reason = $"no model for {d.Hull.name}"; return false; }
+        if (!DesignModelType(d, out var model)) { reason = $"no model for {d.Hull.name}"; return false; }
+        if (UnitDatabase.Get(model).isStation) { reason = $"{d.Hull.name} is drawn as a station — pick a mobile model"; return false; }
+        // A design saved in Dev Mode can hold parts you haven't researched: those must be researched to BUILD it.
+        foreach (var part in d.parts)
+        {
+            var c = ShipComponents.Get(part.id);
+            if (c != null && !ShipComponents.Unlocked(c)) { reason = $"research {TechDatabase.Get(c.tech)?.name ?? c.tech} for its {c.name}"; return false; }
+        }
         var problems = d.Problems();
         problems.RemoveAll(p => p.StartsWith("underpowered"));
         if (problems.Count > 0) { reason = problems[0]; return false; }
@@ -283,6 +295,112 @@ public class UnitManager : MonoBehaviour
         var s = ShipDesignStats.Of(d);
         int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
         if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
+        return true;
+    }
+
+    /// Copy a design order's stats snapshot onto a ship, and restore it to full at its new numbers.
+    static void ApplyDesign(Unit u, BuildOrder o)
+    {
+        u.designName = o.design;
+        u.designHealth = o.designHealth; u.designArmor = o.designArmor; u.designAttack = o.designAttack;
+        u.designSpeed = o.designSpeed; u.designSensor = o.designSensor; u.designShield = o.designShield;
+        u.hp = -1f;       // full, at the design's own hull
+        u.shield = -1f;   // and its own shields (renderers may have cached the class's)
+    }
+
+    // ============================================================================================
+    // REFITS (2026-12-09) — upgrading ships you already have
+    //
+    // A ship docked at one of your shipyard worlds can be rebuilt to any saved design drawn with the
+    // SAME model class (so it looks like itself afterwards) — including the newest version of its own
+    // design, which is how new research (weapon upgrades, better armour, a re-laid-out grid) reaches the
+    // ships already flying: their stats are a snapshot from the day they were laid down.
+    // Price: half the design's. Time: half its build time. It takes build power on the stocks like any
+    // hull, appears in the shipyard queue as "Refit: <design>", and can be paused or cancelled (full refund).
+    // The ship keeps its name, rank and experience.
+    // ============================================================================================
+    public const float RefitCostShare = 0.5f, RefitTimeShare = 0.5f;
+
+    public bool IsRefitting(Unit u)
+    {
+        if (u == null) return false;
+        foreach (var o in buildQueue) if (o.isRefit && o.refitUnitId == u.id) return true;
+        return false;
+    }
+
+    /// Designs this ship could be refitted to (same model class, researched hull).
+    public static List<ShipDesign> RefitOptions(Unit u)
+    {
+        var list = new List<ShipDesign>();
+        if (u == null) return list;
+        foreach (var d in ShipDesignLibrary.All)
+            if (DesignModelType(d, out var t) && t == u.type && ShipDesignLibrary.HullUnlocked(d.Hull)) list.Add(d);
+        return list;
+    }
+
+    /// Is this ship behind its own design (the design was edited, or research improved what it carries)?
+    public static bool Outdated(Unit u)
+    {
+        if (u == null || !u.FromDesign) return false;
+        var d = ShipDesignLibrary.Find(u.designName);
+        if (d == null) return false;
+        var s = ShipDesignStats.Of(d);
+        s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
+        return hpv != u.designHealth || armor != u.designArmor || attack != u.designAttack
+            || spd != u.designSpeed || sensor != u.designSensor || s.ShieldToUnit() != u.designShield;
+    }
+
+    public static void RefitPrice(ShipDesign d, out int metal, out int energy)
+    {
+        var s = ShipDesignStats.Of(d);
+        metal = ColonyManager.DiscCost(Mathf.RoundToInt(s.metal * RefitCostShare));
+        energy = ColonyManager.DiscCost(Mathf.RoundToInt(s.energy * RefitCostShare));
+    }
+
+    public bool CanRefit(Unit u, ShipDesign d, out string reason)
+    {
+        reason = null;
+        if (u == null || d == null) { reason = "nothing to refit"; return false; }
+        if (u.owner != FactionManager.Player || u.IsDestroyed) { reason = "not your ship"; return false; }
+        if (IsRefitting(u)) { reason = "already on the stocks for a refit"; return false; }
+        if (!DesignModelType(d, out var t) || t != u.type) { reason = $"{d.name} is a different hull class"; return false; }
+        if (u.FromDesign && u.designName == d.name && !Outdated(u)) { reason = "already built to this design"; return false; }
+        var at = u.location;
+        if (at == null || at.owner != FactionManager.Player || at.shipyardLevel < 1)
+        { reason = "dock it at one of your shipyard worlds"; return false; }
+        if (!GameMode.DevMode && at.shipyardLevel < DesignYardLevel(d))
+        { reason = $"needs a level-{DesignYardLevel(d)} shipyard here (this one is level {at.shipyardLevel})"; return false; }
+        // Every other design gate (hull research, part research, a valid layout) is the build gate's.
+        if (!CanBuildDesign(d, out string buildWhy) && !buildWhy.StartsWith("need ")) { reason = buildWhy; return false; }
+        RefitPrice(d, out int cm, out int ce);
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
+        return true;
+    }
+
+    public bool QueueRefit(Unit u, ShipDesign d)
+    {
+        if (!CanRefit(u, d, out _) || !DesignModelType(d, out var type)) return false;
+        RefitPrice(d, out int cm, out int ce);
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;
+        var s = ShipDesignStats.Of(d);
+        s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
+        int level = Mathf.Max(1, Colony.PlayerMaxShipyardLevel());
+        buildQueue.Add(new BuildOrder
+        {
+            id = nextOrderId++,
+            type = type,
+            duration = (6f + 3f * d.size) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)),
+            metalPaid = GameMode.DevMode ? 0 : cm,
+            energyPaid = GameMode.DevMode ? 0 : ce,
+            yardBodyId = u.location != null ? u.location.id : -1,
+            design = d.name, powerOverride = DesignPower(d),
+            designHealth = hpv, designArmor = armor, designAttack = attack, designSpeed = spd, designSensor = sensor,
+            designShield = s.ShieldToUnit(),
+            isRefit = true, refitUnitId = u.id
+        });
+        Schedule();
+        OnBuildChanged?.Invoke();
+        if (GameMode.DevMode) CompleteDevBuilds();
         return true;
     }
 
@@ -475,14 +593,27 @@ public class UnitManager : MonoBehaviour
             if (o.elapsed < o.duration) continue;
 
             buildQueue.RemoveAt(i);
+
+            // A REFIT: the ship already exists — rebuild it to the design rather than roll out a new one.
+            if (o.isRefit)
+            {
+                Unit ship = null;
+                foreach (var cand in units) if (cand != null && cand.id == o.refitUnitId) { ship = cand; break; }
+                if (ship != null && !ship.IsDestroyed)
+                {
+                    ApplyDesign(ship, o);
+                    NotificationManager.Instance?.Push($"{ship.name} refitted",
+                        $"Now built to the current {o.design} design. {o.Power} build power freed.", null, NotifKind.Info);
+                }
+                completed = true;
+                continue;
+            }
+
             var yard = YardFor(o);
             var built = CreateUnit(o.type, FactionManager.Player, yard);
             if (!string.IsNullOrEmpty(o.design) && built != null)
             {
-                built.designName = o.design;
-                built.designHealth = o.designHealth; built.designArmor = o.designArmor;
-                built.designAttack = o.designAttack; built.designSpeed = o.designSpeed; built.designSensor = o.designSensor; built.designShield = o.designShield;
-                built.hp = -1f;   // full, at the design's own hull
+                ApplyDesign(built, o);
                 built.name = $"{o.design} {built.id}";
             }
 
@@ -1667,7 +1798,7 @@ public class UnitManager : MonoBehaviour
                 type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
                 paused = o.paused, metalPaid = o.metalPaid, energyPaid = o.energyPaid,
                 squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0,
-                design = o.design ?? "", power = o.powerOverride,
+                design = o.design ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
                 designHealth = o.designHealth, designArmor = o.designArmor, designAttack = o.designAttack,
                 designSpeed = o.designSpeed, designSensor = o.designSensor, designShield = o.designShield
             });
@@ -1689,7 +1820,7 @@ public class UnitManager : MonoBehaviour
                     id = nextOrderId++, type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
                     paused = d.paused, metalPaid = d.metalPaid, energyPaid = d.energyPaid,
                     squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1,
-                    design = d.design ?? "", powerOverride = d.power,
+                    design = d.design ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
                     designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
                     designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });

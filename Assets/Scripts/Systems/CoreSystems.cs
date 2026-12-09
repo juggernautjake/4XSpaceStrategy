@@ -63,15 +63,7 @@ public static class CoreSystems
             EmpireStart.Ftl = StartingFtl.Hyperlane;
             ShipDesignLibrary.Clear();
             EmpireStart.Apply();
-            // Catalogue warships are now gated by hull techs: an old campaign keeps every class it
-            // already flies, so loading it never takes away a ship it could build before.
-            if (UnitManager.Instance != null)
-                foreach (var u in UnitManager.Instance.Units)
-                {
-                    if (u == null || u.owner != FactionManager.Player) continue;
-                    string hullTech = TechContent.HullTechFor(u.type);
-                    if (hullTech != null) TechManager.Grant(hullTech);
-                }
+            GrantFlownHulls();
             return;
         }
         EmpireStart.Weapon = (StartingWeapon)Mathf.Clamp(d.startWeapon, 0, 2);
@@ -82,6 +74,20 @@ public static class CoreSystems
         DebrisManager.Import(d.debris);
         FactionResearch.Import(d.factionResearch);
         AnomalyResurvey.Import(d.resurveyed);
+        GrantFlownHulls();
+    }
+
+    /// Catalogue warships are gated by hull techs: a loaded campaign keeps every class it already flies,
+    /// so loading never takes away a ship it could build before. Grant skips what is already known.
+    static void GrantFlownHulls()
+    {
+        if (UnitManager.Instance == null) return;
+        foreach (var u in UnitManager.Instance.Units)
+        {
+            if (u == null || u.owner != FactionManager.Player) continue;
+            string hullTech = TechContent.HullTechFor(u.type);
+            if (hullTech != null) TechManager.Grant(hullTech);
+        }
     }
 }
 

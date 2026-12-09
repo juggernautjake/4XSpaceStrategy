@@ -358,7 +358,7 @@ public class ShipDesignStats
         armorOut = Mathf.Max(1, Mathf.RoundToInt(armor * ArmorToUnit));
         attack = Mathf.Max(0, Mathf.RoundToInt(damagePerDay * AttackToUnit));
         speedOut = Mathf.Clamp(Mathf.RoundToInt(speed), 2, 15);
-        sensorOut = Mathf.RoundToInt(sensor);
+        sensorOut = Mathf.RoundToInt(sensor * 1.5f);   // a sensor suite lifts a hull past the fleet default (74)
     }
 
     /// Shield points on the catalogue's scale. -1 = the design has no shield generator: the ship gets

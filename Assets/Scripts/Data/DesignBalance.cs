@@ -229,7 +229,7 @@ public static class DesignBalance
         d.hulls.Add(H("Dreadnought", "Dreadnought", 24, 20, 28, flagship: true, support: false,
             evasion: 0.03f, speed: 4f, components: 12, model: "Dreadnought", unlock: "EN_HULL6"));
         d.hulls.Add(H("Titan", "Titan", 30, 26, 36, flagship: true, support: false,
-            evasion: 0.02f, speed: 3.5f, components: 15, model: "MegaStation", unlock: "EN_HULL7"));
+            evasion: 0.02f, speed: 3.5f, components: 15, model: "Dreadnought", unlock: "EN_HULL7"));
         foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
 
         // Fighter / Bomber
