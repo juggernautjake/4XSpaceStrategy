@@ -473,11 +473,11 @@ public class ColonyManager : MonoBehaviour
         // the next one rather than retroactively.
         SurfaceBuildQueue.Tick(b, dt);
         for (int i = 0; i < 3; i++) researchSplitScratch[i] = 0f;
-        float rate = TechEffects.ResearchRateMult * dt;
-        researchAccum += SurfaceBuildManager.ResearchSplit(b, researchSplitScratch) * rate;
+        float researchRate = TechEffects.ResearchRateMult * dt;
+        researchAccum += SurfaceBuildManager.ResearchSplit(b, researchSplitScratch) * researchRate;
         for (int i = 0; i < 3; i++)
         {
-            researchAccumPool[i] += researchSplitScratch[i] * rate;
+            researchAccumPool[i] += researchSplitScratch[i] * researchRate;
             if (researchAccumPool[i] >= 1f)
             {
                 int q = Mathf.FloorToInt(researchAccumPool[i]);
