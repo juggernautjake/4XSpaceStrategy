@@ -1127,7 +1127,10 @@ public class UnitManager : MonoBehaviour
                 else FinishAction(u, OrderKind.Survey, b);
                 break;
             case OrderKind.Research:
-                if (b != null && Survey.CanDeepSurvey(b, u, out string whyNot))
+                // Declared up front: when b is null the && short-circuits, CanDeepSurvey never runs, and
+                // the else branch below would read an unassigned out variable (CS0165).
+                string whyNot = null;
+                if (b != null && Survey.CanDeepSurvey(b, u, out whyNot))
                 {
                     if (!b.Surveyed)
                     {
