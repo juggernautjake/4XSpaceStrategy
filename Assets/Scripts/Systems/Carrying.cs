@@ -145,9 +145,14 @@ public static class Carrying
             case SurfaceBuildingType.PlanetCapitol: b = 40f; break;
             case SurfaceBuildingType.ColonyShipBase:b = 10f; break;
             case SurfaceBuildingType.Habitat:       b = 30f; break;
+            case SurfaceBuildingType.CityBlock:     b = 42f; break;   // denser than a habitat (2026-12-09)
+            case SurfaceBuildingType.CityCenter:    b = 35f; break;   // ~88% of a capitol
             default: return 0;
         }
-        return Mathf.RoundToInt(b * p.LevelMult * DensityTolerance(SpeciesManager.Current) * DensityTechMult());
+        // PAINTED housing is one record for many tiles: scale by its size like every other painted output
+        // (PlacedBuilding.SizeMult, 1 for anything not drawn), so four habitat tiles painted in one stroke
+        // house as many as four painted one at a time instead of as many as one.
+        return Mathf.RoundToInt(b * p.LevelMult * p.SizeMult * DensityTolerance(SpeciesManager.Current) * DensityTechMult());
     }
 
     /// Everywhere there is to live, summed. Includes a small allowance for people living rough, so a

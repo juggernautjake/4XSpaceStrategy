@@ -67,7 +67,7 @@ public static class SurfaceSynergy
     static bool IsFactory(SurfaceBuildingInfo i) => i.type == SurfaceBuildingType.Factory;
     static bool IsIndustry(SurfaceBuildingInfo i) => IsMine(i) || IsRefinery(i) || IsFactory(i);
     static bool IsHousing(SurfaceBuildingInfo i)
-        => i.type == SurfaceBuildingType.Habitat || i.type == SurfaceBuildingType.Settlement
+        => i.type == SurfaceBuildingType.Habitat || i.type == SurfaceBuildingType.CityBlock || i.type == SurfaceBuildingType.Settlement
         || i.type == SurfaceBuildingType.Town || i.type == SurfaceBuildingType.City;
     // The specialised research buildings (2026-12-09) are laboratories too: a research quarter of mixed
     // facilities shares its people and instruments the same way two labs do.

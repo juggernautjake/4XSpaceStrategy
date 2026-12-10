@@ -5,21 +5,29 @@ using UnityEngine;
 // CAPITAL RANGE (2026-12-08 outline §2) — growth radiates from capitals
 //
 // A world's seat of government (the capitol, or the colony ship base before it) defines a HARD build
-// range: DesignBalance.capitalRange tiles (6), +1 per Civic Planning tech, +3 with a Planetary
-// Administration on the world. Distance is Chebyshev (a square around the seat's footprint), measured
-// from the nearest cell of the seat — the same "from any cell of its own footprint" rule power reach uses.
+// range: DesignBalance.capitalRange tiles (6), +1 per Civic Planning tech (I-IV), +3 with a Planetary
+// Administration on the world — never more than DesignBalance.capitalRangeCap (10). Distance is Chebyshev
+// (a square around the seat's footprint), measured from the nearest cell of the seat — the same "from any
+// cell of its own footprint" rule power reach uses.
+//
+// NEW CITIES (2026-12-09): a City Center (placed with its tech, or a Town upgraded) anchors the same hard
+// range as the seat, and a player-FOUNDED Town (PlacedBuilding.founded) anchors DesignBalance.townRange (3).
+// They are not THE seat (IsSeat stays "the one seat of government": capital storage, the capital city in
+// CityLogistics); IsAnchor/AnchorRange are the "range radiates from here" questions.
 //
 // EXTENDERS: a Logistics Hub reaches DesignBalance.extenderRange (3) from its own footprint, and grown
 // Towns / Cities reach 1 / 2 — civic buildings carry the range outward. A hub must itself stand in range,
 // so the range grows outward one hub at a time.
 //
-// THE SOFT BAND: DesignBalance.softBand (2) tiles past the hard range are buildable at a price — output
-// there runs at softOutputMult (80%) — and the cursor says so. Past the soft band nothing may be built.
+// THE SOFT BAND: DesignBalance.softBand tiles past the hard range are buildable at a price — output there
+// runs at softOutputMult (80%) — and the cursor says so. 0 by default since 2026-12-09 (the player was
+// seeing 6 + 2 = 8 and asked for 6); kept so the sandbox can turn it back on. Past it nothing may be built.
 //
 // EXEMPT: the seat itself (founding, landing — there is no range before it exists), grown settlements
-// (CityGrowth places them), Roads (they connect cities, which are by definition far apart) and Power
-// Nodes (the outline: "power nodes only link separate city power grids"). A world with no seat has no
-// range at all, and Dev Mode ignores it.
+// (CityGrowth places them), new-city founders (Town, City Center — founding a city is how you build
+// somewhere new), Roads (they connect cities, which are by definition far apart) and Power Nodes (the
+// outline: "power nodes only link separate city power grids"). A world with no seat has no range at all,
+// and Dev Mode ignores it.
 // ============================================================================================
 public enum RangeZone { Unrestricted, Inside, Soft, Outside }
 
@@ -41,14 +49,37 @@ public static class CapitalRange
             : FactionResearch.CivicPlanning(b.owner) * DesignBalance.Current.capitalRangePerTech;
         int r = DesignBalance.Current.capitalRange + civic;
         if (b != null && SurfaceBuildManager.CountOf(b, SurfaceBuildingType.PlanetaryAdministration) > 0) r += 3;
+        // The hard cap (2026-12-09): techs and the Administration together never take a seat past it.
+        int cap = DesignBalance.Current.capitalRangeCap;
+        if (cap > 0 && r > cap) r = cap;
         return r;
     }
 
+    /// THE seat of government: the capitol, or the landed colony ship before it. One per world. Use
+    /// IsAnchor for "does build range radiate from this building".
     public static bool IsSeat(SurfaceBuildingType t)
         => t == SurfaceBuildingType.PlanetCapitol || t == SurfaceBuildingType.ColonyShipBase;
 
+    /// A secondary city seat the player founded: a City Center, or a Town placed from the Build tray.
+    public static bool IsCitySeat(PlacedBuilding p)
+        => p != null && (p.Type == SurfaceBuildingType.CityCenter || (p.Type == SurfaceBuildingType.Town && p.founded));
+
+    /// The hard range a building anchors on its own, or -1 if it anchors none (extenders aside).
+    public static int AnchorRange(CelestialBody b, PlacedBuilding p)
+    {
+        if (p == null) return -1;
+        if (IsSeat(p.Type) || p.Type == SurfaceBuildingType.CityCenter) return HardRange(b);
+        if (p.Type == SurfaceBuildingType.Town && p.founded)
+            return Mathf.Min(DesignBalance.Current.townRange, HardRange(b));
+        return -1;
+    }
+
+    /// Does build range radiate from this building as from a seat (the seat, a City Center, a founded Town)?
+    public static bool IsAnchor(PlacedBuilding p) => p != null && (IsSeat(p.Type) || IsCitySeat(p));
+
     public static bool Exempt(SurfaceBuildingType t)
-        => IsSeat(t) || CityGrowth.IsSettlement(t) || t == SurfaceBuildingType.Road || t == SurfaceBuildingType.PowerNode;
+        => IsSeat(t) || CityGrowth.IsSettlement(t) || t == SurfaceBuildingType.CityCenter
+        || t == SurfaceBuildingType.Road || t == SurfaceBuildingType.PowerNode;
 
     static int ExtenderRange(SurfaceBuildingType t)
     {
@@ -72,7 +103,7 @@ public static class CapitalRange
         {
             if (p == null) continue;
             if (IsSeat(p.Type)) seat = true;
-            int r = IsSeat(p.Type) ? hard : ExtenderRange(p.Type);
+            int r = IsSeat(p.Type) ? hard : IsCitySeat(p) ? AnchorRange(b, p) : ExtenderRange(p.Type);
             if (r < 0) continue;
             list.Add(new Anchor { cells = SurfaceBuildingDatabase.Footprint(p), range = r });
         }
@@ -123,8 +154,9 @@ public static class CapitalRange
         why = null;
         if (info == null || Exempt(info.type)) return true;
         if (ZoneAt(b, x, y) != RangeZone.Outside) return true;
-        why = $"outside capital range ({HardRange(b)} tiles from the capitol, +{DesignBalance.Current.softBand} at reduced output) — " +
-              "research Civic Planning or build a Logistics Hub nearer";
+        int soft = DesignBalance.Current.softBand;
+        why = $"outside capital range ({HardRange(b)} tiles from the capitol{(soft > 0 ? $", +{soft} at reduced output" : "")}) — " +
+              "research Civic Planning, build a Logistics Hub nearer, or found a new city (Town)";
         return false;
     }
 

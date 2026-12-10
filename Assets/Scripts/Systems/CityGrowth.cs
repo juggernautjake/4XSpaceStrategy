@@ -19,6 +19,12 @@ using UnityEngine;
 // show up in the infrastructure list. They are not a decorative overlay: they compete for the ground
 // you wanted to mine.
 //
+// PLAYER-FOUNDED TOWNS (2026-12-09): the Town is also placeable now, as the start of a new city
+// (PlacedBuilding.founded). Organic growth leaves those alone — it never promotes them and does not count
+// them as its own settlements; the player upgrades one into a City Center instead. Grown towns are
+// untouched: same type, same footprint, founded = false (the default every older save loads with), so they
+// keep growing Settlement -> Town -> City exactly as before.
+//
 // The whole thing can be switched off (GameConfig.OrganicCityGrowth). Nothing else depends on it —
 // turn it off and worlds simply stay as you built them.
 // ============================================================================================
@@ -150,7 +156,8 @@ public class CityGrowth : MonoBehaviour
 
         if (!b.buildings.Contains((int)BuildingType.City) &&
             SurfaceBuildManager.CountOf(b, SurfaceBuildingType.ColonyShipBase) == 0 &&
-            SurfaceBuildManager.CountOf(b, SurfaceBuildingType.PlanetCapitol) == 0)
+            SurfaceBuildManager.CountOf(b, SurfaceBuildingType.PlanetCapitol) == 0 &&
+            SurfaceBuildManager.CountOf(b, SurfaceBuildingType.CityCenter) == 0)
             return;   // nothing to grow OUT of — a world needs a seat of government first
 
         float live = Liveability(b);
@@ -175,6 +182,7 @@ public class CityGrowth : MonoBehaviour
         foreach (var p in b.placedBuildings)
         {
             if (!IsSettlement(p.Type)) continue;
+            if (p.founded) continue;   // a player-founded town is upgraded by the player, not grown
             int tier = TierOf(p.Type);
             if (tier >= cap) continue;
 
@@ -306,7 +314,7 @@ public class CityGrowth : MonoBehaviour
     public static int CountSettlements(CelestialBody b)
     {
         int n = 0;
-        foreach (var p in SurfaceBuildManager.On(b)) if (IsSettlement(p.Type)) n++;
+        foreach (var p in SurfaceBuildManager.On(b)) if (IsSettlement(p.Type) && !p.founded) n++;
         return n;
     }
 
@@ -321,7 +329,8 @@ public class CityGrowth : MonoBehaviour
         int urban = 0;
         foreach (var p in SurfaceBuildManager.On(b))
             if (IsSettlement(p.Type) || p.Type == SurfaceBuildingType.PlanetCapitol ||
-                p.Type == SurfaceBuildingType.ColonyShipBase)
+                p.Type == SurfaceBuildingType.ColonyShipBase || p.Type == SurfaceBuildingType.CityCenter ||
+                p.Type == SurfaceBuildingType.CityBlock)
                 urban += SurfaceBuildingDatabase.Footprint(p).Count;
         return Mathf.Clamp01(urban / (float)buildable);
     }

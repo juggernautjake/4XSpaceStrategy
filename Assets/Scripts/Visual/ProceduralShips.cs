@@ -60,12 +60,27 @@ public static class ProceduralShips
         if (d == null) return null;
         if (hullMat == null) hullMat = SpaceMaterials.Unlit(new Color(0.22f, 0.25f, 0.30f));
 
-        int w = d.Width, h = d.Height;
+        // Freeform designs (2026-12-09): the hull is the painted tiles, centred on their bounding box.
+        if (!d.Bounds(out int bx0, out int by0, out int bx1, out int by1)) return null;
+        float cx = (bx0 + bx1) * 0.5f, cy = (by0 + by1) * 0.5f;
         var root = new GameObject("Procedural_" + d.name);
         root.transform.SetParent(parent, false);
 
-        // A keel plate under the whole grid, so empty cells still read as hull.
-        var keel = Block(root.transform, hullMat, new Vector3(0f, -0.2f, 0f), new Vector3(h, 0.3f, w));
+        // A keel plate under every painted tile — one block per run of a row, not per tile — so the hull
+        // takes the design's own outline. Hull Frame tiles are this plate and nothing more.
+        GameObject keel = null;
+        var occupied = new HashSet<int>();
+        foreach (var p in d.parts) occupied.Add(p.x * 1000 + p.y);
+        for (int ry = by0; ry <= by1; ry++)
+            for (int rx = bx0; rx <= bx1; rx++)
+            {
+                if (!occupied.Contains(rx * 1000 + ry)) continue;
+                int run = rx;
+                while (run + 1 <= bx1 && occupied.Contains((run + 1) * 1000 + ry)) run++;
+                float midZ = (rx + run) * 0.5f - cx;
+                keel = Block(root.transform, hullMat, new Vector3(ry - cy, -0.2f, midZ), new Vector3(1f, 0.3f, run - rx + 1));
+                rx = run;
+            }
 
         // Each system's facing, read once: a barrel points down its firing arc (2026-12-09).
         var facingOf = new Dictionary<int, int>();
@@ -74,10 +89,10 @@ public static class ProceduralShips
         foreach (var p in d.parts)
         {
             var c = ShipComponents.Get(p.id);
-            if (c == null) continue;
-            // Grid x runs stern (0) to bow (w-1) -> +Z; grid y runs across -> X.
-            float z = p.x - (w - 1) * 0.5f;
-            float x = p.y - (h - 1) * 0.5f;
+            if (c == null || c.id == ShipDesign.FrameId) continue;
+            // Canvas x runs stern to bow -> +Z; canvas y runs across -> X.
+            float z = p.x - cx;
+            float x = p.y - cy;
             float height = c.kind == ComponentKind.Armor ? 0.9f : c.IsWeapon ? 0.6f : 0.7f;
             Block(root.transform, MatFor(c.kind), new Vector3(x, height * 0.5f, z), new Vector3(0.9f, height, 0.9f));
             // A system's PRIMARY tile is its turret or nozzle (the designer's rule): guns and point

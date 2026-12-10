@@ -54,7 +54,7 @@ public class Tech
     public float shareBonus;     // +fraction connected cities share (Logistics Networks)
     public float sensorRange;    // +fractional sensor range
     public int sensorTier;       // sensors level this reaches (re-surveys need DesignBalance.resurveySensorTier)
-    public int fleetLogistics;   // +1 Fleet Logistics level: support capacity and designer component limit
+    public int fleetLogistics;   // +1 Fleet Logistics level: support capacity and designer interior space
 
     // Research capacity this project occupies while it is being studied — the research-side twin of a
     // hull's build power. Derived from its point cost, so a cheap node is something a single small lab

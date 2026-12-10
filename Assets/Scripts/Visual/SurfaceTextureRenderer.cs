@@ -114,8 +114,9 @@ public static class SurfaceTextureRenderer
     // world now draws at 8 texels per cell, a 400x200 at 4 — 8 MB of texture, not 32.
     public const int MapTexelBudget = 2 * 1024 * 1024;
 
-    /// Draw the 500 m elevation contours into the textured surface maps. A view setting, not saved.
-    public static bool ShowContours = true;
+    /// Draw the 500 m elevation contours into the textured surface maps. A view setting, not saved
+    /// (no PlayerPrefs), so every session starts with it OFF — the Terrain Heightmap shortcut turns it on.
+    public static bool ShowContours = false;
 
     public static Texture2D BuildGridTextured(CelestialBody body) => BuildGridTextured(body, MapTexelBudget);
 
@@ -325,14 +326,24 @@ public static class SurfaceTextureRenderer
     //
     // Not on a gas giant: no ground, no height, no shade.
     // ============================================================================================
+    //
+    // THE TOP END IS A SOFT KNEE, NOT A CLAMP (2026-12-09: "high elevation spots are a bit too bright").
+    // The ceiling came down from +45% to +28%, but a hard clamp at the lower ceiling would make every
+    // band above ~5 km the same flat white-ish colour and erase exactly the relief the shade is for. So
+    // the upward step is compressed smoothly toward ShadeMax instead: the first few bands step at almost
+    // the full 5%, and each band higher still reads brighter than the one below, just by less.
+    // The downward side (trenches) is unchanged: linear, clamped at ShadeMin.
+    // ============================================================================================
     public const float ShadePerBand = 0.05f;
-    public const float ShadeMin = 0.55f, ShadeMax = 1.45f;
+    public const float ShadeMin = 0.55f, ShadeMax = 1.28f;
 
     public static float ElevationShade(CelestialBody body, float elevation)
     {
         if (body == null || body.type == CelestialBodyType.GasGiant) return 1f;
         int band = PlanetTerrainGenerator.ContourBand(body, elevation);
-        return Mathf.Clamp(1f + band * ShadePerBand, ShadeMin, ShadeMax);
+        if (band <= 0) return Mathf.Max(1f + band * ShadePerBand, ShadeMin);
+        float headroom = ShadeMax - 1f;
+        return 1f + headroom * (1f - Mathf.Exp(-band * ShadePerBand / headroom));
     }
 
     // ============================================================================================

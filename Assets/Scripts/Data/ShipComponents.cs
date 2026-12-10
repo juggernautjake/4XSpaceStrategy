@@ -166,6 +166,11 @@ public static class ShipComponents
         Thr("thr_grav", "Gravitic Drive", "PH_THR_GRAV", 60, 60, 5.0f, 6.0f, 0.08f, 0.1f, "Falls in any direction.");
 
         // ---- Armour: variants better against specific weapons ----
+        // Hull Frame (2026-12-09, freeform designer): bare structure to shape and join a hull. Armour-class,
+        // so it uses no interior space; no protection; light. Old fixed-grid designs get it in the cells
+        // they left empty (ShipDesign.ConvertLegacy). Always available.
+        Arm(ShipDesign.FrameId, "Hull Frame", "", 1, 0, 0f, 0f, 1f, 1f, 1f,
+            "Bare structure: joins and shapes the hull. No protection, no interior space, little mass.");
         Arm("arm_composite", "Composite Armor", "EN_ARMOR1", 12, 0, 8f, 20f, 1f, 1f, 1f, "Layered plating.");
         Arm("arm_reactive", "Reactive Armor", "EN_ARMOR2", 18, 2, 10f, 22f, 1.5f, 0.9f, 1f, "Strong against kinetic rounds.");
         Arm("arm_ablative", "Ablative Armor", "EN_ARMOR3", 18, 2, 10f, 22f, 0.9f, 1.5f, 1f, "Strong against energy weapons.");

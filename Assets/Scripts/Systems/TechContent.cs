@@ -44,13 +44,15 @@ public static class TechContent
         all.Add(N("SO_STORAGE", "Bulk Storage", TechBranch.Logistics, 1, 50, null,
             "Standardised containers and yards. A planetary capitol holds 5,000 of each material before any yards are added.",
             "Unlocks the 1×1 Storage Facility: +1,000 storage and +1 Labor each.").Start());
+        // Capital range (2026-12-09): 6 tiles from the seat to start, +1 per Civic Planning tech, never more
+        // than DesignBalance.capitalRangeCap (10) with the Planetary Administration included.
         string prev = null;
         for (int i = 1; i <= 4; i++)
         {
             var t = N("SO_CIVIC" + i, "Civic Planning " + Roman(i), TechBranch.Logistics, Mathf.Min(3, 1 + i / 2),
                 40 + 45 * i, prev == null ? new[] { "SO_ROADS" } : new[] { prev },
                 "Zoning, surveying and municipal services reach a little further from the seat of government.",
-                "+1 tile capital build range.");
+                $"+1 tile capital build range (from {DesignBalance.Current.capitalRange}; at most {DesignBalance.Current.capitalRangeCap}).");
             t.capitalRange = 1;
             all.Add(t);
             prev = t.id;
@@ -74,7 +76,13 @@ public static class TechContent
             "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews."));
         all.Add(N("SO_ADMIN", "Planetary Administration", TechBranch.Logistics, 3, 320, new[] { "SO_CIVIC3", "SO_LOGI2" },
             "A seat of government for a whole world. Limited: one per empire.",
-            "Unlocks the Planetary Administration (limited): +3 capital range on its world."));
+            $"Unlocks the Planetary Administration (limited): +3 capital range on its world (at most {DesignBalance.Current.capitalRangeCap})."));
+        // NEW CITIES (2026-12-09). Mid-tier, beside the Logistics Hub on the Civic Planning line: the
+        // other way to build past the capital's reach. A Town (no tech) is the cheap start of a city that
+        // has to grow into this; the tech lets a City Center be placed outright.
+        all.Add(N("SO_CITYCENTER", "Urban Charters", TechBranch.Logistics, 2, 200, new[] { "SO_CIVIC2" },
+            "Charters, planners and a civic hall: a second city founded properly rather than grown from a town.",
+            "Unlocks the City Center: a new city's seat, nearly a Planet Capitol, with the full capital build range around it."));
 
         // ================= ENGINEERING — hulls =================
         all.Add(N("EN_HULL1", "Corvette Hulls", TechBranch.Hulls, 1, 40, null,
@@ -96,9 +104,9 @@ public static class TechContent
             var t = N("EN_FLEET" + i, "Fleet Logistics " + Roman(i), TechBranch.Hulls, i, 90 + 90 * i,
                 i == 1 ? new[] { "EN_HULL2" } : new[] { "EN_FLEET" + (i - 1), i == 2 ? "EN_HULL4" : "EN_HULL5" },
                 "Supply trains, command staff and spares for bigger fleets.",
-                i == 2 ? "+support capacity and component limit; Cruisers may serve as support ships."
-                : i == 3 ? "+support capacity and component limit; Battleships may serve as support ships (escorts for dreadnoughts and titans)."
-                : "+support capacity per flagship and +component limit in the designer.");
+                i == 2 ? "+support capacity and designer interior space; Cruisers may serve as support ships."
+                : i == 3 ? "+support capacity and designer interior space; Battleships may serve as support ships (escorts for dreadnoughts and titans)."
+                : "+support capacity per flagship and +interior space in the designer.");
             t.fleetLogistics = 1;
             all.Add(t);
         }

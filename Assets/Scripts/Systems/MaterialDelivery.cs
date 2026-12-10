@@ -26,7 +26,7 @@ using UnityEngine;
 public static class MaterialDelivery
 {
     public static bool IsStoragePoint(SurfaceBuildingType t)
-        => CapitalRange.IsSeat(t) || CityGrowth.IsSettlement(t)
+        => CapitalRange.IsSeat(t) || CityGrowth.IsSettlement(t) || t == SurfaceBuildingType.CityCenter
         || t == SurfaceBuildingType.StorageDepot || t == SurfaceBuildingType.StorageFacility
         || t == SurfaceBuildingType.LogisticsHub;
 

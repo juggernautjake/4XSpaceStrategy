@@ -5,9 +5,21 @@ using UnityEngine;
 // ============================================================================================
 // SHIP DESIGNS (2026-12-08 outline §8)
 //
-// A design = hull type + role + size + components placed on a grid. The grid follows the planet-surface
-// convention (x across, y down, one component per cell). Its size comes from the hull SIZE, so "editable
-// size" in the designer really does give more room — and costs more, and is slower.
+// A design = hull type + role + size + component tiles painted FREEFORM on an open canvas (2026-12-09;
+// before that a fixed W×H rectangle sized by the hull size). x across, y down, one tile per cell, the bow
+// to the right (+x). The ship's SHAPE is the set of painted tiles, and it must be ONE piece (4-connected).
+//
+// INTERIOR SPACE is a fixed budget per hull class (DesignBalance.InteriorOf: squadrons 12 … battleships
+// 100 … titans 180), plus Fleet Logistics. Every non-armour tile uses one; ARMOUR (and the Hull Frame)
+// uses none but has mass. The size slider no longer changes the interior — it still sets hull HP, cost,
+// mass, spinal damage and shipyard needs.
+//
+// OPEN SPACE: an empty cell joined to the canvas border through empty cells (Outside). An enclosed
+// pocket is not space. A tile is EXTERIOR if it touches open space on a side (Exterior).
+//
+// OLD SAVES (ConvertLegacy): a layout/DTO without the freeform marker is moved onto the canvas, centred,
+// every tile where it was; the cells it left empty become Hull Frame, so the outline, which tiles face
+// space, auto facings and spinal mounts come out exactly as before.
 //
 // COMPONENT SYSTEMS (2026-12-09, Star Ruler 2 on square tiles). Tiles are painted as SYSTEMS: every
 // tile carries a `group` (which system it belongs to) and one tile per system is its PRIMARY — the
@@ -16,28 +28,26 @@ using UnityEngine;
 // them). A system is always one connected run of one component; Normalize keeps it that way.
 //
 // THE GRID RULES, all in Problems/Stats:
-//   - Weapons, point defence and thrusters face OUTWARD: their primary tile must be on the grid's outer
-//     edge (the grid is the whole hull — empty cells are still hull, the keel runs under them — so the
-//     edge is the only place a muzzle or nozzle meets space). A system with no edge tile does not fire /
-//     screen / push. Reactors, shields, bridges, armour and the rest may be fully enclosed. (Point
-//     defence joined the rule 2026-12-09, with firing arcs: a screen turret buried in the hull could
-//     never have had a field of fire to give it.)
+//   - Weapons, point defence and thrusters face OUTWARD: their primary tile must touch open space
+//     DIRECTLY — armour or frame over its face does not count (plating can't cover a muzzle). A system
+//     with no exterior tile does not fire / screen / push. Reactors, shields, bridges, armour and the
+//     rest may be fully enclosed by anything.
 //   - FIRING ARCS (2026-12-09). Every weapon and point-defence system has a FACING — eight steps of 45°,
 //     clockwise from the bow as the designer draws it (bow right, +y down = starboard), stored on its
 //     primary tile — and an ARC width from its component (ArcOf: turrets wide, heavy guns narrow, spinal
 //     along the keel, guided launchers widest; numbers in DesignBalance). Facing 0 on the tile means
-//     AUTO: outward from the edge the primary sits on (bow edge ahead, side edges abeam, stern astern,
-//     corners diagonal), so it follows the primary when it moves, and every layout saved before arcs
-//     reads as auto. A spinal mount always faces ahead. Combat (FiringArcs, CombatManager) fires a mount
-//     only at a target inside its arc, measured against the hull's current heading.
+//     AUTO: outward toward the open space the primary touches (space ahead → ahead, on a side → abeam,
+//     astern → astern, two sides → diagonal), so it follows the primary when it moves, and every layout
+//     saved before arcs reads as auto. A spinal mount always faces ahead. Combat (FiringArcs,
+//     CombatManager) fires a mount only at a target inside its arc, measured against the hull's heading.
 //   - A weapon system's size scales it: n tiles fire as n guns, and every extra tile adds +10% damage
 //     and +3% accuracy to the whole system (cap +50% / +15%) — the old "cluster" bonus, now per painted
 //     system rather than per contiguous blob, so an old layout keeps its numbers (see Normalize).
 //     Everything else is per tile: a 4-tile reactor makes four reactors' power.
-//   - A SPINAL weapon is a one-tile system on the bow edge (rightmost column), one per design; its
-//     damage grows with the hull's size. Hulls under size 6 cannot mount one.
-//   - Component LIMIT (CountWith): unchanged by systems — every non-armour TILE is one slot, armour
-//     plates half a slot. Counting systems instead would have made one 20-tile gun cost a single slot.
+//   - A SPINAL weapon is a one-tile system with nothing of the ship ahead of it in its row (OnBow), one
+//     per design; its damage grows with the hull's size. Hulls under size 6 cannot mount one.
+//   - INTERIOR (InteriorWith): every non-armour TILE is one, armour none. Counting systems instead would
+//     have made one 20-tile gun cost a single tile.
 // ============================================================================================
 [System.Serializable]
 public class ShipDesignPart
@@ -68,23 +78,141 @@ public class ShipDesign
     public HullBalance Hull => DesignBalance.Hull(hull);
     public RoleBalance Role => DesignBalance.Role(role);
 
-    // ---- Grid geometry ----
-    /// Cells for a given size: 6 + 3 per size point — a fighter has 9, a titan ~96.
-    public static void GridFor(int size, out int w, out int h)
+    // ---- The canvas (freeform, 2026-12-09) ----
+    /// The open design canvas, in tiles: room for the largest hull's interior and its armour in any
+    /// reasonable shape. Bow = +x (right), +y (down) = starboard.
+    public const int CanvasW = 40, CanvasH = 28;
+    /// Bare structure (ShipComponents): armour-class, so it uses no interior space. An old fixed-grid
+    /// design gets it in the cells it left empty (ConvertLegacy).
+    public const string FrameId = "hull_frame";
+
+    public static bool InCanvas(int x, int y) => x >= 0 && y >= 0 && x < CanvasW && y < CanvasH;
+    public bool InGrid(int x, int y) => InCanvas(x, y);
+
+    /// Armour (and the hull frame) is the ship's skin: no interior space, but mass.
+    public static bool IsArmour(ComponentDef c) => c != null && c.kind == ComponentKind.Armor;
+
+    // Open space, cached against the shape (ShapeSig): parts is a public list edited in place, so the
+    // cache is checked by content, not by a dirty flag someone could forget to set.
+    bool[] outsideMask;
+    long outsideSig = long.MinValue;
+
+    long ShapeSig()
     {
-        int cells = 6 + 3 * Mathf.Max(1, size);
-        w = Mathf.CeilToInt(Mathf.Sqrt(cells * 1.6f));
-        h = Mathf.CeilToInt(cells / (float)w);
-        if (h < 2) h = 2;
+        unchecked
+        {
+            long a = parts.Count * 1000003L, b = 0, s = 0;
+            foreach (var p in parts) { long k = Key(p.x, p.y) + 7; s += k; b ^= k * 2654435761L; a += k * k; }
+            return a * 31 + b * 17 + s;
+        }
     }
 
-    public int Width { get { GridFor(size, out int w, out _); return w; } }
-    public int Height { get { GridFor(size, out _, out int h); return h; } }
-    public bool InGrid(int x, int y) => x >= 0 && y >= 0 && x < Width && y < Height;
-    public bool OnEdge(int x, int y) => x == 0 || y == 0 || x == Width - 1 || y == Height - 1;
-    public bool OnBow(int x) => x == Width - 1;
-    /// Does this tile face space? The grid's outer edge (see the header for why only the edge).
-    public bool Exterior(int x, int y) => InGrid(x, y) && OnEdge(x, y);
+    /// Is this cell open SPACE — empty, and joined to the canvas border through empty cells? A pocket
+    /// enclosed by the hull is empty but not space. Off the canvas is space.
+    public bool Outside(int x, int y)
+    {
+        if (!InCanvas(x, y)) return true;
+        return OutsideMap()[y * CanvasW + x];
+    }
+
+    /// The whole open-space mask (index y * CanvasW + x), rebuilt only when the shape changed. For callers
+    /// that test many cells at once: one shape check instead of one per cell. Read it, don't write it.
+    public bool[] OutsideMap()
+    {
+        long sig = ShapeSig();
+        if (outsideMask == null || sig != outsideSig)
+        {
+            outsideSig = sig;
+            if (outsideMask == null) outsideMask = new bool[CanvasW * CanvasH];
+            System.Array.Clear(outsideMask, 0, outsideMask.Length);
+            var filled = new bool[CanvasW * CanvasH];
+            foreach (var p in parts) if (InCanvas(p.x, p.y)) filled[p.y * CanvasW + p.x] = true;
+            var open = new Queue<int>();
+            void Seed(int sx, int sy)
+            {
+                int k = sy * CanvasW + sx;
+                if (!filled[k] && !outsideMask[k]) { outsideMask[k] = true; open.Enqueue(k); }
+            }
+            for (int bx = 0; bx < CanvasW; bx++) { Seed(bx, 0); Seed(bx, CanvasH - 1); }
+            for (int by = 0; by < CanvasH; by++) { Seed(0, by); Seed(CanvasW - 1, by); }
+            while (open.Count > 0)
+            {
+                int cur = open.Dequeue();
+                int ix = cur % CanvasW, iy = cur / CanvasW;
+                if (ix > 0) Seed(ix - 1, iy);
+                if (ix < CanvasW - 1) Seed(ix + 1, iy);
+                if (iy > 0) Seed(ix, iy - 1);
+                if (iy < CanvasH - 1) Seed(ix, iy + 1);
+            }
+        }
+        return outsideMask;
+    }
+
+    /// Does this tile touch open space on a side? Armour and frame are hull, not space: a gun with
+    /// plating over every face does not.
+    public bool Exterior(int x, int y)
+    {
+        if (!InCanvas(x, y)) return false;
+        var m = OutsideMap();   // one shape check for all four sides
+        return x + 1 >= CanvasW || m[y * CanvasW + x + 1]
+            || x - 1 < 0 || m[y * CanvasW + x - 1]
+            || y + 1 >= CanvasH || m[(y + 1) * CanvasW + x]
+            || y - 1 < 0 || m[(y - 1) * CanvasW + x];
+    }
+
+    /// The spinal-mount test: nothing of the ship ahead (+x) of this cell in its row.
+    public bool OnBow(int x, int y)
+    {
+        if (!InCanvas(x, y)) return false;
+        foreach (var p in parts) if (p.y == y && p.x > x) return false;
+        return true;
+    }
+
+    /// The painted tiles' bounding box (false, and all zero, for an empty design).
+    public bool Bounds(out int x0, out int y0, out int x1, out int y1)
+    {
+        if (parts.Count == 0) { x0 = y0 = x1 = y1 = 0; return false; }
+        x0 = y0 = int.MaxValue; x1 = y1 = int.MinValue;
+        foreach (var p in parts)
+        {
+            if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x;
+            if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+        }
+        return true;
+    }
+
+    /// How many separate pieces the hull is in (tiles join edge to edge; corners don't). `largest` =
+    /// the cells (Key) of the biggest piece. 0 for an empty design.
+    public int Pieces(out HashSet<int> largest)
+    {
+        largest = new HashSet<int>();
+        var occupied = new HashSet<int>();
+        foreach (var p in parts) occupied.Add(Key(p.x, p.y));
+        var seen = new HashSet<int>();
+        int n = 0;
+        foreach (var p in parts)
+        {
+            int k0 = Key(p.x, p.y);
+            if (!seen.Add(k0)) continue;
+            n++;
+            var piece = new HashSet<int> { k0 };
+            var q = new Queue<Vector2Int>();
+            q.Enqueue(new Vector2Int(p.x, p.y));
+            while (q.Count > 0)
+            {
+                var at = q.Dequeue();
+                foreach (var dir in Dirs)
+                {
+                    int nx = at.x + dir.x, ny = at.y + dir.y, k = Key(nx, ny);
+                    if (occupied.Contains(k) && seen.Add(k)) { piece.Add(k); q.Enqueue(new Vector2Int(nx, ny)); }
+                }
+            }
+            if (piece.Count > largest.Count) largest = piece;
+        }
+        return n;
+    }
+
+    public int Pieces() => Pieces(out _);
 
     /// Weapons, point defence and drives must face outward; everything else may be buried in the hull.
     public static bool NeedsExterior(ComponentDef c)
@@ -110,14 +238,17 @@ public class ShipDesign
         return Mathf.Clamp(a, 1f, 360f);
     }
 
-    /// The AUTO facing of a primary at (x, y): outward from the edge it sits on, in 45° steps clockwise
-    /// from the bow (+x). Atan2 on the grid's own axes, where +y (down) is starboard, gives exactly that;
-    /// an interior tile (a primary that should not be there) faces ahead.
+    /// The AUTO facing of a primary at (x, y): toward the open space it touches, in 45° steps clockwise
+    /// from the bow (+x). Atan2 on the canvas's own axes, where +y (down) is starboard, gives exactly that
+    /// (space on two adjacent sides = diagonal). Space on two OPPOSITE sides cancels: then the first open
+    /// side of ahead / starboard / port / astern. An enclosed tile (a primary that should not be there)
+    /// faces ahead. On an old design's filled rectangle this is exactly the old edge rule.
     public int AutoFacing(int x, int y)
     {
-        int dx = x == Width - 1 ? 1 : x == 0 ? -1 : 0;
-        int dy = y == Height - 1 ? 1 : y == 0 ? -1 : 0;
-        if (dx == 0 && dy == 0) return 0;
+        bool r = Outside(x + 1, y), l = Outside(x - 1, y), dn = Outside(x, y + 1), up = Outside(x, y - 1);
+        int dx = (r ? 1 : 0) - (l ? 1 : 0);
+        int dy = (dn ? 1 : 0) - (up ? 1 : 0);
+        if (dx == 0 && dy == 0) return r ? 0 : dn ? 90 : up ? 270 : l ? 180 : 0;
         int deg = Mathf.RoundToInt(Mathf.Atan2(dy, dx) * Mathf.Rad2Deg / 45f) * 45;
         return ((deg % 360) + 360) % 360;
     }
@@ -176,7 +307,7 @@ public class ShipDesign
     public bool PrimaryOk(ComponentDef c, int x, int y)
     {
         if (c == null) return true;
-        if (c.spinal) return OnBow(x);
+        if (c.spinal) return OnBow(x, y);
         return !NeedsExterior(c) || Exterior(x, y);
     }
 
@@ -217,7 +348,10 @@ public class ShipDesign
     /// its firing-arc facing (ShipDesignPart.facing, written only when set — an auto facing writes
     /// nothing, so a design nobody turned snapshots exactly as before arcs and is not "outdated").
     /// Ids never contain '|', '@', ',', ';', '#', '*' or '/'. Layouts from before systems have no `#g`;
-    /// FromLayout reads every form.
+    /// FromLayout reads every form. A trailing "|F" marks canvas (freeform) coordinates; a layout without
+    /// it is on the old fixed grid and is converted when read (ConvertLegacy).
+    public const string FreeformMark = "F";
+
     public string LayoutSnapshot()
     {
         var sb = new StringBuilder();
@@ -231,18 +365,20 @@ public class ShipDesign
             if (p.primary) sb.Append('*');
             if (p.primary && p.facing > 0) sb.Append('/').Append(p.facing);
         }
+        sb.Append('|').Append(FreeformMark);
         return sb.ToString();
     }
 
     /// Rebuild a design from LayoutSnapshot's text (null if it can't be read). Old, group-less layouts
-    /// come back with their systems rebuilt by Normalize, so their stats are what they were. `migrate`
-    /// applies the load-time rule updates (MigrateRules); the designer's undo passes false, so stepping
-    /// back through an edit never moves a tile the player left where it was.
-    public static ShipDesign FromLayout(string text, string name, bool migrate = true)
+    /// come back with their systems rebuilt by Normalize, so their stats are what they were; layouts
+    /// from the fixed grid (no "|F") are moved onto the canvas by ConvertLegacy. The designer's undo only
+    /// ever holds freeform snapshots, so stepping back never moves a tile.
+    public static ShipDesign FromLayout(string text, string name)
     {
         if (string.IsNullOrEmpty(text)) return null;
         var f = text.Split('|');
         if (f.Length < 4 || !int.TryParse(f[2], out int sz)) return null;
+        bool freeform = f.Length >= 5 && f[4] == FreeformMark;
         var d = new ShipDesign { name = name ?? "", hull = f[0], role = f[1], size = sz };
         if (f[3].Length > 0)
             foreach (var item in f[3].Split(';'))
@@ -269,27 +405,51 @@ public class ShipDesign
                 if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
                     d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary, facing = facing });
             }
+        if (!freeform) d.ConvertLegacy();
         d.Normalize();
-        if (migrate) d.MigrateRules();
         return d;
     }
 
-    /// Rules that changed under saved designs, applied when a design or a built ship's layout is LOADED
-    /// (FromDTO, FromLayout) — never during editing, where moving a tile behind the player's back would
-    /// be a bug. Both the library copy and every ship's built layout go through the same steps from the
-    /// same text, so they still compare equal (UnitManager.Outdated). True if anything moved.
-    ///   2026-12-09: point defence must reach the outer edge. An enclosed PD run is moved to a free edge
-    ///   cell, or swapped with an edge tile that has no facing rule — PD counts per tile, so moving it
-    ///   changes nothing but where its turret looks out (the same RehomeEnclosed step that moves a legacy layout's buried drives).
-    public bool MigrateRules()
+    // ---- Old saves: the fixed rectangle (before the freeform canvas, 2026-12-09) ----
+    /// The old grid for a size: 6 + 3 cells per size point, about 1.6 : 1.
+    public static void LegacyGridFor(int size, out int w, out int h)
     {
-        bool moved = RehomeEnclosed(c => c.kind == ComponentKind.PointDefense);
-        if (moved) Normalize();
-        return moved;
+        int cells = 6 + 3 * Mathf.Max(1, size);
+        w = Mathf.CeilToInt(Mathf.Sqrt(cells * 1.6f));
+        h = Mathf.CeilToInt(cells / (float)w);
+        if (h < 2) h = 2;
     }
 
-    /// Drop parts that fell outside the grid after a size change (or name a component that no longer
-    /// exists), then re-knit the systems that may have split.
+    /// A design saved on the old fixed W×H grid, moved onto the open canvas. Applied when a design or a
+    /// built ship's layout is LOADED (FromDTO, FromLayout) — never during editing. The library copy and
+    /// every ship's built layout go through the same steps from the same text, so they still compare
+    /// equal (UnitManager.Outdated).
+    ///   1. The old load-time rules, on the old rectangle: a group-less (pre-systems) layout's buried
+    ///      drives, and any buried point defence, move to the rectangle's rim, as they always did.
+    ///   2. Every tile keeps its place; the rectangle is centred on the canvas.
+    ///   3. The cells it left EMPTY become Hull Frame. On the old grid an empty cell was still hull (the
+    ///      keel ran under it) and only the rim met space, so this keeps the outline, which tiles face
+    ///      space, every auto facing and every spinal mount exactly as they were, and the hull in one
+    ///      piece. Frame uses no interior space and adds a little mass.
+    /// Tiles outside the old rectangle (only a hand-edited file could hold one) are dropped.
+    public void ConvertLegacy()
+    {
+        LegacyGridFor(size, out int w, out int h);
+        parts.RemoveAll(p => p == null || p.x < 0 || p.y < 0 || p.x >= w || p.y >= h);
+        if (parts.Count == 0) return;
+        bool groupless = parts.TrueForAll(p => p.group <= 0);
+        if (groupless) LegacyRehome(c => c.kind == ComponentKind.Thruster, w, h);
+        LegacyRehome(c => c.kind == ComponentKind.PointDefense, w, h);
+        int ox = (CanvasW - w) / 2, oy = (CanvasH - h) / 2;
+        var taken = new HashSet<int>();
+        foreach (var p in parts) { p.x += ox; p.y += oy; taken.Add(Key(p.x, p.y)); }
+        for (int ly = 0; ly < h; ly++)
+            for (int lx = 0; lx < w; lx++)
+                if (taken.Add(Key(ox + lx, oy + ly))) parts.Add(new ShipDesignPart { x = ox + lx, y = oy + ly, id = FrameId });
+    }
+
+    /// Drop parts off the canvas (or naming a component that no longer exists), then re-knit the
+    /// systems that may have split.
     public void Trim()
     {
         parts.RemoveAll(p => !InGrid(p.x, p.y) || ShipComponents.Get(p.id) == null);
@@ -338,25 +498,23 @@ public class ShipDesign
         return sys[0];
     }
 
-    /// Does this system meet its facing rule — any tile on the outer edge (spinal: on the bow)?
-    /// "Any tile", not "the primary": the old rule let a gun bank reach the edge through its own cells,
-    /// and a primary that has slipped inward is a Problem to fix, not a gun that silently stops firing.
+    /// Does this system meet its facing rule — any tile touching open space (spinal: clear ahead)?
+    /// "Any tile", not "the primary": a gun bank may reach space through its own cells, and a primary
+    /// that has slipped inward is a Problem to fix, not a gun that silently stops firing.
     public bool SystemExposed(List<ShipDesignPart> sys)
     {
         if (sys == null || sys.Count == 0) return false;
         var c = ShipComponents.Get(sys[0].id);
         if (c == null) return false;
-        if (c.spinal) { foreach (var p in sys) if (OnBow(p.x)) return true; return false; }
+        if (c.spinal) { foreach (var p in sys) if (OnBow(p.x, p.y)) return true; return false; }
         if (!NeedsExterior(c)) return true;
         foreach (var p in sys) if (Exterior(p.x, p.y)) return true;
         return false;
     }
 
     /// Put the design's systems in order, after any edit or load:
-    ///   1. A LEGACY layout (no tile has a system — saved before systems existed): a thruster run that
-    ///      never reaches the edge is moved to a free edge cell, or swapped with an edge tile that has no
-    ///      facing rule. Drives had no rule then, so without this an old ship would lose its speed;
-    ///      moving a tile changes nothing else (stats are per tile, and weapons are never moved).
+    ///   1. (Was: a pre-systems layout's buried drives moved to the edge. That is now part of
+    ///      ConvertLegacy, which runs on the old rectangle before the design reaches the canvas.)
     ///   2. Tiles with no system join their connected same-component neighbours: every old contiguous
     ///      blob becomes ONE system, which is exactly the old weapon cluster, so damage and accuracy
     ///      bonuses come out the same as before. (One system per TILE would have dropped every cluster
@@ -372,13 +530,6 @@ public class ShipDesign
         foreach (var p in parts) cell[Key(p.x, p.y)] = p;
         if (cell.Count != parts.Count) parts.RemoveAll(p => cell[Key(p.x, p.y)] != p);
         ShipDesignPart Get(int x, int y) => cell.TryGetValue(Key(x, y), out var hit) ? hit : null;
-
-        bool legacy = parts.Count > 0 && parts.TrueForAll(p => p.group <= 0);
-        if (legacy && RehomeEnclosed(c => c.kind == ComponentKind.Thruster))
-        {
-            cell.Clear();
-            foreach (var p in parts) cell[Key(p.x, p.y)] = p;
-        }
 
         int next = NextGroup();
         // 2. ungrouped runs
@@ -463,25 +614,27 @@ public class ShipDesign
         return best;
     }
 
-    /// Step 1 of Normalize (thrusters, legacy layouts) and MigrateRules (point defence): every tile of
-    /// a `which` component whose run never reaches the edge moves to the edge. True if anything moved.
-    bool RehomeEnclosed(System.Predicate<ComponentDef> which)
+    static bool LegacyEdge(int x, int y, int w, int h) => x == 0 || y == 0 || x == w - 1 || y == h - 1;
+
+    /// ConvertLegacy step 1, on the old w×h rectangle (old coordinates): every tile of a `which`
+    /// component whose run never reaches the rim moves to the rim. True if anything moved.
+    bool LegacyRehome(System.Predicate<ComponentDef> which, int w, int h)
     {
         bool moved = false;
         foreach (var t in parts)
         {
             var c = ShipComponents.Get(t.id);
-            if (c == null || !which(c) || RunReachesEdge(t)) continue;
+            if (c == null || !which(c) || LegacyRunReachesEdge(t, w, h)) continue;
             // A free edge cell, stern first; else an edge tile with no facing rule, stern first.
             Vector2Int? to = null; ShipDesignPart swap = null;
-            for (int x = 0; x < Width && to == null; x++)
-                for (int y = 0; y < Height && to == null; y++)
-                    if (OnEdge(x, y) && At(x, y) == null) to = new Vector2Int(x, y);
+            for (int x = 0; x < w && to == null; x++)
+                for (int y = 0; y < h && to == null; y++)
+                    if (LegacyEdge(x, y, w, h) && At(x, y) == null) to = new Vector2Int(x, y);
             if (to == null)
-                for (int x = 0; x < Width && swap == null; x++)
-                    for (int y = 0; y < Height && swap == null; y++)
+                for (int x = 0; x < w && swap == null; x++)
+                    for (int y = 0; y < h && swap == null; y++)
                     {
-                        if (!OnEdge(x, y)) continue;
+                        if (!LegacyEdge(x, y, w, h)) continue;
                         var e = At(x, y);
                         var ec = e != null ? ShipComponents.Get(e.id) : null;
                         if (ec != null && !NeedsExterior(ec) && !ec.spinal) swap = e;
@@ -497,8 +650,8 @@ public class ShipDesign
         return moved;
     }
 
-    /// Does this tile's same-component run (within its own system, once it has one) touch the edge?
-    bool RunReachesEdge(ShipDesignPart start)
+    /// Does this tile's same-component run (within its own system, once it has one) touch the old rim?
+    bool LegacyRunReachesEdge(ShipDesignPart start, int w, int h)
     {
         var seen = new HashSet<int>();
         var q = new Queue<Vector2Int>();
@@ -506,11 +659,11 @@ public class ShipDesign
         while (q.Count > 0)
         {
             var c = q.Dequeue();
-            if (OnEdge(c.x, c.y)) return true;
+            if (LegacyEdge(c.x, c.y, w, h)) return true;
             foreach (var d in Dirs)
             {
                 int nx = c.x + d.x, ny = c.y + d.y;
-                if (!InGrid(nx, ny) || !seen.Add(Key(nx, ny))) continue;
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h || !seen.Add(Key(nx, ny))) continue;
                 var p = At(nx, ny);
                 if (p != null && p.id == start.id && (start.group <= 0 || p.group == start.group)) q.Enqueue(new Vector2Int(nx, ny));
             }
@@ -518,37 +671,53 @@ public class ShipDesign
         return false;
     }
 
-    // ---- Limits ----
-    public int ComponentLimit
+    // ---- Interior space ----
+    /// The hull class's interior budget (DesignBalance.InteriorOf — NOT scaled by the size slider) plus
+    /// Fleet Logistics.
+    public int InteriorBudget
     {
         get
         {
             var h = Hull; if (h == null) return 0;
-            float scale = h.size > 0 ? size / (float)h.size : 1f;
-            return Mathf.Max(1, Mathf.RoundToInt(h.baseComponents * scale))
+            return Mathf.Max(1, DesignBalance.InteriorOf(h))
                  + TechEffects.FleetLogisticsLevel * DesignBalance.Current.componentLimitPerTech;
         }
     }
 
-    public int CountedComponents => CountWith(null, -1, -1);
+    /// Interior tiles in use: every non-armour tile. Armour and the hull frame use none.
+    public int InteriorUsed => InteriorWith(null, -1, -1);
 
-    /// Slots used if `id` were placed at (x, y) (null = as the design stands): every non-armour part is
-    /// one slot, armour plates half a slot each (rounded up).
-    public int CountWith(string id, int x, int y)
+    /// Armour-class tiles (plates and frame), for readouts.
+    public int ArmourTiles
     {
-        int n = 0, plates = 0;
+        get { int n = 0; foreach (var p in parts) if (IsArmour(ShipComponents.Get(p.id))) n++; return n; }
+    }
+
+    /// Interior used if `id` were placed at (x, y) (null = as the design stands).
+    public int InteriorWith(string id, int x, int y)
+    {
+        int n = 0;
         foreach (var p in parts)
         {
             if (id != null && p.x == x && p.y == y) continue;   // the cell being replaced
-            var c = ShipComponents.Get(p.id); if (c == null) continue;
-            if (c.kind == ComponentKind.Armor) plates++; else n++;
+            var c = ShipComponents.Get(p.id);
+            if (c != null && !IsArmour(c)) n++;
         }
         if (id != null)
         {
             var nc = ShipComponents.Get(id);
-            if (nc != null) { if (nc.kind == ComponentKind.Armor) plates++; else n++; }
+            if (nc != null && !IsArmour(nc)) n++;
         }
-        return n + (plates + 1) / 2;
+        return n;
+    }
+
+    /// A tile's mass (DesignBalance): armour heavy, frame light, everything else in between.
+    public static float TileMass(ComponentDef c)
+    {
+        var b = DesignBalance.Current;
+        if (c == null) return 0f;
+        if (c.id == FrameId) return b.frameTileMass;
+        return IsArmour(c) ? b.armourTileMass : b.componentTileMass;
     }
 
     // ---- Placement ----
@@ -558,7 +727,7 @@ public class ShipDesign
         var c = ShipComponents.Get(id);
         var h = Hull;
         if (c == null || h == null) { why = "unknown component"; return false; }
-        if (!InGrid(x, y)) { why = "outside the hull"; return false; }
+        if (!InGrid(x, y)) { why = "off the design canvas"; return false; }
         if (!ShipComponents.Unlocked(c)) { why = $"not researched"; return false; }
         if (!ShipComponents.AllowedOn(c, h, out why)) return false;
         // The DESIGN's size, not the hull's nominal one: a size-5 destroyer is too small for a spinal mount.
@@ -566,16 +735,16 @@ public class ShipDesign
         var existing = At(x, y);
         if (c.spinal)
         {
-            if (!OnBow(x)) { why = "spinal weapons sit on the bow edge (right-hand column)"; return false; }
+            if (!OnBow(x, y)) { why = "a spinal mount needs nothing of the ship ahead of it in its row (it fires along the keel)"; return false; }
             foreach (var p in parts)
             {
                 var pc = ShipComponents.Get(p.id);
                 if (pc != null && pc.spinal && p != existing) { why = "one spinal weapon per design"; return false; }
             }
         }
-        int after = CountWith(id, x, y);
-        if (after > ComponentLimit && after > CountedComponents)
-        { why = $"component limit {ComponentLimit} reached (two armour plates fill one slot; Fleet Logistics raises it)"; return false; }
+        int after = InteriorWith(id, x, y);
+        if (after > InteriorBudget && after > InteriorUsed)
+        { why = $"interior space full ({InteriorUsed} / {InteriorBudget}) — armour and hull frame use none; Fleet Logistics adds more"; return false; }
         return true;
     }
 
@@ -603,8 +772,8 @@ public class ShipDesign
         }
         if (group <= 0 && !PrimaryOk(c, x, y))
         {
-            why = c.spinal ? "spinal weapons sit on the bow edge (right-hand column)"
-                           : $"a {c.name}'s {MountName(c)} must face space: start it on the hull's outer edge";
+            why = c.spinal ? "a spinal mount needs nothing of the ship ahead of it in its row"
+                           : $"a {c.name}'s {MountName(c)} must touch open space: start it on the outside of the hull (not behind armour)";
             return false;
         }
         bool fresh = group <= 0;
@@ -631,7 +800,7 @@ public class ShipDesign
         if (from == to) return false;
         var c = ShipComponents.Get(to.id);
         if (!PrimaryOk(c, toX, toY))
-        { why = c != null && c.spinal ? "a spinal muzzle stays on the bow" : $"the {MountName(c)} must face space: pick a tile on the outer edge"; return false; }
+        { why = c != null && c.spinal ? "a spinal muzzle stays on the bow" : $"the {MountName(c)} must touch open space: pick a tile on the outside of the hull"; return false; }
         // The facing rides with the turret: a battery the player turned stays turned; an auto one now
         // faces out of its new edge.
         int keep = from.facing;
@@ -674,7 +843,10 @@ public class ShipDesign
         if (size < h.minSize || size > h.maxSize) list.Add($"size must be {h.minSize}–{h.maxSize}");
         var role0 = Role;
         if (role0 == null || role0.hull != hull) list.Add("pick a role");
-        if (CountedComponents > ComponentLimit) list.Add($"{CountedComponents} components, limit {ComponentLimit}");
+        int used = InteriorUsed, budget = InteriorBudget;
+        if (used > budget) list.Add($"interior space {used} / {budget}: {used - budget} tile{(used - budget == 1 ? "" : "s")} over (armour and hull frame use none)");
+        int pieces = Pieces();
+        if (pieces > 1) list.Add($"the hull is in {pieces} separate pieces: every tile must join the rest edge to edge (paint Hull Frame to connect them)");
         foreach (var sys in Systems())
         {
             var c = ShipComponents.Get(sys[0].id);
@@ -683,14 +855,14 @@ public class ShipDesign
             string at = $"{prim.x + 1},{prim.y + 1}";
             if (c.spinal)
             {
-                if (!OnBow(prim.x)) list.Add($"{c.name} must be on the bow edge");
+                if (!OnBow(prim.x, prim.y)) list.Add($"{c.name} needs nothing of the ship ahead of it in its row");
                 if (sys.Count > 1) list.Add($"{c.name} is a single tile");
                 if (size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
             }
             else if (NeedsExterior(c))
             {
-                if (!SystemExposed(sys)) list.Add($"{c.name} at {at} has no tile on the hull's outer edge");
-                else if (!PrimaryOk(c, prim.x, prim.y)) list.Add($"{c.name} at {at}: its {MountName(c)} must be on the outer edge (drag it there)");
+                if (!SystemExposed(sys)) list.Add($"{c.name} at {at} has no tile touching open space (armour over its face doesn't count)");
+                else if (!PrimaryOk(c, prim.x, prim.y)) list.Add($"{c.name} at {at}: its {MountName(c)} must touch open space (drag it there)");
             }
             if (!ShipComponents.AllowedOn(c, h, out string why)) list.Add($"{c.name}: {why}");
         }
@@ -742,6 +914,10 @@ public class ShipDesignStats
 {
     public float powerUse, powerGen, powerFactor = 1f;
     public float sensor, hp, armor, shield, shieldRegen, speed, evasion, supply;
+    /// Mass (hull size × hullMassPerSize + every tile's TileMass — armour included, though it uses no
+    /// interior), the thrust that reaches space (drives with an exterior tile, after power), and
+    /// acceleration = thrust / mass. Speed and evasion are read from them.
+    public float mass, thrust, acceleration;
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float vsKinetic = 1f, vsEnergy = 1f, vsExplosive = 1f;
@@ -761,6 +937,7 @@ public class ShipDesignStats
         s.metal = h.metalPerSize * size; s.energy = h.energyPerSize * size;
         s.hp = h.baseHp + h.hpPerSize * size; s.armor = h.armorPerSize * size;
         s.sensor = 25f + 2f * size;
+        s.mass = size * DesignBalance.Current.hullMassPerSize;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
 
         // Per TILE, as always: a system's size scales its effect linearly. The only system-level rule
@@ -781,6 +958,7 @@ public class ShipDesignStats
             {
                 var c = ShipComponents.Get(p.id); if (c == null) continue;
                 s.metal += c.metal; s.energy += c.energy;
+                s.mass += ShipDesign.TileMass(c);
                 if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power;
                 s.supply += c.supply;
                 s.hp += c.hp; s.armor += c.armor; s.shield += c.shield; s.shieldRegen += c.shieldRegen;
@@ -808,9 +986,14 @@ public class ShipDesignStats
         // NOT x TechEffects.SensorRangeMult: the fog (Visibility.PlayerSensorsSee) applies the Sensors techs
         // to every ship at run time, so baking them in here counted them twice for a designed ship.
         s.sensor *= 1f + r.sensors;
-        // Speed: thrust against mass (size). Diminishing, so stacking thrusters helps but never doubles twice.
-        s.speed = h.baseSpeed * (1f + Mathf.Sqrt(thrust * s.powerFactor / (size * 1.5f))) * (1f + r.speed);
-        s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(size)) * (1f + r.evasion), 0f, 0.75f);
+        // Speed: thrust against MASS (hull size + tiles, armour heaviest). Diminishing, so stacking thrusters
+        // helps but never doubles twice. With no tiles the mass is size × 1.5, the old formula exactly.
+        float massPerSize = Mathf.Max(0.01f, DesignBalance.Current.hullMassPerSize);
+        s.mass = Mathf.Max(0.1f, s.mass);
+        s.thrust = thrust * s.powerFactor;
+        s.acceleration = s.thrust / s.mass;
+        s.speed = h.baseSpeed * (1f + Mathf.Sqrt(s.acceleration)) * (1f + r.speed);
+        s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(s.mass / massPerSize)) * (1f + r.evasion), 0f, 0.75f);
         s.hangar *= 1f + r.hangar;
         s.command *= 1f + r.command;
         float pdMult = 1f + r.pointDefense;
@@ -924,7 +1107,7 @@ public class ShipDesignStats
     public string Summary()
     {
         var sb = new StringBuilder();
-        sb.Append($"HP {hp:0} · Armour {armor:0} · Shields {shield:0} (+{shieldRegen:0.#}/day) · Speed {speed:0.#} · Evasion {evasion * 100f:0}%");
+        sb.Append($"HP {hp:0} · Armour {armor:0} · Shields {shield:0} (+{shieldRegen:0.#}/day) · Speed {speed:0.#} · Mass {mass:0.#} · Evasion {evasion * 100f:0}%");
         sb.Append($" · Sensors {sensor:0} · {damagePerDay:0} dmg/day · Power {powerUse:0.#}/{powerGen:0.#}");
         return sb.ToString();
     }
@@ -943,6 +1126,9 @@ public class ShipDesignDTO
     public string name, hull, role;
     public int size;
     public bool isDefault;
+    /// 1 = parts are on the freeform canvas (2026-12-09). 0 (every save from before, where the field is
+    /// missing) = the old fixed grid: FromDTO converts it (ShipDesign.ConvertLegacy).
+    public int canvas;
     public List<ShipDesignPart> parts = new List<ShipDesignPart>();
 }
 
@@ -1050,23 +1236,12 @@ public static class ShipDesignLibrary
         Changed();
     }
 
-    /// A design from before armour counted (2026-12-09) may now be over its component limit: take armour
-    /// plates off — the last placed first — until it fits. Returns true if it changed. Non-armour parts
-    /// are never touched; a design still over after that is left for the player to fix in the designer.
-    public static bool FitToLimit(ShipDesign d)
-    {
-        if (d == null) return false;
-        bool changed = false;
-        while (d.CountedComponents > d.ComponentLimit)
-        {
-            int i = d.parts.FindLastIndex(p => ShipComponents.Get(p.id) is ComponentDef c && c.kind == ComponentKind.Armor);
-            if (i < 0) break;
-            d.parts.RemoveAt(i);
-            changed = true;
-        }
-        if (changed) d.Normalize();   // a plate pulled from the middle of an armour system splits it
-        return changed;
-    }
+    /// Was (until the freeform canvas): take armour plates off a design over its component limit. Armour
+    /// no longer uses interior space, so taking it off can never help, and it is not done: a design over
+    /// its interior budget (which no converted old design is — the budgets grew far past the old limits)
+    /// is left whole for the player to fix in the designer, flagged by Problems. Kept so callers (the
+    /// load path) keep compiling; always false.
+    public static bool FitToLimit(ShipDesign d) => false;
 
     /// Fit every saved design (after a load, once research is restored — Fleet Logistics raises limits).
     public static void FitAllToLimits()
@@ -1086,11 +1261,14 @@ public static class ShipDesignLibrary
         return true;
     }
 
-    /// A sensible default, sized to the component limit (2026-12-09 rework): half the slots for the
-    /// empire's starting weapon down the bow and top edges, drives, exactly enough fission reactors to
-    /// feed them, a sensor suite if a slot is left on a hull of size 4+, and armour plates (two per slot)
-    /// in whatever slots remain. Guns give way before drives, drives before the last gun. Ignores the
-    /// tech gates on purpose: the hull itself is what's gated.
+    /// A sensible default for the freeform canvas (2026-12-09): a solid hull about 2.5 : 1, its area no
+    /// more than the hull's interior budget, centred on the canvas. The stern column is drives; the
+    /// empire's starting weapon runs down the bow column and back along the top and bottom rims (every
+    /// gun touches space, and they are adjacent, so they are one battery); exactly enough fission reactors
+    /// to feed it all, inside; a sensor suite on hulls of size 4+; armour plates in whatever cells are
+    /// left (armour uses no interior, so it never pushes the design over). Guns are capped at 40% of the
+    /// budget and by the rim; drives give way first if a tiny hull can't fit them. Ignores the tech gates
+    /// on purpose: the hull itself is what's gated. One piece, within budget, every facing rule met.
     public static ShipDesign Generate(HullBalance h)
     {
         var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
@@ -1100,36 +1278,58 @@ public static class ShipDesignLibrary
         float Draw(string id) { var c = ShipComponents.Get(id); return c != null ? Mathf.Max(0f, c.power) : 0f; }
         var fission = ShipComponents.Get("pwr_fission");
         float perReactor = fission != null ? Mathf.Max(1f, -fission.power) : 6f;
-        int Reactors(int wn, int tn, int sn) => Mathf.CeilToInt((wn * Draw(weapon) + tn * Draw("thr_chem") + sn * Draw("sensor")) / perReactor - 0.001f);
+        int Reactors(int wn, int tn, int sn) => Mathf.Max(0, Mathf.CeilToInt((wn * Draw(weapon) + tn * Draw("thr_chem") + sn * Draw("sensor")) / perReactor - 0.001f));
 
-        int limit = d.ComponentLimit;
-        int W = Mathf.Max(1, limit / 2), T = Mathf.Max(1, h.size / 6);
-        // Guns give way first, then drives (base speed still moves a hull; the 2-slot fighter flies on it).
-        while (W + T + Reactors(W, T, 0) > limit && (W > 1 || T > 0)) { if (W > 1) W--; else T--; }
+        int budget = Mathf.Max(4, d.InteriorBudget);
+        int ht = Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(budget / 2.5f)), 2, Mathf.Min(8, ShipDesign.CanvasH - 2));
+        int len = Mathf.Clamp(budget / ht, 2, ShipDesign.CanvasW - 2);
+        int area = len * ht;
+        int room = Mathf.Min(area, budget);   // interior tiles the shape can hold within budget
+
         var sensorDef = ShipComponents.Get("sensor");
-        int S = h.size >= 4 && sensorDef != null && ShipComponents.Unlocked(sensorDef)
-                && W + T + Reactors(W, T, 1) + 1 <= limit ? 1 : 0;
+        int S = h.size >= 4 && sensorDef != null && ShipComponents.Unlocked(sensorDef) ? 1 : 0;
+        int T = ht;                                      // the whole stern column
+        int mounts = ht + 2 * Mathf.Max(0, len - 2);     // bow column + top and bottom rims
+        int maxGuns = Mathf.Clamp(Mathf.RoundToInt(budget * 0.4f), 1, Mathf.Max(1, mounts));
+        int Need(int wn, int tn, int sn) => wn + tn + sn + Reactors(wn, tn, sn);
+        while (Need(1, T, S) > room && T > 1) T--;
+        if (Need(1, T, S) > room) S = 0;
+        int W = 1;
+        while (W < maxGuns && Need(W + 1, T, S) <= room) W++;
         int R = Reactors(W, T, S);
 
-        int w = d.Width, ht = d.Height;
-        int placed = 0;
-        // Weapons down the bow edge, then along the top edge: all on the outer edge, and adjacent, so they
-        // are one battery (one system) — the same cluster the generator always made.
-        for (int y = 0; y < ht && placed < W; y++) { d.parts.Add(new ShipDesignPart { x = w - 1, y = y, id = weapon }); placed++; }
-        for (int x = w - 2; x >= 0 && placed < W; x--) { d.parts.Add(new ShipDesignPart { x = x, y = 0, id = weapon }); placed++; }
-        // Drives on the stern edge, bottom up, then along the bottom edge: a nozzle must face space.
-        var stern = new List<Vector2Int>();
-        for (int y = ht - 1; y >= 0; y--) if (d.At(0, y) == null) stern.Add(new Vector2Int(0, y));
-        for (int x = 1; x < w - 1; x++) if (d.At(x, ht - 1) == null) stern.Add(new Vector2Int(x, ht - 1));
-        for (int i = 0; i < T && i < stern.Count; i++) d.parts.Add(new ShipDesignPart { x = stern[i].x, y = stern[i].y, id = "thr_chem" });
+        int ox = (ShipDesign.CanvasW - len) / 2, oy = (ShipDesign.CanvasH - ht) / 2;
+        var taken = new HashSet<int>();
+        void PutAt(int lx, int ly, string id)
+        {
+            if (!taken.Add(lx * 1000 + ly)) return;
+            d.parts.Add(new ShipDesignPart { x = ox + lx, y = oy + ly, id = id });
+        }
+        // Drives: the stern column, centred if fewer than its height.
+        int t0 = (ht - T) / 2;
+        for (int i = 0; i < T; i++) PutAt(0, t0 + i, "thr_chem");
+        // Guns: the bow column top to bottom, then back along the top and bottom rims from the bow.
+        var gunCells = new List<Vector2Int>();
+        for (int gy = 0; gy < ht; gy++) gunCells.Add(new Vector2Int(len - 1, gy));
+        for (int gx = len - 2; gx >= 1; gx--) { gunCells.Add(new Vector2Int(gx, 0)); gunCells.Add(new Vector2Int(gx, ht - 1)); }
+        for (int i = 0; i < W && i < gunCells.Count; i++) PutAt(gunCells[i].x, gunCells[i].y, weapon);
+        // The rest: enclosed cells first (reactors and the sensor belong inside), then the rim.
         var free = new List<Vector2Int>();
-        for (int y = 0; y < ht; y++) for (int x = 0; x < w; x++) if (d.At(x, y) == null) free.Add(new Vector2Int(x, y));
+        int enclosed = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int fy = 0; fy < ht; fy++)
+                for (int fx = 0; fx < len; fx++)
+                {
+                    bool rim = fx == 0 || fy == 0 || fx == len - 1 || fy == ht - 1;
+                    if ((pass == 0) == rim || taken.Contains(fx * 1000 + fy)) continue;
+                    free.Add(new Vector2Int(fx, fy));
+                    if (pass == 0) enclosed++;
+                }
         int fi = 0;
-        void Put(string id) { if (fi < free.Count) { d.parts.Add(new ShipDesignPart { x = free[fi].x, y = free[fi].y, id = id }); fi++; } }
-        for (int i = 0; i < R; i++) Put("pwr_fission");
-        if (S > 0) Put("sensor");
-        // Armour in the slots left: two plates per slot, never past the limit.
-        while (fi < free.Count && d.CountWith("arm_composite", free[fi].x, free[fi].y) <= limit) Put("arm_composite");
+        for (int i = 0; i < R && fi < free.Count; i++, fi++) PutAt(free[fi].x, free[fi].y, "pwr_fission");
+        if (S > 0 && fi < free.Count) { PutAt(free[fi].x, free[fi].y, "sensor"); fi++; }
+        // Left over: plating on the rim, bare frame inside (armour buried in the hull would only be weight).
+        for (; fi < free.Count; fi++) PutAt(free[fi].x, free[fi].y, fi < enclosed ? ShipDesign.FrameId : "arm_composite");
         // Every same-component run becomes one system, with its primary on the right tile.
         d.Normalize();
         return d;
@@ -1138,7 +1338,7 @@ public static class ShipDesignLibrary
     // ---- save / load ----
     public static ShipDesignDTO ToDTO(ShipDesign d)
     {
-        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault };
+        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1 };
         foreach (var p in d.parts) dto.parts.Add(p.Copy());
         return dto;
     }
@@ -1147,8 +1347,10 @@ public static class ShipDesignLibrary
     {
         var d = new ShipDesign { name = dto.name, hull = dto.hull, role = dto.role, size = dto.size, isDefault = dto.isDefault };
         if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
+        // An old fixed-grid design moves onto the canvas first (the same step FromLayout takes, so a built
+        // ship's layout and its library design still compare equal).
+        if (dto.canvas < 1) d.ConvertLegacy();
         d.Trim();   // and Normalize: a pre-systems library design gets its systems here
-        d.MigrateRules();   // e.g. enclosed point defence moves to the edge (same steps FromLayout takes)
         return d;
     }
 

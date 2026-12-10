@@ -8,7 +8,7 @@ using TMPro;
 //
 // Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B. Four sections:
 //   BALANCE  — live sliders over DesignBalance: capital range and soft band, storage, sharing, roads,
-//              fleet logistics, planet HP, sensors, debris; a hull's size range and component capacity;
+//              fleet logistics, planet HP, sensors, debris; a hull's size range and interior space;
 //              a role's bonuses. Save writes persistentDataPath/design-balance.json (read on every start),
 //              Reset deletes it. Edits apply immediately to everything that reads DesignBalance.
 //   PLACE    — on the selected world: add an anomaly, drop a debris field, hand it to a rival empire
@@ -81,7 +81,10 @@ public class SandboxWindow : MonoBehaviour
 
         Section("BALANCE");
         Int("Capital hard range (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
+        Int("Capital range cap (tiles)", d.capitalRangeCap, 2, 30, v => d.capitalRangeCap = v);
         Int("Soft band past it (tiles)", d.softBand, 0, 6, v => d.softBand = v);
+        Int("Founded Town range (tiles)", d.townRange, 1, 10, v => d.townRange = v);
+        Int("Town -> City Center pop (units)", d.townUpgradePop, 1, 400, v => d.townUpgradePop = v);
         Float("Soft band output", d.softOutputMult, 0.2f, 1f, v => d.softOutputMult = v);
         Int("Logistics Hub range", d.extenderRange, 1, 10, v => d.extenderRange = v);
         Float("Capital minimum storage", d.capitalMinStorage, 1000f, 20000f, v => d.capitalMinStorage = v, "F0");
@@ -90,7 +93,7 @@ public class SandboxWindow : MonoBehaviour
         Float("Road build speed bonus", d.roadBuildSpeed, 0f, 1f, v => d.roadBuildSpeed = v, "F2");
         Float("Specialisation bonus per city", d.specialisationPerCity, 0f, 0.2f, v => d.specialisationPerCity = v, "F2");
         Int("Support ships per flagship (base)", d.supportCapacityBase, 0, 20, v => d.supportCapacityBase = v);
-        Int("Designer components per Fleet Logistics", d.componentLimitPerTech, 0, 10, v => d.componentLimitPerTech = v);
+        Int("Designer interior tiles per Fleet Logistics", d.componentLimitPerTech, 0, 20, v => d.componentLimitPerTech = v);
         Float("Planet HP per Earth mass", d.hpPerMass, 1000f, 50000f, v => d.hpPerMass = v, "F0");
         Float("Severe-loss threshold", d.severeLossThreshold, 0.05f, 0.6f, v => d.severeLossThreshold = v, "F2");
         Float("Planet HP regen per day", d.hpRegenPerDay, 0f, 0.1f, v => d.hpRegenPerDay = v, "F3");
@@ -106,7 +109,7 @@ public class SandboxWindow : MonoBehaviour
         Int("  size", h.size, 1, 80, v => { h.size = v; h.minSize = Mathf.Min(h.minSize, v); h.maxSize = Mathf.Max(h.maxSize, v); });
         Int("  min size", h.minSize, 1, 80, v => { h.minSize = v; h.maxSize = Mathf.Max(h.maxSize, v); h.size = Mathf.Clamp(h.size, h.minSize, h.maxSize); });
         Int("  max size", h.maxSize, 1, 80, v => { h.maxSize = v; h.minSize = Mathf.Min(h.minSize, v); h.size = Mathf.Clamp(h.size, h.minSize, h.maxSize); });
-        Int("  component capacity", h.baseComponents, 1, 40, v => h.baseComponents = v);
+        Int("  interior space (tiles)", DesignBalance.InteriorOf(h), 4, 400, v => h.interior = v);
         Float("  base speed", h.baseSpeed, 1f, 20f, v => h.baseSpeed = v);
         Float("  base evasion", h.baseEvasion, 0f, 0.6f, v => h.baseEvasion = v, "F2");
 

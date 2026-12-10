@@ -48,7 +48,9 @@ public static class RivalFleets
     static readonly SurfaceBuildingType[] DevOrder =
     {
         SurfaceBuildingType.Farm, SurfaceBuildingType.CombustionPlant, SurfaceBuildingType.Mine,
-        SurfaceBuildingType.Habitat, SurfaceBuildingType.StorageFacility, SurfaceBuildingType.SolarArray,
+        // City blocks, not Habitats: a rival world is run from a Planet Capitol, and the housing follows
+        // the seat (2026-12-09 — SurfaceBuildManager.OfferedOn).
+        SurfaceBuildingType.CityBlock, SurfaceBuildingType.StorageFacility, SurfaceBuildingType.SolarArray,
         SurfaceBuildingType.ResearchOutpost, SurfaceBuildingType.Factory,
     };
 

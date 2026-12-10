@@ -300,6 +300,8 @@ public static class PowerGrid
     {
         if (p == null || p.Info == null) return 0f;
         if (CapitalRange.IsSeat(p.Type) && b != null) return CapitalRange.HardRange(b) * 1.42f;
+        // A new city's seat (a City Center, a founded Town — 2026-12-09) lights its own anchor range the same way.
+        if (CapitalRange.IsCitySeat(p) && b != null) return CapitalRange.AnchorRange(b, p) * 1.42f;
         return p.Info.powerRange * p.LevelMult;
     }
 

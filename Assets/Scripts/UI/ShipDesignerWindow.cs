@@ -11,12 +11,17 @@ using TMPro;
 //           New / Save / Copy / Delete (Dev Mode adds Sandbox and "save as hull defaults").
 //   Left:   the components in COLLAPSIBLE categories (only unlocked ones that fit this hull), each row
 //           in its system colour with its art; under them the hull's saved designs.
-//   Middle: the hull grid. Components are painted as SYSTEMS (see ShipDesign): a drag that starts on an
+//   Middle: the open design CANVAS (freeform, 2026-12-09: ShipDesign.CanvasW × CanvasH, no fixed hull
+//           rectangle) — the ship's shape is whatever is painted, and must be one piece. Middle-drag pans,
+//           the wheel zooms (over a weapon it turns the arc instead), "Fit" frames the ship. Components
+//           are painted as SYSTEMS (see ShipDesign): a drag that starts on an
 //           empty tile lays out a NEW system — its first tile is the primary (turret, nozzle, core) —
 //           and a drag that starts inside a system of the selected component grows that one. Two systems
 //           of one component can touch and stay separate; a wall is drawn between them. Right-drag
-//           erases. In Move mode, drag a system's primary onto another of its own tiles. Under the grid:
-//           a hint line and the interior-space bar (component slots used / limit).
+//           erases. In Move mode, drag a system's primary onto another of its own tiles. Under the canvas:
+//           a hint line and the interior-space bar (non-armour tiles used / the hull class's budget,
+//           red when over). Tiles cut off from the main hull are tinted amber; enclosed empty pockets
+//           (not open space) are shaded.
 //           FIRING ARCS (2026-12-09): the hovered weapon / point-defence system's arc is drawn as a
 //           translucent wedge from its main tile (the "Arcs" toggle draws every one), and the MOUSE WHEEL
 //           over such a system turns its facing 45° a notch, in either tool. The grid carries a
@@ -24,8 +29,10 @@ using TMPro;
 //   Right:  the design's totals (only stats with a mechanic behind them: ShipDesignStats), then the
 //           HOVERED SYSTEM (its size-scaled numbers) and HOVERED TILE.
 //
-// The grid's cells are built once per grid size and RE-COLOURED on edits, not rebuilt: a paint stroke
-// edits a tile per pointer move, and destroying the pressed cell mid-drag would lose the drag.
+// The canvas's cells are built ONCE (on a "board" that pans and scales inside a clipped viewport) and
+// RE-COLOURED on edits, not rebuilt: a paint stroke edits a tile per pointer move, and destroying the
+// pressed cell mid-drag would lose the drag. A cell's four wall images are made the first time the cell
+// is painted, so the ~1100 empty cells cost one image each.
 // ============================================================================================
 public class ShipDesignerWindow : MonoBehaviour
 {
@@ -63,18 +70,25 @@ public class ShipDesignerWindow : MonoBehaviour
     };
 
     // ---- grid views ----
-    class CellView { public Image bg; public RawImage art; public Outline outline; public readonly Image[] walls = new Image[4]; }
+    class CellView { public Image bg; public RawImage art; public Outline outline; public Image[] walls; }
     CellView[,] cells;
     int cellsW, cellsH;
-    float cellSize;
+    const float cellSize = 32f;          // board units per tile; the board's scale is the zoom
     Image cursor;
+    // The board (all cells, wedges and the cursor) pans and zooms inside gridHolder, which clips it.
+    RectTransform board;
+    float zoom = 1f;
+    const float MinZoom = 0.25f, MaxZoom = 2.5f;
+    bool needFit = true;                 // frame the ship once the viewport has its real size
+    bool panning;
+    Vector2 panLast;
+    static Texture2D boardTex;
     // Wall sides, in the same order as CellView.walls: right, left, below (+y is down the grid), above.
     static readonly Vector2Int[] Sides = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
     static readonly Color SysWall = new Color(0.55f, 0.58f, 0.63f, 1f);
     static readonly Color TwinWall = new Color(0.86f, 0.88f, 0.92f, 1f);   // between two systems of ONE component: brightest, so they read as two
     static readonly Color HullWall = new Color(0.30f, 0.34f, 0.40f, 1f);
     static readonly Color HoverWall = new Color(1f, 1f, 1f, 1f);
-    static readonly Color GridLine = new Color(0f, 0f, 0f, 0.45f);
 
     // ---- the pointer ----
     enum Stroke { None, Paint, Erase, MovePrimary }
@@ -136,14 +150,16 @@ public class ShipDesignerWindow : MonoBehaviour
         var row2 = HRow(content, 34f, 28f);
         paintButton = Btn(row2, "Paint", () => SetMode(true), 64f);
         moveButton = Btn(row2, "Move", () => SetMode(false), 64f);
-        UIFactory.Tooltip(paintButton.gameObject, "Paint systems onto the grid (right-drag erases).");
+        UIFactory.Tooltip(paintButton.gameObject, "Paint systems anywhere on the canvas — the ship is what you paint (right-drag erases).");
         UIFactory.Tooltip(moveButton.gameObject, "Drag a system's main tile (turret, nozzle, core) onto another of its own tiles.");
         Btn(row2, "Undo", Undo, 56f);
         Btn(row2, "Redo", Redo, 56f);
         Btn(row2, "Clear", ClearAll, 56f);
         arcsButton = Btn(row2, "Arcs", () => { showAllArcs = !showAllArcs; RefreshTools(); RefreshGrid(); }, 52f);
         UIFactory.Tooltip(arcsButton.gameObject, "Show every weapon and point-defence firing arc (hover one to see just its own). Mouse wheel over a system turns it.");
-        Spacer(row2, 14f);
+        var fitButton = Btn(row2, "Fit", FitView, 40f);
+        UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
+        Spacer(row2, 10f);
         Btn(row2, "New", NewDesign, 56f);
         Btn(row2, "Save", SaveDesign, 56f);
         Btn(row2, "Copy", CopyDesign, 56f);
@@ -176,14 +192,19 @@ public class ShipDesignerWindow : MonoBehaviour
         UIFactory.ScrollView(listHold.transform, out listHolder);
 
         // ---- middle: grid, hint line, interior space ----
-        gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 54f);
+        gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 76f);
         gridHolder.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.05f, 0.08f, 0.9f);
-        gridHolder.gameObject.AddComponent<UIWheelOwner>();   // the wheel turns facings here; the camera must not zoom too
+        gridHolder.gameObject.AddComponent<UIWheelOwner>();   // the wheel turns facings / zooms here; the camera must not zoom too
+        gridHolder.gameObject.AddComponent<RectMask2D>();     // the board pans and zooms under it
+        // Off the board (zoomed out past its edge) the viewport itself pans and zooms.
+        var viewEvents = gridHolder.gameObject.AddComponent<DesignerCell>();
+        viewEvents.onDown = button => { if (button == PointerEventData.InputButton.Middle) BeginPan(); };
+        viewEvents.onScroll = delta => ZoomAt(delta);
 
         hintText = UIFactory.Text(content, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
         var hrt = hintText.rectTransform;
         hrt.anchorMin = new Vector2(0.215f, 0f); hrt.anchorMax = new Vector2(0.70f, 0f); hrt.pivot = new Vector2(0.5f, 0f);
-        hrt.offsetMin = new Vector2(0f, 28f); hrt.offsetMax = new Vector2(0f, 52f);
+        hrt.offsetMin = new Vector2(0f, 27f); hrt.offsetMax = new Vector2(0f, 74f);
         hintText.enableAutoSizing = true; hintText.fontSizeMin = 9; hintText.fontSizeMax = UITheme.SmallSize;
 
         var spaceBg = UIFactory.Panel(content, "InteriorSpace", UITheme.TrackBg);
@@ -237,9 +258,16 @@ public class ShipDesignerWindow : MonoBehaviour
     void Update()
     {
         if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
-        // The window can be resized by its grip: re-fit the grid when the area really changes.
+        // The window can be resized by its grip: keep the board in view when the area really changes,
+        // and frame a newly loaded design once the viewport has its real size.
         var sz = gridHolder.rect.size;
-        if ((sz - lastGridSize).sqrMagnitude > 1f) { lastGridSize = sz; EnsureGrid(true); }
+        if ((sz - lastGridSize).sqrMagnitude > 1f) { lastGridSize = sz; ClampPan(); }
+        if (needFit && sz.x > 10f && sz.y > 10f && board != null) FitView();
+        if (panning)
+        {
+            if (!Input.GetMouseButton(2)) panning = false;
+            else if (ViewPoint(out Vector2 now)) { board.anchoredPosition += now - panLast; panLast = now; ClampPan(); }
+        }
         // A release outside every cell (or outside the window) still ends the stroke.
         if (stroke != Stroke.None && !Input.GetMouseButton(0) && !Input.GetMouseButton(1)) EndStroke();
         // Ctrl+Z / Ctrl+Shift+Z. Not Ctrl+Y: Y is the fleets' at-will key (ControlGroups.AtWillKey).
@@ -333,10 +361,11 @@ public class ShipDesignerWindow : MonoBehaviour
         if (arcsButton != null) arcsButton.GetComponent<Image>().color = showAllArcs ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (hintText != null)
             hintText.text = paintMode
-                ? "PAINT: drag from an empty tile to lay out a NEW system (its first tile is the main one); drag from inside a system to grow it. " +
-                  "Right-drag erases. Weapons, point defence and drives start on the outer edge; the bow is on the right. Wheel over a weapon turns its arc."
+                ? "PAINT anywhere: the ship is what you paint (one piece, bow right). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases. " +
+                  "Weapons, point defence and drives must touch open space directly (armour can't cover a muzzle); reactors, shields, bridges may be buried. " +
+                  "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc)."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
-                  "A weapon's, point defence's or drive's main tile stays on the outer edge. Wheel over a weapon turns its arc. Right-drag erases.";
+                  "A weapon's, point defence's or drive's main tile must touch open space. Wheel over a weapon turns its arc; elsewhere it zooms. Middle-drag pans. Right-drag erases.";
     }
 
     // ---- hull / role / size ----
@@ -381,26 +410,12 @@ public class ShipDesignerWindow : MonoBehaviour
     void StepSize(int dir)
     {
         var h = working?.Hull; if (h == null) return;
+        // Size no longer changes the canvas or the interior budget (freeform, 2026-12-09): it scales
+        // hull HP, cost, mass and spinal damage only, so no tile moves.
+        int to = Mathf.Clamp(working.size + dir, h.minSize, h.maxSize);
+        if (to == working.size) return;
         PushUndo();
-        int oldW = working.Width, oldH = working.Height;
-        working.size = Mathf.Clamp(working.size + dir, h.minSize, h.maxSize);
-        // Parts on the far edges ride with them, so a bow battery stays on the bow when the grid grows.
-        int dw = working.Width - oldW, dh = working.Height - oldH;
-        var taken = new HashSet<int>();
-        var moved = new List<ShipDesignPart>();
-        var rest = new List<ShipDesignPart>();
-        // Edge parts first, so on a shrink the moved bow/edge part wins the cell it lands on.
-        foreach (var p in working.parts)
-        {
-            bool edge = p.x == oldW - 1 || p.y == oldH - 1;
-            if (p.x == oldW - 1) p.x += dw;
-            if (p.y == oldH - 1) p.y += dh;
-            if (edge) { if (taken.Add(p.x * 1000 + p.y)) moved.Add(p); }
-            else rest.Add(p);
-        }
-        foreach (var p in rest) if (taken.Add(p.x * 1000 + p.y)) moved.Add(p);
-        working.parts = moved;
-        working.Trim();   // and re-knit: a system whose edge row moved away from its middle is now two
+        working.size = to;
         RefreshAll();
     }
 
@@ -412,6 +427,7 @@ public class ShipDesignerWindow : MonoBehaviour
         working.isDefault = d.isDefault;
         nameField.text = working.name;
         ClearHistory();
+        needFit = true;
         RefreshAll();
     }
 
@@ -423,6 +439,7 @@ public class ShipDesignerWindow : MonoBehaviour
         foreach (var r in DesignBalance.RolesFor(hull)) { working.role = r.id; break; }
         nameField.text = working.name;
         ClearHistory();
+        needFit = true;
         RefreshAll();
     }
 
@@ -530,8 +547,8 @@ public class ShipDesignerWindow : MonoBehaviour
 
     void Restore(string snap)
     {
-        // No load-time migration: stepping back must not move a tile the player left where it was.
-        var d = ShipDesign.FromLayout(snap, working.name, false);
+        // Undo snapshots are always freeform ("|F"), so no load-time conversion runs: nothing moves.
+        var d = ShipDesign.FromLayout(snap, working.name);
         if (d == null) return;
         working.hull = d.hull; working.role = d.role; working.size = d.size; working.parts = d.parts;
     }
@@ -568,7 +585,7 @@ public class ShipDesignerWindow : MonoBehaviour
             $"{(ShipDesignLibrary.CanSupport(h) ? " · support" : "")}</color></size>" : working.hull;
         var r = working.Role;
         roleLabel.text = $"<color=#9FB4C8>Role</color> {(r != null ? r.name : "(none)")}";
-        sizeLabel.text = h != null ? $"<color=#9FB4C8>Size</color> {working.size}  <size=10><color=#9FB4C8>({h.minSize}–{h.maxSize}) · {working.Width}×{working.Height}</color></size>" : working.size.ToString();
+        sizeLabel.text = h != null ? $"<color=#9FB4C8>Size</color> {working.size}  <size=10><color=#9FB4C8>({h.minSize}–{h.maxSize}) · interior {working.InteriorBudget}</color></size>" : working.size.ToString();
     }
 
     void BuildList()
@@ -661,63 +678,68 @@ public class ShipDesignerWindow : MonoBehaviour
         if (c.hangarOnly) sb.Append("\nCapital and carrier hulls only.");
         if (ShipDesign.HasArc(c))
             sb.Append(c.spinal ? $"\nFiring arc {ShipDesign.ArcOf(c):0}°, along the keel (always ahead)."
-                               : $"\nFiring arc {ShipDesign.ArcOf(c):0}°, facing out from its edge; the mouse wheel turns it.");
-        if (c.spinal) sb.Append("\nSpinal: one tile on the bow edge, one per design, grows with hull size.");
-        else if (ShipDesign.NeedsExterior(c)) sb.Append($"\n<color=#FFB070>Faces space:</color> start it on the outer edge — its {ShipDesign.MountName(c)} must be an edge tile.");
+                               : $"\nFiring arc {ShipDesign.ArcOf(c):0}°, facing out toward the open space it touches; the mouse wheel turns it.");
+        if (c.spinal) sb.Append("\nSpinal: one tile with nothing of the ship ahead of it in its row, one per design, grows with hull size.");
+        else if (ShipDesign.NeedsExterior(c)) sb.Append($"\n<color=#FFB070>Faces space:</color> its {ShipDesign.MountName(c)} must touch open space directly — not an enclosed pocket, and armour over its face doesn't count.");
         else sb.Append("\nMay sit anywhere, even fully enclosed.");
         if (c.IsWeapon && !c.spinal) sb.Append("\nA bigger system is more guns, and each extra tile adds +10% damage and +3% accuracy (to +50% / +15%).");
-        sb.Append(c.kind == ComponentKind.Armor ? "\nHalf a component slot per tile." : "\nOne component slot per tile.");
+        sb.Append(ShipDesign.IsArmour(c)
+            ? $"\nUses NO interior space; mass {ShipDesign.TileMass(c):0.##} per tile (slows the ship)."
+            : $"\nOne interior tile per tile; mass {ShipDesign.TileMass(c):0.##} per tile.");
         return sb.ToString();
     }
 
     // ---- the grid ----
     static int Key(int x, int y) => x * 1000 + y;
 
+    /// Build the canvas once: the board (a grid texture the size of ShipDesign.CanvasW × CanvasH tiles),
+    /// one cell per tile on it, the cursor. The cells never change size; the board's scale is the zoom
+    /// and its position the pan. `force` rebuilds (nothing needs it today; kept for the callers).
     void EnsureGrid(bool force)
     {
         if (working == null || gridHolder == null) return;
-        int w = working.Width, ht = working.Height;
-        Vector2 area = gridHolder.rect.size;
-        if (area.x < 10f || area.y < 10f) area = new Vector2(560f, 420f);   // first frame, before layout
-        float cell = Mathf.Floor(Mathf.Min((area.x - 20f) / w, (area.y - 30f) / ht, 64f));
-        if (!force && cells != null && w == cellsW && ht == cellsH && Mathf.Abs(cell - cellSize) < 0.5f) return;
+        int w = ShipDesign.CanvasW, ht = ShipDesign.CanvasH;
+        if (!force && cells != null && board != null && w == cellsW && ht == cellsH) return;
         stroke = Stroke.None;   // the cells under a stroke are about to go
+        panning = false;
         for (int i = gridHolder.childCount - 1; i >= 0; i--) Destroy(gridHolder.GetChild(i).gameObject);
-        wedges.Clear();   // they were children of the grid too
-        cellsW = w; cellsH = ht; cellSize = cell;
+        wedges.Clear();   // they were children of the board
+        cellsW = w; cellsH = ht;
         cells = new CellView[w, ht];
-        float ox = (area.x - cell * w) * 0.5f, oy = (area.y - cell * ht) * 0.5f + 8f;
+
+        var boardImg = UIFactory.NewUI(gridHolder, "Board").AddComponent<RawImage>();
+        boardImg.texture = BoardTexture();
+        boardImg.uvRect = new Rect(0f, 0f, w, ht);   // one texture repeat per tile
+        boardImg.raycastTarget = false;
+        board = boardImg.rectTransform;
+        board.anchorMin = board.anchorMax = new Vector2(0, 1); board.pivot = new Vector2(0, 1);
+        board.sizeDelta = new Vector2(w * cellSize, ht * cellSize);
+        board.localScale = new Vector3(zoom, zoom, 1f);
 
         var caption = UIFactory.Text(gridHolder, "<size=11><color=#9FB4C8>< stern</color></size>                                        <size=11><color=#FFB070>bow  ></color></size>",
             UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Center);
+        caption.raycastTarget = false;
         var crt = caption.rectTransform;
         crt.anchorMin = new Vector2(0, 1); crt.anchorMax = new Vector2(1, 1); crt.pivot = new Vector2(0.5f, 1);
         crt.sizeDelta = new Vector2(0, 18); crt.anchoredPosition = Vector2.zero;
 
-        float wall = Mathf.Max(2f, Mathf.Round(cell * 0.07f));
         for (int y = 0; y < ht; y++)
             for (int x = 0; x < w; x++)
             {
                 int cx = x, cy = y;
-                var bg = UIFactory.Panel(gridHolder, "Cell", Color.black);
+                var bg = UIFactory.Panel(board, "Cell", Color.clear);
                 var rt = bg.rectTransform;
                 rt.anchorMin = rt.anchorMax = new Vector2(0, 1); rt.pivot = new Vector2(0, 1);
-                rt.sizeDelta = new Vector2(cell, cell);
-                rt.anchoredPosition = new Vector2(ox + x * cell, -(oy + y * cell));
+                rt.sizeDelta = new Vector2(cellSize, cellSize);
+                rt.anchoredPosition = new Vector2(x * cellSize, -y * cellSize);
                 var art = UIFactory.NewUI(rt, "Art").AddComponent<RawImage>();
                 art.raycastTarget = false;
+                art.enabled = false;
                 UIFactory.Stretch(art.rectTransform);
                 var view = new CellView { bg = bg, art = art };
                 view.outline = art.gameObject.AddComponent<Outline>();
                 view.outline.effectDistance = new Vector2(2, -2);
                 view.outline.enabled = false;
-                for (int s = 0; s < 4; s++)
-                {
-                    var wimg = UIFactory.Panel(rt, "Wall", SysWall);
-                    wimg.raycastTarget = false;
-                    PlaceWall(wimg.rectTransform, s, wall);
-                    view.walls[s] = wimg;
-                }
                 var click = bg.gameObject.AddComponent<DesignerCell>();
                 click.onDown = button => CellDown(cx, cy, button);
                 click.onEnter = () => CellEnter(cx, cy);
@@ -727,14 +749,117 @@ public class ShipDesignerWindow : MonoBehaviour
                 cells[x, y] = view;
             }
 
-        cursor = UIFactory.Panel(gridHolder, "Cursor", Color.clear);
+        cursor = UIFactory.Panel(board, "Cursor", Color.clear);
         cursor.raycastTarget = false;
         var cur = cursor.rectTransform;
         cur.anchorMin = cur.anchorMax = new Vector2(0, 1); cur.pivot = new Vector2(0, 1);
-        cur.sizeDelta = new Vector2(cell, cell);
+        cur.sizeDelta = new Vector2(cellSize, cellSize);
         cursor.enabled = false;
+        caption.transform.SetAsLastSibling();
         RefreshGrid();
         UpdateCursor();
+    }
+
+    /// A cell's four walls, made the first time it is painted (most of the canvas never is).
+    void EnsureWalls(CellView v)
+    {
+        if (v.walls != null) return;
+        v.walls = new Image[4];
+        float wall = Mathf.Max(2f, Mathf.Round(cellSize * 0.09f));
+        for (int s = 0; s < 4; s++)
+        {
+            var wimg = UIFactory.Panel(v.bg.rectTransform, "Wall", SysWall);
+            wimg.raycastTarget = false;
+            PlaceWall(wimg.rectTransform, s, wall);
+            v.walls[s] = wimg;
+        }
+    }
+
+    /// One tile of the board: a dark fill with a faint line on its top and left, repeated per tile.
+    static Texture2D BoardTexture()
+    {
+        if (boardTex != null) return boardTex;
+        const int N = 16;
+        boardTex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
+        var fill = new Color32(13, 19, 28, 255);
+        var line = new Color32(30, 40, 54, 255);
+        var px = new Color32[N * N];
+        for (int py = 0; py < N; py++)
+            for (int pxi = 0; pxi < N; pxi++)
+                px[py * N + pxi] = pxi == 0 || py == N - 1 ? line : fill;
+        boardTex.SetPixels32(px);
+        boardTex.Apply(false, true);
+        return boardTex;
+    }
+
+    // ---- pan and zoom ----
+    /// The pointer in the viewport's space, measured from its top-left corner (x right, y up — so
+    /// negative going down, like the board's anchoredPosition).
+    bool ViewPoint(out Vector2 p)
+    {
+        p = Vector2.zero;
+        if (gridHolder == null) return false;
+        var canvas = gridHolder.GetComponentInParent<Canvas>();
+        Camera cam = null;
+        if (canvas != null && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) cam = canvas.rootCanvas.worldCamera;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(gridHolder, Input.mousePosition, cam, out Vector2 local)) return false;
+        var r = gridHolder.rect;
+        p = new Vector2(local.x - r.xMin, local.y - r.yMax);
+        return true;
+    }
+
+    void BeginPan()
+    {
+        if (board == null || !ViewPoint(out panLast)) return;
+        panning = true;
+    }
+
+    /// Zoom by wheel notches about the pointer (the tile under it stays under it).
+    void ZoomAt(float delta)
+    {
+        if (board == null || Mathf.Abs(delta) < 0.01f) return;
+        float to = Mathf.Clamp(zoom * Mathf.Pow(1.15f, delta), MinZoom, MaxZoom);
+        if (Mathf.Abs(to - zoom) < 0.0001f) return;
+        if (!ViewPoint(out Vector2 at)) at = new Vector2(gridHolder.rect.width * 0.5f, -gridHolder.rect.height * 0.5f);
+        Vector2 boardPoint = (at - board.anchoredPosition) / zoom;
+        zoom = to;
+        board.localScale = new Vector3(zoom, zoom, 1f);
+        board.anchoredPosition = at - boardPoint * zoom;
+        ClampPan();
+    }
+
+    /// Keep the middle of the view over the board.
+    void ClampPan()
+    {
+        if (board == null || gridHolder == null) return;
+        var view = gridHolder.rect.size;
+        float bw = cellsW * cellSize * zoom, bh = cellsH * cellSize * zoom;
+        var a = board.anchoredPosition;
+        a.x = Mathf.Clamp(a.x, view.x * 0.5f - bw, view.x * 0.5f);
+        a.y = Mathf.Clamp(a.y, -view.y * 0.5f, bh - view.y * 0.5f);
+        board.anchoredPosition = a;
+    }
+
+    /// Frame the ship (or the middle of the canvas, for an empty design) with a margin.
+    void FitView()
+    {
+        if (board == null || working == null || gridHolder == null) return;
+        var view = gridHolder.rect.size;
+        if (view.x < 10f || view.y < 10f) return;   // before layout: Update tries again
+        needFit = false;
+        int x0, y0, x1, y1;
+        if (!working.Bounds(out x0, out y0, out x1, out y1))
+        {
+            x0 = ShipDesign.CanvasW / 2 - 6; x1 = ShipDesign.CanvasW / 2 + 5;
+            y0 = ShipDesign.CanvasH / 2 - 4; y1 = ShipDesign.CanvasH / 2 + 3;
+        }
+        const int margin = 3;
+        float bw = (x1 - x0 + 1 + margin * 2) * cellSize, bh = (y1 - y0 + 1 + margin * 2) * cellSize;
+        zoom = Mathf.Clamp(Mathf.Min(view.x / bw, (view.y - 20f) / bh), MinZoom, MaxZoom);
+        board.localScale = new Vector3(zoom, zoom, 1f);
+        var mid = new Vector2((x0 + x1 + 1) * 0.5f * cellSize, -(y0 + y1 + 1) * 0.5f * cellSize);
+        board.anchoredPosition = new Vector2(view.x * 0.5f, -view.y * 0.5f - 8f) - mid * zoom;
+        ClampPan();
     }
 
     static void PlaceWall(RectTransform rt, int side, float t)
@@ -750,16 +875,21 @@ public class ShipDesignerWindow : MonoBehaviour
     }
 
     /// Re-colour every cell from the design: art (primary or filler), walls where a system ends, a red
-    /// tint on a weapon/drive system with no edge tile, a red outline on a primary off the edge.
+    /// tint on a weapon/drive/PD system with no tile touching open space, a red outline on a primary that
+    /// doesn't, an amber tint on tiles cut off from the main hull, and a shade on empty pockets the hull
+    /// encloses (empty, but not open space).
     void RefreshGrid()
     {
         if (cells == null || working == null) return;
-        if (cellsW != working.Width || cellsH != working.Height) { EnsureGrid(true); return; }
         var map = new Dictionary<int, ShipDesignPart>();
         foreach (var p in working.parts) map[Key(p.x, p.y)] = p;
         var facing = new Dictionary<int, bool>();
         foreach (var sys in working.Systems()) facing[sys[0].group] = working.SystemExposed(sys);
         int hoverGroup = map.TryGetValue(Key(hover.x, hover.y), out var hovered) ? hovered.group : -1;
+        bool split = working.Pieces(out HashSet<int> mainPiece) > 1;
+        var pocket = new Color(0.30f, 0.12f, 0.10f, 0.55f);
+        var detached = new Color(1f, 0.80f, 0.35f, 1f);
+        var open = working.OutsideMap();   // one shape check, not one per empty cell
 
         for (int y = 0; y < cellsH; y++)
             for (int x = 0; x < cellsW; x++)
@@ -769,20 +899,20 @@ public class ShipDesignerWindow : MonoBehaviour
                 var c = part != null ? ShipComponents.Get(part.id) : null;
                 if (c == null)
                 {
-                    bool edge = working.OnEdge(x, y);
-                    v.bg.color = working.OnBow(x) ? new Color(0.20f, 0.16f, 0.13f, 1f)
-                               : edge ? new Color(0.13f, 0.18f, 0.26f, 1f) : new Color(0.08f, 0.11f, 0.16f, 1f);
+                    // Empty: the board shows through; an enclosed pocket (not open space) is shaded.
+                    v.bg.color = part == null && !open[y * ShipDesign.CanvasW + x] ? pocket : Color.clear;
                     v.art.enabled = false;
                     v.outline.enabled = false;
-                    // Empty hull: a plain grid line on two sides, so neighbouring empties share one line.
-                    for (int s = 0; s < 4; s++) { v.walls[s].enabled = s == 0 || s == 2; v.walls[s].color = GridLine; }
+                    if (v.walls != null) for (int s = 0; s < 4; s++) v.walls[s].enabled = false;
                     continue;
                 }
+                EnsureWalls(v);
                 v.bg.color = Color.black;
                 v.art.enabled = true;
                 v.art.texture = part.primary ? ShipComponentArt.Primary(c) : ShipComponentArt.Filler(c);
                 bool ok = !facing.TryGetValue(part.group, out bool f) || f;
-                v.art.color = ok ? Color.white : new Color(1f, 0.55f, 0.55f, 1f);
+                bool cutOff = split && !mainPiece.Contains(Key(x, y));
+                v.art.color = !ok ? new Color(1f, 0.55f, 0.55f, 1f) : cutOff ? detached : Color.white;
                 bool badPrimary = part.primary && !working.PrimaryOk(c, x, y);
                 v.outline.enabled = badPrimary;
                 v.outline.effectColor = UITheme.Bad;
@@ -806,7 +936,12 @@ public class ShipDesignerWindow : MonoBehaviour
     void RefreshWedges(int hoverGroup)
     {
         int used = 0;
-        if (cells != null && working != null)
+        // Wedges reach a little past the ship's own length (the old whole-grid size made sense when the
+        // grid WAS the ship; the canvas is far bigger than most ships).
+        int span = 12;
+        if (working != null && working.Bounds(out int bx0, out int by0, out int bx1, out int by1))
+            span = Mathf.Max(6, Mathf.Max(bx1 - bx0 + 1, by1 - by0 + 1));
+        if (cells != null && working != null && board != null)
             foreach (var sys in working.Systems())
             {
                 var c = ShipComponents.Get(sys[0].id);
@@ -822,7 +957,7 @@ public class ShipDesignerWindow : MonoBehaviour
                 var rt = img.rectTransform;
                 var cellRt = cells[prim.x, prim.y].bg.rectTransform;
                 rt.anchoredPosition = cellRt.anchoredPosition + new Vector2(cellSize * 0.5f, -cellSize * 0.5f);
-                float diameter = Mathf.Max(3f, Mathf.Max(cellsW, cellsH) * 1.1f) * cellSize;
+                float diameter = span * 1.4f * cellSize;
                 rt.sizeDelta = new Vector2(diameter, diameter);
                 // Facing is clockwise on screen (the grid's +y is down = starboard); UI z turns anticlockwise.
                 rt.localRotation = Quaternion.Euler(0f, 0f, -working.FacingOf(sys));
@@ -836,7 +971,7 @@ public class ShipDesignerWindow : MonoBehaviour
     {
         while (wedges.Count <= i)
         {
-            var img = UIFactory.NewUI(gridHolder, "ArcWedge").AddComponent<RawImage>();
+            var img = UIFactory.NewUI(board, "ArcWedge").AddComponent<RawImage>();
             img.raycastTarget = false;
             var rt = img.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0, 1); rt.pivot = new Vector2(0.5f, 0.5f);
@@ -883,6 +1018,7 @@ public class ShipDesignerWindow : MonoBehaviour
     void CellDown(int x, int y, PointerEventData.InputButton button)
     {
         if (working == null) return;
+        if (button == PointerEventData.InputButton.Middle) { BeginPan(); return; }
         hover = new Vector2Int(x, y);
         if (button == PointerEventData.InputButton.Right)
         {
@@ -912,20 +1048,22 @@ public class ShipDesignerWindow : MonoBehaviour
     void CellEnter(int x, int y)
     {
         hover = new Vector2Int(x, y);
+        if (panning) return;
         bool painting = (stroke == Stroke.Paint && Input.GetMouseButton(0)) || (stroke == Stroke.Erase && Input.GetMouseButton(1));
         if (painting) { StrokeTo(x, y); RefreshEdit(); }
         else { RefreshGrid(); UpdateHover(); }
     }
 
     /// The wheel over a weapon or point-defence system turns its facing 45° a notch (wheel up =
-    /// anticlockwise), in either tool. Over anything else it does nothing — and, through the grid's
-    /// UIWheelOwner, zooms nothing either.
+    /// anticlockwise), in either tool. Over anything else it zooms the canvas — and, through the grid's
+    /// UIWheelOwner, never the galaxy camera behind the window.
     void CellScroll(int x, int y, float delta)
     {
-        if (working == null || stroke != Stroke.None || Mathf.Abs(delta) < 0.01f) return;
+        if (working == null || Mathf.Abs(delta) < 0.01f) return;
         var at = working.At(x, y);
         var c = at != null ? ShipComponents.Get(at.id) : null;
-        if (!ShipDesign.HasArc(c)) return;
+        if (!ShipDesign.HasArc(c)) { ZoomAt(delta); return; }
+        if (stroke != Stroke.None) return;
         if (c.spinal) { SetStatus("A spinal mount fires along the keel: it always faces ahead.", false); return; }
         int group = at.group;
         bool burst = group == wheelGroup && Time.unscaledTime - wheelTime < 1.5f;
@@ -1051,6 +1189,9 @@ public class ShipDesignerWindow : MonoBehaviour
         sb.Append($"{L("Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
         sb.Append($"{L("Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
         sb.Append($"{L("Speed")}{s.speed:0.#}\n");
+        sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.size * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
+        sb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
+        sb.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
         sb.Append($"{L("Evasion")}{s.evasion * 100f:0}%\n");
         sb.Append($"{L("Sensors")}{s.sensor:0}\n");
         sb.Append($"{L("Supply Upkeep")}{s.supply:0.##}/day\n");
@@ -1070,7 +1211,7 @@ public class ShipDesignerWindow : MonoBehaviour
             var wc = ShipComponents.Get(w.id);
             string hex = wc != null ? ShipComponentArt.Hex(wc) : "FFFFFF";
             sb.Append($"<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
-            if (!w.exposed) sb.Append(" <color=#FF6659>(no edge tile)</color>");
+            if (!w.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
             sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(w.facing, w.arc)}</color></size>\n");
         }
         if (s.pdSystems.Count > 0)
@@ -1081,7 +1222,7 @@ public class ShipDesignerWindow : MonoBehaviour
                 var pc0 = ShipComponents.Get(pd.id);
                 string hex = pc0 != null ? ShipComponentArt.Hex(pc0) : "FFFFFF";
                 sb.Append($"<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
-                if (!pd.exposed) sb.Append(" <color=#FF6659>(no edge tile)</color>");
+                if (!pd.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
                 sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(pd.facing, pd.arc)}</color></size>\n");
             }
         }
@@ -1117,10 +1258,13 @@ public class ShipDesignerWindow : MonoBehaviour
 
         // The top bar's cost, and the interior-space bar under the grid.
         costText.text = $"<color=#9FB4C8>Cost</color> <b>{s.metal}</b> metal · <b>{s.energy}</b> energy   <color=#9FB4C8>Upkeep</color> {s.supply:0.##}/day";
-        int used = working.CountedComponents, limit = working.ComponentLimit;
+        int used = working.InteriorUsed, limit = working.InteriorBudget;
         spaceFill.anchorMax = new Vector2(limit > 0 ? Mathf.Clamp01(used / (float)limit) : 1f, 1f);
         spaceFillImg.color = used <= limit ? new Color(0.20f, 0.55f, 0.30f, 1f) : new Color(0.65f, 0.20f, 0.18f, 1f);
-        spaceText.text = $"Interior Space: {used} / {limit} slots   <size=10>· {working.parts.Count} of {working.Width * working.Height} tiles · two armour tiles fill one slot · Fleet Logistics adds slots</size>";
+        int pieces = working.Pieces();
+        string spaceHead = used <= limit ? $"Interior Space: <b>{used} / {limit}</b>" : $"<color=#FF8A80>Interior Space: <b>{used} / {limit}</b> — {used - limit} over</color>";
+        spaceText.text = $"{spaceHead}   <size=10>· {working.ArmourTiles} armour/frame tiles (no interior, add mass) · mass {s.mass:0.#}" +
+                         $"{(pieces > 1 ? $" · <color=#FFB070>{pieces} separate pieces</color>" : "")}</size>";
     }
 
     static string ArcText(int facing, float arc)
@@ -1146,12 +1290,13 @@ public class ShipDesignerWindow : MonoBehaviour
         }
         var part = working.At(hover.x, hover.y);
         string where = $"{hover.x + 1}, {hover.y + 1}";
-        string place = working.OnBow(hover.x) ? "bow edge" : working.Exterior(hover.x, hover.y) ? "outer edge" : "interior";
         if (part == null)
         {
-            sb.Append($"<b>HOVERED TILE</b>\nEmpty hull at {where} · {place}");
+            string empty = working.Outside(hover.x, hover.y) ? "open space" : "an enclosed pocket (not open space: nothing here faces out)";
+            sb.Append($"<b>HOVERED TILE</b>\nEmpty at {where} · {empty}");
             return sb.ToString();
         }
+        string place = working.Exterior(hover.x, hover.y) ? "touches open space" : "enclosed";
         var c = ShipComponents.Get(part.id);
         if (c == null) return "";
         var sys = working.PartsOf(part.group);
@@ -1171,7 +1316,7 @@ public class ShipDesignerWindow : MonoBehaviour
             if (lastStats != null) foreach (var ws in lastStats.weapons) if (ws.group == part.group) { w = ws; break; }
             if (w != null)
             {
-                sb.Append($"{L("Damage/Day")}{w.perDay:0.#}{(w.exposed ? "" : " <color=#FF6659>(no edge tile: won't fire)</color>")}\n");
+                sb.Append($"{L("Damage/Day")}{w.perDay:0.#}{(w.exposed ? "" : " <color=#FF6659>(enclosed: won't fire)</color>")}\n");
                 sb.Append($"{L("Damage")}{w.damage:0.#} per shot × {w.count} guns\n");
                 float reload = w.fireRate > 0.001f ? 1f / w.fireRate : 0f;
                 sb.Append($"{L("Reload")}{reload:0.##} days ({w.fireRate:0.##}/day)\n");
@@ -1191,27 +1336,27 @@ public class ShipDesignerWindow : MonoBehaviour
             sb.Append($"{L("Facing")}{ShipDesign.FacingName(fdeg)} ({fdeg}°){(auto ? " <color=#9FB4C8>auto</color>" : "")}\n");
             sb.Append($"{L("Arc")}{ShipDesign.ArcOf(c):0}°{(c.spinal ? " along the keel" : " <color=#9FB4C8>· wheel turns it</color>")}\n");
         }
-        if (c.thrust > 0f) sb.Append($"{L("Thrust")}{c.thrust * n:0.#} · evasion +{c.evasion * n * 100f:0}%{(faces ? "" : " <color=#FF6659>(no edge tile: no push)</color>")}\n");
+        if (c.thrust > 0f) sb.Append($"{L("Thrust")}{c.thrust * n:0.#} · evasion +{c.evasion * n * 100f:0}%{(faces ? "" : " <color=#FF6659>(enclosed: no push)</color>")}\n");
         if (c.armor > 0f) sb.Append($"{L("Armour")}{c.armor * n:0}\n");
         if (c.hp > 0f) sb.Append($"{L("Health")}+{c.hp * n:0}\n");
         if (c.shield > 0f) sb.Append($"{L("Shields")}{c.shield * n:0} (+{c.shieldRegen * n:0.#}/day)\n");
         else if (c.shieldRegen > 0f) sb.Append($"{L("Self-repair")}+{c.shieldRegen * n:0.#}\n");
         if (c.sensor > 0f) sb.Append($"{L("Sensors")}+{c.sensor * n:0}\n");
-        if (c.pdValue > 0f) sb.Append($"{L("Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(no edge tile: screens nothing)</color>")}\n");
+        if (c.pdValue > 0f) sb.Append($"{L("Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(enclosed: screens nothing)</color>")}\n");
         if (c.labor > 0f) sb.Append($"{L("Labor")}+{c.labor * n:0.#}\n");
         if (c.mining > 0f) sb.Append($"{L("Mining")}{c.mining * n:0.#}\n");
         if (c.survey > 0f) sb.Append($"{L("Survey")}+{c.survey * n * 100f:0}%\n");
         if (c.command > 0f) sb.Append($"{L("Command")}+{c.command * n:0}\n");
-        if (c.spinal) sb.Append(working.OnBow(prim.x) ? "<color=#4DFF6E>On the bow</color>\n" : "<color=#FF6659>Must sit on the bow edge</color>\n");
+        if (c.spinal) sb.Append(working.OnBow(prim.x, prim.y) ? "<color=#4DFF6E>Clear ahead</color>\n" : "<color=#FF6659>Something of the ship is ahead of it in its row</color>\n");
         else if (ShipDesign.NeedsExterior(c))
-            sb.Append(!faces ? "<color=#FF6659>Needs a tile on the outer edge</color>\n"
+            sb.Append(!faces ? "<color=#FF6659>Needs a tile touching open space (armour over it doesn't count)</color>\n"
                     : working.PrimaryOk(c, prim.x, prim.y) ? "<color=#4DFF6E>Faces space</color>\n"
-                    : $"<color=#FFB070>Move its {ShipDesign.MountName(c)} to an edge tile</color>\n");
+                    : $"<color=#FFB070>Move its {ShipDesign.MountName(c)} to a tile touching open space</color>\n");
         sb.Append("<size=10><color=#9FB4C8>Before role and research bonuses (the totals above include them).</color></size>\n");
 
         sb.Append($"\n<b>HOVERED TILE</b>\n{c.name} {(part.primary ? ShipDesign.MountName(c) : "sub-grid")} at {where}\n");
         sb.Append($"{L("Cost")}{c.metal} metal · {c.energy} energy\n");
-        sb.Append($"{L("Slots")}{(c.kind == ComponentKind.Armor ? "0.5" : "1")}\n");
+        sb.Append($"{L("Interior")}{(ShipDesign.IsArmour(c) ? "none" : "1 tile")} · mass {ShipDesign.TileMass(c):0.##}\n");
         if (c.hp > 0f) sb.Append($"{L("Health")}+{c.hp:0}\n");
         if (c.armor > 0f) sb.Append($"{L("Resistance")}armour {c.armor:0} · ×{c.vsKinetic:0.#} kin / ×{c.vsEnergy:0.#} en / ×{c.vsExplosive:0.#} exp\n");
         sb.Append($"{L("Position")}{place}\n");

@@ -29,7 +29,8 @@ public enum OnboardingStep { None, ChooseWorld, PlaceCapitol, Farm, Combustion, 
 
 public static class HomeworldOnboarding
 {
-    /// How many housing blocks the opening asks for ("at least 2 city buildings").
+    /// How many housing TILES the opening asks for ("at least 2 city buildings"). Tiles, not buildings:
+    /// housing is painted, and four tiles painted in one stroke are ONE PlacedBuilding (see Have).
     public const int HousingWanted = 2;
 
     /// The world the generator built for the species. Set by GalaxyGenerator.ForceHomeWorld.
@@ -215,7 +216,7 @@ public static class HomeworldOnboarding
                 case OnboardingStep.Farm: return SurfaceBuildingType.Farm;
                 case OnboardingStep.Combustion: return PowerStepType(World);
                 case OnboardingStep.Mine: return SurfaceBuildingType.Mine;
-                case OnboardingStep.Housing: return SurfaceBuildingType.Habitat;
+                case OnboardingStep.Housing: return HousingType(World);
                 case OnboardingStep.Shipyard: return SurfaceBuildingType.SurfaceShipyard;
                 default: return null;
             }
@@ -226,12 +227,29 @@ public static class HomeworldOnboarding
     public static SurfaceBuildingType? TargetOn(CelestialBody b)
         => b != null && b == World && Step >= OnboardingStep.PlaceCapitol && Step < OnboardingStep.Done ? Target : null;
 
-    /// Built or on the build queue.
+    /// The housing the opening asks for on this world: City blocks under a Planet Capitol (the founded
+    /// capital always has one), Habitats under a landed colony ship — the tray offers only one of the two
+    /// (SurfaceBuildManager.OfferedOn).
+    static SurfaceBuildingType HousingType(CelestialBody b)
+        => SurfaceBuildManager.HasCapitol(b) ? SurfaceBuildingType.CityBlock : SurfaceBuildingType.Habitat;
+
+    static bool IsHousing(SurfaceBuildingType t)
+        => t == SurfaceBuildingType.Habitat || t == SurfaceBuildingType.CityBlock;
+
+    /// Built or on the build queue — counted in UNITS: a painted building counts its TILES (four habitat
+    /// tiles painted in one go are one PlacedBuilding, and must satisfy "build 2"), a fixed one counts once.
+    /// The housing step accepts either kind of housing, so a world that changed seat mid-step still counts.
     static int Have(CelestialBody b, SurfaceBuildingType t)
     {
-        int n = SurfaceBuildManager.CountOf(b, t);
+        bool housing = IsHousing(t);
+        int n = 0;
+        foreach (var p in SurfaceBuildManager.On(b))
+            if (p != null && (p.Type == t || (housing && IsHousing(p.Type)))) n += ColonyFacilities.Units(p);
         var jobs = SurfaceBuildQueue.Peek(b);
-        if (jobs != null) foreach (var j in jobs) if (j != null && j.type == t) n++;
+        if (jobs != null)
+            foreach (var j in jobs)
+                if (j != null && (j.type == t || (housing && IsHousing(j.type))))
+                    n += j.fixedFootprint || j.cells == null ? 1 : Mathf.Max(1, j.cells.Count);
         // A world that already HAS a yard (shipyardLevel, from any path) cannot place a second one —
         // SurfaceBuildManager.CanPlaceType refuses it — so without this the Shipyard step could never be
         // met and the opening would sit on it forever.
@@ -373,8 +391,12 @@ public static class HomeworldOnboarding
                     ? "Place a Mine (Industry tab) on bright Mineral ground — mines need land, so look to the islands."
                     : "Place a Mine (Industry tab) on bright Mineral ground.";
             case OnboardingStep.Housing:
-                int have = World != null ? Have(World, SurfaceBuildingType.Habitat) : 0;
-                return $"Place {HousingWanted} Habitat Blocks for your city (Civil tab) — {have}/{HousingWanted}.";
+            {
+                var ht = HousingType(World);
+                int have = World != null ? Mathf.Min(HousingWanted, Have(World, ht)) : 0;
+                string hn = ht == SurfaceBuildingType.CityBlock ? "City" : "Habitat";
+                return $"Paint {HousingWanted} {hn} tiles for your people (Civil tab) — in one stroke or several — {have}/{HousingWanted}.";
+            }
             case OnboardingStep.Shipyard: return "Place a Shipyard (Military tab) — your first ships are built there.";
             default: return "";
         }

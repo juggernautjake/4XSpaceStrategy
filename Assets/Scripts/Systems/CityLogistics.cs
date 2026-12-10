@@ -63,7 +63,9 @@ public static class CityLogistics
 
     public static void Reset() => states.Clear();
 
-    public static bool IsCity(SurfaceBuildingType t) => CapitalRange.IsSeat(t) || CityGrowth.IsSettlement(t);
+    // A City Center (2026-12-09) is a city in its own right; a founded Town already is one (a settlement).
+    public static bool IsCity(SurfaceBuildingType t)
+        => CapitalRange.IsSeat(t) || t == SurfaceBuildingType.CityCenter || CityGrowth.IsSettlement(t);
 
     static int Signature(CelestialBody b)
     {
@@ -139,6 +141,9 @@ public static class CityLogistics
             float seatStorage = SurfaceOutput.Storage(c.building);
             if (c.building != null && c.building.Type == SurfaceBuildingType.PlanetCapitol)
                 seatStorage = Mathf.Max(DesignBalance.Current.capitalMinStorage, seatStorage);
+            // A City Center keeps most of a capitol's warehouse floor (2026-12-09: ~85-90% of a capitol).
+            else if (c.building != null && c.building.Type == SurfaceBuildingType.CityCenter)
+                seatStorage = Mathf.Max(DesignBalance.Current.capitalMinStorage * 0.85f, seatStorage);
             c.ownStorage += seatStorage;   // the district's facilities and depots are already in, on top
             if (catTiles.TryGetValue(c, out var m))
             {

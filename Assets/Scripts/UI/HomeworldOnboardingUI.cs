@@ -214,7 +214,14 @@ public class HomeworldOnboardingUI : MonoBehaviour
         }
         if (showBanner)
         {
-            bannerText.text = HomeworldOnboarding.Instruction();
+            // Closing the surface view part-way through a build step is safe (PlanetViewWindow.ResetOnHide
+            // drops the held piece and every gesture); the banner then says how to pick the step back up.
+            string line = HomeworldOnboarding.Instruction();
+            var pv = PlanetViewWindow.Instance;
+            bool viewShut = pv == null || !pv.IsOpen;
+            if (viewShut && step >= OnboardingStep.PlaceCapitol && HomeworldOnboarding.World != null)
+                line += $"  <color=#9FB4C8>(Open {HomeworldOnboarding.World.name} to continue.)</color>";
+            bannerText.text = line;
             bool canOpen = HomeworldOnboarding.World != null;
             bannerButton.gameObject.SetActive(canOpen);
             if (canOpen && bannerButtonText != null) bannerButtonText.text = $"Open {HomeworldOnboarding.World.name}";
@@ -228,6 +235,19 @@ public class HomeworldOnboardingUI : MonoBehaviour
                 if (nameRoot.activeSelf) BackToChoosing(); else CancelConfirm();
             }
         }
+    }
+}
+
+/// Calls back when its GameObject is disabled — however that happens. PlanetViewWindow hangs one on its
+/// root so every way the window is hidden ends the build session (the 2026-12-09 tutorial soft-lock: the
+/// title-bar X is a bare SetActive(false) that skipped the window's own teardown).
+public class OnHideHook : MonoBehaviour
+{
+    public System.Action onHidden;
+    void OnDisable()
+    {
+        if (!Application.isPlaying) return;
+        onHidden?.Invoke();
     }
 }
 

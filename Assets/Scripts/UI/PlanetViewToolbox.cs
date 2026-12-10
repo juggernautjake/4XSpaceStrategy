@@ -196,3 +196,67 @@ public partial class PlanetViewWindow
         // this used to, rebuilt the entire side panel — and the map — once per tile of every road drag.
     }
 }
+
+/// A Build-tray card that IS its button (2026-12-09): lightens while hovered, and shows a white frame round
+/// the whole card while its structure is held. Colours are written directly, never through the Button's
+/// ColorBlock — the side panel rebuilds as the economy ticks, and a tint that fades restarts its fade on
+/// every rebuild, which strobes (see UIFactory.Button). Hover comes from pointer events, which also fire
+/// for a freshly rebuilt card that appears under a still cursor.
+public class TrayCardHover : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler,
+                             UnityEngine.EventSystems.IPointerExitHandler
+{
+    Image plate;
+    Button button;
+    System.Func<bool> isSelected;
+    GameObject frame;
+    bool hovered;
+    Color baseColor, hoverColor;
+    int lastState = -1;
+
+    public void Init(Image plate, Button button, System.Func<bool> isSelected)
+    {
+        this.plate = plate;
+        this.button = button;
+        this.isSelected = isSelected;
+        baseColor = plate != null ? plate.color : UITheme.RowBg;
+        hoverColor = new Color(Mathf.Min(1f, baseColor.r + 0.07f), Mathf.Min(1f, baseColor.g + 0.08f),
+                               Mathf.Min(1f, baseColor.b + 0.10f), Mathf.Max(baseColor.a, 0.95f));
+
+        // The selection box: four 2px white edges, outside the card's layout.
+        frame = UIFactory.NewUI(transform, "SelectFrame");
+        frame.AddComponent<LayoutElement>().ignoreLayout = true;
+        UIFactory.Stretch(frame.GetComponent<RectTransform>());
+        Edge(new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -2), Vector2.zero);
+        Edge(new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 2));
+        Edge(new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(2, 0));
+        Edge(new Vector2(1, 0), new Vector2(1, 1), new Vector2(-2, 0), Vector2.zero);
+        frame.SetActive(false);
+        Apply();
+    }
+
+    void Edge(Vector2 aMin, Vector2 aMax, Vector2 oMin, Vector2 oMax)
+    {
+        var e = UIFactory.Panel(frame.transform, "Edge", Color.white);
+        e.raycastTarget = false;
+        var rt = e.rectTransform;
+        rt.anchorMin = aMin; rt.anchorMax = aMax;
+        rt.offsetMin = oMin; rt.offsetMax = oMax;
+    }
+
+    public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData e) { hovered = true; Apply(); }
+    public void OnPointerExit(UnityEngine.EventSystems.PointerEventData e) { hovered = false; Apply(); }
+    void OnDisable() { hovered = false; lastState = -1; }
+    void Update() => Apply();
+
+    void Apply()
+    {
+        if (plate == null) return;
+        bool sel = isSelected != null && isSelected();
+        bool lit = hovered && (button == null || button.interactable);
+        int state = (sel ? 2 : 0) + (lit ? 1 : 0);
+        if (state == lastState) return;      // write only on change: a colour write dirties the canvas
+        lastState = state;
+        plate.color = lit ? hoverColor : baseColor;
+        if (frame != null && frame.activeSelf != sel) frame.SetActive(sel);
+    }
+}

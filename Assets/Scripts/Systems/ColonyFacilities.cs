@@ -68,7 +68,8 @@ public static class ColonyFacilities
     /// one power source — and "this colony has power" would be true by definition and mean nothing.
     public static bool IsPower(SurfaceBuildingType t)
     {
-        if (t == SurfaceBuildingType.ColonyShipBase || t == SurfaceBuildingType.PlanetCapitol) return false;
+        if (t == SurfaceBuildingType.ColonyShipBase || t == SurfaceBuildingType.PlanetCapitol
+            || t == SurfaceBuildingType.CityCenter) return false;
         if (CityGrowth.IsSettlement(t)) return false;   // a city's own lights are not a power industry
         var info = SurfaceBuildingDatabase.Get(t);
         return info != null && info.energyPerSec > 0f;
@@ -114,17 +115,29 @@ public static class ColonyFacilities
         if (b == null) return 0;
         int n = 0;
         foreach (var p in SurfaceBuildManager.On(b))
-            if (IsHousing(p.Type)) n++;
+            if (IsHousing(p.Type)) n += Units(p);
         return n;
     }
 
     public static bool IsHousing(SurfaceBuildingType t)
-        => t == SurfaceBuildingType.Habitat || t == SurfaceBuildingType.PlanetCapitol
-        || t == SurfaceBuildingType.ColonyShipBase || CityGrowth.IsSettlement(t);
+        => t == SurfaceBuildingType.Habitat || t == SurfaceBuildingType.CityBlock || t == SurfaceBuildingType.PlanetCapitol
+        || t == SurfaceBuildingType.ColonyShipBase || t == SurfaceBuildingType.CityCenter || CityGrowth.IsSettlement(t);
+
+    /// How many structures one PlacedBuilding counts as (2026-12-09). A PAINTED building is one record
+    /// covering many tiles — four habitat tiles painted in one stroke are one record — so it counts its
+    /// tiles, the same as four painted one at a time would. Fixed structures (a 3x3 shipyard) count once.
+    public static int Units(PlacedBuilding p)
+        => p == null ? 0 : p.HasDrawnShape ? Mathf.Max(1, p.TileCount) : 1;
 
     /// Total structures standing on this world — what the "develop infrastructure" objective counts.
+    /// Painted buildings count per tile (Units), so one big painted farm is not "1 structure".
     public static int TotalStructures(CelestialBody b)
-        => b == null ? 0 : SurfaceBuildManager.On(b).Count;
+    {
+        if (b == null) return 0;
+        int n = 0;
+        foreach (var p in SurfaceBuildManager.On(b)) n += Units(p);
+        return n;
+    }
 
     // ---- Unified listing, for the Production tab ----
     /// One row in a colony's infrastructure list, from either system.

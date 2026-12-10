@@ -187,10 +187,48 @@ public class GameHUD : MonoBehaviour
         // SpeedLabel), so the "icon" is a coloured tag the same colour as the pool everywhere else.
         float rpIncome = ResearchManager.IncomePerSecond();
         string rpRate = rpIncome > 0.005f ? $" <color=#8FD0FF>(+{rpIncome:0.0}/day)</color>" : "";
-        statusText.text = $"{PlayerEconomy.Summary()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   " +
+        statusText.text = $"{EmpireResources()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   " +
             $"{PoolTag(ResearchPool.Physics)} <b>{ResearchManager.PoolPoints(ResearchPool.Physics)}</b> " +
             $"{PoolTag(ResearchPool.Society)} <b>{ResearchManager.PoolPoints(ResearchPool.Society)}</b> " +
             $"{PoolTag(ResearchPool.Engineering)} <b>{ResearchManager.PoolPoints(ResearchPool.Engineering)}</b>{rpRate}";
+    }
+
+    // ---- EMPIRE-WIDE RESOURCES (2026-12-09) ----
+    //
+    // The stock is the empire's one pooled stockpile (PlayerEconomy) against the sum of every owned world's
+    // storage (PlayerEconomy.Capacity), and beside each is the empire's NET rate: every owned world's books
+    // added together (WorldEconomy.Empire) — the same numbers each Planet View's stats strip shows for its
+    // own world. Rates are re-read once a second (Update), not on every economy tick.
+    float empMetalNet, empEnergyNet, empWaterNet;
+    float nextEmpireRefresh;
+
+    string EmpireResources()
+    {
+        float cap = PlayerEconomy.Capacity(ResourceType.Metal);
+        return $"{OneResource("Metal", ResourceType.Metal, cap, empMetalNet)}   " +
+               $"{OneResource("Energy", ResourceType.Energy, cap, empEnergyNet)}   " +
+               $"{OneResource("Water", ResourceType.Water, cap, empWaterNet)}";
+    }
+
+    static string OneResource(string label, ResourceType t, float cap, float net)
+    {
+        float v = PlayerEconomy.Get(t);
+        string rate = Mathf.Abs(net) < 0.05f ? ""
+            : net > 0f ? $" <size=10><color=#4DFF6E>+{net:0.0}</color></size>"
+                       : $" <size=10><color=#FF6659>{net:0.0}</color></size>";
+        bool full = v >= cap - 0.01f;
+        return full
+            ? $"<color=#FFBF4D>{label} {v:F0}/{cap:F0} FULL</color>{rate}"
+            : $"{label} {v:F0}<size=10><color=#7C8CA0>/{cap:F0}</color></size>{rate}";
+    }
+
+    void RefreshEmpireRates()
+    {
+        var e = WorldEconomy.Empire(out _);
+        float m = e.metal - e.metalUpkeep, en = e.EnergyNet, w = e.water - e.waterUpkeep;
+        bool changed = Mathf.Abs(m - empMetalNet) > 0.01f || Mathf.Abs(en - empEnergyNet) > 0.01f || Mathf.Abs(w - empWaterNet) > 0.01f;
+        empMetalNet = m; empEnergyNet = en; empWaterNet = w;
+        if (changed) UpdateStatus();
     }
 
     /// The pool's mark: a short coloured tag, used in the HUD, the research window and tooltips.
@@ -207,6 +245,15 @@ public class GameHUD : MonoBehaviour
             sb.Append($"{PoolTag(p)} {p}: <b>{ResearchManager.PoolPoints(p)}</b> banked · +{ResearchManager.IncomePerSecond(p):0.0}/day " +
                       $"<color=#9FB4C8>({ResearchManager.Focus(p) * 100f:0}% focus)</color>\n");
         sb.Append("<color=#9FB4C8>Labs and stations are shared out by focus; surveys pay Physics. Click to open Research.</color>");
+
+        // The empire's economy: every owned world's books added together (WorldEconomy.Empire).
+        var e = WorldEconomy.Empire(out int worlds);
+        sb.Append($"\n\n<b>Empire economy</b> <color=#9FB4C8>— {worlds} world{(worlds == 1 ? "" : "s")} added together, per day</color>\n");
+        sb.Append($"Metal <color=#4DFF6E>+{e.metal:0.0}</color> <color=#FF6659>-{e.metalUpkeep:0.0}</color> = {WorldEconomy.Signed(e.metal - e.metalUpkeep)}\n");
+        sb.Append($"Energy <color=#4DFF6E>+{e.energyMade:0.0}</color> <color=#FF6659>-{e.energyUsed:0.0}</color> = {WorldEconomy.Signed(e.EnergyNet)}\n");
+        sb.Append($"Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}\n");
+        sb.Append($"Food: farms feed {e.foodMade:0}, people eat {e.foodEaten:0}\n");
+        sb.Append($"Storage: {PlayerEconomy.Capacity(ResourceType.Metal):0} per resource across all worlds");
         return sb.ToString();
     }
 
@@ -245,6 +292,11 @@ public class GameHUD : MonoBehaviour
 
     void Update()
     {
+        if (Time.unscaledTime >= nextEmpireRefresh)
+        {
+            nextEmpireRefresh = Time.unscaledTime + 1f;
+            RefreshEmpireRates();
+        }
         int day = (int)GameCalendar.TotalDays;
         if (day == lastShownDay) return;
         lastShownDay = day;

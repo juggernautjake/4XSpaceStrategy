@@ -40,7 +40,12 @@ public class HullBalance
     public float baseSpeed = 6f;    // map units per day before thrusters
     public float baseEvasion = 0.10f;
     public int metalPerSize = 15, energyPerSize = 7;
-    public int baseComponents = 3;  // component limit before Fleet Logistics
+    public int baseComponents = 3;  // UNUSED since the freeform designer (2026-12-09): kept so old balance files still read. See interior.
+    // Interior space (2026-12-09, freeform designer): the tiles of non-armour components a design of this
+    // hull may hold. A fixed budget per hull CLASS — the size slider no longer changes it. Armour and the
+    // hull frame use none. 0 = the built-in table (DesignBalance.InteriorOf), which is what a balance
+    // file saved before this field existed reads as.
+    public int interior;
     public bool hangarAllowed;      // hangar bays: capital and carrier hulls only
     public string modelType = "Scout";   // existing UnitType whose model draws this hull
 }
@@ -62,14 +67,29 @@ public class RoleBalance
 [Serializable]
 public class DesignBalanceData
 {
+    // ---- Version of these defaults -----------------------------------------------------------------
+    // Bumped when a compiled default changes in a way a sandbox file SAVED BEFORE the change must not keep
+    // overriding (SaveUser writes every field, so an old file pins every old default). Reload resets the
+    // fields named in UpgradeOldFile when a file is older than this. 0 = a file written before versions.
+    //   1 (2026-12-09): capital range 6 + 2 soft band -> 6 total (softBand 0), capitalRangeCap 10.
+    public int balanceVersion = DesignBalance.Version;
+
     // ---- Capital range (outline §2) --------------------------------------------------------------
+    // 2026-12-09: "shrink it to 6 grid lengths out from the sides ... hard cap 10 for range after tech
+    // upgrades". 6 is now the WHOLE reach by default (no soft band); Civic Planning I-IV add +1 each and the
+    // Planetary Administration +3, but a seat never reaches past capitalRangeCap.
     public int capitalRange = 6;            // hard range in tiles, Chebyshev distance from the capitol
     public int capitalRangePerTech = 1;     // each Civic Planning tech
-    public int softBand = 2;                // tiles past the hard range that are allowed, at a price
+    public int capitalRangeCap = 10;        // the most a seat's hard range can ever be, techs and Administration included
+    public int softBand = 0;                // tiles past the hard range that are allowed, at a price (kept tunable; 0 = off)
     public float softCostMult = 1.35f;      // build cost inside the soft band
     public float softOutputMult = 0.80f;    // output inside the soft band
     public int extenderRange = 3;           // a Logistics Hub's own hard range
     public int capitalPowerRange = 6;       // the capitol's power-supply disc (tiles)
+    // New cities (2026-12-09): a player-founded Town is a weaker seat with its own small range; a City
+    // Center (placed, or a Town upgraded) reaches the normal hard range. Population is in UNITS (100,000).
+    public int townRange = 3;               // a founded Town's own hard build range
+    public int townUpgradePop = 40;         // world population (units) before a Town may become a City Center
 
     // ---- Storage and Labor (outline §2, §7) -----------------------------------------------------
     public float capitalMinStorage = 5000f;
@@ -96,7 +116,7 @@ public class DesignBalanceData
     public int supportCapacityBase = 6;     // support ships one flagship may lead (before Fleet Logistics)
     public int looseGroupCapacity = 5;      // ships a fleet with NO flagship coordinates at full strength
     public int supportCapacityPerTech = 2;
-    public int componentLimitPerTech = 2;   // designer component limit per Fleet Logistics tech
+    public int componentLimitPerTech = 4;   // designer INTERIOR tiles added per Fleet Logistics tech (was component slots)
 
     // ---- Planet HP and world material (outline §5) ----------------------------------------------
     public float hpPerMass = 10000f;
@@ -131,6 +151,15 @@ public class DesignBalanceData
     public float arcPointDefence = 270f;         // every point-defence turret
     public float arcTurnDegPerDay = 25f;         // how fast an idle ship in open space swings a narrow battery onto its target (drawing)
 
+    // ---- Ship mass (2026-12-09, freeform designer) -----------------------------------------------
+    // A design's mass = hull size × hullMassPerSize + every tile's own mass. Speed and evasion are thrust
+    // against MASS (ShipDesignStats), so armour, which uses no interior space, still slows the ship.
+    // With no tiles the mass is the old size × 1.5, so the formula reads as it did for a bare hull.
+    public float hullMassPerSize = 1.5f;
+    public float componentTileMass = 0.06f;      // every non-armour tile
+    public float armourTileMass = 0.18f;         // armour plating: heavy
+    public float frameTileMass = 0.03f;          // the bare hull frame
+
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
 }
@@ -138,6 +167,8 @@ public class DesignBalanceData
 public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
+    /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
+    public const int Version = 1;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -149,6 +180,33 @@ public static class DesignBalance
     {
         foreach (var h in Current.hulls) if (h.id == id) return h;
         return null;
+    }
+
+    /// A hull's interior-space budget in tiles (HullBalance.interior, or the built-in table when the
+    /// balance file predates the field). Independent of the design's size.
+    public static int InteriorOf(HullBalance h)
+    {
+        if (h == null) return 0;
+        return h.interior > 0 ? h.interior : DefaultInterior(h.id, h.size);
+    }
+
+    /// The built-in interior table (2026-12-09): squadrons 12, battleships 100, the classes between
+    /// interpolated, capital hulls above. An unknown hull (a modded one) is placed by its nominal size.
+    public static int DefaultInterior(string hullId, int nominalSize)
+    {
+        switch (hullId)
+        {
+            case "Fighter": return 12;
+            case "Corvette": return 20;
+            case "MissileBoat": return 30;
+            case "Gunship": return 30;
+            case "Destroyer": return 42;
+            case "Cruiser": return 64;
+            case "Battleship": return 100;
+            case "Dreadnought": return 140;
+            case "Titan": return 180;
+            default: return Mathf.Clamp(10 + Mathf.RoundToInt(5.6f * Mathf.Max(1, nominalSize)), 10, 400);
+        }
     }
 
     public static RoleBalance Role(string id)
@@ -176,7 +234,16 @@ public static class DesignBalance
         try
         {
             string path = System.IO.Path.Combine(Application.persistentDataPath, UserFile);
-            if (System.IO.File.Exists(path)) JsonUtility.FromJsonOverwrite(System.IO.File.ReadAllText(path), d);
+            if (System.IO.File.Exists(path))
+            {
+                string text = System.IO.File.ReadAllText(path);
+                // Read the file's version on its own first: FromJsonOverwrite leaves a MISSING field at
+                // whatever `d` already holds, so after the overwrite an old file would read as current.
+                var probe = new VersionProbe();
+                JsonUtility.FromJsonOverwrite(text, probe);
+                JsonUtility.FromJsonOverwrite(text, d);
+                if (probe.balanceVersion < Version) UpgradeOldFile(d, probe.balanceVersion);
+            }
         }
         catch (Exception e) { Debug.LogWarning($"[DesignBalance] saved sandbox balance unreadable ({e.Message})."); }
         // A file that lists hulls replaces the whole list; one that drops a hull would leave designs
@@ -184,6 +251,27 @@ public static class DesignBalance
         RestoreMissing(d, Defaults());
         current = d;
         OnChanged?.Invoke();
+    }
+
+    [Serializable] public class VersionProbe { public int balanceVersion = 0; }
+
+    /// A sandbox file saved under older defaults: put back the defaults that changed since, so a stale
+    /// file cannot silently keep the old numbers (every field is written by SaveUser, tuned or not).
+    static void UpgradeOldFile(DesignBalanceData d, int from)
+    {
+        var def = Defaults();
+        if (from < 1)
+        {
+            // Capital range: 6 + a 2-tile soft band (8 in practice) became 6 in total, capped at 10.
+            d.capitalRange = def.capitalRange;
+            d.softBand = def.softBand;
+            d.capitalRangeCap = def.capitalRangeCap;
+            // Same day: componentLimitPerTech changed MEANING (component slots -> interior tiles, 2 -> 4).
+            d.componentLimitPerTech = def.componentLimitPerTech;
+            Debug.Log("[DesignBalance] saved sandbox balance predates the 2026-12-09 capital range change; " +
+                      "capital range, soft band and range cap reset to the new defaults (save balance again to keep them).");
+        }
+        d.balanceVersion = Version;
     }
 
     /// The sandbox's "save balance" — written beside the saves, read back on the next start.
@@ -253,6 +341,7 @@ public static class DesignBalance
         d.hulls.Add(H("Titan", "Titan", 30, 26, 36, flagship: true, support: false,
             evasion: 0.02f, speed: 3.5f, components: 15, model: "Dreadnought", unlock: "EN_HULL7"));
         foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
+        foreach (var h in d.hulls) h.interior = DefaultInterior(h.id, h.size);
 
         // Fighter / Bomber
         d.roles.Add(R("Interceptor", "Fighter", "Dogfighter: dodges and hits small craft.", evasion: 0.10f, accuracyVsSmall: 0.10f));

@@ -15,7 +15,8 @@ using UnityEngine;
 // is added to ShipComponents: the drawing goes by kind and weapon family, with a few per-id touches.
 // Colour is per kind (per family for weapons), so a system reads at a glance even at 20 px.
 //
-// Bow is to the RIGHT of the designer grid, stern to the left: barrels point right, nozzles left.
+// Bow is to the RIGHT of the designer canvas, stern to the left: barrels point right, nozzles left.
+// The Hull Frame (ShipDesign.FrameId) is drawn as armour in a duller grey.
 // Walls between DIFFERENT systems are not part of the art — the designer draws them, since they depend
 // on the neighbours — so a filler tile tiles seamlessly inside one system bar a faint bevel per tile.
 // ============================================================================================
@@ -30,6 +31,7 @@ public static class ShipComponentArt
     public static Color Colour(ComponentDef c)
     {
         if (c == null) return new Color(0.5f, 0.5f, 0.5f);
+        if (c.id == ShipDesign.FrameId) return new Color(0.40f, 0.44f, 0.50f);   // bare structure: duller than any plating
         switch (c.kind)
         {
             case ComponentKind.Weapon:

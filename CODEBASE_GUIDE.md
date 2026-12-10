@@ -240,6 +240,9 @@ One 0..1 field per surface point, from two sources, whichever is stronger:
 - `ClimateCoherence(t, tileC, freezeC, boilC)` — the liquid-water window is the WORLD'S OWN and depends
   on its pressure (1 atm → 1–100 °C, 4 atm → 0–144 °C); above boiling a sea leaves salt flats, at
   650 °C+ the ground itself is magma.
+- **`ForestFoothills(body, surf)`** (2026-12-09) — post-pass after `ApplyWaterAndShores`: on a living world,
+  Grassland/Plains within 2 tiles (Chebyshev, x wraps) of a Mountains tile (or snow over one) becomes Forest at
+  ~60% (adjacent) / ~35% (2 out), rolled on a seamless `WorldNoise` field so the woods come in stands. Deterministic.
 
 ### SolarSystemGenerator.cs
 - **`GenerateSystemStepped()`** — rolls a star cluster, takes its Solar System Mass allowance, and lays
@@ -336,12 +339,17 @@ but no longer claims, settles or builds on it. **`BeginNewGame(home)`** → `Cho
 species zone on via `HabitableZoneVisualizer.SetSpeciesMode`) → **`Claim(b, name)`** (owned, level-2 survey,
 economy + starting fleet re-homed with `UnitManager.SetHomePlanet`) → `PlaceCapitol` (the capitol is placeable
 and free only here — `SurfaceBuildManager.Founding`) → **`CapitolPlaced`** settles it → Farm → Combustion →
-Mine → 2 Habitat Blocks (`Tick` advances when the job is built or queued; `Possible` asks the placement rule itself,
+Mine → 2 housing TILES (City blocks under the capitol; `Have` counts painted buildings by tile via
+`ColonyFacilities.Units`, so one 4-tile stroke satisfies it) → Shipyard (`Tick` advances when the job is built or queued; `Possible` asks the placement rule itself,
 species-aware and cached, so an Aquarii kelp farm on water counts; on a world with no mineral ground the power step
 asks for the first plant that fits — steam turbine, geothermal, wind, solar, hydro — instead of the Combustion
 Plant, and a step nothing can satisfy is skipped). Runtime-only; `BlocksSaving` gates
 `SaveLoadMenu` until the capitol is down. UI in `HomeworldOnboardingUI.cs` (banner, "Are you sure?", naming
-window) and `AlertMarker` (the flashing "!" on the Build category tab and structure card).
+window), `AlertMarker` (the flashing "!" on the Build category tab and structure card) and `OnHideHook`.
+**Closing the surface view mid-step is safe** (2026-12-09 soft-lock fix): `PlanetViewWindow` hangs an `OnHideHook`
+on its root, so every hide path (the X's bare SetActive(false), the HUD toggle, click-away) runs `ResetOnHide`
+(held piece, confirm, draw/paint/pan gestures, BuildPlacement/BuildDemolition, ghost, tooltips, UI focus); the
+banner adds "(Open <world> to continue.)" while the view is shut, and re-opening resumes the step.
 
 ### GameCalendar.cs  *(one second of game time is one in-game DAY)*
 30-day months, 12-month years, the game opens on **Year 0001, Month 01, Day 01**.
@@ -631,8 +639,10 @@ barycentre), with the player's crest or a rival's colour swatch on the left. Scr
   The texture used to have no mips, and at fit zoom Point sampling strode over the one-texel lines —
   that was "the topography lines are not all being rendered when zoomed out".
 - **`ElevationShade(body, elevation)`** — the brightness shifter: ±`ShadePerBand` (5%) per 500 m band
-  off the datum, clamped `ShadeMin`..`ShadeMax`, applied in all three builds. Sea level keeps the biome's
-  own colour; peaks go bright, trenches go dark.
+  off the datum, applied in all three builds. Sea level keeps the biome's own colour; peaks go bright,
+  trenches go dark. Downward is linear, clamped at `ShadeMin`; UPWARD is a soft knee toward `ShadeMax`
+  (1.28, was a 1.45 clamp — "high spots too bright"), so every band still steps brighter without whiting out.
+- `ShowContours` defaults to **false** (2026-12-09) and is not saved — the Terrain Heightmap shortcut turns it on.
 - `Build(body)` — the legacy sampled render, same shading. Used by nothing on the main paths now.
 
 ### PlanetAppearance.cs
@@ -915,11 +925,44 @@ Seven tabs over one shared surface grid:
 - **Survey** — the index overlays, each with its own colour ramp, plus a live per-tile readout.
 - **Terrain** — the sandbox terrain editor. The one tab Dev Mode *gates* rather than opens.
 
+**Placement without confirm (2026-12-09).** Releasing a paint/box stroke commits it (`CommitPaintedShape` →
+`BuildPlacement.CanConfirm/Confirm`, queued and paid as before; a shape short of its class minimum stays painted
+and says "needs N more"); a fixed structure builds on click (`OnGridClick` → `DoPlace`), except the founding
+capitol and the colony landing hull, which keep their Build/Cancel confirm (`SettlesWorld`). One-tile fixed
+classes (the Storage Facility) paint from the tray like the toolbox brush (`PaintsAsBrush` / `PollFixedPaint`,
+one `EnqueueFixed` per cell crossed). The floating "n/min" tile counter is gone; the placement panel keeps
+only Cancel. **Tray cards** are the button (whole card; `TrayCardHover` in PlanetViewToolbox.cs lightens on
+hover and draws a white frame while held) and list `TrayCardStats`: "Gives" (+green) and "Upkeep" (-red)
+per building at its smallest size on ideal ground.
+
+**Planet stats strip (2026-12-09)** — bottom-middle, between the tabs and the modifier badges, on every tab
+of an owned world: METAL / ENERGY / WATER / FOOD / RESEARCH with made (+green), used (-red), net per day and
+stored/capacity (`WorldEconomy.Of` + `WorldEconomy.Stored` = this world's share of the pooled stock,
+`CityLogistics.StockShare(WorldStorage)`); hover = full breakdown. 3 Hz (`RefreshEconStrip`). The HUD's
+resource readout is empire-wide: pooled stock / summed storage, plus the net rate = `WorldEconomy.Empire()`
+(every owned world's books added, 1 s memo); the HUD hover lists the empire books.
+
 `TabAvailable(tab, out why)` is the single gate, and it answers **in words** — a greyed tab that won't
 say what's missing is a dead end. Milestones: visited → surveyed → deep-surveyed → claimed → settled.
 
 Drawing: overlays are ONE point-filtered texture the size of the grid (a texel per cell), not a
 GameObject per tile — a 40×20 world is 800 cells. Structures and the ghost are a few quads on top.
+
+2026-12-09 surface visuals:
+- **Capital range overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layer "RangeOverlay" under the power
+  grid, mirrored across the seam): up automatically whenever the Build tab is, on a world with a seat (not in
+  Dev Mode). Light-grey wash over `CapitalRange.ZoneAt` Inside (fainter over Soft) and a 1-texel black line on
+  the edge of the buildable region, supersampled at `PowerSub`. Repainted only when `RangeKey` (buildings,
+  hard range, soft band) changes, checked twice a second. There is no manual toggle yet.
+- **Selection glow** (`AddSelectionGlow` / `BuildSelectionGlow`, replaced the pulsing ring): a bilinear texture
+  over the footprint's box + 1 tile, yellow at the polyomino's edge fading out over `SelGlowReach` (0.8 tile),
+  plus a thin inner rim; cached per selection (`markerGlowKey`) so zoom rebuilds reuse it; `AnimateMarker`
+  pulses only the RawImage alpha. The gold frame and the arrow are unchanged.
+- **Construction fill** (`ConstructionFill`, `AnimateConstructionFill`): each queued job draws its art twice —
+  the breathing ghost (`PieceGroup.art`, now a flat ~0.26 alpha) and a full-opacity copy (`PieceGroup.fill`).
+  Every fill cell is clipped to the job's progress line, which runs from the footprint's lowest row bottom
+  (0%) to its highest row top (100%): `anchorMax.y` and `uvRect.height` shrink together, so the finished art
+  rises bottom-up across the whole footprint at true scale. Written only when a cell's fraction moves 1/32.
 Hover is POLLED (`ScreenToCell`), not `IPointerMoveHandler`, whose dispatch depends on the input module.
 
 ### Survey.cs — the two survey levels  *(rules + readouts, 2026-10-11)*
@@ -1018,7 +1061,7 @@ they cost nothing to save and survive a reload untouched (the same guarantee ter
 - `SurfaceBuildingType` / `SurfaceBuildingInfo` — footprint `shape`, driving `index`, cost, output.
   Mine = L, Farm = 2×3, Geothermal = O, Solar = I, Wind = T, Habitat = S, Factory/Spaceport = blocks.
 - **`Rotated / CellsOf / Footprint`** — 90° rotation, re-normalized so the piece stays under the cursor.
-- **`CanPlace / Place / Demolish`** (60% refund), `Occupied`, `Density`. `CanPlace` asks `CanPlaceType`
+- **`CanPlace / Place / Demolish`** (85% refund, see below), `Occupied`, `Density`. `CanPlace` asks `CanPlaceType`
   for every world/empire gate (one copy, 2026-10-11) and adds the footprint, pending sites and price.
   `Place` is now only the two placements that settle a world (founding capitol, colony landing);
   spaceports and shipyards queue via **`SurfaceBuildQueue.EnqueueFixed`** (list price once, one
@@ -1039,6 +1082,23 @@ they cost nothing to save and survive a reload untouched (the same guarantee ter
   (city founding, yard/lab tiers), each through its normal completion path; `GameMode.SetDev(true)` finishes
   everything already queued (`FinishAllConstruction`). Paused jobs stay paused. Build-time readouts go through
   `GameMode.BuildTimeText`, which says "Dev: instant build".
+- **Demolish refunds (2026-12-09):** a structure still under construction (a `SurfaceBuildQueue` job) can be
+  selected in Demolition Mode (whole job) and refunds EVERYTHING paid (`SurfaceBuildQueue.Cancel`); a fully
+  built one refunds `DemolishRefund` = 85%, rounded up per resource (`RefundPart`, `RefundOfCut` — drawn
+  buildings refund the marginal BuildScaling price of the cut tiles, fixed records their list price once).
+  `BuildDemolition.AffectedJobs / RefundParts`; the demolition hover, banner and panel quote both.
+- **Housing follows the seat** (2026-12-09): `Habitat` ("Habitat", frontier) only while the world has no Planet
+  Capitol; `CityBlock` ("City", Free, denser/dearer) only once it has one — `SurfaceBuildManager.OfferedOn` hides the
+  other card, `CanPlaceType` refuses it; upgrading the Colony Ship Base (now an **Upgrade to** button in the
+  Infrastructure list, `HasUpgrade`/`CanUpgrade`/`Upgrade`) swaps the tray. Existing habitats keep working.
+- **New cities** (2026-12-09): `Town` is placeable (Fixed 2x2, Civil, 320/220) on a world that `HasCity` (capitol,
+  City Center or grown City), even outside capital range. A tray-built Town is `PlacedBuilding.founded` (set in
+  `SurfaceBuildQueue.Complete`): a small seat anchoring `townRange` (3), lighting it, never promoted by CityGrowth,
+  and upgradable to a **City Center** once `b.population >= townUpgradePop` (40 units). Grown towns (founded=false,
+  every old save) behave as before. `CityCenter` (Fixed 2x2, `SO_CITYCENTER` "Urban Charters", 600/450) ≈ 85-90% of a
+  capitol, anchors the full hard range (`CapitalRange.AnchorRange`/`IsCitySeat`; `IsSeat` still means THE seat).
+- Painted buildings count per tile where something counts "structures": `ColonyFacilities.Units` (TotalStructures,
+  HousingSources), `Carrying.CityCap` scales painted housing by `SizeMult`.
 - `allowMultiple` — opts out of `OneOfEachPerWorld`. Power infrastructure only: a grid you may build one
   relay for is not a grid. `uniquePerWorld` still wins over it.
 
@@ -1187,9 +1247,13 @@ and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tu
 
 ### DesignBalance.cs *(Data — every tunable number)*
 `DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
-`persistentDataPath/design-balance.json`. Capital range/soft band, storage, sharing, roads, research focus, fleet
+`persistentDataPath/design-balance.json`. `balanceVersion` (const `DesignBalance.Version`, 1): a saved sandbox file
+older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap).
+Capital range/soft band/cap, town range/upgrade pop, storage, sharing, roads, research focus, fleet
 logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
-supportTech, unlockTech, base stats, component capacity, `modelType` = the existing UnitType drawn for it) and **role
+supportTech, unlockTech, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
+is unused since the freeform designer), `modelType` = the existing UnitType drawn for it), ship mass numbers
+(`hullMassPerSize`, `componentTileMass`, `armourTileMass`, `frameTileMass`) and **role
 table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinals. `Hull(id)`, `Role(id)`, `RolesFor(hull)`,
 `SaveUser`, `ResetUser`, `NotifyChanged`.
 
@@ -1220,20 +1284,34 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 ### Ship designs *(ShipComponents.cs, ShipDesign.cs, UI/ShipDesignerWindow.cs)*
 - `ComponentDef` / `ShipComponents.All` — weapons (kinetic, energy, explosive, hangar, planet-buster, bombard, spinal),
   PD (tracking/flak/PDC), power, thrusters, armour (vs kinetic/energy/explosive), shields, sensors, bays, command.
-  `Unlocked(c)` (tech gate — only unlocked items are offered), `AllowedOn(c, hull)`.
-- `ShipDesign` — hull, role, size, parts on a grid (`GridFor(size)`). **Component systems** (2026-12-09, SR2 on square
-  tiles): each `ShipDesignPart` has a `group` (its system) and a `primary` flag (the turret/nozzle/core tile). `Paint(id,
-  x, y, group, ...)` starts a system (group 0; the tile must meet `PrimaryOk`) or grows one; `Remove`, `MovePrimary`;
-  `Normalize()` after every edit/load keeps one connected run per system and one valid primary. Rules: weapons and
-  thrusters (`NeedsExterior`) need a tile on the grid's outer edge (`Exterior`, `SystemExposed`) and their primary on it;
-  one spinal (single tile) on the bow; weapon system size = n guns + 10% dmg / 3% acc per extra tile (cap 50/15%);
-  limit `CountWith` unchanged (tile = slot, armour half). `Problems()`. Layout snapshot `id@x,y#group*` (`*` = primary);
-  old group-less layouts/DTOs: each contiguous same-id run becomes one system (= the old cluster, same stats), and an
-  enclosed thruster is moved to a free/swappable edge cell. `UnitManager.Outdated` compares via `BuiltDesign`.
-  **Point defence** obeys the edge rule too (2026-12-09): `NeedsExterior` includes it, a buried PD system screens nothing,
-  and `MigrateRules()` (run by `FromDTO`/`FromLayout`, not by the designer's undo) moves enclosed PD to the edge.
+  `Unlocked(c)` (tech gate — only unlocked items are offered), `AllowedOn(c, hull)`. **Hull Frame** (`ShipDesign.FrameId`
+  = `hull_frame`, armour-class, no tech, 1 metal, no stats): bare structure for shaping/joining a hull.
+- `ShipDesign` — hull, role, size, parts painted **freeform** on an open canvas (2026-12-09: `CanvasW`×`CanvasH` = 40×28,
+  `InCanvas`/`InGrid`; the old size-driven W×H rectangle is gone). The ship's shape = the painted tiles; it must be one
+  4-connected piece (`Pieces(out largest)` — a Problem otherwise). **Interior space**: `InteriorBudget` =
+  `DesignBalance.InteriorOf(hull)` (fixed per hull class, NOT scaled by size: Fighter 12, Corvette 20, Missile Boat /
+  Gunship 30, Destroyer 42, Cruiser 64, Battleship 100, Dreadnought 140, Titan 180) + Fleet Logistics ×
+  `componentLimitPerTech` (4); `InteriorUsed` / `InteriorWith` count every non-armour tile; armour and frame
+  (`IsArmour`) use none but have mass (`TileMass`). Over budget = `CanPlace` refuses interior tiles + a Problem (blocks
+  save/build). **Open space** (`Outside`, cached on a shape signature) = an empty cell joined to the canvas border
+  through empty cells — an enclosed pocket is not space; `Exterior(x,y)` = a tile touching open space on a side;
+  `OnBow(x,y)` = nothing of the ship ahead of it in its row (spinal); `Bounds`. **Component systems** (2026-12-09, SR2 on
+  square tiles): each `ShipDesignPart` has a `group` (its system) and a `primary` flag (the turret/nozzle/core tile).
+  `Paint(id, x, y, group, ...)` starts a system (group 0; the tile must meet `PrimaryOk`) or grows one; `Remove`,
+  `MovePrimary`; `Normalize()` after every edit/load keeps one connected run per system and one valid primary. Rules:
+  weapons, point defence and thrusters (`NeedsExterior`) need a tile touching open space DIRECTLY (armour over the face
+  doesn't count; `SystemExposed`) and their primary on one; reactors/shields/command/armour may be enclosed by anything;
+  one spinal (single tile) clear ahead; weapon system size = n guns + 10% dmg / 3% acc per extra tile (cap 50/15%).
+  `Problems()`. Layout snapshot `hull|role|size|id@x,y#group*/f;...|F` (`*` = primary, trailing `|F` = canvas coords).
+  **Old saves** (`ConvertLegacy`, run by `FromLayout` when there's no `|F` and by `FromDTO` when `ShipDesignDTO.canvas`
+  is 0): on the old rectangle (`LegacyGridFor`) group-less layouts' buried drives and any buried PD move to the rim
+  (`LegacyRehome`, the old load rules), then the rectangle is centred on the canvas with every tile in place and its
+  EMPTY cells filled with Hull Frame — so outline, exterior tiles, auto facings and spinal mounts are exactly as before
+  and the hull is one piece. Group-less runs still become one system each (= the old cluster). `UnitManager.Outdated`
+  compares via `BuiltDesign` (library DTO and built layout convert identically).
 - **Firing arcs** (2026-12-09): each weapon/PD system has a facing — `ShipDesignPart.facing` on its primary, 0 = auto
-  (outward from its edge: bow ahead, sides abeam, stern astern, corners diagonal), 1..8 = 45° steps clockwise from the
+  (toward the open space it touches: ahead, abeam, astern, two sides = diagonal; opposite sides cancel → first open of
+  ahead/starboard/port/astern), 1..8 = 45° steps clockwise from the
   bow (grid +y = starboard); spinal always ahead — and an arc width `ArcOf(c)` from `DesignBalance` (`arcTurret` 270,
   `arcHeavy` 120 railgun/bombard via `ComponentDef.heavyMount`, `arcSpinal` 30, `arcGuided` 300, `arcHangar` 360,
   `arcPointDefence` 270). `FacingOf(sys)`, `RotateFacing`, `InArc`, `FacingName`. Snapshot writes `/f` after `*` only
@@ -1246,23 +1324,36 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   ArcGate)`) only inside its arc vs the drawn hull's heading (`ShipLights.TryHeading`; no drawn hull = all-round), before
   any ammo is spent; `PickTarget` prefers targets a mount can bear on; `WantsHeading` turns an idle open-space hull
   (`UnitModelRenderer`, `arcTurnDegPerDay`). Future: real ship AI/manoeuvre for arcs (docked/travelling ships don't turn).
-- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, speed (thrusters with no edge
-  tile push nothing), evasion, per-weapon-SYSTEM damage/accuracy/tracking/fire rate/per-day (`WeaponClusterStats.group`),
-  PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
-- **ShipDesignerWindow** — top bar (name/hull/role/size/cost; Paint/Move/Undo/Redo/Clear; New/Save/Copy/Delete),
-  collapsible component categories on the left (+ the hull's designs), grid with walls between systems and an
-  interior-space bar, right panel of totals + hovered system + hovered tile. Cells are re-coloured, not rebuilt, per
-  edit (`EnsureGrid`/`RefreshGrid`); `DesignerCell` relays down/up/enter/exit for drag painting. Art: **ShipComponentArt**
-  (procedural 24px pixel art per component: `Primary(c)` main image, `Filler(c)` sub-grid texture, `Colour(c)`).
-- `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`); the last design of a
-  hull can't be deleted; `CanSupport(hull)`, `SupportCapacity(flagship)`.
+- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, **mass** (size ×
+  `hullMassPerSize` + every tile's `TileMass`, armour heaviest), **thrust** (drives with an exterior tile, × power) and
+  **acceleration** = thrust / mass; speed = base × (1 + √acceleration) and evasion use mass (a bare hull reads exactly
+  as the old size-only formula), per-weapon-SYSTEM damage/accuracy/tracking/fire rate/per-day
+  (`WeaponClusterStats.group`), PD, role bonuses and extras. `HitChance` = the accuracy-vs-evasion rule.
+- **ShipDesignerWindow** — top bar (name/hull/role/size + interior budget/cost; Paint/Move/Undo/Redo/Clear/Arcs/Fit;
+  New/Save/Copy/Delete), collapsible component categories on the left (+ the hull's designs), the canvas, right panel
+  of totals (incl. mass / acceleration / interior) + hovered system + hovered tile. The canvas: a `board` RectTransform
+  (grid texture, all 40×28 cells, wedges, cursor) inside `gridHolder` (RectMask2D viewport); the board's scale is the
+  zoom (`ZoomAt`, wheel when not over a weapon; 0.25–2.5) and its position the pan (`BeginPan` middle-drag, `ClampPan`);
+  `FitView` frames the ship on load/new ("Fit" button). Cells are built once and re-coloured per edit
+  (`EnsureGrid`/`RefreshGrid`), walls made lazily on first paint (`EnsureWalls`); tiles cut off from the main piece are
+  tinted amber, enclosed empty pockets shaded; the bar under the canvas = interior used / budget (red when over),
+  armour/frame tiles, mass, piece count. `DesignerCell` relays down/up/enter/exit/scroll (also on the viewport). Size
+  changes no tile. Art: **ShipComponentArt** (procedural 24px pixel art per component: `Primary(c)` main image,
+  `Filler(c)` sub-grid texture, `Colour(c)`; frame = duller grey).
+- `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
+  area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
+  along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
+  composite armour, leftover inside = Hull Frame; always one piece, in budget, every facing rule met); `FitToLimit` is a
+  no-op now (armour uses no interior); the last design of a hull can't be deleted; `CanSupport(hull)`,
+  `SupportCapacity(flagship)`. `ShipDesignDTO.canvas` = 1 on every save. Procedural ship looks
+  (`Visual/ProceduralShips`) centre on `Bounds` and lay one keel block per row run, so the model takes the painted outline.
 - **Built at the shipyard** (pass 2): `UnitManager.CanBuildDesign / QueueDesign` (yard level and build power from size,
   price from the stats); `BuildOrder.design` + stats; on completion the `Unit` gets `designName` and the snapshot
   (`designHealth/Armor/Attack/Speed/Sensor/Shield`, from `ShipDesignStats.ToUnit` / `ShieldToUnit`). `Unit.BaseAttack /
   BaseHealth / Armor / Speed / SensorRange` and `Shields.MaxFor` prefer them. Saved in `UnitDTO` / `BuildOrderDTO`.
 - `Unit.designLayout` / `Unit.BuiltDesign` (pass 4) — the layout the ship was BUILT to (`ShipDesign.LayoutSnapshot`);
-  bays, bombardment, fleet command and procedural looks read it, never the live design. Armour plates take half a
-  component slot (`ShipDesign.CountWith`). `UnitManager.RefitPrice(unit, design)` = new price − half the old value (≥ 25%).
+  bays, bombardment, fleet command and procedural looks read it, never the live design. Armour uses no interior space
+  (`ShipDesign.InteriorWith`). `UnitManager.RefitPrice(unit, design)` = new price − half the old value (≥ 25%).
 - `FleetLogistics` — per fleet: the largest flagship commands (`SupportCapacity`), no flagship = `looseGroupCapacity`;
   extra flagship hulls escort if `CanSupport`, else fight at 75%; aura → `AttackFactor(unit)` (read by `Unit.EffectiveAttack`).
 - `ShipRepair` (CoreSystems.cs) — out-of-combat repair at owned worlds (15% yard / 4%), W6 field repair, Living Armor.
@@ -1275,8 +1366,9 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   in `UnitManager.CanBuildShip`. `TechManager.AddInsight` stops at 90% while requirements are unmet.
 
 ### Surface: capital range, cities, roads, toolbox
-- **CapitalRange** — hard range from the seat (6 + Civic Planning + 3 with an Administration), extenders (Logistics Hub
-  3, City 2, Town 1), soft band at `softOutputMult`. Gate in `SurfaceBuildManager.CellBuildable`; output in
+- **CapitalRange** — hard range from the seat (6 + Civic Planning I–IV + 3 with an Administration, clamped to
+  `capitalRangeCap` 10), City Centers (same hard range) and founded Towns (`townRange` 3) anchor their own; extenders
+  (Logistics Hub 3, grown City 2, grown Town 1); soft band (`softBand`, 0 by default since 2026-12-09) at `softOutputMult`. Gate in `SurfaceBuildManager.CellBuildable`; output in
   `SurfaceOutput.Run/Energy`. Exempt: seat, settlements, roads, power nodes. The capitol and colony base now light
   `capitalPowerRange` (6) tiles.
 - **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (a Planet Capitol's base is

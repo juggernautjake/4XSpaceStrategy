@@ -283,11 +283,48 @@ public static class SurfaceBuildManager
         { why = "upgrade this world's Colony Ship Base into a capitol instead"; return false; }
         if (t == SurfaceBuildingType.ColonyShipBase && !landing && !GameMode.DevMode)
         { why = "a colony ship becomes this when it settles a world"; return false; }
-        if (CityGrowth.IsSettlement(t) && !GameMode.DevMode)
+        // The Town is the one grown class that is also placeable (2026-12-09): it starts a new city.
+        if (CityGrowth.IsSettlement(t) && t != SurfaceBuildingType.Town && !GameMode.DevMode)
         { why = "settlements grow on their own as the colony's population rises"; return false; }
+        // A NEW CITY needs an established one on the world first: a Planet Capitol, a City Center or a
+        // grown City. A landed colony ship is not a city yet — upgrade it.
+        if ((t == SurfaceBuildingType.Town || t == SurfaceBuildingType.CityCenter) && !GameMode.DevMode && !HasCity(b))
+        { why = "a new city needs a city on this world already — upgrade the Colony Ship Base into a Planet Capitol first"; return false; }
+        // HOUSING FOLLOWS THE SEAT: Habitats while the world is run from a landed colony ship, City blocks
+        // once it has a Planet Capitol. Standing habitats keep working; only new ones are refused.
+        if (t == SurfaceBuildingType.Habitat && !GameMode.DevMode && HasCapitol(b))
+        { why = "this world has a Planet Capitol — build City blocks instead of Habitats"; return false; }
+        if (t == SurfaceBuildingType.CityBlock && !GameMode.DevMode && !HasCapitol(b))
+        { why = "City blocks need a Planet Capitol — until the Colony Ship Base is upgraded, the colony builds Habitats"; return false; }
         if (t == SurfaceBuildingType.SurfaceShipyard && b.shipyardLevel >= 1)
         { why = "this world already has a shipyard — upgrade its tier from the Production tab"; return false; }
 
+        return true;
+    }
+
+    /// Is this world run from a Planet Capitol (rather than a landed colony ship, or nothing)? Decides
+    /// Habitat vs City block (2026-12-09).
+    public static bool HasCapitol(CelestialBody b) => b != null && CountOf(b, SurfaceBuildingType.PlanetCapitol) > 0;
+
+    /// Does this world already have a CITY — a Planet Capitol, a City Center or a grown City? What a new
+    /// city (Town, City Center) needs before it can be founded.
+    public static bool HasCity(CelestialBody b)
+    {
+        if (b == null) return false;
+        foreach (var p in On(b))
+            if (p != null && (p.Type == SurfaceBuildingType.PlanetCapitol || p.Type == SurfaceBuildingType.CityCenter
+                              || p.Type == SurfaceBuildingType.City)) return true;
+        return false;
+    }
+
+    /// Is this class OFFERED in this world's Build tray at all? Only the housing swap hides a card outright
+    /// (Habitat under a Colony Ship Base, City blocks under a Planet Capitol) — the other gates leave the
+    /// card visible with its reason, so the player can see what they are working toward.
+    public static bool OfferedOn(CelestialBody b, SurfaceBuildingType t)
+    {
+        if (GameMode.DevMode || b == null) return true;
+        if (t == SurfaceBuildingType.Habitat) return !HasCapitol(b);
+        if (t == SurfaceBuildingType.CityBlock) return HasCapitol(b);
         return true;
     }
 
@@ -1292,9 +1329,27 @@ public static class SurfaceBuildManager
     public static bool CanUpgrade(CelestialBody b, PlacedBuilding p, out string why)
     {
         why = null;
-        if (p == null || !p.Info.upgradesTo.HasValue) { why = "nothing to upgrade into"; return false; }
+        if (p == null || !HasUpgrade(p)) { why = "nothing to upgrade into"; return false; }
+        // A founded Town becomes a City Center once the world has the people for a city (2026-12-09).
+        if (p.Type == SurfaceBuildingType.Town && !GameMode.DevMode)
+        {
+            int need = DesignBalance.Current.townUpgradePop;
+            int have = b != null ? b.population : 0;
+            if (have < need)
+            { why = $"needs {Population.Short(need)} people on this world (now {Population.Short(have)})"; return false; }
+        }
         int m = ColonyManager.DiscCost(p.Info.upgradeMetal), e = ColonyManager.DiscCost(p.Info.upgradeEnergy);
         if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { why = ShortfallText(m, e) ?? $"need {m} metal, {e} energy"; return false; }
+        return true;
+    }
+
+    /// Does this standing building have an in-place upgrade at all? A Colony Ship Base (-> Planet Capitol)
+    /// and a FOUNDED Town (-> City Center). A Town that grew from a settlement keeps growing on its own
+    /// (CityGrowth) and is not offered one.
+    public static bool HasUpgrade(PlacedBuilding p)
+    {
+        if (p == null || p.Info == null || !p.Info.upgradesTo.HasValue) return false;
+        if (p.Type == SurfaceBuildingType.Town && !p.founded) return false;
         return true;
     }
 
@@ -1472,9 +1527,11 @@ public static class SurfaceBuildManager
 
         if (refund && !GameMode.DevMode)
         {
-            var info = p.Info;
-            PlayerEconomy.Add(ResourceType.Metal, ColonyManager.DiscCost(info.costMetal) * 0.6f);
-            PlayerEconomy.Add(ResourceType.Energy, ColonyManager.DiscCost(info.costEnergy) * 0.6f);
+            // The same rule as DemolishCells: 85% of what the whole structure cost, rounded up.
+            int whole = SurfaceBuildingDatabase.Footprint(p).Count;
+            RefundOfCut(p, whole, 0, out int rm, out int re);
+            PlayerEconomy.Add(ResourceType.Metal, rm);
+            PlayerEconomy.Add(ResourceType.Energy, re);
         }
     }
 
@@ -1551,7 +1608,7 @@ public static class SurfaceBuildManager
     ///
     /// Returns how many tiles actually came down, so the caller can refund and report honestly.
     ///
-    /// REFUNDS ARE PER TILE, at the same 60% a whole teardown gives back. A building's price scales
+    /// REFUNDS ARE PER TILE, at the same 85% (rounded up) a whole teardown gives back. A building's price scales
     /// super-linearly with its size (BuildScaling.CostMultiplier), so refunding a fixed fraction of the
     /// authored cost per tile would pay back the cheap first tile's price for a tile that was bought at
     /// the expensive end of the curve. Instead the refund is the DIFFERENCE between what the building
@@ -1571,7 +1628,7 @@ public static class SurfaceBuildManager
         if (touched.Count == 0) return 0;
 
         int removed = 0;
-        float refundMetal = 0f, refundEnergy = 0f;
+        int refundMetal = 0, refundEnergy = 0;
 
         foreach (var p in touched)
         {
@@ -1588,11 +1645,9 @@ public static class SurfaceBuildManager
             var info = p.Info;
             if (refund && !GameMode.DevMode)
             {
-                float before = BuildScaling.CostMultiplier(own.Count);
-                float after = keep.Count > 0 ? BuildScaling.CostMultiplier(keep.Count) : 0f;
-                float delta = Mathf.Max(0f, before - after);
-                refundMetal += ColonyManager.DiscCost(info.costMetal) * delta * DemolishRefund;
-                refundEnergy += ColonyManager.DiscCost(info.costEnergy) * delta * DemolishRefund;
+                RefundOfCut(p, own.Count, keep.Count, out int rm, out int re);
+                refundMetal += rm;
+                refundEnergy += re;
             }
 
             // Free the ground either way.
@@ -1667,9 +1722,40 @@ public static class SurfaceBuildManager
         return removed;
     }
 
-    /// What a voluntary teardown gives back, as a fraction of what was paid. The materials are still
-    /// standing there; you just don't get all of them back off a demolition site.
-    public const float DemolishRefund = 0.6f;
+    /// What a voluntary teardown of a FULLY BUILT structure gives back, as a fraction of what was paid
+    /// (2026-12-09: 85%, rounded UP per resource — was 60%). Anything still under construction is a
+    /// queue job, not a standing building, and demolishing one refunds everything that was paid
+    /// (SurfaceBuildQueue.Cancel, via BuildDemolition).
+    public const float DemolishRefund = 0.85f;
+
+    /// 85% of `paid`, rounded up. The small epsilon keeps float noise (20 x 0.85 = 17.0000001) from
+    /// rounding a whole number up by one.
+    public static int RefundPart(float paid)
+        => paid <= 0f ? 0 : Mathf.CeilToInt(paid * DemolishRefund - 0.001f);
+
+    /// The refund for cutting a standing building from `ownTiles` down to `keepTiles` (0 = all of it).
+    ///
+    /// A DRAWN building was paid on the BuildScaling curve, so the refund is the marginal price of the
+    /// tiles removed (the cost at its old size minus the cost at its new one) — it cannot be farmed by
+    /// demolishing piecemeal. A FIXED record (no drawn shape) was paid its list price ONCE
+    /// (SurfaceBuildQueue.EnqueueFixed), whatever its cell count, and always comes down whole.
+    /// Shared by DemolishCells and DemolishRefundFor so the figure quoted is the figure paid.
+    public static void RefundOfCut(PlacedBuilding p, int ownTiles, int keepTiles, out int metal, out int energy)
+    {
+        metal = energy = 0;
+        var info = p?.Info;
+        if (info == null || keepTiles >= ownTiles) return;
+        float delta;
+        if (p.HasDrawnShape)
+        {
+            float before = BuildScaling.CostMultiplier(ownTiles);
+            float after = keepTiles > 0 ? BuildScaling.CostMultiplier(keepTiles) : 0f;
+            delta = Mathf.Max(0f, before - after);
+        }
+        else delta = keepTiles > 0 ? 0f : 1f;
+        metal = RefundPart(ColonyManager.DiscCost(info.costMetal) * delta);
+        energy = RefundPart(ColonyManager.DiscCost(info.costEnergy) * delta);
+    }
 
     /// What tearing `removing` off this world would refund. Quoted on the confirm panel, and derived by
     /// the same arithmetic DemolishCells uses so the figure shown is the figure paid.
@@ -1679,7 +1765,6 @@ public static class SurfaceBuildManager
         metal = energy = 0;
         if (b == null || removing == null || removing.Count == 0 || GameMode.DevMode) return;
 
-        float m = 0f, e = 0f;
         foreach (var p in On(b))
         {
             var own = SurfaceBuildingDatabase.Footprint(p);
@@ -1687,15 +1772,10 @@ public static class SurfaceBuildManager
             foreach (var c in own) if (removing.Contains(c)) lost++;
             if (lost == 0) continue;
 
-            var info = p.Info;
-            float before = BuildScaling.CostMultiplier(own.Count);
-            float after = own.Count - lost > 0 ? BuildScaling.CostMultiplier(own.Count - lost) : 0f;
-            float delta = Mathf.Max(0f, before - after);
-            m += ColonyManager.DiscCost(info.costMetal) * delta * DemolishRefund;
-            e += ColonyManager.DiscCost(info.costEnergy) * delta * DemolishRefund;
+            RefundOfCut(p, own.Count, own.Count - lost, out int rm, out int re);
+            metal += rm;
+            energy += re;
         }
-        metal = Mathf.RoundToInt(m);
-        energy = Mathf.RoundToInt(e);
     }
 
     static bool InBounds(CelestialBody b, int x, int y)

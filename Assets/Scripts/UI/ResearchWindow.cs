@@ -93,9 +93,12 @@ public class ResearchWindow : MonoBehaviour
     RectTransform queueHolder;
     string lastSig = null, lastQueueSig = null, lastTreeSig = null;
 
+    static Transform buildParent;
+
     public static void Create(Transform parent)
     {
         if (Instance != null) return;
+        buildParent = parent;
         var go = new GameObject("ResearchWindow");
         go.transform.SetParent(parent, false);
         Instance = go.AddComponent<ResearchWindow>();
@@ -181,8 +184,22 @@ public class ResearchWindow : MonoBehaviour
         rrt.sizeDelta = new Vector2(110f, 26f); rrt.anchoredPosition = new Vector2(-8f, -8f);
     }
 
+    // 2026-12-09 ("Research page does not open upon clicking it"): if the window failed to build, or its
+    // root was destroyed, a click used to throw here and nothing opened. Now it rebuilds the window
+    // (logging why) and opens it, and a failure while building the tree is logged once in Update rather than
+    // thrown every frame.
     public void Toggle()
     {
+        if (root == null || header == null || treeContent == null)
+        {
+            Debug.LogWarning("ResearchWindow: the window was missing or half-built; rebuilding it.");
+            if (root != null) Destroy(root);
+            root = null;
+            var p = buildParent != null ? buildParent : transform.parent;
+            try { if (p != null) Build(p); }
+            catch (System.Exception e) { Debug.LogException(e); }
+            if (root == null) return;
+        }
         bool show = !root.activeSelf;
         root.SetActive(show);
         if (show)
@@ -190,9 +207,12 @@ public class ResearchWindow : MonoBehaviour
             // Null signatures = rebuild everything on the next Update: the nodes are built once per open.
             lastSig = null; lastQueueSig = null; lastTreeSig = null;
             needsFit = true;
+            loggedUpdateError = false;
             root.GetComponent<RectTransform>().SetAsLastSibling();
         }
     }
+
+    bool loggedUpdateError;
 
     static bool AncientsUnlocked() => AncientLore.SchematicsFound > 0 || TechManager.IsResearched("S3");
 
@@ -261,6 +281,15 @@ public class ResearchWindow : MonoBehaviour
     void Update()
     {
         if (root == null || !root.activeSelf) return;
+        try { UpdateOpen(); }
+        catch (System.Exception e)
+        {
+            if (!loggedUpdateError) { loggedUpdateError = true; Debug.LogException(e); }
+        }
+    }
+
+    void UpdateOpen()
+    {
 
         var hb = new System.Text.StringBuilder("Research:");
         foreach (var p in new[] { ResearchPool.Physics, ResearchPool.Society, ResearchPool.Engineering })

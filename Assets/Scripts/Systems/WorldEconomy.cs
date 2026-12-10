@@ -75,6 +75,49 @@ public static class WorldEconomy
         return k;
     }
 
+    // ---- THE EMPIRE = THE SUM OF ITS WORLDS (2026-12-09) ----
+    //
+    // "Each planet's stats and numbers will be added together to get the Empire's overall stats." The
+    // HUD's empire-wide rates are exactly this: Of(b) summed over every world the player owns, so a
+    // planet's strip and the HUD can never disagree. Memoized for a second — it walks every owned world
+    // and the HUD repaints its status line on every economy tick.
+    static Books empireCache;
+    static int empireWorlds;
+    static float empireAt = -1f;
+
+    /// Every owned world's books, added together. `worlds` = how many owned worlds contributed.
+    public static Books Empire(out int worlds)
+    {
+        if (empireAt >= 0f && Time.unscaledTime < empireAt) { worlds = empireWorlds; return empireCache; }
+        var t = new Books { buildSpeed = 1f };
+        int n = 0;
+        if (SystemContext.Galaxy != null)
+            foreach (var b in SystemContext.AllBodies())
+            {
+                if (b == null || b.owner != FactionManager.Player || b.placedBuildings == null) continue;
+                var k = Of(b);
+                n++;
+                t.metal += k.metal; t.water += k.water; t.research += k.research;
+                t.energyMade += k.energyMade; t.energyUsed += k.energyUsed;
+                t.metalUpkeep += k.metalUpkeep; t.waterUpkeep += k.waterUpkeep;
+                t.foodMade += k.foodMade; t.foodEaten += k.foodEaten;
+                t.industry += k.industry;
+                t.mines += k.mines; t.refineries += k.refineries; t.factories += k.factories;
+            }
+        empireCache = t; empireWorlds = n; empireAt = Time.unscaledTime + 1f;
+        worlds = n;
+        return t;
+    }
+
+    /// This world's part of the empire's (pooled) stockpile of `r`, and what it can hold. Stock lives in
+    /// cities (CityLogistics): each world holds the share of the stock its storage is of the empire's,
+    /// so the worlds' shares add up to the HUD's empire figure.
+    public static void Stored(CelestialBody b, ResourceType r, out float held, out float capacity)
+    {
+        capacity = b != null ? CityLogistics.WorldStorage(b) : 0f;
+        held = PlayerEconomy.Get(r) * CityLogistics.StockShare(capacity);
+    }
+
     /// "+1.2" / "-0.4" / "0", coloured green, red or grey.
     public static string Signed(float v, string fmt = "0.0")
     {

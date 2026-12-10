@@ -287,6 +287,7 @@ public class SurfaceFx : MonoBehaviour
                     Add(Kind.Flow, p, Centre(cells), mn, mx, new Color(0.7f, 0.9f, 1f, 0.9f), 0.25f, ph, 0.14f);
                     break;
                 case SurfaceBuildingType.Habitat:
+                case SurfaceBuildingType.CityBlock:
                 case SurfaceBuildingType.Settlement:
                 case SurfaceBuildingType.Town:
                 case SurfaceBuildingType.City:
@@ -310,6 +311,7 @@ public class SurfaceFx : MonoBehaviour
                     break;
                 case SurfaceBuildingType.PlanetCapitol:
                 case SurfaceBuildingType.ColonyShipBase:
+                case SurfaceBuildingType.CityCenter:
                     Add(Kind.Blink, p, top, mn, mx, new Color(0.45f, 1f, 0.6f, 1f), 1.8f, ph, 0.2f);
                     Add(Kind.Twinkle, p, Centre(cells), mn, mx, Lamp, 0.5f, ph, 0.1f);
                     break;

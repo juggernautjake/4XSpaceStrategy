@@ -481,6 +481,17 @@ public static class SurfaceBuildQueue
             SurfaceLabor.Invalidate();
             if (ok)
             {
+                // A Town built from the tray is a FOUNDED town — a new city's seat, not a grown one
+                // (PlacedBuilding.founded; CapitalRange.AnchorRange). ForcePlace adds it last.
+                if (job.type == SurfaceBuildingType.Town && b.placedBuildings != null && b.placedBuildings.Count > 0)
+                {
+                    var town = b.placedBuildings[b.placedBuildings.Count - 1];
+                    if (town != null && town.Type == SurfaceBuildingType.Town)
+                    {
+                        town.founded = true;
+                        PowerGrid.Invalidate();   // a founded town lights its whole anchor range
+                    }
+                }
                 NotificationManager.Instance?.Push($"{name} complete", $"Built on {b.name}.", null, NotifKind.Info);
                 return;
             }

@@ -75,7 +75,13 @@ public static class SurfaceLabor
                 case SurfaceBuildingType.Town:
                 case SurfaceBuildingType.City:
                 case SurfaceBuildingType.Habitat:
+                case SurfaceBuildingType.CityBlock:
                     total += HousingEach * condition;
+                    break;
+
+                // A new city's hall runs crews like a smaller capitol (2026-12-09).
+                case SurfaceBuildingType.CityCenter:
+                    total += CapitolBase * 0.85f * condition;
                     break;
 
                 // 2026-12-08: the 1x1 Storage Facility is +1 Labor each (outline §2), a Logistics Hub runs

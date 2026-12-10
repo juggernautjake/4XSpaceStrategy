@@ -409,8 +409,85 @@ public static class PlanetTerrainGenerator
         // milliseconds even on the largest grid — it is the DESPECKLE above that was the expensive one,
         // because that one is genuinely per-cell work with a neighbourhood scan inside it.
         ApplyWaterAndShores(surface);
+        ForestFoothills(body, surface);
 
         done?.Invoke(surface);
+    }
+
+    // ============================================================================================
+    // FORESTED FOOTHILLS (2026-12-09) — "Give Forest tiles a higher chance to spawn at the foot of
+    // mountains, just because I like that aesthetic."
+    //
+    // A post-pass on the finished grid: open temperate ground (Grassland, Plains) within two tiles of a
+    // mountain tile — Chebyshev distance, longitude wrapping — has a chance to become Forest: ~60% of
+    // the band right against the range, ~35% one tile further out. The mountains themselves are never
+    // touched, and neither is anything wet, frozen, arid or already wooded.
+    //
+    // CLUMPED, NOT SPECKLED: the roll is a seamless low-frequency noise field (WorldNoise) rather than a
+    // per-tile coin, so the woods come out as stands along the foot of a range instead of salt-and-pepper
+    // — and the whole pass is a pure function of the grid and terrainSeed, so a world still regenerates
+    // identically from its seed.
+    //
+    // Only on a world with a live biosphere: grass and plains are already life, but the gate keeps this
+    // honest if a classifier ever hands bare ground one of those types.
+    // ============================================================================================
+    const float FoothillForestNear = 0.60f, FoothillForestFar = 0.35f;
+
+    static void ForestFoothills(CelestialBody body, PlanetSurface surf)
+    {
+        if (body == null || surf?.tiles == null || !body.biosphereActive) return;
+        int w = surf.width, h = surf.height;
+        if (w < 3 || h < 3) return;
+        var tiles = surf.tiles;
+
+        // Snapshot the mountain mask first, so a tile turned to forest can never move the band. A snow-
+        // capped peak is still a mountain: Snow is cover, and its ground says what is underneath.
+        var mountain = new bool[w, h];
+        bool any = false;
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+            {
+                var t = tiles[x, y];
+                if (t == null) continue;
+                if (t.type == TerrainType.Mountains || t.ground == TerrainType.Mountains)
+                { mountain[x, y] = true; any = true; }
+            }
+        if (!any) return;
+
+        // Stands a few tiles across: about a quarter as many blobs round the equator as there are columns.
+        float blobs = Mathf.Max(4f, w / 4f);
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+            {
+                var t = tiles[x, y];
+                if (t == null || t.HasCover) continue;
+                if (t.type != TerrainType.Grassland && t.type != TerrainType.Plains) continue;
+
+                int d = 3;
+                for (int dy = -2; dy <= 2 && d > 1; dy++)
+                {
+                    int ny = y + dy;
+                    if (ny < 0 || ny >= h) continue;
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        if (!mountain[((x + dx) % w + w) % w, ny]) continue;
+                        int cd = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+                        if (cd < d) d = cd;
+                        if (d == 1) break;
+                    }
+                }
+                if (d > 2) continue;
+
+                float chance = d == 1 ? FoothillForestNear : FoothillForestFar;
+                float roll = WorldNoise(body, (x + 0.5f) / w, (y + 0.5f) / h, blobs, 401f, 2);
+                // WorldNoise sits around 0.5 with most of its mass in ~0.3..0.7; spread it to 0..1 so the
+                // chances above mean roughly what they say.
+                roll = Mathf.Clamp01((roll - 0.5f) * 2.2f + 0.5f);
+                if (roll >= chance) continue;
+
+                t.type = TerrainType.Forest;
+                t.ground = TerrainType.Forest;
+            }
     }
 
     /// `DespeckleTerrain`, yielding on the same 6 ms budget the sampler uses.

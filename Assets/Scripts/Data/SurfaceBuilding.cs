@@ -29,7 +29,11 @@ public enum SurfaceBuildingType
     // harvests World Material; the last three are the limited (one per empire) high-tier buildings.
     Road, StorageFacility, LogisticsHub, DeepCoreMine, PlanetaryAdministration, OrbitalFoundry, DeepSpaceArray,
     // 2026-12-09: the specialised research buildings, one per research field (see researchMix).
-    ParticleAccelerator, ProvingGrounds, CulturalInstitute
+    ParticleAccelerator, ProvingGrounds, CulturalInstitute,
+    // 2026-12-09: the developed-world housing that replaces the Habitat once a world's seat is a Planet
+    // Capitol (the Habitat stays as frontier housing under a Colony Ship Base), and the City Center — a
+    // placeable secondary seat (its tech), which is also what a player-founded Town upgrades into.
+    CityBlock, CityCenter
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -284,6 +288,12 @@ public class PlacedBuilding
     public List<int> cellsX = new List<int>();
     public List<int> cellsY = new List<int>();
 
+    // A TOWN THE PLAYER FOUNDED (2026-12-09), as opposed to one CityGrowth grew out of a settlement. Same
+    // type and footprint; only a founded Town anchors its own build range (CapitalRange.AnchorRange), is
+    // left alone by organic promotion, and may be upgraded into a City Center. False in every older save,
+    // which is exactly right: every Town in one was grown.
+    public bool founded = false;
+
     public bool HasDrawnShape => cellsX != null && cellsY != null
                               && cellsX.Count > 0 && cellsX.Count == cellsY.Count;
 
@@ -429,8 +439,12 @@ public static class SurfaceBuildingDatabase
         { energyPerSec = 1.3f };
 
         // S-tetromino — awkward on purpose; it's the piece that forces you to plan.
-        _all[(int)SurfaceBuildingType.Habitat] = new SurfaceBuildingInfo(SurfaceBuildingType.Habitat, SurfaceBuildingCategory.Civil, "Habitat Block",
-            "Housing. Doesn't care what it sits on — put it wherever the awkward gaps are.",
+        //
+        // FRONTIER housing since 2026-12-09: offered only while the world's seat is still the landed Colony
+        // Ship Base. Once the base becomes a Planet Capitol the tray offers the City block instead
+        // (SurfaceBuildManager.OfferedOn); habitats already standing keep working.
+        _all[(int)SurfaceBuildingType.Habitat] = new SurfaceBuildingInfo(SurfaceBuildingType.Habitat, SurfaceBuildingCategory.Civil, "Habitat",
+            "Frontier housing for a young colony. Doesn't care what it sits on — put it wherever the awkward gaps are. Once this world's Colony Ship Base becomes a Planet Capitol, City blocks replace it in the tray.",
             S(0, 0, 1, 0, 1, 1, 2, 1), SurfaceIndexKind.None, 40, 30, 12f, new Color(0.55f, 0.70f, 0.95f))
         { popGrowthPerSec = 1.2f };
 
@@ -547,13 +561,23 @@ public static class SurfaceBuildingDatabase
         settlement.storageCapacity = 120f;
         _all[(int)SurfaceBuildingType.Settlement] = settlement;
 
+        // 2026-12-09: ALSO PLACEABLE — the way to start a new city on a world that already has one. A Town
+        // built from the tray is a small seat of its own (PlacedBuilding.founded): it anchors
+        // DesignBalance.townRange tiles of build range wherever it stands (it may be founded outside the
+        // capital's range — that is the point of it), lights that ground, and upgrades into a City Center
+        // once the world's population reaches DesignBalance.townUpgradePop. Grown towns are the same type
+        // and keep their old behaviour (a 1-tile extender, promoted by CityGrowth). Same 2x2 footprint as
+        // ever, so every saved town loads unchanged.
         var town = new SurfaceBuildingInfo(SurfaceBuildingType.Town, SurfaceBuildingCategory.Civil,
             "Town",
-            "A proper town, grown from a settlement. Houses people, and puts a little of everything back into the colony.",
-            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 0, 0, 0f, new Color(0.74f, 0.78f, 0.90f));
-        town.popGrowthPerSec = 0.6f;
+            $"The start of a new city. Needs a Planet Capitol, City Center or City already on this world, and may be founded anywhere on it — even outside capital range. Anchors its own build range of {DesignBalance.Current.townRange} tiles and lights it, stores and grows a little. Upgrade it into a City Center once the world reaches {Population.Short(DesignBalance.Current.townUpgradePop)} people. (Towns that grew from settlements house people and help a little, but found nothing.)",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 320, 220, 40f, new Color(0.74f, 0.78f, 0.90f));
+        town.popGrowthPerSec = 0.7f;
         town.metalPerSec = 0.15f;
-        town.storageCapacity = 350f;
+        town.researchPerSec = 0.05f;
+        town.storageCapacity = 600f;
+        town.upgradesTo = SurfaceBuildingType.CityCenter;
+        town.upgradeMetal = 300; town.upgradeEnergy = 240;
         _all[(int)SurfaceBuildingType.Town] = town;
 
         var city = new SurfaceBuildingInfo(SurfaceBuildingType.City, SurfaceBuildingCategory.Civil,
@@ -707,6 +731,9 @@ public static class SurfaceBuildingDatabase
         // grid whether you planned one or not — and that grid is usually the one you end up hanging
         // your industry off.
         Project(SurfaceBuildingType.City, 1.5f);
+        // A town carries a small plant too (2026-12-09). A FOUNDED town lights its whole anchor range, like
+        // a seat (PowerGrid.ReachOf); this 2 tiles is what a grown one lights.
+        Reactor(SurfaceBuildingType.Town, 0.4f, 2f);
         // The Spaceport no longer projects: it is a consumer, not a supply (2026-10-09).
 
         // ---- CONSUMERS: industry, and farmland ----
@@ -826,7 +853,10 @@ public static class SurfaceBuildingDatabase
         // One tile per pylon; a DRAG lays a spaced chain of them. See BuildShapeRules.NodeChain.
         Drawn(SurfaceBuildingType.PowerNode, BuildDrawMode.NodeChain, 1);
 
-        // The grown settlements (Settlement / Town / City) are deliberately absent. CityGrowth places
+        // A Town is placeable since 2026-12-09 (a new city's start): a fixed 2x2, like the seats.
+        Drawn(SurfaceBuildingType.Town, BuildDrawMode.Fixed, 4);
+
+        // The other grown settlements (Settlement / City) are deliberately absent. CityGrowth places
         // them programmatically at their authored shapes and the player never draws one, so a minimum
         // would be a rule with nothing to enforce it against — and a harmful one, since CityGrowth's
         // 2-tile settlement would fail a check it never asked to take.
@@ -935,6 +965,8 @@ public static class SurfaceBuildingDatabase
         Drawn(SurfaceBuildingType.ProvingGrounds, BuildDrawMode.Fixed, 4);
         Drawn(SurfaceBuildingType.CulturalInstitute, BuildDrawMode.Fixed, 4);
 
+        BuildCities(bal);
+
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.LogisticsHub, BuildDrawMode.Fixed, 4);
@@ -942,6 +974,47 @@ public static class SurfaceBuildingDatabase
         Drawn(SurfaceBuildingType.PlanetaryAdministration, BuildDrawMode.Fixed, 4);
         Drawn(SurfaceBuildingType.OrbitalFoundry, BuildDrawMode.Fixed, 9);
         Drawn(SurfaceBuildingType.DeepSpaceArray, BuildDrawMode.Fixed, 4);
+    }
+
+    // ============================================================================================
+    // DEVELOPED-WORLD HOUSING AND NEW CITY SEATS (2026-12-09)
+    //
+    // CITY (CityBlock): what the Habitat becomes once a world has a Planet Capitol — painted the same way
+    // (Free, 1-tile minimum), more housing and growth per tile, somewhat dearer. SurfaceBuildManager.OfferedOn
+    // swaps the two in the tray by the world's seat, so the Colony Ship Base -> Planet Capitol upgrade is
+    // what moves a world from habitats to city blocks.
+    //
+    // CITY CENTER: a placeable secondary seat (SO_CITYCENTER), about 85-90% of a Planet Capitol: same 2x2,
+    // the normal hard build range around it (CapitalRange.AnchorRange), its own lit ground, storage and
+    // growth. Not THE seat — a world still has one capitol — and never uniquePerWorld: a big world can hold
+    // several cities. Also what a founded Town upgrades into.
+    // ============================================================================================
+    static void BuildCities(DesignBalanceData bal)
+    {
+        var block = new SurfaceBuildingInfo(SurfaceBuildingType.CityBlock, SurfaceBuildingCategory.Civil, "City",
+            "Dense city blocks: housing, shops and services for a developed world. Houses and grows more people per tile than a Habitat, at a higher price. Replaces the Habitat in the tray once this world has a Planet Capitol. Doesn't care what it sits on.",
+            S(0, 0, 1, 0, 1, 1, 2, 1), SurfaceIndexKind.None, 60, 45, 14f, new Color(0.70f, 0.80f, 1.00f))
+        { popGrowthPerSec = 1.7f };
+        block.researchPerSec = 0.05f;
+        block.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.CityBlock] = block;
+
+        var centre = new SurfaceBuildingInfo(SurfaceBuildingType.CityCenter, SurfaceBuildingCategory.Civil, "City Center",
+            "The hall and services of a new city: nearly a Planet Capitol. Anchors the full capital build range around itself — even founded outside the capital's range — lights that ground, stores and grows. Needs a Planet Capitol (or another city) already on this world. A founded Town upgrades into one.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 600, 450, 70f, new Color(0.92f, 0.82f, 0.52f));
+        centre.popGrowthPerSec = 1.2f;      // capitol 1.4
+        centre.storageCapacity = 1050f;     // capitol 1200
+        centre.researchPerSec = 0.1f;
+        centre.requiredTech = "SO_CITYCENTER";
+        centre.aquaticWater = true;
+        centre.baseHealth = 140;
+        _all[(int)SurfaceBuildingType.CityCenter] = centre;
+        // Generates like the seats (capitol 1.2/s), and lights its anchor range (PowerGrid.ReachOf); this
+        // powerRange is only for anything that asks the database directly.
+        Reactor(SurfaceBuildingType.CityCenter, 1.05f, bal.capitalPowerRange);
+
+        Drawn(SurfaceBuildingType.CityBlock, BuildDrawMode.Free, 1);
+        Drawn(SurfaceBuildingType.CityCenter, BuildDrawMode.Fixed, 4);
     }
 
     /// How this class is drawn, and the fewest tiles it may be built with. See BuildShapeRules.

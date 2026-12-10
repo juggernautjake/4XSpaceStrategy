@@ -32,6 +32,9 @@ using UnityEngine;
 //                   progress toward it and Confirm refuses below it.
 //
 //   CONFIRMATION    Nothing is spent until Confirm. Cancel costs nothing and leaves nothing behind.
+//                   (2026-12-09: the Planet View no longer shows a Confirm button — releasing the
+//                   stroke calls Confirm, see PlanetViewWindow.CommitPaintedShape. The session and
+//                   every rule here are unchanged; a shape short of its minimum stays painted.)
 //
 // ---- WHY THE REFUSAL IS STATE AND NOT A RETURN VALUE ----
 // A refusal has to survive the frame it happened on, because the player is told about it by a label

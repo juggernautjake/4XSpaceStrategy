@@ -87,7 +87,18 @@ public static class BuildDemolition
         if (!Active || Body?.surface == null) return false;
         if (cells.Contains(cell)) return false;
         var hit = SurfaceBuildManager.At(Body, cell.x, cell.y);
-        if (hit == null) return false;
+        if (hit == null)
+        {
+            // NOT FULLY BUILT YET (2026-12-09): a construction site is a queue job, not a building. It is
+            // selected whole — a half-built farm has no smaller version — and demolishing it cancels the
+            // job for a FULL refund of what was paid (SurfaceBuildQueue.Cancel).
+            var job = SurfaceBuildQueue.JobAt(Body, cell.x, cell.y);
+            if (job?.cells == null) return false;
+            AwaitingSplitConfirm = false;
+            Version++;
+            foreach (var c in job.cells) cells.Add(c);
+            return true;
+        }
 
         // A change to what is selected invalidates a split question that was asked about the old
         // selection. Without this, painting one more tile while the second confirm was up would leave
@@ -121,8 +132,11 @@ public static class BuildDemolition
         // The eraser's half of the rule above: un-selecting part of a fixed structure un-selects all of it,
         // or the selection could still end up holding a piece of one.
         var hit = SurfaceBuildManager.At(Body, cell.x, cell.y);
+        var site = hit == null ? SurfaceBuildQueue.JobAt(Body, cell.x, cell.y) : null;
         if (ComesDownWhole(hit))
             foreach (var c in SurfaceBuildingDatabase.Footprint(hit)) cells.Remove(c);
+        else if (site?.cells != null)
+            foreach (var c in site.cells) cells.Remove(c);
         else cells.Remove(cell);
 
         AwaitingSplitConfirm = false;
@@ -150,6 +164,23 @@ public static class BuildDemolition
         foreach (var p in SurfaceBuildManager.On(Body))
             foreach (var c in SurfaceBuildingDatabase.Footprint(p))
                 if (cells.Contains(c)) { list.Add(p); break; }
+        return list;
+    }
+
+    /// Every construction site (queued job, not yet fully built) the selection touches. These are
+    /// cancelled whole on Confirm, refunding everything paid.
+    public static List<SurfaceBuildJob> AffectedJobs()
+    {
+        var list = new List<SurfaceBuildJob>();
+        if (!Active || Body == null) return list;
+        var queue = SurfaceBuildQueue.Peek(Body);
+        if (queue == null) return list;
+        foreach (var job in queue)
+        {
+            if (job?.cells == null) continue;
+            foreach (var c in job.cells)
+                if (cells.Contains(c)) { list.Add(job); break; }
+        }
         return list;
     }
 
@@ -186,8 +217,30 @@ public static class BuildDemolition
         return n;
     }
 
+    /// What Confirm would give back: 85% (rounded up, per resource) of what the fully built structures
+    /// cost, plus EVERYTHING paid for the construction sites in the selection.
     public static void Refund(out int metal, out int energy)
-        => SurfaceBuildManager.DemolishRefundFor(Body, cells, out metal, out energy);
+    {
+        SurfaceBuildManager.DemolishRefundFor(Body, cells, out metal, out energy);
+        foreach (var job in AffectedJobs())
+        {
+            metal += job.metalPaid;
+            energy += job.energyPaid;
+        }
+    }
+
+    /// The selection's refund split by kind, for the readouts: fully built (85%) and under construction (100%).
+    public static void RefundParts(out int builtMetal, out int builtEnergy, out int siteMetal, out int siteEnergy, out int sites)
+    {
+        SurfaceBuildManager.DemolishRefundFor(Body, cells, out builtMetal, out builtEnergy);
+        siteMetal = siteEnergy = sites = 0;
+        foreach (var job in AffectedJobs())
+        {
+            siteMetal += job.metalPaid;
+            siteEnergy += job.energyPaid;
+            sites++;
+        }
+    }
 
     public static bool CanConfirm(out string why)
     {
@@ -222,7 +275,15 @@ public static class BuildDemolition
         if (!CanConfirm(out why)) return false;
 
         var b = Body;
-        int removed = SurfaceBuildManager.DemolishCells(b, new HashSet<Vector2Int>(cells));
+        // Construction sites first: cancelled whole, refunding everything paid. Their cells never overlap
+        // a standing building's (a site's ground is reserved), so DemolishCells below cannot see them.
+        int removed = 0;
+        foreach (var job in AffectedJobs())
+        {
+            removed += job.Tiles;
+            SurfaceBuildQueue.Cancel(b, job);
+        }
+        removed += SurfaceBuildManager.DemolishCells(b, new HashSet<Vector2Int>(cells));
 
         AwaitingSplitConfirm = false;
         cells.Clear();

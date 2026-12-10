@@ -333,6 +333,24 @@ public static class BuildingArt
                 else { c.Rect(3, 4, 10, 11, Grey); c.Rect(6, 1, 4, 3, LightGrey); Windows(c, 4, 6, 4, 4, 2, 2); }
                 break;
 
+            // The developed-world housing (2026-12-09): a block of mid-rises on a street grid — denser and
+            // glassier than a habitat's houses, lower than a grown city's towers, so the three read apart.
+            case SurfaceBuildingType.CityBlock:
+                c.Fill(Concrete);
+                c.HLine(0, 15, 15, Grey); c.VLine(0, 0, 15, Grey);     // the street on two sides, so blocks tile into a grid
+                if (v == 0)
+                {
+                    c.Rect(2, 3, 6, 11, Cream); c.Rect(2, 3, 6, 1, Steel); Windows(c, 3, 5, 2, 4, 3, 2);
+                    c.Rect(9, 6, 6, 8, Glass); c.Rect(9, 6, 6, 1, Steel); c.VLine(12, 7, 13, Steel);
+                }
+                else
+                {
+                    c.Rect(2, 7, 5, 7, Glass); c.HLine(2, 6, 10, Steel);
+                    c.Rect(8, 2, 7, 12, LightGrey); c.Rect(8, 2, 7, 1, Steel); Windows(c, 9, 4, 3, 4, 2, 2);
+                    c.Disc(4, 4, 1, DarkGreen);                           // a street tree
+                }
+                break;
+
             case SurfaceBuildingType.SolarArray:
                 c.Fill(GroundDark);
                 if (v == 0)
@@ -465,6 +483,30 @@ public static class BuildingArt
                 c.Disc(14, 17, 12, Grey); c.Ring(14, 17, 12, LightGrey); c.Ring(14, 17, 9, Yellow);
                 c.VLine(10, 12, 22, White); c.VLine(18, 12, 22, White); c.HLine(10, 18, 17, White);
                 c.Rect(27, 2, 4, 12, LightGrey); c.Rect(26, 2, 6, 2, Red);
+                break;
+
+            // ---- New cities (2026-12-09), code-drawn until PNGs exist ----
+            case SurfaceBuildingType.Town:
+                // A market square with a town hall and its clock tower, houses round the edge.
+                c.Fill(Ground);
+                c.Rect(9, 9, 14, 14, Concrete);
+                c.Rect(12, 12, 8, 8, Cream); c.HLine(12, 19, 12, Red); c.HLine(13, 18, 11, Red);
+                c.Rect(15, 4, 2, 8, LightGrey); c.Set(15, 3, Gold); c.Set(16, 3, Gold); c.Disc(15, 6, 1, White);
+                c.Rect(15, 17, 2, 3, DarkBrown);
+                House(c, 1, 1, 6, 7); House(c, 25, 2, 6, 7); House(c, 1, 22, 6, 8); House(c, 24, 23, 7, 7);
+                break;
+
+            case SurfaceBuildingType.CityCenter:
+                // A civic hall under a slate dome on a plaza, with an office tower behind — the capitol's
+                // little sibling (the capitol has the gold dome).
+                c.Fill(Concrete);
+                c.Rect(3, 3, 7, 12, LightGrey); Windows(c, 4, 5, 2, 4, 3, 2);
+                c.Rect(5, 16, 22, 12, Cream);
+                for (int x = 7; x < 26; x += 3) c.VLine(x, 19, 27, Grey);
+                c.HLine(5, 26, 16, Steel);
+                Dome(c, 16, 16, 6, Steel);
+                c.VLine(16, 4, 9, Dark); c.Rect(17, 4, 4, 2, Gold);
+                c.Rect(14, 24, 4, 4, DarkBrown);
                 break;
 
             case SurfaceBuildingType.ColonyShipBase:

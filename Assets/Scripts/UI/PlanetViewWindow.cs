@@ -157,6 +157,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         /// index below, the grid above. One image cannot be on both sides of them.
         public RawImage power;
 
+        /// The capital-range wash and outline (RefreshRangeOverlay), mirrored so the range does not stop
+        /// dead at the seam while the buildings carry on across it.
+        public RawImage range;
+
         /// The blacked-out grid of an unsurveyed world. EVERY layer that covers the map has to be
         /// mirrored or the seam becomes a hole in it: without this one the wrapped strip showed the
         /// terrain of an unsurveyed world in full daylight beside the fogged copy of itself, which
@@ -440,14 +444,18 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     /// Per frame: the bulldozer goes red while demolishing, and the frames show what is switched on.
     // ============================================================================================
-    // THE PRODUCTION STRIP — this world's books, under the map (2026-10-09)
+    // THE PLANET STATS STRIP — this world's books, bottom-middle under the map (2026-10-09, widened 2026-12-09)
     //
-    // Shown on the Overview of a world you own: for Metal, Water, Energy and Food, what comes in, what
-    // goes out as upkeep, and the net, green when it gains and red when it loses. Read from
-    // WorldEconomy, which mirrors the economy's own tick. Refreshed twice a second, not per frame.
+    // Between the tabs (bottom-left) and the world-modifier badges (bottom-right), on EVERY tab of a world
+    // you own: per resource, what this planet makes (+, green), what its upkeep uses (-, red), the net,
+    // and what it stores against what it can hold. Read from WorldEconomy, which mirrors the economy's own
+    // tick (SurfaceOutput / PowerGrid / Industry / Carrying); the HUD's empire-wide rates are the SAME
+    // books summed over every owned world (WorldEconomy.Empire), so a planet's strip adds up to the HUD.
+    // Stock is pooled across the empire but STORED in cities, so "stored" is this world's share of it
+    // (WorldEconomy.Stored). Hover for the full breakdown. Refreshed 3x a second, not per frame.
     // ============================================================================================
     RectTransform econStrip;
-    TMP_Text econMetal, econWater, econEnergy, econFood;
+    TMP_Text econMetal, econWater, econEnergy, econFood, econResearch;
     float nextEconRefresh;
     const float TabBlockWidth = 90f * 4f + 4f * 3f;     // four tabs and their gaps
     const float BadgeReserve = 170f;                     // the world-modifier badges at the right end
@@ -455,7 +463,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     void BuildEconStrip(RectTransform content)
     {
         var bg = UIFactory.Panel(content, "ProductionStrip", new Color(0.04f, 0.07f, 0.11f, 0.85f));
-        bg.raycastTarget = false;
+        // Raycast ON so the strip can carry its breakdown tooltip (LiveHoverTip below).
         econStrip = bg.rectTransform;
         econStrip.anchorMin = new Vector2(0f, 0f); econStrip.anchorMax = new Vector2(MapFraction, 0f);
         econStrip.pivot = new Vector2(0f, 0f);
@@ -468,9 +476,13 @@ public partial class PlanetViewWindow : MonoBehaviour
         row.childForceExpandWidth = true; row.childForceExpandHeight = true;
 
         econMetal = EconCell(econStrip);
-        econWater = EconCell(econStrip);
         econEnergy = EconCell(econStrip);
+        econWater = EconCell(econStrip);
         econFood = EconCell(econStrip);
+        econResearch = EconCell(econStrip);
+
+        var tip = bg.gameObject.AddComponent<LiveHoverTip>();
+        tip.text = EconTooltip;
         econStrip.gameObject.SetActive(false);
     }
 
@@ -479,6 +491,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         var t = UIFactory.Text(parent, "", 10, UITheme.Text, TextAlignmentOptions.Left);
         t.raycastTarget = false;
         t.overflowMode = TextOverflowModes.Overflow;
+        t.textWrappingMode = TextWrappingModes.NoWrap;
         return t;
     }
 
@@ -486,30 +499,66 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         if (econStrip == null) return;
         // Not while the capitol is awaited: the prompt on the second tab row reaches across this space.
-        bool show = tab == Tab.Overview && body != null && body.owner == FactionManager.Player
+        bool show = body != null && body.owner == FactionManager.Player
                     && !HomeworldOnboarding.AwaitingCapitol(body);
-        if (econStrip.gameObject.activeSelf != show) econStrip.gameObject.SetActive(show);
+        if (econStrip.gameObject.activeSelf != show) { econStrip.gameObject.SetActive(show); nextEconRefresh = 0f; }
         if (!show || Time.unscaledTime < nextEconRefresh) return;
-        nextEconRefresh = Time.unscaledTime + 0.5f;
+        nextEconRefresh = Time.unscaledTime + 0.33f;
 
         var k = WorldEconomy.Of(body);
-        econMetal.text = EconBlock("METAL", "FFAE38", k.metal, k.metalUpkeep, "/s");
-        econWater.text = EconBlock("WATER", "61C2FF", k.water, k.waterUpkeep, "/s");
-        econEnergy.text = EconBlock("ENERGY", "F5F58C", k.energyMade, k.energyUsed, "/s");
+        SetIfChanged(econMetal, EconBlock("METAL", "FFAE38", k.metal, k.metalUpkeep, ResourceType.Metal));
+        SetIfChanged(econEnergy, EconBlock("ENERGY", "F5F58C", k.energyMade, k.energyUsed, ResourceType.Energy));
+        SetIfChanged(econWater, EconBlock("WATER", "61C2FF", k.water, k.waterUpkeep, ResourceType.Water));
         // Food is a CAPACITY (people the farms can feed), not a flow, so it says feeds / eats.
-        econFood.text = body.settled
-            ? $"<b><color=#7BFF61>FOOD</color></b>\n<color=#9FB4C8>feeds</color> {k.foodMade:0}  <color=#9FB4C8>eats</color> {k.foodEaten:0}\n" +
+        SetIfChanged(econFood, body.settled
+            ? $"<b><color=#7BFF61>FOOD</color></b> <color=#9FB4C8>people fed</color>\n" +
+              $"<color=#4DFF6E>+{k.foodMade:0}</color> <color=#9FB4C8>grown</color>  <color=#FF6659>-{k.foodEaten:0}</color> <color=#9FB4C8>eaten</color>\n" +
               $"<color=#9FB4C8>spare</color> <b>{WorldEconomy.Signed(k.FoodNet, "0")}</b>"
-            : "<b><color=#7BFF61>FOOD</color></b>\n<color=#9FB4C8>nobody to feed yet</color>";
+            : "<b><color=#7BFF61>FOOD</color></b>\n<color=#9FB4C8>nobody to feed yet</color>");
+        // Research has no upkeep and no per-world store: it banks empire-wide, in three pools.
+        float rp = k.research * TechEffects.ResearchRateMult;
+        SetIfChanged(econResearch,
+            $"<b><color=#8FD0FF>RESEARCH</color></b> <color=#9FB4C8>banked</color> {ResearchManager.ResearchPoints}\n" +
+            $"<color=#4DFF6E>+{rp:0.0}</color> <color=#9FB4C8>made</color>  <color=#7E8B9C>no upkeep</color>\n" +
+            $"<color=#9FB4C8>net</color> <b>{WorldEconomy.Signed(rp)}</b>/day");
     }
 
-    /// "METAL / +1.20 in · -0.40 upkeep / net +0.80" — upkeep shown as a dash where nothing is spent.
-    static string EconBlock(string name, string hex, float income, float upkeep, string unit)
+    static void SetIfChanged(TMP_Text t, string s) { if (t != null && t.text != s) t.text = s; }
+
+    /// "METAL  stored 812/5000 / +1.2 made  -0.4 used / net +0.8/day" — made green, used red.
+    string EconBlock(string name, string hex, float made, float used, ResourceType r)
     {
-        string up = upkeep > 0.005f ? $"<color=#FF8A7A>-{upkeep:0.0}</color>" : "<color=#7E8B9C>—</color>";
-        return $"<b><color=#{hex}>{name}</color></b>\n" +
-               $"<color=#9FB4C8>in</color> +{income:0.0}{unit}  <color=#9FB4C8>upkeep</color> {up}\n" +
-               $"<color=#9FB4C8>net</color> <b>{WorldEconomy.Signed(income - upkeep)}</b>{unit}";
+        WorldEconomy.Stored(body, r, out float held, out float cap);
+        string usedTxt = used > 0.005f ? $"<color=#FF6659>-{used:0.0}</color>" : "<color=#7E8B9C>-0</color>";
+        return $"<b><color=#{hex}>{name}</color></b> <color=#9FB4C8>stored</color> {held:0}<size=9><color=#7C8CA0>/{cap:0}</color></size>\n" +
+               $"<color=#4DFF6E>+{made:0.0}</color> <color=#9FB4C8>made</color>  {usedTxt} <color=#9FB4C8>used</color>\n" +
+               $"<color=#9FB4C8>net</color> <b>{WorldEconomy.Signed(made - used)}</b>/day";
+    }
+
+    /// The strip's hover: everything on it spelled out, plus the empire it adds up to.
+    string EconTooltip()
+    {
+        if (body == null) return null;
+        var k = WorldEconomy.Of(body);
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"<b>{body.name} — planet stats</b>  <color=#9FB4C8>(per day; 1 second = 1 day)</color>\n");
+        sb.Append($"Metal: <color=#4DFF6E>+{k.metal:0.00}</color> from {k.mines} mine{(k.mines == 1 ? "" : "s")}, {k.refineries} refiner{(k.refineries == 1 ? "y" : "ies")}" +
+                  $" · <color=#FF6659>-{k.metalUpkeep:0.00}</color> factories while building, terraforming\n");
+        sb.Append($"Energy: <color=#4DFF6E>+{k.energyMade:0.00}</color> generated · <color=#FF6659>-{k.energyUsed:0.00}</color> drawn by consumers on the grid");
+        float bank = PowerGrid.TotalStorage(body);
+        if (bank > 0f) sb.Append($" · batteries {PowerGrid.TotalStored(body):0}/{bank:0}");
+        sb.Append("\n");
+        sb.Append($"Water: <color=#4DFF6E>+{k.water:0.00}</color> · <color=#FF6659>-{k.waterUpkeep:0.00}</color> terraforming\n");
+        if (body.settled) sb.Append($"Food: farms feed {k.foodMade:0}, people eat {k.foodEaten:0}\n");
+        sb.Append($"Research: <color=#4DFF6E>+{k.research * TechEffects.ResearchRateMult:0.00}</color> from labs\n");
+        if (k.factories > 0) sb.Append($"Industry: {k.industry:0.0} from {k.factories} factor{(k.factories == 1 ? "y" : "ies")} · builds at x{k.buildSpeed:0.00}\n");
+        sb.Append($"Storage here: {CityLogistics.WorldStorage(body):0} of the empire's {PlayerEconomy.Capacity(ResourceType.Metal):0}\n");
+
+        var e = WorldEconomy.Empire(out int worlds);
+        sb.Append($"\n<b>Empire</b> <color=#9FB4C8>({worlds} world{(worlds == 1 ? "" : "s")} added together — the HUD's numbers)</color>\n");
+        sb.Append($"Metal net {WorldEconomy.Signed(e.metal - e.metalUpkeep)} · Energy net {WorldEconomy.Signed(e.EnergyNet)} · " +
+                  $"Water net {WorldEconomy.Signed(e.water - e.waterUpkeep)} · Research {WorldEconomy.Signed(e.research * TechEffects.ResearchRateMult)}");
+        return sb.ToString();
     }
 
     void TickShortcutBar()
@@ -577,6 +626,13 @@ public partial class PlanetViewWindow : MonoBehaviour
     // overlayTex because the two are drawn at once now, at different depths.
     RawImage powerOverlayImage;
     Texture2D powerTex;
+    // The capital-range layer — see RefreshRangeOverlay.
+    RawImage rangeOverlayImage;
+    Texture2D rangeTex;
+    long rangeKey;
+    float rangeRecheckIn;
+    byte[] rangeZone;
+    Color32[] rangeOut;
     float powerRepaintIn;   // see Update: the power overlay repaints on a timer, not every frame
     Color[] powerPx;        // reused scratch for that repaint — see RefreshPowerOverlay
     bool[] powerLit;        // ...and which tiles any grid reaches, for the edge pass
@@ -596,12 +652,17 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     // Selection marker (see DrawSelectionMarker / AnimateMarker).
     RectTransform markerLayer;
-    Image markerRing, markerArrow;
+    Image markerArrow;
+    // The selected building's edge glow (BuildSelectionGlow): one RawImage over its footprint's box, its
+    // texture kept while the same building stays selected so a zoom rebuild does not regenerate it.
+    RawImage markerGlow;
+    Texture2D markerGlowTex;
+    long markerGlowKey;
 
     // Per-plate push arrows for the tectonics overlay (see DrawPlateArrows). Its own layer so they clear
     // and redraw independently of the selection marker.
     RectTransform plateArrowLayer;
-    float markerRingBase, markerArrowBaseY;
+    float markerArrowBaseY;
     PlacedBuilding lastMarkedSelection;
 
     // A FULL-SCREEN window (Raptok's request: selecting a planet fills the screen with the Planet
@@ -703,7 +764,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         th.childForceExpandWidth = true; th.childForceExpandHeight = false;
         th.childAlignment = TextAnchor.UpperLeft;
 
-        // THE PRODUCTION STRIP (2026-10-09), on the Overview: this world's income, upkeep and net per
+        // THE PRODUCTION STRIP (2026-10-09), on every tab (2026-12-09): this world's income, upkeep and net per
         // resource, under the map and to the right of the four tabs. See RefreshEconStrip.
         BuildEconStrip(content);
 
@@ -833,6 +894,14 @@ public partial class PlanetViewWindow : MonoBehaviour
         // half-transparent (see PowerOverlayAlpha), which is what lets the ground index below it and the
         // buildings above it both stay readable through the wash.
         // ============================================================================================
+        // The capital range (RefreshRangeOverlay): a light-grey wash with a black edge, under the power
+        // grid and the pieces. Up on its own whenever the Build tab is.
+        var rgGO = UIFactory.NewUI(mapRT, "RangeOverlay");
+        rangeOverlayImage = rgGO.AddComponent<RawImage>();
+        UIFactory.Stretch(rangeOverlayImage.rectTransform);
+        rangeOverlayImage.raycastTarget = false;
+        rgGO.SetActive(false);
+
         var pwGO = UIFactory.NewUI(mapRT, "PowerOverlay");
         powerOverlayImage = pwGO.AddComponent<RawImage>();
         UIFactory.Stretch(powerOverlayImage.rectTransform);
@@ -978,6 +1047,11 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         PlanetUI.OnBodySelected += OnBodySelected;
         PlanetUI.OnClosed += HideOnDeselect;
+        // EVERY way this window goes away — the X (a bare SetActive(false) that only reaches CloseAll when a
+        // world is SELECTED, which it is not when the tutorial banner or a toast opened the window), the
+        // HUD's Surface toggle, a click-away, a lost body — now ends the build session with it (2026-12-09,
+        // the tutorial soft-lock). See ResetOnHide.
+        root.AddComponent<OnHideHook>().onHidden = ResetOnHide;
 
         // The title-bar 'X' bakes in a bare root.SetActive(false). Now that this window IS the planet
         // selection, closing it should also clear the selection — otherwise the camera stays locked on a
@@ -1004,6 +1078,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Both overlay textures are ours alone — nothing else references them, so nothing else frees them.
         if (overlayTex != null) Destroy(overlayTex);
         if (powerTex != null) Destroy(powerTex);
+        if (rangeTex != null) Destroy(rangeTex);
+        if (markerGlowTex != null) Destroy(markerGlowTex);
         if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
         BuildPlacement.Cancel();   // static state must not outlive the window that drives it
         BuildDemolition.Cancel();
@@ -1030,6 +1106,28 @@ public partial class PlanetViewWindow : MonoBehaviour
         // demolition selection, which would otherwise still be armed the next time the window opened.
         BuildPlacement.Cancel();
         BuildDemolition.Cancel();
+    }
+
+    /// The window was hidden, by whatever path. Drop everything that belongs to a session on the map: the
+    /// held piece, a pending confirm, the drawing/paint/pan gestures, the placement and demolition sessions,
+    /// the ghost, the hover readouts and any UI focus. Several hide paths used to skip this (see the hook in
+    /// Build), leaving a held structure, a live gesture and focused UI behind a window nobody could see —
+    /// which is how leaving the surface mid-way through a tutorial build step stranded the controls.
+    /// Re-opening the world (the tutorial banner's Open button) starts clean and resumes the step.
+    void ResetOnHide()
+    {
+        selected = null; rotation = 0;
+        CancelPlace();
+        BuildPlacement.Cancel();
+        BuildDemolition.Cancel();
+        EndDraw();
+        panning = false;
+        paintTool = null; painting = false;
+        if (ghostLayer != null) ClearGhost();
+        lastSig = null;
+        if (TooltipManager.Instance != null) TooltipManager.Instance.Hide();
+        if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
     }
 
     public void ShowFor(CelestialBody b) => ShowFor(b, null);
@@ -1822,6 +1920,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Built BEFORE pieces, so they draw over it — matching the real map's stacking. Miss this and
         // the seam becomes a place where buildings vanish under the grid on one side of it and not the
         // other, which reads as a rendering fault rather than as a wrapped map.
+        var rg = UIFactory.NewUI(m.root, "RangeOverlay");
+        m.range = rg.AddComponent<RawImage>();
+        UIFactory.Stretch(m.range.rectTransform);
+        m.range.raycastTarget = false;
+        rg.SetActive(false);
+
         var p = UIFactory.NewUI(m.root, "PowerOverlay");
         m.power = p.AddComponent<RawImage>();
         UIFactory.Stretch(m.power.rectTransform);
@@ -1889,6 +1993,14 @@ public partial class PlanetViewWindow : MonoBehaviour
                 if (m.power.gameObject.activeSelf != pv) m.power.gameObject.SetActive(pv);
                 m.power.texture = powerOverlayImage.texture;
                 m.power.color = powerOverlayImage.color;
+            }
+
+            if (m.range != null && rangeOverlayImage != null)
+            {
+                bool rv = rangeOverlayImage.gameObject.activeSelf && rangeOverlayImage.texture != null;
+                if (m.range.gameObject.activeSelf != rv) m.range.gameObject.SetActive(rv);
+                m.range.texture = rangeOverlayImage.texture;
+                m.range.color = rangeOverlayImage.color;
             }
         }
     }
@@ -2300,6 +2412,9 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (powerRepaintIn <= 0f) { powerRepaintIn = 0.25f; RefreshPowerOverlay(); }
         }
 
+        // The capital range comes up with the Build tab and goes with it (2026-12-09).
+        TickRangeOverlay();
+
         // The pylon-to-pylon lines, every frame while the grid is up. Unlike the overlay texture — which
         // is anchored in the map's normalised space and rescales itself — these are quads whose LENGTH
         // is in map pixels, so they have to be re-measured whenever the map is zoomed or panned. There
@@ -2599,8 +2714,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             sb.Append($"  <color=#{mh}><b>{tiles} tile{(tiles == 1 ? "" : "s")}</b></color>");
             sb.Append($" <color=#9FB4C8>· {m}m {e}e</color>");
             sb.Append(met
-                ? "  <size=10><color=#9FB4C8>Confirm below the shape when you're happy with it.</color></size>"
-                : $"  <size=10><color=#FF6659>needs {BuildPlacement.MinTiles - tiles} more</color></size>");
+                ? "  <size=10><color=#9FB4C8>Release to build it.</color></size>"
+                : $"  <size=10><color=#FF6659>needs {BuildPlacement.MinTiles - BuildPlacement.MergedTiles} more</color></size>");
         }
 
         // The one thing the player must always be able to find: the way out.
@@ -2626,8 +2741,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tiles = BuildDemolition.Tiles;
         if (tiles == 0)
         {
-            sb.Append("  <size=10><color=#9FB4C8>left-drag over built tiles to select them · " +
+            sb.Append("  <size=10><color=#9FB4C8>left-drag over built tiles or construction sites to select them · " +
                       "right-drag to un-select · nothing comes down until you confirm</color></size>");
+            sb.Append($"\n<size=10><color=#9FB4C8>Refunds: unfinished sites give back everything paid · fully built structures " +
+                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}% (rounded up)</color></size>");
             sb.Append("\n<size=10><color=#9FB4C8>Esc or X leaves the mode · fixed structures (spaceport, shipyard, capitol) come down whole</color></size>");
             return sb.ToString();
         }
@@ -2749,7 +2866,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             bool met = BuildPlacement.MeetsMinimum;
             string mh = ColorUtility.ToHtmlStringRGB(met ? UITheme.Good : UITheme.Bad);
 
-            sb.Append($"\n<color=#{mh}>{tiles}/{BuildPlacement.MinTiles} tiles</color>");
+            // A plain tile count — the old "2/3" fraction is gone (2026-12-09); only a shape still short of
+            // its minimum says so, in red.
+            sb.Append($"\n<color=#{mh}>{tiles} tile{(tiles == 1 ? "" : "s")}</color>");
+            if (!met) sb.Append($" <color=#FF6659>needs {BuildPlacement.MinTiles - BuildPlacement.MergedTiles} more</color>");
 
             // THE RUNNING TOTAL, which is the number the player is actually spending. Red the moment the
             // next tile is out of reach, so the limit is visible before it is hit rather than only when
@@ -2773,7 +2893,17 @@ public partial class PlanetViewWindow : MonoBehaviour
         sb.Append(TileHoverText(body, x, y));
 
         var hit = SurfaceBuildManager.At(body, x, y);
-        if (hit == null)
+        var site = hit == null ? SurfaceBuildQueue.JobAt(body, x, y) : null;
+        if (hit == null && site != null)
+        {
+            // NOT FULLY BUILT: comes down whole, and gives back everything that was paid.
+            var sinfo = SurfaceBuildingDatabase.Get(site.type);
+            string shex = ColorUtility.ToHtmlStringRGB(Vivid(sinfo != null ? sinfo.color : Color.white));
+            sb.Append($"\n<color=#{shex}>•</color> <b>{(sinfo != null ? sinfo.name : "Construction")}</b> " +
+                      $"<size=10><color=#9FB4C8>under construction · {site.Progress * 100f:F0}% · {site.Tiles} tiles</color></size>");
+            sb.Append($"\n<color=#4DFF6E>Not finished — full refund: +{site.metalPaid} metal · +{site.energyPaid} energy</color>");
+        }
+        else if (hit == null)
             sb.Append("\n<size=10><color=#9FB4C8>nothing built here</color></size>");
         else
         {
@@ -2781,6 +2911,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             string hex = ColorUtility.ToHtmlStringRGB(Vivid(info.color));
             sb.Append($"\n<color=#{hex}>•</color> <b>{info.name}</b> " +
                       $"<size=10><color=#9FB4C8>Lv{hit.level} · {hit.TileCount} tiles</color></size>");
+            // What taking the WHOLE structure would give back: 85% of its cost, rounded up per resource.
+            SurfaceBuildManager.RefundOfCut(hit, hit.TileCount, 0, out int wm, out int we);
+            sb.Append($"\n<size=10><color=#9FB4C8>Fully built — whole structure refunds " +
+                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}%:</color> <color=#4DFF6E>+{wm} metal · +{we} energy</color></size>");
 
             // WHAT REMOVING THIS TILE ALONE WOULD DO — the live version of the split warning, so the
             // player can see a cut coming while they are still choosing where to make it rather than
@@ -3815,7 +3949,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         // back up, one stray click stranded the landing until the window was closed and reopened.
         if (info.type == SurfaceBuildingType.ColonyShipBase)
             return GameMode.DevMode || (Instance != null && ColonyLanding.AwaitingOn(Instance.body));
-        if (CityGrowth.IsSettlement(info.type) && !GameMode.DevMode) return false;
+        // The Town is placeable (2026-12-09: a new city's start); the other grown classes are not.
+        if (CityGrowth.IsSettlement(info.type) && info.type != SurfaceBuildingType.Town && !GameMode.DevMode) return false;
+        // Habitat under a Colony Ship Base, City blocks under a Planet Capitol (SurfaceBuildManager.OfferedOn).
+        if (Instance != null && !SurfaceBuildManager.OfferedOn(Instance.body, info.type)) return false;
         // 2026-12-08: roads come from the toolbox, not the Civil list; and only UNLOCKED structures are
         // offered (outline §6: "only unlocked technologies appear in menus").
         if (info.toolboxOnly || info.retired) return false;
@@ -3923,141 +4060,235 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// 30% bright — the panel behind it showing through, and the dimming barely visible.
     static Color Dim(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
 
+    // ---- THE BUILD TRAY CARD (2026-12-09) ----
+    //
+    // The WHOLE card is the button — art, name, description, numbers — rather than a black "Select" bar
+    // under them. It lightens while hovered and carries a white frame while its structure is held
+    // (TrayCardHover, which sets colours directly: a ColorBlock tint would restart its fade on every
+    // panel rebuild and strobe — see UIFactory.Button). The numbers say exactly what one gives and what it
+    // costs to run, as +green / -red (TrayCardStats).
     void BuildStructureCard(SurfaceBuildingInfo info)
     {
+        var t = info.type;
+        var card = Card();
+        var group = card.gameObject.AddComponent<CanvasGroup>();
+        bool isSel = selected.HasValue && selected.Value == t;
+
+        // Title + a little shape preview so you can see the footprint before you pick it up.
+        var titleRow = UIFactory.NewUI(card, "T"); UIFactory.AddLayout(titleRow, 34);
+        var h = titleRow.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true;
+        h.childForceExpandWidth = false; h.childAlignment = TextAnchor.MiddleLeft;
+        BuildArtPreview(titleRow.transform, t);
+        var nm = UIFactory.Text(titleRow.transform, $"<b>{info.name}</b>" + (isSel ? "  <color=#4DFF6E>(held)</color>" : ""),
+            UITheme.SmallSize, info.color, TextAlignmentOptions.Left);
+        var nle = nm.gameObject.AddComponent<LayoutElement>(); nle.flexibleWidth = 1;
+        // ...and on the structure's own card.
+        var want = HomeworldOnboarding.TargetOn(body);
+        if (want.HasValue && want.Value == t) AlertMarker.Attach(titleRow.transform as RectTransform);
+
+        Note(card, info.description);
+        // An aquatic species may put this one on water — said on the card, so the sea is not a
+        // surprise discovered by hovering it (SurfaceBuildManager.WaterAllowed).
+        string wetNote = SurfaceBuildManager.WaterBuildNote(body, info);
+        if (wetNote != null)
+            UIFactory.WrapText(card, $"<color=#{UnderwaterHex}>{wetNote}.</color>", UITheme.SmallSize, UITheme.Text);
+
+        // ---- GIVES / UPKEEP, in numbers ----
+        var stats = UIFactory.WrapText(card, "", UITheme.SmallSize, UITheme.Text);
+        // Re-derived once a second, not per frame: TrayCardStats allocates lists and a builder, and the
+        // tray has a card per class, all ticked every frame. Its inputs (tech multipliers) move rarely.
+        string statsCache = null;
+        float statsDue = 0f;
+        live.Text(stats, () =>
         {
-            var t = info.type;
-            var card = Card();
-            var group = card.gameObject.AddComponent<CanvasGroup>();
-            bool isSel = selected.HasValue && selected.Value == t;
-
-            // Title + a little shape preview so you can see the footprint before you pick it up.
-            var titleRow = UIFactory.NewUI(card, "T"); UIFactory.AddLayout(titleRow, 34);
-            var h = titleRow.AddComponent<HorizontalLayoutGroup>();
-            h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true;
-            h.childForceExpandWidth = false; h.childAlignment = TextAnchor.MiddleLeft;
-            BuildArtPreview(titleRow.transform, t);
-            var nm = UIFactory.Text(titleRow.transform, $"<b>{info.name}</b>" + (isSel ? "  <color=#4DFF6E>(held)</color>" : ""),
-                UITheme.SmallSize, info.color, TextAlignmentOptions.Left);
-            var nle = nm.gameObject.AddComponent<LayoutElement>(); nle.flexibleWidth = 1;
-            // ...and on the structure's own card.
-            var want = HomeworldOnboarding.TargetOn(body);
-            if (want.HasValue && want.Value == t) AlertMarker.Attach(titleRow.transform as RectTransform);
-
-            Note(card, info.description);
-            // An aquatic species may put this one on water — said on the card, so the sea is not a
-            // surprise discovered by hovering it (SurfaceBuildManager.WaterAllowed).
-            string wetNote = SurfaceBuildManager.WaterBuildNote(body, info);
-            if (wetNote != null)
-                UIFactory.WrapText(card, $"<color=#{UnderwaterHex}>{wetNote}.</color>", UITheme.SmallSize, UITheme.Text);
-
-            var meta = UIFactory.WrapText(card, "", UITheme.SmallSize, UITheme.SubText);
-            live.Text(meta, () =>
+            if (statsCache == null || Time.unscaledTime >= statsDue)
             {
-                // THE PRICE OF THE SMALLEST LEGAL BUILDING, not of one tile: a square reactor must be at
-                // least 2x2, so quoting a single tile's price showed an affordable card for a building the
-                // Confirm panel would then refuse for want of four times as much.
-                SurfaceBuildManager.MinimumCost(info, out int m, out int e);
-                bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
-                string hex = ColorUtility.ToHtmlStringRGB(afford ? UITheme.SubText : UITheme.Bad);
-                // The ground it needs, with the number: the highlight floor is the actual rule
-                // (SurfaceBuildManager.CellBuildable), so the card states it rather than leaving the player
-                // to find it by being refused.
-                string idx = info.index == SurfaceIndexKind.None
-                    ? "<color=#9FB4C8>terrain doesn't matter</color>"
-                    : $"<color=#8FD0FF>needs {SurfaceIndex.Name(info.index)} {SurfaceIndex.Floor(info.index) * 100f:F0}%+</color>";
+                statsCache = TrayCardStats(info);
+                statsDue = Time.unscaledTime + 1f;
+            }
+            return statsCache;
+        });
 
-                // What this thing does to the GRID, said on the card rather than only discovered after
-                // it's standing there: what it feeds in, what it takes out, how far it carries power.
-                var pw = new System.Text.StringBuilder();
-                if (info.energyPerSec > 0f) pw.Append($" · <color=#F5F58C>+{info.energyPerSec:0.0} power</color>");
-                if (info.powerDraw > 0f) pw.Append($" · <color=#FFBF4D>-{info.powerDraw:0.0} power</color>");
-                if (PowerGrid.Projects(info)) pw.Append($" · <color=#4DC8FF>lights {info.powerRange:0.#}</color>");
-                if (info.powerStorage > 0f) pw.Append($" · <color=#4DC8FF>banks {info.powerStorage:0}</color>");
+        var meta = UIFactory.WrapText(card, "", UITheme.SmallSize, UITheme.SubText);
+        live.Text(meta, () =>
+        {
+            // THE PRICE OF THE SMALLEST LEGAL BUILDING, not of one tile: a square reactor must be at
+            // least 2x2, so quoting a single tile's price showed an affordable card for a building the
+            // placement would then refuse for want of four times as much.
+            SurfaceBuildManager.MinimumCost(info, out int m, out int e);
+            bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
+            string hex = ColorUtility.ToHtmlStringRGB(afford ? UITheme.SubText : UITheme.Bad);
+            // The ground it needs, with the number: the highlight floor is the actual rule
+            // (SurfaceBuildManager.CellBuildable), so the card states it rather than leaving the player
+            // to find it by being refused.
+            string idx = info.index == SurfaceIndexKind.None
+                ? "<color=#9FB4C8>terrain doesn't matter</color>"
+                : $"<color=#8FD0FF>needs {SurfaceIndex.Name(info.index)} {SurfaceIndex.Floor(info.index) * 100f:F0}%+</color>";
 
-                bool free = t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
-                string fromWord = info.drawMode == BuildDrawMode.Fixed ? "" : "from ";
-                string price = free
-                    ? "<color=#4DFF6E>free</color>"
-                    : $"<color=#{hex}>{fromWord}{m} metal · {e} energy</color>";
-                string line = $"{price} · {FootprintWords(info)} · {idx}{pw}";
+            // What it does to the GRID beyond the +/- energy above: how far it carries power, what it banks.
+            var pw = new System.Text.StringBuilder();
+            if (PowerGrid.Projects(info)) pw.Append($" · <color=#4DC8FF>lights {info.powerRange:0.#}</color>");
+            if (info.powerStorage > 0f) pw.Append($" · <color=#4DC8FF>banks {info.powerStorage:0}</color>");
 
-                // ---- WHY IT CAN'T BE BUILT, ON THE CARD ----
-                // In the order that decides what the player should do about it: something about the
-                // empire or the world that no siting can fix first, then the money, then the ground. Only
-                // the first two grey the button out — a card whose only problem is poor ground stays
-                // pickable, so the player can still look at the map for themselves.
-                string bad = ColorUtility.ToHtmlStringRGB(UITheme.Bad), warn = ColorUtility.ToHtmlStringRGB(UITheme.Warn);
-                if (!free && !SurfaceBuildManager.CanPlaceType(body, t, out string blocked))
-                    return $"{line}\n<color=#{bad}><b>Can't build:</b> {blocked}</color>";
-                if (!free && !afford)
-                {
-                    string shortBy = SurfaceBuildManager.ShortfallText(m, e) ?? "not enough metal or energy";
-                    return $"{line}\n<color=#{bad}><b>Short:</b> {shortBy}</color>";
-                }
-                if (info.index != SurfaceIndexKind.None && !GameMode.DevMode)
-                {
-                    if (!SurfaceIndex.Unlocked(body, info.index))
-                        return $"{line}\n<color=#{warn}>{SurfaceIndex.Name(info.index)} not surveyed yet — {SurfaceIndex.LockReason(body, info.index)}</color>";
-                    float best = SurfaceIndex.Best(body, info.index), floor = SurfaceIndex.Floor(info.index);
-                    if (best < floor)
-                        return $"{line}\n<color=#{warn}>This world's best {SurfaceIndex.Name(info.index)} is {best * 100f:F0}% — nowhere here qualifies</color>";
-                }
-                return line;
-            });
+            bool free = t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
+            string fromWord = info.drawMode == BuildDrawMode.Fixed ? "" : "from ";
+            string price = free
+                ? "<color=#4DFF6E>free</color>"
+                : $"<color=#{hex}>costs {fromWord}{m} metal · {e} energy</color>";
+            string line = $"{price} · {FootprintWords(info)} · {idx}{pw}";
 
-            var btn = UIFactory.Button(card, "", () =>
+            // ---- WHY IT CAN'T BE BUILT, ON THE CARD ----
+            // In the order that decides what the player should do about it: something about the
+            // empire or the world that no siting can fix first, then the money, then the ground. Only
+            // the first two grey the card out — a card whose only problem is poor ground stays
+            // pickable, so the player can still look at the map for themselves.
+            string bad = ColorUtility.ToHtmlStringRGB(UITheme.Bad), warn = ColorUtility.ToHtmlStringRGB(UITheme.Warn);
+            if (!free && !string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode
+                && !TechManager.IsResearched(info.requiredTech))
             {
-                bool wasHeld = selected.HasValue && selected.Value == t;
-                CancelPlace();            // picking a different structure abandons the pending question
-                BuildPlacement.Cancel();  // ...and any half-drawn footprint of the last one
-                BuildDemolition.Cancel(); // picking something to BUILD is leaving demolition mode
-
-                if (wasHeld) selected = null;
-                else
-                {
-                    selected = t;
-                    rotation = 0;
-                    // PICKING A STRUCTURE *IS* ENTERING PLACEMENT MODE. It used to only arm a brush: the
-                    // map behaved exactly as before and the first press started a gesture that ended in
-                    // a building. Now the session opens here, which is what lets the map light up its
-                    // guidance grids, the overlay switch to this class's index, and the counter and the
-                    // Confirm panel exist at all before a single tile is painted.
-                    //
-                    // Fixed classes have nothing to draw, so they stay on the click-and-confirm path
-                    // (OnGridClick -> AskPlace) and open no session.
-                    if (UsesPlacementSession(info)) BuildPlacement.Begin(body, t);
-                }
-                lastSig = null;
-            }, 24);
-            live.Button(btn, () =>
+                var tech = TechDatabase.Get(info.requiredTech);
+                return $"{line}\n<color=#{bad}><b>Needs</b> {(tech != null ? tech.name : info.requiredTech)}</color>";
+            }
+            if (!free && !SurfaceBuildManager.CanPlaceType(body, t, out string blocked))
+                return $"{line}\n<color=#{bad}><b>Can't build:</b> {blocked}</color>";
+            if (!free && !afford)
             {
-                bool held = selected.HasValue && selected.Value == t;
-                if (held) return (true, "Put down");
-                // The founding capitol is free (SurfaceBuildManager.Founding), so the price gate below
-                // must not grey it out — on Hard the starting stock can be under its list price, and
-                // this card is the only way to place it.
-                if (t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body))
-                    return (true, "Select");
+                string shortBy = SurfaceBuildManager.ShortfallText(m, e) ?? "not enough metal or energy";
+                return $"{line}\n<color=#{bad}><b>Short:</b> {shortBy}</color>";
+            }
+            if (info.index != SurfaceIndexKind.None && !GameMode.DevMode)
+            {
+                if (!SurfaceIndex.Unlocked(body, info.index))
+                    return $"{line}\n<color=#{warn}>{SurfaceIndex.Name(info.index)} not surveyed yet — {SurfaceIndex.LockReason(body, info.index)}</color>";
+                float best = SurfaceIndex.Best(body, info.index), floor = SurfaceIndex.Floor(info.index);
+                if (best < floor)
+                    return $"{line}\n<color=#{warn}>This world's best {SurfaceIndex.Name(info.index)} is {best * 100f:F0}% — nowhere here qualifies</color>";
+            }
+            return line;
+        });
 
-                // Tech before money: "Needs Fusion Power" is the real answer, and quoting a price for
-                // something you couldn't build at any price would send the player off to bank metal for
-                // a building that will still refuse them when they get back.
-                if (!string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode
-                    && !TechManager.IsResearched(info.requiredTech))
-                {
-                    var tech = TechDatabase.Get(info.requiredTech);
-                    return (false, $"Needs {(tech != null ? tech.name : info.requiredTech)}");
-                }
+        // ---- The card IS the button ----
+        var plate = card.GetComponent<Image>();
+        var btn = card.gameObject.AddComponent<Button>();
+        btn.transition = Selectable.Transition.None;              // TrayCardHover owns the colours
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+        btn.targetGraphic = plate;
+        btn.onClick.AddListener(() => SimpleAudio.Instance?.PlayClick());
+        btn.onClick.AddListener(() => { if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null); });
+        btn.onClick.AddListener(() =>
+        {
+            bool wasHeld = selected.HasValue && selected.Value == t;
+            CancelPlace();            // picking a different structure abandons the pending question
+            BuildPlacement.Cancel();  // ...and any half-drawn footprint of the last one
+            BuildDemolition.Cancel(); // picking something to BUILD is leaving demolition mode
 
-                // Any other world-or-empire gate (not settled, already has one, solar under a thick sky):
-                // greyed, with the full reason in red on the line above.
-                if (!SurfaceBuildManager.CanPlaceType(body, t, out _)) return (false, "Can't build here");
+            if (wasHeld) selected = null;
+            else
+            {
+                selected = t;
+                rotation = 0;
+                // PICKING A STRUCTURE *IS* ENTERING PLACEMENT MODE: the map lights up its guidance grids
+                // and the overlay switches to this class's index before a single tile is painted. Fixed
+                // classes have nothing to draw and open no session (a click builds; a one-tile class
+                // paints — see PollFixedPaint).
+                if (UsesPlacementSession(info)) BuildPlacement.Begin(body, t);
+            }
+            lastSig = null;
+        });
+        card.gameObject.AddComponent<ButtonHoverSound>();
+        var hover = card.gameObject.AddComponent<TrayCardHover>();
+        hover.Init(plate, btn, () => selected.HasValue && selected.Value == t);
 
-                SurfaceBuildManager.MinimumCost(info, out int m, out int e);
-                bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
-                return (afford, afford ? "Select" : $"Need {m}m {e}e");
-            }, group);
+        // Live enabled state: greyed (and unclickable) only for what no siting can fix — tech, a world or
+        // empire gate, or the money. The held card always stays clickable, so it can be put down.
+        bool? lastCan = null;
+        live.Custom(() =>
+        {
+            if (btn == null) return;
+            bool can = TrayCardPickable(info);
+            if (lastCan == can) return;
+            lastCan = can;
+            btn.interactable = can;
+            group.alpha = can ? 1f : 0.45f;
+        });
+    }
+
+    /// May this tray card be picked up right now? (The old Select button's rule, without its caption.)
+    bool TrayCardPickable(SurfaceBuildingInfo info)
+    {
+        var t = info.type;
+        if (selected.HasValue && selected.Value == t) return true;   // held: clicking puts it down
+        // The founding capitol is free (SurfaceBuildManager.Founding): never price-gated.
+        if (t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body)) return true;
+        if (!string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode && !TechManager.IsResearched(info.requiredTech))
+            return false;
+        if (!SurfaceBuildManager.CanPlaceType(body, t, out _)) return false;
+        SurfaceBuildManager.MinimumCost(info, out int m, out int e);
+        return GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
+    }
+
+    /// "Gives +1.6 metal/day · +0.5 Labor   Upkeep -0.4 energy/day" — exactly what ONE of these provides
+    /// and takes, at its smallest legal size on ideal ground, level 1, before synergies. The same base
+    /// figures SurfaceOutput / PowerGrid / Industry / Carrying scale at run time, so the card and the
+    /// planet's books describe one economy. Gains green with a +, upkeep red with a -.
+    static string TrayCardStats(SurfaceBuildingInfo info)
+    {
+        if (info == null) return "";
+        bool drawn = info.drawMode != BuildDrawMode.Fixed;
+        int tiles = drawn ? Mathf.Max(1, info.minTiles) : 1;
+        float outMult = drawn ? BuildScaling.OutputMultiplier(tiles) : 1f;
+
+        var gains = new List<string>();
+        var costs = new List<string>();
+        if (info.metalPerSec > 0f) gains.Add(TrayGain(info.metalPerSec * outMult * TechEffects.OreYieldMult, "metal/day"));
+        if (info.energyPerSec > 0f) gains.Add(TrayGain(info.energyPerSec * outMult, "energy/day"));
+        if (info.waterPerSec > 0f) gains.Add(TrayGain(info.waterPerSec * outMult, "water/day"));
+        if (info.researchPerSec > 0f) gains.Add(TrayGain(info.researchPerSec * outMult * TechEffects.ResearchRateMult, "research/day"));
+        if (info.type == SurfaceBuildingType.Farm)
+            gains.Add(TrayGain(Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult(), "food (people fed)"));
+        if (info.type == SurfaceBuildingType.Factory)
+            gains.Add(TrayGain(Industry.PerFactory * outMult, "Industry"));
+        if (info.popGrowthPerSec > 0f) gains.Add(TrayGain(info.popGrowthPerSec, "pop growth"));
+        float storage = info.type == SurfaceBuildingType.StorageFacility
+            ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
+        if (storage > 0f) gains.Add(TrayGain(storage, "storage", "0"));
+        float labor = LaborOf(info);
+        if (labor > 0f) gains.Add(TrayGain(labor, "Labor", "0.#"));
+
+        float draw = PowerGrid.DrawFor(info, tiles, drawn);
+        if (draw > 0f) costs.Add(TrayCost(draw, "energy/day"));
+        if (info.type == SurfaceBuildingType.Factory)
+            costs.Add(TrayCost(Industry.PerFactory * outMult * Industry.MetalPerPoint, "metal/day while building"));
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<color=#9FB4C8>Gives</color> ");
+        sb.Append(gains.Count > 0 ? string.Join("  ", gains) : "<color=#7E8B9C>nothing directly</color>");
+        sb.Append("\n<color=#9FB4C8>Upkeep</color> ");
+        sb.Append(costs.Count > 0 ? string.Join("  ", costs) : "<color=#7E8B9C>none</color>");
+        if (drawn && tiles > 1) sb.Append($"\n<size=10><color=#7E8B9C>at its smallest ({tiles} tiles), ideal ground; bigger builds give more</color></size>");
+        else if (drawn) sb.Append("\n<size=10><color=#7E8B9C>per tile on ideal ground; bigger builds give more</color></size>");
+        else if (info.index != SurfaceIndexKind.None) sb.Append("\n<size=10><color=#7E8B9C>on ideal ground</color></size>");
+        return sb.ToString();
+    }
+
+    static string TrayGain(float v, string what, string fmt = "0.##") => $"<color=#4DFF6E>+{v.ToString(fmt)} {what}</color>";
+    static string TrayCost(float v, string what, string fmt = "0.##") => $"<color=#FF6659>-{v.ToString(fmt)} {what}</color>";
+
+    /// The Labor one finished building of this class adds (SurfaceLabor.BaseMax's table, at full condition).
+    static float LaborOf(SurfaceBuildingInfo info)
+    {
+        switch (info.type)
+        {
+            case SurfaceBuildingType.PlanetCapitol: return SurfaceLabor.CapitolBase;
+            case SurfaceBuildingType.ColonyShipBase: return SurfaceLabor.CapitolBase;
+            case SurfaceBuildingType.Settlement:
+            case SurfaceBuildingType.Town:
+            case SurfaceBuildingType.City:
+            case SurfaceBuildingType.Habitat: return SurfaceLabor.HousingEach;
+            case SurfaceBuildingType.StorageFacility: return DesignBalance.Current.storageFacilityLabor;
+            case SurfaceBuildingType.LogisticsHub: return 1f;
+            default: return 0f;
         }
     }
 
@@ -4317,6 +4548,22 @@ public partial class PlanetViewWindow : MonoBehaviour
                    $"{(info.powerDraw > 0f ? " × power" : "")}" +
                    $"{(SurfaceBuildManager.AdjacencyBonus(body, cap) > 0f ? " × synergy" : "")})";
         });
+
+        // BECOME SOMETHING ELSE, in place (2026-12-09): Colony Ship Base -> Planet Capitol, founded Town ->
+        // City Center. Its own row, only on buildings that have one (SurfaceBuildManager.HasUpgrade).
+        if (SurfaceBuildManager.HasUpgrade(cap))
+        {
+            var typeUp = UIFactory.Button(card, "", () => { SurfaceBuildManager.Upgrade(body, cap); lastSig = null; }, 22);
+            live.Button(typeUp, () =>
+            {
+                if (!SurfaceBuildManager.HasUpgrade(cap)) return (false, "—");
+                var upInfo = cap.Info;
+                var toInfo = SurfaceBuildingDatabase.Get(upInfo.upgradesTo.Value);
+                bool canUp = SurfaceBuildManager.CanUpgrade(body, cap, out string whyUp);
+                int mUp = ColonyManager.DiscCost(upInfo.upgradeMetal), eUp = ColonyManager.DiscCost(upInfo.upgradeEnergy);
+                return (canUp, canUp ? $"Upgrade to {toInfo.name} ({mUp}m {eUp}e)" : $"Upgrade to {toInfo.name} — {whyUp}");
+            });
+        }
 
         // Upgrade + demolish.
         var row = UIFactory.NewUI(card, "Row"); UIFactory.AddLayout(row, 22);
@@ -6245,6 +6492,128 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     // ============================================================================================
+    // THE CAPITAL RANGE, SHOWN WHILE BUILDING (2026-12-09)
+    //
+    // "When in build mode, turn on the highlight of the capitol building's range, and change the
+    // highlight color to a light gray. Give the capitol's range a black outline."
+    //
+    // Up whenever the Build tab is (placing, painting or demolishing), on a world with a seat, outside
+    // Dev Mode (which ignores the range). Every buildable cell — CapitalRange.ZoneAt Inside or Soft — gets
+    // a light-grey wash; the soft band's is fainter, so "you may build here, at a price" stays subtle.
+    // The edge of the buildable region gets a crisp black line, one texel at the power overlay's
+    // supersampling, drawn on the inside of the boundary cells. Longitude wraps for the neighbour test
+    // (as the power rim does); the pole rows are the map's end, not a range edge, so no line there.
+    //
+    // Repainted only when what it is a function of changes — the buildings (their type, origin and
+    // rotation), the hard range and the soft band — checked twice a second. A world's range moves when
+    // something is built, not per frame.
+    // ============================================================================================
+    static readonly Color32 RangeInsideFill = new Color32(214, 216, 220, 60);
+    static readonly Color32 RangeSoftFill = new Color32(214, 216, 220, 26);
+    static readonly Color32 RangeEdge = new Color32(0, 0, 0, 235);
+
+    bool RangeOverlayActive =>
+        tab == Tab.Build && body != null && body.surface != null && body.surface.tiles != null
+        && !GameMode.DevMode && CapitalRange.HasSeat(body);
+
+    void TickRangeOverlay()
+    {
+        if (rangeOverlayImage == null) return;
+        bool want = IsOpen && RangeOverlayActive;
+        if (rangeOverlayImage.gameObject.activeSelf != want)
+        {
+            rangeOverlayImage.gameObject.SetActive(want);
+            rangeRecheckIn = 0f;
+        }
+        if (!want) return;
+
+        rangeRecheckIn -= Time.unscaledDeltaTime;
+        if (rangeRecheckIn > 0f && rangeOverlayImage.texture != null) return;
+        rangeRecheckIn = 0.5f;
+
+        long key = RangeKey();
+        if (key == rangeKey && rangeTex != null && rangeOverlayImage.texture == rangeTex) return;
+        rangeKey = key;
+        RefreshRangeOverlay();   // the wrap mirrors pick the texture up in next frame's SyncWrapMirrors
+    }
+
+    long RangeKey()
+    {
+        long k = 1469598103934665603L;
+        k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
+        k = KeyMix(k, body.surface.width); k = KeyMix(k, body.surface.height);
+        k = KeyMix(k, CapitalRange.HardRange(body));
+        k = KeyMix(k, DesignBalance.Current.softBand);
+        k = KeyMix(k, DesignBalance.Current.extenderRange);
+        k = KeyMix(k, DesignBalance.Current.townRange);
+        foreach (var p in SurfaceBuildManager.On(body))
+        {
+            if (p == null) continue;
+            // Only what the range is a function of (CapitalRange.Anchors): seats, founded cities and the
+            // extender classes. Any other building going up must not force a whole-map repaint.
+            var pt = p.Type;
+            if (!CapitalRange.IsAnchor(p) && pt != SurfaceBuildingType.LogisticsHub
+                && pt != SurfaceBuildingType.City && pt != SurfaceBuildingType.Town) continue;
+            k = KeyMix(k, p.type * 1009L + p.rotation + (p.founded ? 7L : 0L));
+            k = KeyMix(k, p.x * 73856093L ^ p.y * 19349663L);
+        }
+        return k;
+    }
+
+    void RefreshRangeOverlay()
+    {
+        int w = body.surface.width, h = body.surface.height;
+
+        // 0 = outside, 1 = soft band, 2 = inside the hard range.
+        if (rangeZone == null || rangeZone.Length != w * h) rangeZone = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var z = CapitalRange.ZoneAt(body, x, y);
+                rangeZone[y * w + x] = z == RangeZone.Inside ? (byte)2 : z == RangeZone.Soft ? (byte)1 : (byte)0;
+            }
+
+        int sub = PowerSub(w, h);
+        int tw = w * sub, th = h * sub;
+        if (rangeOut == null || rangeOut.Length != tw * th) rangeOut = new Color32[tw * th];
+        var outp = rangeOut;
+        var clear = new Color32(0, 0, 0, 0);
+
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte zc = rangeZone[y * w + x];
+                bool inRange = zc != 0;
+                Color32 fill = zc == 2 ? RangeInsideFill : zc == 1 ? RangeSoftFill : clear;
+
+                bool openL = inRange && rangeZone[y * w + ((x - 1 + w) % w)] == 0;
+                bool openR = inRange && rangeZone[y * w + ((x + 1) % w)] == 0;
+                bool openD = inRange && y > 0 && rangeZone[(y - 1) * w + x] == 0;
+                bool openU = inRange && y < h - 1 && rangeZone[(y + 1) * w + x] == 0;
+                bool anyOpen = openL || openR || openD || openU;
+
+                for (int sy = 0; sy < sub; sy++)
+                    for (int sx = 0; sx < sub; sx++)
+                    {
+                        bool onEdge = anyOpen &&
+                            ((openL && sx == 0) || (openR && sx == sub - 1) ||
+                             (openD && sy == 0) || (openU && sy == sub - 1));
+                        outp[(y * sub + sy) * tw + (x * sub + sx)] = onEdge ? RangeEdge : fill;
+                    }
+            }
+
+        if (rangeTex == null || rangeTex.width != tw || rangeTex.height != th)
+        {
+            if (rangeTex != null) Destroy(rangeTex);
+            rangeTex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
+            { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        }
+        rangeTex.SetPixels32(outp);
+        rangeTex.Apply();
+        rangeOverlayImage.texture = rangeTex;
+    }
+
+    // ============================================================================================
     // THE SURVEY FOG — one black cell per grid cell, lifting as the ship works
     //
     // Deliberately ONE TEXEL PER TILE and point-filtered, because the thing being drawn is the GRID:
@@ -6731,6 +7100,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         public int seenPass;
         public RectTransform[] roots;                              // [0] the real layer, then one per wrap mirror
         public readonly List<Graphic> art = new List<Graphic>();   // a construction ghost's quads, for the breath
+        public readonly List<Graphic> fill = new List<Graphic>();  // ...and its full-colour art, clipped to progress
     }
 
     /// Identity, not equality: two records with the same fields are still two buildings.
@@ -6752,6 +7122,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         foreach (var kv in pieceGroups) DestroyPieceGroup(kv.Value);
         pieceGroups.Clear();
         constructionQuads.Clear();
+        constructionFills.Clear();
+        prevFills.Clear();
     }
 
     static void DestroyPieceGroup(PieceGroup g)
@@ -6820,6 +7192,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         // The animated ghosts are re-collected below from whichever job groups survive; the list must not
         // keep references to quads in groups that are about to go.
         constructionQuads.Clear();
+        prevFills.Clear();
+        foreach (var f in constructionFills) if (f.img != null) prevFills[f.img] = f;
+        constructionFills.Clear();
 
         if (body?.surface == null) { ClearPieceGroups(); return; }
 
@@ -6912,6 +7287,36 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
     readonly List<ConstructionQuad> constructionQuads = new List<ConstructionQuad>();
 
+    // ============================================================================================
+    // THE BUILD FILLS FROM THE BOTTOM UP (2026-12-09)
+    //
+    // "Have the ghost placement fill from bottom to top with the full colour image coinciding with the
+    // completion percentage." Over the translucent ghost, each job carries a second copy of its art at
+    // full opacity, CLIPPED to a progress line: the line runs from the bottom edge of the footprint's
+    // lowest row (0%) to the top edge of its highest (100%), across the whole footprint at once, so a
+    // tall multi-cell building fills as one picture rather than cell by cell.
+    //
+    // Clipping is done per cell image by pulling its rect's top anchor down to the line and shrinking its
+    // uvRect's height by the same fraction (BuildingArt's uv rects grow upward from their y), so the
+    // revealed part is the bottom of the art at its true scale — nothing squashes. A cell wholly above
+    // the line is disabled. Written only when a cell's fraction moves by a texel's worth or so, so a
+    // long build costs nothing between steps.
+    // ============================================================================================
+    struct ConstructionFill
+    {
+        public RawImage img;
+        public SurfaceBuildJob job;
+        public Rect uv;            // the cell's full uv slice
+        public float cellBottom;   // the cell, in the map's normalised y
+        public float cellTop;
+        public float lineBottom;   // the footprint's whole extent, in the map's normalised y
+        public float lineTop;
+        public float shown;        // the fraction last written, -1 for never
+    }
+    readonly List<ConstructionFill> constructionFills = new List<ConstructionFill>();
+    // Last pass's fills by image, so a kept group's already-clipped images recover their full uv.
+    readonly Dictionary<RawImage, ConstructionFill> prevFills = new Dictionary<RawImage, ConstructionFill>();
+
     void DrawConstructionGhosts()
     {
         var jobs = SurfaceBuildQueue.Peek(body);
@@ -6940,6 +7345,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (fresh)
             {
                 grp.art.Clear();
+                grp.fill.Clear();
                 // Real layer first, then onto the wrap mirrors, for the same reason the buildings go
                 // there: a site that vanishes as it crosses the seam looks like a cancelled project.
                 for (int r = 0; r < grp.roots.Length; r++)
@@ -6947,11 +7353,41 @@ public partial class PlanetViewWindow : MonoBehaviour
                     if (grp.roots[r] == null) continue;
                     OutlineFootprint(grp.roots[r], job.cells, edge);
                     AddBuildingArt(grp.roots[r], job.type, job.cells, 0.3f, grp.art);
+                    // The finished art over the ghost, revealed from the bottom (AnimateConstruction).
+                    AddBuildingArt(grp.roots[r], job.type, job.cells, 1f, grp.fill);
                 }
             }
             foreach (var g in grp.art)
                 if (g != null) constructionQuads.Add(new ConstructionQuad { img = g, job = job });
+
+            // The footprint's vertical extent, for the progress line.
+            int jobMinY = int.MaxValue, jobMaxY = int.MinValue;
+            foreach (var jc in job.cells) { jobMinY = Mathf.Min(jobMinY, jc.y); jobMaxY = Mathf.Max(jobMaxY, jc.y); }
+            float mapH = body.surface.height;
+            foreach (var g in grp.fill)
+            {
+                var ri = g as RawImage;
+                if (ri == null) continue;
+                var frt = ri.rectTransform;
+                // A rebuilt group's images arrive with their full anchors and uv; a kept group's have
+                // already been clipped, so their full values are recovered from the cell they sit on.
+                float cb = frt.anchorMin.y;
+                int cellY = Mathf.RoundToInt(cb * mapH);
+                var full = ri.uvRect;
+                float shownBefore = -1f;
+                if (prevFills.TryGetValue(ri, out var before)) { full = before.uv; shownBefore = before.shown; }
+                constructionFills.Add(new ConstructionFill
+                {
+                    img = ri, job = job, uv = full,
+                    cellBottom = cellY / mapH, cellTop = (cellY + 1) / mapH,
+                    lineBottom = jobMinY / mapH, lineTop = (jobMaxY + 1) / mapH,
+                    shown = shownBefore
+                });
+            }
         }
+
+        // Clip the new fills now, so a fresh group never shows one frame of the finished building.
+        AnimateConstructionFill();
     }
 
     /// The breath and the fill-in, per frame. Cheap: an alpha write per ghost cell, and only when it
@@ -6959,6 +7395,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// as everything else in the window.
     void AnimateConstruction()
     {
+        AnimateConstructionFill();
         if (constructionQuads.Count == 0) return;
 
         float breath = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2.2f);
@@ -6969,15 +7406,46 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (q.img == null || q.job == null) continue;
 
             // A held job sits at a flat, dim alpha with no breath in it at all: still, and visibly
-            // stalled, however far along it happens to be.
+            // stalled, however far along it happens to be. The ghost no longer brightens with progress
+            // (2026-12-09): the full-colour fill rising through it says how far along it is, and a
+            // ghost that stayed a ghost keeps the line between built and unbuilt sharp.
             float a = q.job.paused
                 ? 0.16f
-                : Mathf.Lerp(0.20f, 0.60f, Mathf.Clamp01(q.job.Progress)) + 0.08f * breath;
+                : 0.26f + 0.08f * breath;
 
             var c = q.img.color;
             if (Mathf.Abs(c.a - a) < 0.004f) continue;
             c.a = a;
             q.img.color = c;
+        }
+    }
+
+    /// Clip each construction fill image to its job's progress line (see ConstructionFill). Touches an
+    /// image only when its revealed fraction has moved by 1/32 of a cell, or crossed empty/full.
+    void AnimateConstructionFill()
+    {
+        for (int i = 0; i < constructionFills.Count; i++)
+        {
+            var f = constructionFills[i];
+            if (f.img == null || f.job == null) continue;
+
+            float line = Mathf.Lerp(f.lineBottom, f.lineTop, Mathf.Clamp01(f.job.Progress));
+            float span = f.cellTop - f.cellBottom;
+            float frac = span > 0f ? Mathf.Clamp01((line - f.cellBottom) / span) : 0f;
+            // Snap to 1/32 of a cell (two texels of 16px art): finer movement is invisible and would
+            // only dirty the canvas.
+            frac = Mathf.Floor(frac * 32f) / 32f;
+            if (f.shown >= 0f && Mathf.Approximately(frac, f.shown)) continue;
+
+            f.shown = frac;
+            constructionFills[i] = f;
+
+            bool on = frac > 0f;
+            if (f.img.enabled != on) f.img.enabled = on;
+            if (!on) continue;
+            var rt = f.img.rectTransform;
+            rt.anchorMax = new Vector2(rt.anchorMax.x, f.cellBottom + frac * span);
+            f.img.uvRect = new Rect(f.uv.x, f.uv.y, f.uv.width, f.uv.height * frac);
         }
     }
 
@@ -6991,6 +7459,12 @@ public partial class PlanetViewWindow : MonoBehaviour
     Vector2Int pendingCell = new Vector2Int(-1, -1);
     int pendingRotation;
     SurfaceBuildingType? pendingType;
+
+    /// The founding capitol / the landing hull on the world awaiting it: the only placements that keep
+    /// a confirm step (see OnGridClick).
+    bool SettlesWorld(SurfaceBuildingType t)
+        => (t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body))
+        || (t == SurfaceBuildingType.ColonyShipBase && ColonyLanding.AwaitingOn(body));
 
     void AskPlace(int x, int y)
     {
@@ -7288,12 +7762,13 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     // ---- Selection marker ----
-    // A pulsing ring around the selected structure plus a downward arrow hovering over it. Rebuilt only
-    // when the SELECTION changes; the pulse/spin is animated in place each frame (AnimateMarker).
+    // A pulsing yellow glow round the selected structure's footprint plus a downward arrow hovering over
+    // it. Rebuilt only when the SELECTION changes (or the zoom); the pulse/spin is animated in place each
+    // frame (AnimateMarker).
     void DrawSelectionMarker()
     {
         for (int i = markerLayer.childCount - 1; i >= 0; i--) Destroy(markerLayer.GetChild(i).gameObject);
-        markerRing = null; markerArrow = null;
+        markerGlow = null; markerArrow = null;
 
         var sel = SurfaceSelection.Selected;
         if (sel == null || SurfaceSelection.Body != body || body?.surface == null) return;
@@ -7303,7 +7778,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (cells.Count == 0) return;
 
         // THE SELECTED FRAME: the building's exact footprint in gold, over a dark keyline so it holds on
-        // pale ground (desert, snow) as well as dark. The ring below says "this one" from across the
+        // pale ground (desert, snow) as well as dark. The glow round it says "this one" from across the
         // map; the frame says precisely which tiles "this one" is, which the transparent art no longer
         // shows by itself. Both edges sit inside the cells, the dark one wider, so it shows as a thin
         // rule just inside the gold.
@@ -7311,6 +7786,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         // building it frames. This method re-runs on every zoom change, so the weight follows the zoom.
         float cellPx = mapRT.rect.width / Mathf.Max(1, body.surface.width);
         float selPx = Mathf.Clamp(cellPx * 0.1f, 1f, SelectedEdgePx);
+        // THE GLOW first, so the crisp frame draws over its brightest band (2026-12-09: it replaced a
+        // pulsing CIRCLE, which ignored the building's shape — "I don't like the circle").
+        AddSelectionGlow(sel, cells);
         OutlineFootprint(markerLayer, cells, SelectedKeyline, selPx + Mathf.Min(1.5f, selPx));
         OutlineFootprint(markerLayer, cells, SelectedEdge, selPx);
 
@@ -7319,27 +7797,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         Vector2 centre = new Vector2(sx / cells.Count, sy / cells.Count);
 
         int w = body.surface.width, h = body.surface.height;
-        float tileW = mapRT.rect.width / w, tileH = mapRT.rect.height / h;
 
-        // Ring big enough to enclose the whole footprint.
-        int minX = int.MaxValue, maxX = int.MinValue, minY = int.MaxValue, maxY = int.MinValue;
-        foreach (var c in cells)
-        {
-            minX = Mathf.Min(minX, c.x); maxX = Mathf.Max(maxX, c.x);
-            minY = Mathf.Min(minY, c.y); maxY = Mathf.Max(maxY, c.y);
-        }
-        float ringPx = Mathf.Max((maxX - minX + 1) * tileW, (maxY - minY + 1) * tileH) * 1.55f;
-
-        var ringGO = UIFactory.NewUI(markerLayer, "SelRing");
-        markerRing = ringGO.AddComponent<Image>();
-        markerRing.sprite = SurfaceMarkerArt.Ring();
-        markerRing.raycastTarget = false;
-        var rrt = markerRing.rectTransform;
-        rrt.anchorMin = rrt.anchorMax = new Vector2(centre.x / w, centre.y / h);
-        rrt.pivot = new Vector2(0.5f, 0.5f);
-        rrt.sizeDelta = new Vector2(ringPx, ringPx);
-        rrt.anchoredPosition = Vector2.zero;
-        markerRingBase = ringPx;
+        int maxY = int.MinValue;
+        foreach (var c in cells) maxY = Mathf.Max(maxY, c.y);
 
         // Arrow hovering above, pivoted at its point so it aims AT the building.
         var arrowGO = UIFactory.NewUI(markerLayer, "SelArrow");
@@ -7358,6 +7818,115 @@ public partial class PlanetViewWindow : MonoBehaviour
     static readonly Color SelectedEdge = new Color(1f, 0.92f, 0.42f, 1f);
     static readonly Color SelectedKeyline = new Color(0f, 0f, 0f, 0.55f);
     const float SelectedEdgePx = 2.5f;
+
+    // ============================================================================================
+    // THE SELECTION GLOW (2026-12-09) — the footprint's edges, lit, fading outward
+    //
+    // A small texture over the footprint's bounding box plus one tile of margin: yellow at the edge of
+    // the building's actual cells (whatever polyomino it is), falling off to nothing SelGlowReach tiles
+    // outward, with a thin bright rim just inside the edge. Built once per selection — the texture is
+    // kept while the same building with the same footprint stays selected, so the zoom-driven rebuilds of
+    // the marker reuse it — and pulsed by the RawImage's alpha alone (AnimateMarker), never repainted.
+    //
+    // Distance is to the nearest cell of the other kind among the 3x3 around a texel, which is exact for
+    // a reach under one tile. Bilinear, so the falloff stays smooth at any zoom. At most 256 texels a
+    // side (texels per tile shrink for a big drawn farm), so even a forty-tile field is a few hundred KB.
+    // ============================================================================================
+    const float SelGlowReach = 0.8f;    // tiles the glow fades over, outward from the footprint edge
+    const float SelGlowInner = 0.14f;   // tiles of rim inside the edge
+    static readonly Color SelGlowColour = new Color(1f, 0.86f, 0.22f, 1f);
+
+    void AddSelectionGlow(PlacedBuilding sel, List<Vector2Int> cells)
+    {
+        if (body?.surface == null || cells == null || cells.Count == 0) return;
+        int w = body.surface.width, h = body.surface.height;
+
+        int minX = int.MaxValue, maxX = int.MinValue, minY = int.MaxValue, maxY = int.MinValue;
+        long key = 1469598103934665603L;
+        key = KeyMix(key, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(sel));
+        foreach (var c in cells)
+        {
+            minX = Mathf.Min(minX, c.x); maxX = Mathf.Max(maxX, c.x);
+            minY = Mathf.Min(minY, c.y); maxY = Mathf.Max(maxY, c.y);
+            key = KeyMix(key, c.x * 73856093L ^ c.y * 19349663L);
+        }
+        const int pad = 1;
+        int bw = maxX - minX + 1 + 2 * pad, bh = maxY - minY + 1 + 2 * pad;
+
+        if (markerGlowTex == null || key != markerGlowKey)
+        {
+            if (markerGlowTex != null) Destroy(markerGlowTex);
+            markerGlowTex = BuildSelectionGlow(cells, minX - pad, minY - pad, bw, bh);
+            markerGlowKey = key;
+        }
+
+        var go = UIFactory.NewUI(markerLayer, "SelGlow");
+        markerGlow = go.AddComponent<RawImage>();
+        markerGlow.texture = markerGlowTex;
+        markerGlow.raycastTarget = false;
+        markerGlow.color = new Color(1f, 1f, 1f, 0.85f);
+        var rt = markerGlow.rectTransform;
+        rt.anchorMin = new Vector2((minX - pad) / (float)w, (minY - pad) / (float)h);
+        rt.anchorMax = new Vector2((minX - pad + bw) / (float)w, (minY - pad + bh) / (float)h);
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+    }
+
+    /// The glow's alpha mask, in the colour SelGlowColour, for a box of bw x bh tiles whose lower-left
+    /// tile is (ox, oy).
+    static Texture2D BuildSelectionGlow(List<Vector2Int> cells, int ox, int oy, int bw, int bh)
+    {
+        int sub = Mathf.Clamp(256 / Mathf.Max(bw, bh), 4, 16);
+        int tw = bw * sub, th = bh * sub;
+
+        var inside = new bool[bw, bh];
+        foreach (var c in cells)
+        {
+            int ix = c.x - ox, iy = c.y - oy;
+            if (ix >= 0 && iy >= 0 && ix < bw && iy < bh) inside[ix, iy] = true;
+        }
+
+        byte cr = (byte)(SelGlowColour.r * 255f), cg = (byte)(SelGlowColour.g * 255f), cb = (byte)(SelGlowColour.b * 255f);
+        var px = new Color32[tw * th];
+        for (int ty = 0; ty < th; ty++)
+            for (int tx = 0; tx < tw; tx++)
+            {
+                float fx = (tx + 0.5f) / sub, fy = (ty + 0.5f) / sub;
+                int cx = Mathf.Min(bw - 1, (int)fx), cy = Mathf.Min(bh - 1, (int)fy);
+                bool inCell = inside[cx, cy];
+
+                // Distance to the nearest cell of the OTHER kind: the footprint, from outside it; the
+                // outside, from within it.
+                float best = 99f;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = cx + dx, ny = cy + dy;
+                        bool nIn = nx >= 0 && ny >= 0 && nx < bw && ny < bh && inside[nx, ny];
+                        if (nIn == inCell) continue;
+                        float ddx = Mathf.Max(Mathf.Max(nx - fx, 0f), fx - (nx + 1));
+                        float ddy = Mathf.Max(Mathf.Max(ny - fy, 0f), fy - (ny + 1));
+                        float dist = Mathf.Sqrt(ddx * ddx + ddy * ddy);
+                        if (dist < best) best = dist;
+                    }
+
+                float a;
+                if (inCell) a = best < SelGlowInner ? 1f - best / SelGlowInner : 0f;
+                else
+                {
+                    float k = best < SelGlowReach ? 1f - best / SelGlowReach : 0f;
+                    a = k * k;   // bright at the edge, a long soft tail
+                }
+                px[ty * tw + tx] = new Color32(cr, cg, cb, (byte)(Mathf.Clamp01(a) * 255f));
+            }
+
+        var tex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
+        { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+        tex.SetPixels32(px);
+        tex.Apply();
+        return tex;
+    }
 
     // ============================================================================================
     // THE HOVER FRAME — which tile the cursor is on, now that a building no longer fills its tile
@@ -7412,16 +7981,12 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The pulse and the spin. Runs every frame, touching only transform/colour — never the layout.
     void AnimateMarker()
     {
-        if (markerRing == null && markerArrow == null) return;
+        if (markerGlow == null && markerArrow == null) return;
         float t = Time.unscaledTime;
 
-        if (markerRing != null)
-        {
-            float pulse = 1f + Mathf.Sin(t * 3.2f) * 0.07f;
-            markerRing.rectTransform.sizeDelta = new Vector2(markerRingBase * pulse, markerRingBase * pulse);
-            float a = 0.55f + Mathf.Sin(t * 3.2f) * 0.25f;
-            markerRing.color = new Color(1f, 0.95f, 0.4f, a);
-        }
+        // The glow breathes in alpha only — the texture is never touched.
+        if (markerGlow != null)
+            markerGlow.color = new Color(1f, 1f, 1f, 0.62f + 0.38f * (0.5f + 0.5f * Mathf.Sin(t * 3.2f)));
 
         if (markerArrow != null)
         {
@@ -7698,7 +8263,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (!session) return;
 
         if (layerStale) DrawGuidanceGrids();
-        if (hudStale) DrawSizeCounter();
+        // The floating "2/3" size counter is gone (2026-12-09): the fraction read as noise ("1/1" on almost
+        // everything). A shape short of its minimum says so in the banner and the cursor window instead.
 
         // The yield numbers are NOT drawn from here any more. They belong to the cursor rather than to
         // Placement Mode — they are up on the Survey tab too — so Update owns them, and clearing them on
@@ -7746,47 +8312,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         var c = new Color(0.85f, 0.95f, 1.00f, a);
 
         foreach (var cell in guide) AddCellQuad(placementLayer, cell.x, cell.y, c);
-    }
-
-    /// The floating "3/4" over the middle of what is drawn.
-    ///
-    /// Red below the minimum and green at or above it, and the number it shows is CLAMPED at the minimum
-    /// (BuildPlacement.CounterShown) so a nine-tile farm with a four-tile minimum reads 4/4 rather than
-    /// 9/4. Past the minimum the fraction has stopped being a target, and a numerator that keeps
-    /// climbing past its denominator reads as an error rather than as success.
-    void DrawSizeCounter()
-    {
-        if (BuildPlacement.Tiles == 0) return;
-
-        // Centre of the painted area, in cells. Follows the shape as it grows, which is what makes it
-        // feel attached to the building rather than parked somewhere on the map.
-        float sx = 0f, sy = 0f;
-        foreach (var c in BuildPlacement.Cells) { sx += c.x + 0.5f; sy += c.y + 0.5f; }
-        int n = BuildPlacement.Tiles;
-        var centre = new Vector2(sx / n, sy / n);
-
-        bool met = BuildPlacement.MeetsMinimum;
-        var col = met ? new Color(0.35f, 1f, 0.45f) : new Color(1f, 0.36f, 0.30f);
-        string text = $"{BuildPlacement.CounterShown}/{BuildPlacement.MinTiles}";
-
-        var go = UIFactory.NewUI(placementHud, "SizeCounter");
-        var label = UIFactory.Text(go.transform, $"<b>{text}</b>", 17, col, TextAlignmentOptions.Center);
-        label.raycastTarget = false;
-
-        // A dark plate, because this sits over terrain that can be any colour from snow to lava and the
-        // one thing it must always be is readable. (It was a uGUI Shadow, which TextMeshPro ignores.)
-        var plate = go.AddComponent<Image>();
-        plate.color = new Color(0f, 0f, 0f, 0.6f);
-        plate.raycastTarget = false;
-        go.transform.SetAsFirstSibling();   // under the refusal label if the two meet
-
-        var rt = go.GetComponent<RectTransform>();
-        int w = body.surface.width, h = body.surface.height;
-        rt.anchorMin = rt.anchorMax = new Vector2(centre.x / w, centre.y / h);
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.sizeDelta = new Vector2(48f, 22f);
-        rt.anchoredPosition = Vector2.zero;
-        UIFactory.Stretch(label.rectTransform);
     }
 
     /// "Need 34 metal!" in red at the tile the player just tried to build on, fading out.
@@ -8057,9 +8582,6 @@ public partial class PlanetViewWindow : MonoBehaviour
     // ============================================================================================
     RectTransform placePanel;
     TMP_Text placeText;
-    // Only Confirm is held: it is the one whose interactability tracks the shape. Cancel is always
-    // enabled, always says the same word, and never needs touching again after it is made.
-    Button placeConfirmBtn;
 
     // ---- The validity check, throttled ----
     //
@@ -8158,7 +8680,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Written directly rather than registered with `live`. This runs every frame while a shape is
         // drawn, and LiveSet entries are registered once and ticked — feeding it a new closure per frame
         // would grow the set without bound until the next panel rebuild cleared it.
-        placeConfirmBtn.interactable = ok;
 
         PositionPlacePanel();
     }
@@ -8224,7 +8745,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         hl.childControlWidth = true; hl.childControlHeight = true;
         hl.childForceExpandWidth = true; hl.childForceExpandHeight = true;
 
-        placeConfirmBtn = UIFactory.Button(row.transform, "Confirm", DoConfirmPlacement, 20);
+        // No Confirm (2026-12-09): releasing the stroke builds. The panel is the live preview while a stroke
+        // is drawn, and what stays up under a shape still short of its minimum; Cancel drops it.
         UIFactory.Button(row.transform, "Cancel", DoCancelPlacement, 20);
 
         placePanel.SetAsLastSibling();   // above the pane's corner controls, also a child of the viewport
@@ -8306,7 +8828,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         // The brush, so it is clear the mode is live even over ground with nothing on it.
         if (HasHoverCell && !BuildDemolition.HasCell(hoverCell)
-            && SurfaceBuildManager.At(body, hoverCell.x, hoverCell.y) != null)
+            && (SurfaceBuildManager.At(body, hoverCell.x, hoverCell.y) != null
+                || SurfaceBuildQueue.JobAt(body, hoverCell.x, hoverCell.y) != null))
             AddCellQuad(placementLayer, hoverCell.x, hoverCell.y, new Color(1f, 0.4f, 0.3f, 0.45f));
     }
 
@@ -8346,7 +8869,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         else
         {
             sb.Append($"<color=#FF6659>•</color> Demolish <b>{tiles} tile{(tiles == 1 ? "" : "s")}</b>\n");
-            sb.Append($"<size=10><color=#9FB4C8>{m} metal · {e} energy back</color></size>");
+            sb.Append($"<size=10><color=#4DFF6E>+{m} metal · +{e} energy</color> <color=#9FB4C8>back</color></size>");
+            if (demoSites > 0)
+                sb.Append($"\n<size=10><color=#9FB4C8>{demoSites} unfinished site{(demoSites == 1 ? "" : "s")}: full refund " +
+                          $"(+{demoSiteM}m +{demoSiteE}e) · built: {SurfaceBuildManager.DemolishRefund * 100f:F0}%</color></size>");
+            else
+                sb.Append($"\n<size=10><color=#9FB4C8>fully built: {SurfaceBuildManager.DemolishRefund * 100f:F0}% back, rounded up</color></size>");
             if (destroyed > 0)
                 sb.Append($"\n<size=10><color=#FFBF4D>{destroyed} structure{(destroyed == 1 ? "" : "s")} " +
                           $"removed completely</color></size>");
@@ -8380,6 +8908,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     int demoStatsVersion = -1;
     float demoStatsAt;
     int demoM, demoE, demoSplit, demoExtra, demoDestroyed;
+    int demoSiteM, demoSiteE, demoSites;
 
     void DemolitionStats(out int m, out int e, out int split, out int extra, out int destroyed)
     {
@@ -8387,7 +8916,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             demoStatsVersion = BuildDemolition.Version;
             demoStatsAt = Time.unscaledTime + 0.25f;
-            BuildDemolition.Refund(out demoM, out demoE);
+            BuildDemolition.RefundParts(out int builtM, out int builtE, out demoSiteM, out demoSiteE, out demoSites);
+            demoM = builtM + demoSiteM;
+            demoE = builtE + demoSiteE;
             BuildDemolition.SplitSummary(out demoSplit, out demoExtra);
             demoDestroyed = BuildDemolition.WouldDestroy();
         }
@@ -8443,7 +8974,9 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         demolishText = UIFactory.Text(demolishPanel, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
         var tle = demolishText.gameObject.AddComponent<LayoutElement>();
-        tle.preferredHeight = 58f;
+        tle.minHeight = 58f;
+        // Grows with the refund breakdown line rather than clipping it.
+        demolishPanel.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         var row = UIFactory.NewUI(demolishPanel, "Row");
         UIFactory.AddLayout(row, 22);
@@ -8903,7 +9436,16 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (tab != Tab.Build || !selected.HasValue || pendingType.HasValue) { EndDraw(); return; }
 
         var info = SurfaceBuildingDatabase.Get(selected.Value);
-        if (!IsDrawn(info)) { EndDraw(); return; }
+        if (!IsDrawn(info))
+        {
+            EndDraw();
+            // A one-tile fixed class (the Storage Facility) is PAINTED: every cell the drag crosses gets
+            // its own structure, queued at once (PollFixedPaint). Larger fixed classes are one click each.
+            if (PaintsAsBrush(info)) PollFixedPaint(info);
+            else fixedPainting = false;
+            return;
+        }
+        fixedPainting = false;
 
         if (info.drawMode == BuildDrawMode.NodeChain) { PollNodeChainDrag(info); return; }
 
@@ -8937,11 +9479,80 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         // ---- Release ----
         //
-        // WHICH NO LONGER BUILDS ANYTHING. This used to be the commit: letting go of the button queued
-        // the job. Now the footprint simply stays on the map and the Confirm panel appears under it, so
-        // the player can lift the button, look at what they have drawn, keep adding to it, and decide.
-        // That is the whole of the "bring back placement confirmation" change, and it is one line.
+        // RELEASE BUILDS (2026-12-09, "remove the Confirmation when painting buildings"). Letting go of
+        // the button commits what was painted — the job is queued and paid exactly as Confirm used to —
+        // and the structure stays held for the next stroke. Every placement rule still applies
+        // (BuildPlacement.CanConfirm); a stroke that cannot be built says why at the tile and is cleared.
+        // The one exception is a shape still SHORT of its class minimum: it stays on the map so the next
+        // stroke can add to it, and builds on the release that completes it.
         drawing = false;
+        CommitPaintedShape();
+    }
+
+    /// Commit the painted footprint the moment the stroke ends — the no-confirm placement.
+    void CommitPaintedShape()
+    {
+        if (!BuildPlacement.IsFor(body) || BuildPlacement.Tiles == 0) return;
+        var at = BuildPlacement.Cells[BuildPlacement.Cells.Count - 1];
+
+        if (!BuildPlacement.MeetsMinimum)
+        {
+            int more = BuildPlacement.MinTiles - BuildPlacement.MergedTiles;
+            BuildPlacement.Flash(at, $"needs {more} more tile{(more == 1 ? "" : "s")} — keep painting");
+            SimpleAudio.Instance?.PlayTick();
+            return;
+        }
+
+        if (!BuildPlacement.CanConfirm(out string why))
+        {
+            BuildPlacement.ClearShape();
+            BuildPlacement.Flash(at, why ?? "can't build that here");
+            SimpleAudio.Instance?.PlayTick();
+            return;
+        }
+        DoConfirmPlacement();
+    }
+
+    // ---- One-tile fixed classes, painted (2026-12-09) ----
+    //
+    // "Allow Storage Facility to be painted like other buildings instead of having to place one at a time
+    // and confirming placement each time." Held from the Build tray, a one-cell fixed class paints like
+    // the toolbox brush: press and drag, and every cell crossed that can take one gets its own structure,
+    // queued through the normal fixed path (SurfaceBuildQueue.EnqueueFixed — cost, Labor, every rule).
+    // A refusal is flashed at the tile, once per press so a drag along a coast does not chatter.
+    bool fixedPainting;
+
+    static bool PaintsAsBrush(SurfaceBuildingInfo info)
+        => info != null && info.drawMode == BuildDrawMode.Fixed && info.shape != null && info.shape.Length == 1
+           && !info.uniquePerWorld && !info.empireUnique;
+
+    void PollFixedPaint(SurfaceBuildingInfo info)
+    {
+        if (!Input.GetMouseButton(0)) { fixedPainting = false; strokeCells.Clear(); return; }
+        bool press = false;
+        if (!fixedPainting)
+        {
+            if (!Input.GetMouseButtonDown(0) || !HasHoverCell || OverFloatingMapControl()) return;
+            fixedPainting = true; press = true;
+            strokeCells.Clear();
+        }
+        if (!HasHoverCell || body?.surface == null) return;
+
+        var c = hoverCell;
+        if (!strokeCells.Add(c)) return;
+        if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null)
+        {
+            if (press) { BuildPlacement.Flash(c, "something is already here"); SimpleAudio.Instance?.PlayTick(); }
+            return;
+        }
+        var job = SurfaceBuildQueue.EnqueueFixed(body, info.type, c.x, c.y, 0, out string why);
+        if (job != null) SimpleAudio.Instance?.PlayTick();
+        else if (press)
+        {
+            BuildPlacement.Flash(c, why);
+            SimpleAudio.Instance?.PlayTick();
+        }
+        RecomputeHoverValidity();
     }
 
     /// One brush stroke, for whichever kind of brush this class uses.
@@ -9507,16 +10118,18 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // and advertising a rotate key that visibly does nothing reads as a broken control.
                 var a = new HashSet<Vector2Int>(SurfaceBuildingDatabase.CellsOf(info.type, 0));
                 bool turns = !a.SetEquals(SurfaceBuildingDatabase.CellsOf(info.type, 1));
-                return $"click to place, then Build to confirm{(turns ? " · R rotates" : "")} · {cancel}";
+                if (PaintsAsBrush(info)) return $"click or drag to paint — each tile is one, built at once · {cancel}";
+                if (SettlesWorld(info.type)) return $"click to place, then Build to confirm{(turns ? " · R rotates" : "")} · {cancel}";
+                return $"click to build{(turns ? " · R rotates" : "")} · {cancel}";
             }
             case BuildDrawMode.NodeChain:
                 return $"click for one pylon, drag to lay a spaced run · {cancel}";
             case BuildDrawMode.Square:
-                return $"drag out a square from a corner · Confirm builds · Esc clears the shape · {cancel}";
+                return $"drag out a square from a corner · release builds · {cancel}";
             case BuildDrawMode.Rectangle:
-                return $"drag out a rectangle, 2+ wide · Confirm builds · Esc clears the shape · {cancel}";
+                return $"drag out a rectangle, 2+ wide · release builds · {cancel}";
             default:
-                return $"click or drag to paint tiles edge to edge · Confirm builds · Esc clears the shape · {cancel}";
+                return $"click or drag to paint tiles edge to edge · release builds · {cancel}";
         }
     }
 
@@ -9545,6 +10158,9 @@ public partial class PlanetViewWindow : MonoBehaviour
             // different buildings from one click. Fixed classes still use the click-and-confirm path,
             // which is the whole of their placement.
             if (IsDrawn(SurfaceBuildingDatabase.Get(selected.Value))) return;
+            // One-tile fixed classes are painted by the drag (PollFixedPaint), which has already queued
+            // this cell — a second placement here would only flash "already here".
+            if (PaintsAsBrush(SurfaceBuildingDatabase.Get(selected.Value))) return;
 
             // A REFUSED CLICK SAYS WHY, AT THE TILE. It used to return silently, so a click on the wrong
             // ground did nothing at all and the only explanation was a status line at the far edge of the
@@ -9556,7 +10172,17 @@ public partial class PlanetViewWindow : MonoBehaviour
                 SimpleAudio.Instance?.PlayTick();
                 return;
             }
-            AskPlace(x, y);
+            // NO CONFIRM (2026-12-09): the click places it — queued and paid exactly as Build used to.
+            // Only the two placements that SETTLE a world (the founding capitol and the colony landing
+            // hull) still ask, because they are free, one-off and cannot be taken back.
+            if (SettlesWorld(selected.Value)) AskPlace(x, y);
+            else
+            {
+                pendingCell = new Vector2Int(x, y);
+                pendingRotation = rotation;
+                pendingType = selected;
+                DoPlace();
+            }
             return;
         }
 
