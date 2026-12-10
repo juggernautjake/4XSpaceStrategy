@@ -73,6 +73,9 @@ public class ResearchWindow : MonoBehaviour
         public CanvasGroup group;
         public Image glow, shape, progress, spinner, select, icon, badge;
         public TMP_Text badgeText, nameText, req;
+        public Image planBadge;               // hollow amber ring + number: its place in the research PLAN
+        public TMP_Text planText;
+        public int planPos = -1;              // last shown plan position (-1 = not planned)
         public NodeState state = NodeState.None;
         public ResearchOrder order;           // set by RefreshNodes while queued / researching
         public float scale = 1f, scaleTarget = 1f, alphaTarget = 1f;
@@ -152,6 +155,29 @@ public class ResearchWindow : MonoBehaviour
 
     readonly List<QueueRow> rows = new List<QueueRow>();
     readonly List<DynamicButton> dynamics = new List<DynamicButton>();
+
+    // ---- Research PLAN (2026-12-10; TechManager.Plan) ----
+    // One row per planned tech, bound to its id (rows move when dragged). Rebuilt when TechManager.PlanVersion
+    // changes; captions refresh in place with the nodes (4x/s).
+    class PlanRow { public string id; public RectTransform rt; public TMP_Text label; }
+    readonly List<PlanRow> planRows = new List<PlanRow>();
+    RectTransform planHolder;
+    int lastPlanVersion = -1;
+    string planMessage;                 // the last plan action's outcome, shown under the plan for a while
+    float planMessageUntil;
+    bool showPlanPath, planPanelHovered;
+    // The planned path on the tree: one dashed strip (repeating texture, marching via planMat) per step.
+    RectTransform planPathLayer;
+    readonly List<RawImage> planDashes = new List<RawImage>();
+    readonly Dictionary<string, TreeNode> nodeById = new Dictionary<string, TreeNode>();
+    int planPathVersion = -1;
+    bool planPathShown;
+    static Material planMat;
+    static Texture2D dashTex;
+    readonly List<string> pathPreview = new List<string>();
+    readonly float[] planNeed = new float[3];
+    static readonly Color PlanAmber = new Color(1f, 0.75f, 0.25f, 1f);
+    const string PlanHex = "FFBF40";
     RectTransform queueHolder;
     string lastSig = null, lastQueueSig = null, lastTreeSig = null;
 
@@ -239,7 +265,7 @@ public class ResearchWindow : MonoBehaviour
 
         var legend = UIFactory.Text(bg.transform,
             "<color=#9FB4C8>Grey hexagon = locked · dim ring = needs points or capacity · <b>glowing</b> = can queue now · " +
-            "<color=#8FD0FF>blue ring + number</color> = queued · <color=#4DFF6E>filling ring</color> = researching · lit = researched. " +
+            "<color=#8FD0FF>blue disc + number</color> = queued · <color=#FFBF40>hollow amber number</color> = planned · <color=#4DFF6E>filling ring</color> = researching · lit = researched. " +
             "Emblem: frame = tier, diamonds = level in its line, corner badge = what it builds on.</color>",
             UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.BottomLeft);
         var lrt = legend.rectTransform;
@@ -247,7 +273,7 @@ public class ResearchWindow : MonoBehaviour
         lrt.sizeDelta = new Vector2(-16f, 34f); lrt.anchoredPosition = new Vector2(8f, 26f);
 
         var hint = UIFactory.Text(bg.transform,
-            "Drag to pan · mouse wheel to zoom · hover to trace a technology's line · click for details · double-click or right-click to queue or remove it",
+            "Drag to pan · wheel to zoom · hover to trace a line · click for details · double/right-click to queue (or plan it, with its path, if it can't be queued yet) · Shift+click to plan",
             UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.BottomLeft);
         var hrt = hint.rectTransform;
         hrt.anchorMin = new Vector2(0, 0); hrt.anchorMax = new Vector2(1, 0); hrt.pivot = new Vector2(0, 0);
@@ -313,7 +339,7 @@ public class ResearchWindow : MonoBehaviour
 
     bool loggedUpdateError;
 
-    static bool AncientsUnlocked() => AncientLore.SchematicsFound > 0 || TechManager.IsResearched("S3");
+    static bool AncientsUnlocked() => TechManager.AncientsOpen;   // the plan uses the same rule
 
     // What the TREE's shape and colours depend on. Points, queue and income are absent on purpose: those
     // are refreshed in place (RefreshNodes), so a ticking bank never rebuilds 150 nodes.
@@ -362,10 +388,14 @@ public class ResearchWindow : MonoBehaviour
         rows.Clear();
         dynamics.Clear();
         queueHolder = null;
+        planRows.Clear();
+        planHolder = null;
+        planPanelHovered = false;
         for (int i = list.childCount - 1; i >= 0; i--) Destroy(list.GetChild(i).gameObject);
 
         BuildDetailCard();
         BuildResearchQueuePanel();
+        BuildResearchPlanPanel();
         BuildFocusRow();
         BuildEmpireCard();
         BuildDevPanel();
@@ -412,6 +442,7 @@ public class ResearchWindow : MonoBehaviour
                 string sig = Signature();
                 if (sig != lastSig) { lastSig = sig; Rebuild(); }
                 else if (QueueSig() != lastQueueSig) BuildQueueRows();
+                if (TechManager.PlanVersion != lastPlanVersion) BuildPlanRows();
             }
         }
 
@@ -441,6 +472,8 @@ public class ResearchWindow : MonoBehaviour
         {
             nodeRefreshAt = Time.unscaledTime + 0.25f;
             RefreshNodes();
+            UpdatePlanRows();
+            UpdatePlanPath();
         }
     }
 
@@ -679,6 +712,8 @@ public class ResearchWindow : MonoBehaviour
         orbitLayer2 = NewLayer("OrbitsSlow");
         var lines = NewLayer("Lines");
         var flows = NewLayer("Flows");
+        planPathLayer = NewLayer("PlanPath");
+        planDashes.Clear(); planPathShown = false; planPathVersion = -1;
         glowStillLayer = NewLayer("GlowStill");
         glowPulseLayer = NewLayer("GlowPulse");
         glowStillGroup = glowStillLayer.gameObject.AddComponent<CanvasGroup>();
@@ -691,6 +726,8 @@ public class ResearchWindow : MonoBehaviour
         DrawBackdrop(backLayer);
         DrawOrbits();
         DrawLines(lines, flows);
+        nodeById.Clear();
+        foreach (var n in nodes) nodeById[n.tech.id] = n;
         BuildStartCircle(nodeLayer);
         foreach (var n in nodes) BuildNode(n);
 
@@ -984,6 +1021,18 @@ public class ResearchWindow : MonoBehaviour
         UIFactory.Stretch(n.badgeText.rectTransform);
         n.badge.gameObject.SetActive(false);
 
+        // Plan position badge (top-left): a HOLLOW amber ring with an amber number — unlike the queue's
+        // solid blue disc, so "planned" never reads as "paid for and queued".
+        n.planBadge = Img(h, "PlanBadge", TechIcons.Ring, PlanAmber, 24f);
+        n.planBadge.rectTransform.anchoredPosition = new Vector2(-IconSize * 0.44f, IconSize * 0.44f);
+        var pbBack = Img(n.planBadge.transform, "Back", TechIcons.Disc, new Color(0.05f, 0.04f, 0.02f, 0.85f), 18f);
+        pbBack.rectTransform.anchoredPosition = Vector2.zero;
+        n.planText = UIFactory.Text(n.planBadge.transform, "", 11, PlanAmber, TextAlignmentOptions.Center);
+        n.planText.fontStyle = FontStyles.Bold;
+        UIFactory.Stretch(n.planText.rectTransform);
+        n.planBadge.gameObject.SetActive(false);
+        n.planPos = -1;
+
         n.nameText = UIFactory.Text(h, t.name, 11, NodeGreyText, TextAlignmentOptions.Top);
         n.nameText.enableAutoSizing = true; n.nameText.fontSizeMin = 8; n.nameText.fontSizeMax = 11;
         n.nameText.overflowMode = TextOverflowModes.Ellipsis;
@@ -1053,8 +1102,27 @@ public class ResearchWindow : MonoBehaviour
                   .Append(TimeAtIncome(t.Pool, price - have)).Append(" to earn");
             sb.Append("\n<color=#9FB4C8>Research time</color> <b>").Append(DaysText(ResearchSeconds(t)))
               .Append("</b> once started · ").Append(t.CapacityCost).Append(" of ").Append(TechManager.TotalCapacity).Append(" capacity");
-            if (TechManager.CanQueue(t, out string why)) sb.Append("\n<color=#4DFF6E>Double-click or right-click to queue it</color>");
-            else sb.Append("\n<color=#FFBF4D>Not yet: ").Append(why).Append("</color>");
+            int ppos = TechManager.PlanPosition(t.id);
+            if (ppos >= 0)
+                sb.Append("\n<color=#FFBF40><b>Planned #").Append(ppos + 1).Append("</b> — ")
+                  .Append(TechManager.PlanWaitingReason(ppos)).Append("</color>\n<color=#9FB4C8>Shift+click to take it off the plan</color>");
+            if (TechManager.CanQueue(t, out string why))
+                sb.Append("\n<color=#4DFF6E>Double-click or right-click to queue it</color>")
+                  .Append(ppos < 0 ? "<color=#9FB4C8> · Shift+click to plan it</color>" : "");
+            else
+            {
+                sb.Append("\n<color=#FFBF4D>Not yet: ").Append(why).Append("</color>");
+                if (ppos < 0)
+                {
+                    if (TechManager.CanPlan(t, out string planWhy))
+                    {
+                        int pathN = TechManager.PlanPathPreview(t, pathPreview);
+                        sb.Append("\n<color=#FFBF40>Right-click or Shift+click to ")
+                          .Append(pathN > 1 ? "plan its path (" + pathN + " techs)" : "add it to the plan").Append("</color>");
+                    }
+                    else sb.Append("\n<color=#9FB4C8>Can't be planned: ").Append(planWhy).Append("</color>");
+                }
+            }
         }
 
         if (!done && t.prereqs.Length > 0)
@@ -1123,7 +1191,15 @@ public class ResearchWindow : MonoBehaviour
                     if (n.badgeText.text != bt) n.badgeText.text = bt;
                 }
             }
+            int pp = n.done || order != null ? -1 : TechManager.PlanPosition(t.id);
+            if (pp != n.planPos)
+            {
+                n.planPos = pp;
+                n.planBadge.gameObject.SetActive(pp >= 0);
+                if (pp >= 0) n.planText.text = (pp + 1).ToString();
+            }
             string rq = n.done ? "" : RequirementLine(t, order);
+            if (pp >= 0) rq = "<color=#FFBF40>plan #" + (pp + 1) + "</color> " + rq;
             if (n.req.text != rq) n.req.text = rq;
         }
     }
@@ -1327,6 +1403,7 @@ public class ResearchWindow : MonoBehaviour
 
         if (flowMat != null) flowMat.mainTextureOffset = new Vector2(-Mathf.Repeat(now * 0.55f, 1f), 0f);
         if (hotMat != null) hotMat.mainTextureOffset = new Vector2(-Mathf.Repeat(now * 1.6f, 1f), 0f);
+        if (planPathShown && planMat != null) planMat.mainTextureOffset = new Vector2(-Mathf.Repeat(now * 1.2f, 1f), 0f);
         var pan = treeContent.anchoredPosition;
         if (starFarMat != null)
             starFarMat.mainTextureOffset = new Vector2(Mathf.Repeat(now * 0.004f - pan.x * 0.08f / 512f, 1f), Mathf.Repeat(-pan.y * 0.08f / 512f, 1f));
@@ -1526,7 +1603,9 @@ public class ResearchWindow : MonoBehaviour
         string idle = shown > 0 ? ""
             : TechManager.Queue.Count > 0
                 ? "<color=#FFBF4D>Research queue waiting</color> — for capacity or a prerequisite (see the queue on the right)"
-                : "Nothing being researched — <b>glowing</b> technologies can be queued now (double-click one)";
+                : TechManager.Plan.Count > 0
+                    ? "<color=#FFBF40>Research plan waiting</color> — " + PlanHeadText()
+                    : "Nothing being researched — <b>glowing</b> technologies can be queued now (double-click one)";
         if (activeIdle.text != idle) activeIdle.text = idle;
         float hgt = shown > 0 ? 10f + shown * 30f : 30f;
         if (Mathf.Abs(activeBar.sizeDelta.y - hgt) > 0.5f) activeBar.sizeDelta = new Vector2(activeBar.sizeDelta.x, hgt);
@@ -1649,6 +1728,13 @@ public class ResearchWindow : MonoBehaviour
     {
         var sa = SimpleAudio.Instance;
         if (sa != null) sa.PlayClick();
+        if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+        {
+            lastClickId = null;
+            TogglePlan(id);
+            Select(id);
+            return;
+        }
         bool dbl = id == lastClickId && Time.unscaledTime - lastClickTime < 0.35f;
         lastClickId = dbl ? null : id;
         lastClickTime = Time.unscaledTime;
@@ -1663,12 +1749,36 @@ public class ResearchWindow : MonoBehaviour
         nodeRefreshAt = 0f;      // and the white border moves now, not in a quarter second
     }
 
+    // Double-click / right-click / the card's button: queue it when it can be bought now; otherwise plan it
+    // (with its missing prerequisite path). A second use takes it back off the queue or the plan.
     void ToggleQueue(string id)
     {
+        var tq = TechDatabase.Get(id);
+        string qmsg = null;
         if (TechManager.IsQueued(id)) TechManager.RemoveFromQueue(TechManager.QueuePosition(id));
-        else TechManager.Enqueue(id);
+        else if (tq != null && TechManager.CanQueue(tq, out _)) TechManager.Enqueue(id);
+        else if (TechManager.IsPlanned(id)) TechManager.RemovePlanned(id, out qmsg);
+        else TechManager.PlanTech(id, out qmsg);
+        if (qmsg != null) SetPlanMessage(qmsg);
         lastQueueSig = null;
         nodeRefreshAt = 0f;
+    }
+
+    // Shift+click: the plan only — add it (with its path) or take it off.
+    void TogglePlan(string id)
+    {
+        string pmsg;
+        if (TechManager.IsPlanned(id)) TechManager.RemovePlanned(id, out pmsg);
+        else if (TechManager.IsQueued(id)) pmsg = "Already in the research queue.";
+        else TechManager.PlanTech(id, out pmsg);
+        if (pmsg != null) SetPlanMessage(pmsg);
+        nodeRefreshAt = 0f;
+    }
+
+    void SetPlanMessage(string msg)
+    {
+        planMessage = msg;
+        planMessageUntil = Time.unscaledTime + 8f;
     }
 
     // =====================================================================================================
@@ -1690,7 +1800,7 @@ public class ResearchWindow : MonoBehaviour
         {
             UIFactory.WrapText(card.transform, "<b>SELECTED TECHNOLOGY</b>", UITheme.SmallSize, UITheme.Accent);
             UIFactory.WrapText(card.transform,
-                "Click a technology in the tree to see what it does and needs, and to queue it. Double-click or right-click a technology to queue or remove it directly.",
+                "Click a technology in the tree to see what it does and needs, and to queue it. Double-click or right-click a technology to queue it — or, if it can't be bought yet, to add it (and the techs it needs) to your research plan. Shift+click plans it.",
                 UITheme.SmallSize, UITheme.SubText);
             return;
         }
@@ -1771,6 +1881,10 @@ public class ResearchWindow : MonoBehaviour
         var cost = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.Text);
         dynamics.Add(new DynamicButton { button = null, label = cost, evaluate = () => (true, CostLine(t)) });
 
+        // What "Plan path" would add, live (the queue and plan change under it).
+        var pathLine = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.Text);
+        dynamics.Add(new DynamicButton { button = null, label = pathLine, evaluate = () => (true, PlanPathLine(t)) });
+
         // One button whose caption follows the live state: queue it, or (once queued) drop it.
         // Evaluated every frame in place, so a ticking research bank never rebuilds the panel.
         var id = t.id;
@@ -1787,7 +1901,12 @@ public class ResearchWindow : MonoBehaviour
                     return (true, order.Active ? $"Researching now (#{pos}) — abandon" : $"Queued (#{pos}) — remove");
                 }
                 bool can = TechManager.CanQueue(t, out string reason);
-                return (can, can ? $"Queue ({ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}{TechManager.PriceOf(t)} {GameHUD.PoolShort(t.Pool)} · {t.CapacityCost} capacity)" : $"Locked — {reason}");
+                if (can) return (true, $"Queue now ({ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}{TechManager.PriceOf(t)} {GameHUD.PoolShort(t.Pool)} · {t.CapacityCost} capacity)");
+                int ppos = TechManager.PlanPosition(id);
+                if (ppos >= 0) return (true, $"Planned #{ppos + 1} — remove from plan");
+                if (!TechManager.CanPlan(t, out string planReason)) return (false, $"Locked — {planReason}");
+                int pathN = TechManager.PlanPathPreview(t, pathPreview);
+                return (true, pathN > 1 ? $"Plan path ({pathN} techs)" : "Add to plan");
             }
         });
     }
@@ -2024,6 +2143,283 @@ public class ResearchWindow : MonoBehaviour
             r.fill.color = barColor;
             r.label.text = $"<b>{t.name}</b>  <size=10><color=#8FD0FF>{o.Cost}c</color></size>  <size=10>{state}</size>";
             if (r.pauseLabel != null) r.pauseLabel.text = o.paused ? "»" : "||";
+        }
+    }
+
+    // =====================================================================================================
+    // RESEARCH PLAN (2026-12-10) — the long-term order on top of the paid queue (TechManager.Plan).
+    // Anything visible can be planned; TechManager.AdvancePlan moves entries into the queue (paying as
+    // normal) as they become possible, never letting a later entry of a pool jump an earlier one that is
+    // saving up points.
+    // =====================================================================================================
+
+    /// "Plan path (N techs): A → B → C" for the detail card, or "" when planning would add only the tech.
+    string PlanPathLine(Tech t)
+    {
+        if (t == null || TechManager.IsResearched(t.id) || TechManager.IsQueued(t.id)) return "";
+        int pos = TechManager.PlanPosition(t.id);
+        if (pos >= 0)
+            return $"<color=#{PlanHex}>Planned #{pos + 1}</color> — {TechManager.PlanWaitingReason(pos)}";
+        if (!TechManager.CanPlan(t, out _)) return "";
+        int count = TechManager.PlanPathPreview(t, pathPreview);
+        if (count <= 1) return "";
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<color=#").Append(PlanHex).Append(">Plan path (").Append(count).Append(" techs):</color> ");
+        for (int i = 0; i < pathPreview.Count; i++)
+        {
+            var pt = TechDatabase.Get(pathPreview[i]);
+            if (i > 0) sb.Append(" → ");
+            sb.Append(pt != null ? pt.name : pathPreview[i]);
+        }
+        return sb.ToString();
+    }
+
+    /// The first plan entry and why it waits, for the idle "Researching:" bar.
+    static string PlanHeadText()
+    {
+        if (TechManager.Plan.Count == 0) return "";
+        var t = TechDatabase.Get(TechManager.Plan[0]);
+        string why = TechManager.PlanWaitingReason(0);
+        return (t != null ? "<b>" + t.name + "</b>" : TechManager.Plan[0]) + (string.IsNullOrEmpty(why) ? "" : ": " + why);
+    }
+
+    void BuildResearchPlanPanel()
+    {
+        var card = UIFactory.Panel(list, "ResPlan", new Color(0.16f, 0.12f, 0.05f, 0.98f));
+        var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(9, 9, 7, 7); vlg.spacing = 4;
+        vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true;
+        var fit = card.gameObject.AddComponent<ContentSizeFitter>(); fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        // Hovering the panel draws the planned path on the tree (as the toggle does permanently).
+        var hov = card.gameObject.AddComponent<TreeNodeHover>();
+        hov.onEnter = () => { planPanelHovered = true; UpdatePlanPath(); };
+        hov.onExit = () => { planPanelHovered = false; UpdatePlanPath(); };
+
+        UIFactory.WrapText(card.transform, "<b>RESEARCH PLAN</b>", UITheme.SmallSize, PlanAmber);
+        UIFactory.WrapText(card.transform,
+            "<size=10><color=#9FB4C8>Your long-term order. Anything visible can be planned, affordable or not; planning a tech " +
+            "brings the prerequisites it is missing. Each entry moves into the queue above (paid as usual) as soon as it can — " +
+            "a later tech never takes the points an earlier one of the same pool is saving for. Shift+click a tech to plan it; " +
+            "removing one also drops planned techs that can't be reached without it.</color></size>",
+            UITheme.SmallSize, UITheme.SubText);
+
+        var row = UIFactory.NewUI(card.transform, "PlanControls"); UIFactory.AddLayout(row, 28);
+        var h = row.AddComponent<HorizontalLayoutGroup>(); h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
+        UIFactory.Toggle(row.transform, "Show path on tree", showPlanPath, on => { showPlanPath = on; UpdatePlanPath(); });
+        UIFactory.Button(row.transform, "Clear Plan", () => { TechManager.ClearPlan(); SetPlanMessage("Plan cleared."); nodeRefreshAt = 0f; }, 26);
+
+        var status = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, PlanAmber);
+        dynamics.Add(new DynamicButton
+        {
+            button = null, label = status,
+            evaluate = () => (true, !string.IsNullOrEmpty(planMessage) && Time.unscaledTime < planMessageUntil ? "<size=10>" + planMessage + "</size>" : "")
+        });
+
+        planHolder = UIFactory.NewUI(card.transform, "PlanRows").GetComponent<RectTransform>();
+        var pv = planHolder.gameObject.AddComponent<VerticalLayoutGroup>();
+        pv.spacing = 3; pv.childControlWidth = true; pv.childControlHeight = true; pv.childForceExpandWidth = true;
+        var pfit = planHolder.gameObject.AddComponent<ContentSizeFitter>(); pfit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        BuildPlanRows();
+    }
+
+    void BuildPlanRows()
+    {
+        lastPlanVersion = TechManager.PlanVersion;
+        if (planHolder == null) return;
+        planRows.Clear();
+        for (int i = planHolder.childCount - 1; i >= 0; i--) Destroy(planHolder.GetChild(i).gameObject);
+
+        if (TechManager.Plan.Count == 0)
+        {
+            UIFactory.WrapText(planHolder,
+                "Nothing planned. Right-click a technology you can't afford yet, or Shift+click any technology, to plan it.",
+                UITheme.SmallSize, UITheme.SubText);
+        }
+        else
+            foreach (var pid in TechManager.Plan) BuildPlanRow(pid);
+        UpdatePlanRows();
+        planPathVersion = -1;   // redraw the path if it is showing
+        UpdatePlanPath();
+    }
+
+    void BuildPlanRow(string planId)
+    {
+        var t = TechDatabase.Get(planId); if (t == null) return;
+        string rowId = planId;
+
+        var card = UIFactory.Panel(planHolder, "PRow", UITheme.RowBg);
+        var rt = card.rectTransform;
+        UIFactory.AddLayout(card.gameObject, 40);
+        var hl = card.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hl.padding = new RectOffset(0, 4, 3, 3); hl.spacing = 5;
+        hl.childControlWidth = true; hl.childControlHeight = true;
+        hl.childForceExpandWidth = false; hl.childAlignment = TextAnchor.MiddleLeft;
+
+        // Pool colour stripe down the left edge.
+        var stripe = UIFactory.Panel(card.transform, "Pool", PoolColor(t.Pool));
+        stripe.raycastTarget = false;
+        var sle = stripe.gameObject.AddComponent<LayoutElement>();
+        sle.preferredWidth = 4; sle.minWidth = 4; sle.flexibleWidth = 0;
+
+        QueueDragHandle.Attach(card.transform, rt,
+            () => TechManager.PlanPosition(rowId),
+            (from, to) =>
+            {
+                if (TechManager.MovePlanned(from, to, out string moveMsg)) ResyncPlanRowOrder();
+                else if (!string.IsNullOrEmpty(moveMsg)) SetPlanMessage(moveMsg);
+            },
+            () => { });
+
+        var picon = UIFactory.Panel(card.transform, "Emblem", Color.white);
+        picon.sprite = TechIcons.GetNow(t);
+        picon.preserveAspect = true;
+        picon.raycastTarget = false;
+        var pile = picon.gameObject.AddComponent<LayoutElement>();
+        pile.preferredWidth = 30; pile.minWidth = 30; pile.preferredHeight = 30; pile.flexibleWidth = 0;
+
+        var label = UIFactory.Text(card.transform, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
+        label.textWrappingMode = TextWrappingModes.NoWrap;
+        label.overflowMode = TextOverflowModes.Ellipsis;
+        var lle = label.gameObject.AddComponent<LayoutElement>(); lle.flexibleWidth = 1; lle.preferredHeight = 34;
+
+        var sel = UIFactory.Button(card.transform, "?", () => Select(rowId), 24);
+        var sele = sel.GetComponent<LayoutElement>(); sele.preferredWidth = 24; sele.minWidth = 24; sele.flexibleWidth = 0;
+
+        var remove = UIFactory.Button(card.transform, "X", () =>
+        {
+            if (TechManager.RemovePlanned(rowId, out string removeMsg) && removeMsg != null) SetPlanMessage(removeMsg);
+            nodeRefreshAt = 0f;
+        }, 24);
+        var rle = remove.GetComponent<LayoutElement>(); rle.preferredWidth = 28; rle.minWidth = 28; rle.flexibleWidth = 0;
+
+        planRows.Add(new PlanRow { id = rowId, rt = rt, label = label });
+    }
+
+    // After a drag reorders the plan, re-sort the existing rows (rebuilding would kill the drag).
+    void ResyncPlanRowOrder()
+    {
+        // In PLAN order, ascending: placing slot 0, then 1, ... never disturbs a slot already placed.
+        // (Walking planRows in build order instead mis-sorts after a second drag.)
+        var plan = TechManager.Plan;
+        for (int i = 0; i < plan.Count; i++)
+            for (int k = 0; k < planRows.Count; k++)
+                if (planRows[k].id == plan[i]) { if (planRows[k].rt != null) planRows[k].rt.SetSiblingIndex(i); break; }
+        lastPlanVersion = TechManager.PlanVersion;
+        planPathVersion = -1;
+        nodeRefreshAt = 0f;
+    }
+
+    // Position, name, pool, why it waits and a rough "affordable in": each pool's planned prices are added
+    // up in plan order against what the pool holds, then the shortfall is divided by its income. 4x/s.
+    void UpdatePlanRows()
+    {
+        if (planRows.Count == 0) return;
+        planNeed[0] = planNeed[1] = planNeed[2] = 0f;
+        var plan = TechManager.Plan;
+        for (int i = 0; i < plan.Count; i++)
+        {
+            var t = TechDatabase.Get(plan[i]);
+            if (t == null) continue;
+            int pool = Mathf.Clamp((int)t.Pool, 0, 2);
+            planNeed[pool] += TechManager.PriceOf(t);
+            PlanRow row = null;
+            for (int k = 0; k < planRows.Count; k++) if (planRows[k].id == plan[i]) { row = planRows[k]; break; }
+            if (row == null || row.label == null) continue;
+
+            float shortBy = planNeed[pool] - ResearchManager.PoolPoints(t.Pool);
+            string eta;
+            if (shortBy <= 0f) eta = "";
+            else
+            {
+                float inc = ResearchManager.IncomePerSecond(t.Pool);
+                eta = inc > 0.0001f ? " · affordable in ~" + DaysText(shortBy / inc) : " · no " + t.Pool + " income";
+            }
+            string why = TechManager.PlanWaitingReason(i);
+            if (string.IsNullOrEmpty(why)) why = "ready — going into the queue";
+            string txt = $"<b>{i + 1}. {t.name}</b>  {GameHUD.PoolTag(t.Pool)} <size=10><color=#9FB4C8>{TechManager.PriceOf(t)}</color></size>\n" +
+                         $"<size=10><color=#{PlanHex}>{why}</color><color=#9FB4C8>{eta}</color></size>";
+            if (row.label.text != txt) row.label.text = txt;
+        }
+    }
+
+    // The planned path on the tree: a marching dashed amber line through the planned nodes in plan order,
+    // shown while the plan panel is hovered or its toggle is on. Strips are pooled and only re-laid out when
+    // the plan changes; when hidden they are just disabled.
+    void UpdatePlanPath()
+    {
+        if (planPathLayer == null) return;
+        bool show = (showPlanPath || planPanelHovered) && TechManager.Plan.Count > 1;
+        if (!show)
+        {
+            if (planPathShown) { for (int i = 0; i < planDashes.Count; i++) if (planDashes[i] != null) planDashes[i].enabled = false; planPathShown = false; }
+            return;
+        }
+        if (planPathShown && planPathVersion == TechManager.PlanVersion) return;
+        planPathShown = true;
+        planPathVersion = TechManager.PlanVersion;
+        EnsurePlanMaterial();
+
+        int used = 0;
+        TreeNode prev = null;
+        var plan = TechManager.Plan;
+        for (int i = 0; i < plan.Count; i++)
+        {
+            if (!nodeById.TryGetValue(plan[i], out var cur) || cur == null) continue;
+            if (prev != null)
+            {
+                Vector2 a = prev.pos, b = cur.pos;
+                Vector2 d = b - a;
+                float len = d.magnitude;
+                if (len > RingSize + 4f)
+                {
+                    Vector2 dir = d / len;
+                    a += dir * (RingSize * 0.55f);
+                    b -= dir * (RingSize * 0.55f);
+                    RawImage strip;
+                    if (used < planDashes.Count && planDashes[used] != null) strip = planDashes[used];
+                    else
+                    {
+                        var go = UIFactory.NewUI(planPathLayer, "PlanDash");
+                        if (go.GetComponent<CanvasRenderer>() == null) go.AddComponent<CanvasRenderer>();
+                        strip = go.AddComponent<RawImage>();
+                        strip.texture = dashTex;
+                        strip.material = planMat;
+                        strip.color = PlanAmber;
+                        strip.raycastTarget = false;
+                        if (used < planDashes.Count) planDashes[used] = strip; else planDashes.Add(strip);
+                    }
+                    var srt = strip.rectTransform;
+                    var seg = b - a;
+                    float slen = seg.magnitude;
+                    srt.pivot = new Vector2(0f, 0.5f);
+                    srt.anchoredPosition = a;
+                    srt.sizeDelta = new Vector2(slen, 5f);
+                    srt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(seg.y, seg.x) * Mathf.Rad2Deg);
+                    strip.uvRect = new Rect(0f, 0f, Mathf.Max(0.5f, slen / 18f), 1f);
+                    strip.enabled = true;
+                    used++;
+                }
+            }
+            prev = cur;
+        }
+        for (int i = used; i < planDashes.Count; i++) if (planDashes[i] != null) planDashes[i].enabled = false;
+    }
+
+    static void EnsurePlanMaterial()
+    {
+        if (planMat == null) planMat = NewUiMat("TechTreePlanPath");
+        if (dashTex == null)
+        {
+            const int w = 18, hgt = 4;
+            var px = new Color32[w * hgt];
+            for (int y = 0; y < hgt; y++)
+                for (int x = 0; x < w; x++)
+                    px[y * w + x] = new Color32(255, 255, 255, (byte)(x < 10 ? 255 : 0));
+            dashTex = new Texture2D(w, hgt, TextureFormat.RGBA32, false)
+            { name = "TechTreePlanDash", filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Repeat };
+            dashTex.SetPixels32(px);
+            dashTex.Apply(false, false);
         }
     }
 

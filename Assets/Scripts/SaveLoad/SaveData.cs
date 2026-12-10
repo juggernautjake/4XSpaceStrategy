@@ -107,6 +107,9 @@ public class SaveGame
     public List<BuildOrderDTO> buildQueue = new List<BuildOrderDTO>();
     public List<ResearchOrderDTO> researchQueue = new List<ResearchOrderDTO>();
     public bool researchPaused = false;
+    // The research PLAN (2026-12-10): tech ids in the order the player wants them, promoted into the paid
+    // queue as they become possible (TechManager.Plan). Absent in older saves = an empty plan.
+    public List<string> researchPlan = new List<string>();
     public bool organicCityGrowth = true;                   // the player's taste toggle, saved with the game
     public List<TerraformJobDTO> terraformJobs = new List<TerraformJobDTO>();
     public List<ControlGroupDTO> controlGroups = new List<ControlGroupDTO>();

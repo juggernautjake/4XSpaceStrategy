@@ -1728,6 +1728,19 @@ Replaced the old per-Farm `Kind.Mover` (a bounding-box ping-pong that ran off no
   (incl. the selection); point-dependent captions refresh in place via `dynamics`.
 - The **research queue** is the laboratory twin of the shipyard stocks: capacity readout, per-project
   drag-reorder / pause / abandon (refunds sunk RP), progress bars. Several technologies study at once.
+- **Research plan panel** (2026-12-10, `BuildResearchPlanPanel`, under the queue): rows = pool stripe, drag grip
+  (`QueueDragHandle` -> `TechManager.MovePlanned`; a move that puts a tech ahead of its planned prerequisite is
+  refused and the reason shown in the panel's status line), emblem, "N. name", pool tag + price, amber waiting
+  reason (`PlanWaitingReason`) and a rough "affordable in ~X" (each pool's planned prices summed in plan order vs
+  points held / income), "?" selects, "X" removes (`RemovePlanned`, cascades). "Show path on tree" toggle + "Clear
+  Plan". Rows rebuild when `TechManager.PlanVersion` changes (not mid-drag); captions refresh with the nodes (4x/s,
+  `UpdatePlanRows`). Hovering the panel or the toggle draws the path (`UpdatePlanPath`): pooled RawImage strips with
+  a repeating dash texture through the planned nodes in plan order (`PlanPath` layer, marching via `planMat`).
+  Nodes: a planned tech wears a HOLLOW amber numbered ring top-left (`planBadge`; queued = solid blue disc
+  top-right) and "plan #k" before its requirement line. Interaction: **Shift+click** = plan / unplan (`TogglePlan`);
+  double/right-click and the card button (`ToggleQueue`) = queue if `CanQueue`, else unplan if planned, else
+  `PlanTech` (with path). Card button reads "Queue now (...)" / "Add to plan" / "Plan path (N techs)" / "Planned #k
+  — remove from plan"; a live line lists the path ("Plan path (3 techs): A -> B -> C"). Tooltip says the same.
 
 ### TechIcons.cs  *(procedural tech emblems + the tree's UI art, 2026-12-09)*
 Every tech's 64x64 icon is DERIVED from its data, so new techs get icons with no art work. Grammar:
@@ -1848,6 +1861,22 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   FleetLogisticsLevel`. **Don't use `Tech.With` on new nodes** — it rewrites every effect field and the unlock note.
 - Hidden techs: `TechManager.IsVisible`, `CheckReveals` (CoreSystemsTicker, 4×/s), `Reveal`, `AddInsight` (debris;
   reaching 1 researches it), `Grant` (starting list), saved revealed/insight.
+- **Research plan** (2026-12-10, `TechManager.Plan`): an ordered list of tech ids on top of the paid queue, so the
+  player can lay out a long-term order. `CanPlan`/`PlannableEver`: anything not researched/queued/planned that is
+  visible, not an unopened Ancients tech (`AncientsOpen`, also the window's rule) and within the species' ceiling
+  (`minEmpireLevel <= EmpireTech.MaxLevel`), recursively for its prerequisites. `PlanTech` appends the missing
+  prerequisite chain (`PlanPathPreview`, post-order DFS = topological) then the tech. `AdvancePlan` (from `Tick`
+  every 0.5 s unscaled, or at once when `planDirty`/after a plan change) prunes, then walks in order and `Enqueue`s
+  each entry `PlanCheck` calls ready — except that once an entry is waiting ONLY on points, later entries of the
+  SAME pool wait behind it ("saving Physics points for X first"); other pools may go ahead. Reasons per entry
+  (`PlanWaitingReason`): "waiting on X", "needs Empire Tech Level N", "needs research capacity", ore, schematics,
+  "needs N more Pool points". `Enqueue` takes a tech off the plan. `PrunePlan` drops researched/queued (silently),
+  impossible, and unreachable entries (a prereq neither researched, queued nor planned AHEAD) — so `RemovePlanned`
+  auto-removes dependents (named in its message) and cancelling a queued prereq drops planned dependents (one
+  notification). `MovePlanned` refuses orders that put a tech before its planned prereq. Held untouched while
+  `DevCheats.AllTechGranted`. Saved as `SaveGame.researchPlan` (`ExportPlan`/`ImportPlan`, loaded after
+  `CoreSystems.Apply`; old saves = empty). `Reset` clears it; `Import` doesn't (Dev grant-all round trip). Rivals
+  (FactionResearch) have no plan.
 - `TechContent.AddTo` — the outline's tree: Society (roads, storage, Power Transmission I–IV (ids SO_CIVIC1-4, once Civic Planning) = +1 city limits and −20% transmission loss each, hubs,
   Logistics Networks I–III, cargo, trade, Planetary Administration), Engineering (hulls corvette→titan, Fleet Logistics
   I–III, kinetic/explosive weapons, hangars, planetcracker, bombard, flak/PDC, armour line, bays, deep core mining,

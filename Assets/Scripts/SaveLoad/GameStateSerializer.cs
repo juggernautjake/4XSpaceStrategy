@@ -70,6 +70,7 @@ public static class GameStateSerializer
         game.buildQueue = UnitManager.Instance != null ? UnitManager.Instance.ExportBuildQueue() : new List<BuildOrderDTO>();
         game.researchQueue = TechManager.ExportQueue();
         game.researchPaused = TechManager.Paused;
+        game.researchPlan = TechManager.ExportPlan();
         game.organicCityGrowth = GameConfig.OrganicCityGrowth;
         game.terraformJobs = TerraformManager.Instance != null ? TerraformManager.Instance.Export() : new List<TerraformJobDTO>();
         game.controlGroups = ControlGroups.Export();
@@ -494,6 +495,8 @@ public static class GameStateSerializer
         TechManager.ImportQueue(game.researchQueue, game.researchPaused);
         // After research, the galaxy and the units: hidden techs, designs, planet HP, debris, rivals' research.
         CoreSystems.Apply(game.core);
+        // The research plan last: its pruning reads the researched set, the queue, reveals and schematics.
+        TechManager.ImportPlan(game.researchPlan);
         GameConfig.SetOrganicCityGrowth(game.organicCityGrowth);
         TerraformManager.Instance?.Import(game.terraformJobs, byId);
         ControlGroups.Import(game.controlGroups);   // after the fleet exists, so members resolve

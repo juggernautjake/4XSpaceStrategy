@@ -735,6 +735,9 @@ public static class TechManager
         }
         // Debris insight is work already done: the project starts that far along.
         queue.Add(new ResearchOrder { id = id, pointsPaid = paid, progress = InsightOf(id) * t.cost });
+        // Queued by hand or promoted by AdvancePlan: either way it is no longer only a plan.
+        int pi = plan.IndexOf(id);
+        if (pi >= 0) RemovePlanAt(pi);
         Schedule();
         OnChanged?.Invoke();
         return true;
@@ -777,6 +780,7 @@ public static class TechManager
         queue.RemoveAt(index);
         PruneQueue();
         Schedule();
+        planDirty = true;   // planned dependents of what was cancelled may be unreachable now
         OnChanged?.Invoke();
     }
 
@@ -832,11 +836,340 @@ public static class TechManager
         }
     }
 
+    // ---- Research PLAN (2026-12-10) ------------------------------------------------------------------
+    //
+    // The owner: "make sure that it is possible to queue techs we want to research as well, so that we can
+    // lay out an order to how we advance different techs." The queue above can't do that on its own: a
+    // project is PAID IN FULL when it is queued, so it only takes what you can afford right now, fits in
+    // your labs and has its prerequisites researched or queued.
+    //
+    // The plan is the layer on top: an ordered list of tech ids that anything visible can join regardless
+    // of points, capacity or prerequisites. Planning a tech whose prerequisites aren't done brings the
+    // missing chain with it ("plan path", topologically ordered, ahead of it). AdvancePlan walks the plan
+    // in order twice a second and moves each entry into the real queue the moment CanQueue lets it (paid
+    // as normal) — except that an entry never jumps an EARLIER entry of the same pool that is only waiting
+    // for points, so the points pile up for the one you put first. Another pool's entry may go ahead.
+    //
+    // Never planned: undiscovered (hidden, unrevealed) techs, the Ancients branch before it opens, and
+    // anything the species can never reach (minEmpireLevel above EmpireTech.MaxLevel) — directly or
+    // through a prerequisite.
+    //
+    // Removing a planned tech also removes every planned tech that can no longer be reached without it
+    // (a prerequisite neither researched, queued nor planned ahead of it): an orphan would otherwise sit
+    // in the plan for ever saying "waiting on …". The same pruning runs when a queued project the plan was
+    // counting on is cancelled, and reports what it dropped. Rivals (FactionResearch) don't plan.
+    static readonly List<string> plan = new List<string>();
+    static readonly List<string> planWhy = new List<string>();      // parallel to plan: why each one waits
+    static readonly HashSet<string> planSeen = new HashSet<string>();
+    static readonly HashSet<string> pathSeen = new HashSet<string>();
+    static readonly List<string> planScratch = new List<string>();
+    static readonly List<string> planDropped = new List<string>();
+    static readonly string[] poolBlocker = new string[3];          // per pool: the entry saving points
+    static bool planDirty, advancing;
+    static float planCheckAt;
+    const float PlanCheckInterval = 0.5f;
+
+    public static IReadOnlyList<string> Plan => plan;
+    /// Bumped whenever the plan's entries or order change — the research window's rebuild signature.
+    public static int PlanVersion { get; private set; }
+    public static bool IsPlanned(string id) => id != null && plan.Contains(id);
+    public static int PlanPosition(string id) => id == null ? -1 : plan.IndexOf(id);
+    /// Why plan entry `index` hasn't gone into the queue yet ("" = it is about to).
+    public static string PlanWaitingReason(int index) => index >= 0 && index < planWhy.Count ? planWhy[index] : "";
+
+    /// The Ancients branch is listed (and so plannable) once its path is open — the research window's rule.
+    public static bool AncientsOpen => AncientLore.SchematicsFound > 0 || researched.Contains("S3");
+
+    /// Could this tech EVER be researched by this empire as things stand: visible, not an unopened secret,
+    /// within the species' Empire Tech ceiling — and the same for every unresearched prerequisite under it.
+    public static bool PlannableEver(Tech t, out string reason) => PlannableEver(t, 0, out reason);
+
+    static bool PlannableEver(Tech t, int depth, out string reason)
+    {
+        reason = null;
+        if (t == null) { reason = "unknown technology"; return false; }
+        if (researched.Contains(t.id)) return true;
+        if (!IsVisible(t) || (t.branch == TechBranch.Ancients && !AncientsOpen))
+        { reason = depth == 0 ? "undiscovered" : "needs an undiscovered technology"; return false; }
+        if (!GameMode.DevMode && t.minEmpireLevel > EmpireTech.MaxLevel)
+        {
+            reason = depth == 0
+                ? $"beyond your species (needs Empire Tech Level {t.minEmpireLevel}; yours peaks at {EmpireTech.MaxLevel})"
+                : $"needs {t.name}, which is beyond your species";
+            return false;
+        }
+        if (depth > 40 || t.prereqs == null) return true;
+        foreach (var p in t.prereqs)
+        {
+            if (researched.Contains(p)) continue;
+            var pt = TechDatabase.Get(p);
+            if (pt == null) { reason = "needs an unknown technology"; return false; }
+            if (!PlannableEver(pt, depth + 1, out reason)) return false;
+        }
+        return true;
+    }
+
+    /// Can `t` be added to the plan now (not researched, queued or already planned, and plannable ever)?
+    public static bool CanPlan(Tech t, out string reason)
+    {
+        reason = null;
+        if (t == null) { reason = "unknown"; return false; }
+        if (researched.Contains(t.id)) { reason = "researched"; return false; }
+        if (IsQueued(t.id)) { reason = "already queued"; return false; }
+        if (plan.Contains(t.id)) { reason = "already planned"; return false; }
+        return PlannableEver(t, 0, out reason);
+    }
+
+    /// What planning `t` would add, in plan order: its missing prerequisite chain (skipping what is
+    /// researched, queued or already planned), then `t` itself. Fills `into`; returns the count.
+    public static int PlanPathPreview(Tech t, List<string> into)
+    {
+        into.Clear();
+        pathSeen.Clear();
+        CollectPath(t, into, 0);
+        return into.Count;
+    }
+
+    // Post-order: every prerequisite lands before what needs it, so the result is topologically sorted.
+    static void CollectPath(Tech t, List<string> into, int depth)
+    {
+        if (t == null || depth > 40 || researched.Contains(t.id) || IsQueued(t.id) || plan.Contains(t.id)) return;
+        if (!pathSeen.Add(t.id)) return;
+        if (t.prereqs != null) foreach (var p in t.prereqs) CollectPath(TechDatabase.Get(p), into, depth + 1);
+        into.Add(t.id);
+    }
+
+    /// Add a tech — and the missing prerequisite chain under it — to the end of the plan. The plan is
+    /// walked straight away, so anything that can be bought now (and isn't behind an earlier entry of
+    /// its pool) goes into the queue at once.
+    public static bool PlanTech(string id, out string message)
+    {
+        var t = TechDatabase.Get(id);
+        if (!CanPlan(t, out string why)) { message = t != null ? $"Can't plan {t.name}: {why}" : "Unknown technology"; return false; }
+        PlanPathPreview(t, planScratch);
+        foreach (var pid in planScratch) { plan.Add(pid); planWhy.Add(""); }
+        int extra = planScratch.Count - 1;
+        message = extra <= 0 ? $"Planned {t.name}."
+                             : $"Planned {t.name} and {extra} prerequisite{(extra == 1 ? "" : "s")} ahead of it: {NamesOf(planScratch, planScratch.Count - 1)}.";
+        PlanVersion++;
+        AdvancePlan();
+        return true;
+    }
+
+    /// Take a tech off the plan, with every planned tech that can no longer be reached without it.
+    public static bool RemovePlanned(string id, out string message)
+    {
+        int i = PlanPosition(id);
+        if (i < 0) { message = null; return false; }
+        var t = TechDatabase.Get(id);
+        string name = t != null ? t.name : id;
+        RemovePlanAt(i);
+        planDropped.Clear();
+        PrunePlan(planDropped);
+        message = planDropped.Count == 0 ? $"Removed {name} from the plan."
+            : $"Removed {name} from the plan, and {planDropped.Count} planned tech{(planDropped.Count == 1 ? "" : "s")} that needed it: {string.Join(", ", planDropped)}.";
+        AdvancePlan();
+        return true;
+    }
+
+    /// Drag-to-reorder. Refused (and the reason returned) if it would put a tech ahead of a planned
+    /// prerequisite, or a prerequisite behind something that needs it.
+    public static bool MovePlanned(int from, int to, out string message)
+    {
+        message = null;
+        if (from < 0 || from >= plan.Count) return false;
+        to = Mathf.Clamp(to, 0, plan.Count - 1);
+        if (from == to) return true;
+        string id = plan[from];
+        plan.RemoveAt(from); plan.Insert(to, id);
+        if (!PlanOrderValid(out message))
+        {
+            plan.RemoveAt(to); plan.Insert(from, id);
+            return false;
+        }
+        if (from < planWhy.Count && to < planWhy.Count)
+        {
+            string w = planWhy[from];
+            planWhy.RemoveAt(from); planWhy.Insert(to, w);
+        }
+        PlanVersion++;
+        planDirty = true;   // re-walked on the next tick, not mid-drag
+        return true;
+    }
+
+    static bool PlanOrderValid(out string message)
+    {
+        message = null;
+        for (int i = 0; i < plan.Count; i++)
+        {
+            var t = TechDatabase.Get(plan[i]);
+            if (t == null || t.prereqs == null) continue;
+            foreach (var p in t.prereqs)
+            {
+                if (plan.IndexOf(p) <= i) continue;
+                var pt = TechDatabase.Get(p);
+                message = $"{t.name} can't go ahead of {(pt != null ? pt.name : p)} — it is a prerequisite.";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static void ClearPlan()
+    {
+        if (plan.Count == 0) return;
+        plan.Clear(); planWhy.Clear();
+        PlanVersion++;
+    }
+
+    static void RemovePlanAt(int i)
+    {
+        plan.RemoveAt(i);
+        if (i < planWhy.Count) planWhy.RemoveAt(i);
+        PlanVersion++;
+    }
+
+    static string NamesOf(List<string> ids, int count)
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < count && i < ids.Count; i++)
+        {
+            var t = TechDatabase.Get(ids[i]);
+            if (i > 0) sb.Append(" → ");
+            sb.Append(t != null ? t.name : ids[i]);
+        }
+        return sb.ToString();
+    }
+
+    // Drop entries that are done (researched/queued — silently), unknown, duplicated, no longer ever
+    // plannable, or unreachable: a prerequisite that is neither researched, queued nor planned AHEAD of it.
+    // Names of the impossible/unreachable ones go into `dropped` (may be null). Held while the Dev Mode
+    // grant-all is on, which researches everything only until it is switched back off.
+    static void PrunePlan(List<string> dropped)
+    {
+        if (DevCheats.AllTechGranted) return;
+        planSeen.Clear();
+        for (int i = 0; i < plan.Count; i++)
+        {
+            string id = plan[i];
+            var t = TechDatabase.Get(id);
+            bool silent = t == null || researched.Contains(id) || IsQueued(id) || planSeen.Contains(id);
+            bool drop = silent || !PlannableEver(t, 0, out _);
+            if (!drop && !GameMode.DevMode && t.prereqs != null)
+                foreach (var p in t.prereqs)
+                    if (!researched.Contains(p) && !IsQueued(p) && !planSeen.Contains(p)) { drop = true; break; }
+            if (drop)
+            {
+                if (!silent && dropped != null) dropped.Add(t.name);
+                RemovePlanAt(i);
+                i--;
+                continue;
+            }
+            planSeen.Add(id);
+        }
+        while (planWhy.Count < plan.Count) planWhy.Add("");
+        while (planWhy.Count > plan.Count) planWhy.RemoveAt(planWhy.Count - 1);
+    }
+
+    enum PlanWait { Ready, Points, Other }
+
+    // CanQueue's checks, worded for the plan panel and split into "ready", "only points" and "anything else".
+    static PlanWait PlanCheck(Tech t, out string why)
+    {
+        why = "";
+        if (GameMode.DevMode) return PlanWait.Ready;
+        if (t.prereqs != null)
+            foreach (var p in t.prereqs)
+                if (!researched.Contains(p) && !IsQueued(p))
+                {
+                    var pt = TechDatabase.Get(p);
+                    why = "waiting on " + (pt != null ? pt.name : p);
+                    return PlanWait.Other;
+                }
+        if (EmpireTech.Level < t.minEmpireLevel) { why = $"needs Empire Tech Level {t.minEmpireLevel}"; return PlanWait.Other; }
+        if (t.CapacityCost > TotalCapacity)
+        { why = $"needs research capacity: {t.CapacityCost} (your labs total {TotalCapacity})"; return PlanWait.Other; }
+        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre))
+        { why = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return PlanWait.Other; }
+        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
+        { why = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return PlanWait.Other; }
+        int shortBy = PriceOf(t) - ResearchManager.PoolPoints(t.Pool);
+        if (shortBy > 0) { why = $"needs {shortBy} more {t.Pool} points"; return PlanWait.Points; }
+        return PlanWait.Ready;
+    }
+
+    /// Walk the plan in order and move what can be bought into the queue. Called by Tick (twice a second,
+    /// or at once when marked dirty) and straight after the player changes the plan.
+    public static void AdvancePlan()
+    {
+        if (advancing) return;
+        planDirty = false;
+        planCheckAt = Time.unscaledTime + PlanCheckInterval;
+        if (plan.Count == 0) { planWhy.Clear(); return; }
+        if (DevCheats.AllTechGranted) return;
+        advancing = true;
+        try
+        {
+            planDropped.Clear();
+            PrunePlan(planDropped);
+            var nm = NotificationManager.Instance;
+            if (planDropped.Count > 0 && nm != null)
+                nm.Push("Research plan updated",
+                    $"No longer reachable, so taken off the plan: {string.Join(", ", planDropped)}.", null, NotifKind.Research);
+
+            poolBlocker[0] = poolBlocker[1] = poolBlocker[2] = null;
+            int i = 0;
+            while (i < plan.Count)
+            {
+                var t = TechDatabase.Get(plan[i]);
+                if (t == null || researched.Contains(t.id) || IsQueued(t.id)) { RemovePlanAt(i); continue; }
+                int pool = Mathf.Clamp((int)t.Pool, 0, 2);
+                var wait = PlanCheck(t, out string why);
+                string blocker = poolBlocker[pool];
+                if (wait == PlanWait.Ready && blocker == null)
+                {
+                    // Enqueue takes it off the plan, so index i now holds the next entry.
+                    if (Enqueue(t.id)) continue;
+                    why = "can't be bought yet";
+                }
+                else if (blocker != null && wait != PlanWait.Other)
+                    why = (wait == PlanWait.Points ? why + " — " : "") + $"saving {t.Pool} points for {blocker} first";
+                if (wait == PlanWait.Points && blocker == null) poolBlocker[pool] = t.name;
+                if (i < planWhy.Count) { if (planWhy[i] != why) planWhy[i] = why; }
+                else planWhy.Add(why);
+                i++;
+            }
+            while (planWhy.Count > plan.Count) planWhy.RemoveAt(planWhy.Count - 1);
+        }
+        finally { advancing = false; }
+    }
+
+    public static List<string> ExportPlan() => new List<string>(plan);
+
+    /// Load the plan (null = an older save: empty). Entries researched, queued, unknown or impossible are
+    /// dropped; the rest are walked on the next tick.
+    public static void ImportPlan(List<string> ids)
+    {
+        plan.Clear(); planWhy.Clear();
+        if (ids != null)
+            foreach (var id in ids)
+                if (!string.IsNullOrEmpty(id) && !plan.Contains(id)) { plan.Add(id); planWhy.Add(""); }
+        PrunePlan(null);
+        PlanVersion++;
+        planDirty = true;
+    }
+
     // Advance every project being studied (called each frame by ResearchTaskManager). Each active
     // project draws its own stream of research points from the bank, so running several at once really
     // does cost several times as much per second — capacity lets you do it, income decides if you can.
     public static void Tick(float dt)
     {
+        // The plan is walked twice a second (unscaled, so it also answers while the game is paused) or at
+        // once after anything that changes it — never every frame.
+        // Held while a queue/plan row is being dragged: OnDrag reorders the plan live, and walking it then
+        // would buy whatever the row passes ahead of on its way (planDirty stays set; walked on release).
+        if ((plan.Count > 0 || planWhy.Count > 0) && !QueueDragHandle.Dragging
+            && (planDirty || Time.unscaledTime >= planCheckAt)) AdvancePlan();
         if (queue.Count == 0 || dt <= 0f) return;
         Schedule();
 
@@ -926,6 +1259,7 @@ public static class TechManager
     static void MarkResearched(Tech t)
     {
         researched.Add(t.id);
+        planDirty = true;   // drop it (and its twin) from the plan; its planned dependents may now go
         CompleteTwin(t);
         Recompute();
         SimpleAudio.Instance?.PlayNotify(NotifKind.Research);
@@ -990,6 +1324,7 @@ public static class TechManager
         researched.Clear();
         revealed.Clear(); insight.Clear();
         queue.Clear(); Paused = false;
+        plan.Clear(); planWhy.Clear(); PlanVersion++;
         Recompute();
         OnChanged?.Invoke();
     }
