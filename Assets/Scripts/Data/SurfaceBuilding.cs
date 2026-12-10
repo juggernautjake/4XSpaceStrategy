@@ -671,7 +671,7 @@ public static class SurfaceBuildingDatabase
             "The real thing. Terrain-independent, weather-independent, and worth more than any two other plants on this list put together. Expensive enough that where you put it — and what you wire it to — matters.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 200, 150, 30f, new Color(0.60f, 0.85f, 1.00f));
         fusion.energyPerSec = 4.0f;
-        fusion.requiredTech = "F2";
+        fusion.requiredTech = "PH_PWR_FUSION";   // was "F2" Fusion Power, merged into Fusion Reactors 2026-12-10 (tech tree v2)
         _all[(int)SurfaceBuildingType.FusionReactor] = fusion;
 
         // ---- What an aquatic species may build on water (see SurfaceBuildingInfo.aquaticWater) ----

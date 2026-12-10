@@ -34,6 +34,7 @@ public static class TechContent
     static Tech Start(this Tech t) { t.starting = true; return t; }
     // Not Tech.With: With() rewrites every effect field and the unlock note, so it would wipe them.
     static Tech Range(this Tech t, float r) { t.rangeMult = r; return t; }
+    static Tech CostCut(this Tech t, float c) { t.buildCostCut = c; return t; }
 
     public static void AddTo(List<Tech> all)
     {
@@ -73,10 +74,11 @@ public static class TechContent
             all.Add(t);
             prev = t.id;
         }
-        all.Add(N("SO_CARGO", "Cargo Haulers", TechBranch.Logistics, 2, 130, new[] { "SO_LOGI1" },
-            "Bulk freighters for moving materials between worlds.", "Imports between your worlds arrive 25% sooner; prerequisite for trade routes."));
+        // Renamed 2026-12-10 (was "Cargo Haulers", next to Cargo Bays and Freight Haulage). Id kept.
+        all.Add(N("SO_CARGO", "Freight Lines", TechBranch.Logistics, 2, 130, new[] { "SO_LOGI1" },
+            "Bulk freighters on fixed schedules between your worlds, so an order placed today is on its way tomorrow.", "Imports between your worlds arrive 25% sooner; prerequisite for trade routes."));
         all.Add(N("SO_TRADE", "Interstellar Trade Routes", TechBranch.Logistics, 3, 240, new[] { "SO_CARGO", "SO_LOGI2" },
-            "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews."));
+            "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews. Designer: Container Hold (half again a Cargo Bay's haul)."));
         all.Add(N("SO_ADMIN", "Planetary Administration", TechBranch.Logistics, 3, 320, new[] { "SO_CIVIC3", "SO_LOGI2" },
             "A seat of government for a whole world. Limited: one per empire.",
             $"Unlocks the Planetary Administration (limited): +3 tiles of city limits on its world (at most {DesignBalance.Current.capitalRangeCap})."));
@@ -91,24 +93,24 @@ public static class TechContent
         all.Add(N("EN_HULL1", "Corvette Hulls", TechBranch.Hulls, 1, 40, null,
             "The basic warship frame every navy starts from.", "Designer: Corvette and Scout hulls.").Start());
         all.Add(N("EN_HULL2", "Light Combat Hulls", TechBranch.Hulls, 1, 90, new[] { "EN_HULL1" },
-            "Dedicated gun and launcher platforms.", "Designer: Missile/Torpedo Boat and Gunship hulls."));
+            "Dedicated gun and launcher platforms: small, fast hulls built around a single weapon system.", "Designer: Missile/Torpedo Boat and Gunship hulls."));
         all.Add(N("EN_HULL3", "Destroyer Hulls", TechBranch.Hulls, 2, 140, new[] { "EN_HULL2" },
-            "Long, armoured screening hulls.", "Designer: Destroyer hull."));
+            "Long, armoured screening hulls that stand between the fleet and whatever is shooting at it.", "Designer: Destroyer hull."));
         all.Add(N("EN_HULL4", "Cruiser Hulls", TechBranch.Hulls, 2, 200, new[] { "EN_HULL3" },
             "The first hull big enough to command a fleet.", "Designer: Cruiser hull (flagship)."));
         all.Add(N("EN_HULL5", "Battleship Hulls", TechBranch.Hulls, 3, 300, new[] { "EN_HULL4" },
-            "Capital ships built around their guns.", "Designer: Battleship hull (flagship)."));
+            "Capital ships built around their guns: heavy armour, deep magazines and a bridge that commands a battle line.", "Designer: Battleship hull (flagship)."));
         all.Add(N("EN_HULL6", "Dreadnought Hulls", TechBranch.Hulls, 3, 420, new[] { "EN_HULL5" },
-            "Too big for most shipyards to hold.", "Designer: Dreadnought hull (flagship)."));
+            "Too big for most shipyards to hold, and too heavily armed for most fleets to stop.", "Designer: Dreadnought hull (flagship)."));
         all.Add(N("EN_HULL7", "Titan Hulls", TechBranch.Hulls, 3, 600, new[] { "EN_HULL6", "EN_FLEET2" },
-            "A mobile fortress that commands by presence.", "Designer: Titan hull (flagship)."));
+            "A mobile fortress that commands by presence: whole squadrons form up around a single titan.", "Designer: Titan hull (flagship)."));
         for (int i = 1; i <= 3; i++)
         {
             var t = N("EN_FLEET" + i, "Fleet Logistics " + Roman(i), TechBranch.Hulls, i, 90 + 90 * i,
                 i == 1 ? new[] { "EN_HULL2" } : new[] { "EN_FLEET" + (i - 1), i == 2 ? "EN_HULL4" : "EN_HULL5" },
                 "Supply trains, command staff and spares for bigger fleets.",
                 i == 2 ? "+support capacity and designer interior space; Cruisers may serve as support ships."
-                : i == 3 ? "+support capacity and designer interior space; Battleships may serve as support ships (escorts for dreadnoughts and titans)."
+                : i == 3 ? "+support capacity and designer interior space; Battleships may serve as support ships (escorts for dreadnoughts and titans). Designer: Command Nexus (flagships: much more support capacity)."
                 : "+support capacity per flagship and +interior space in the designer.");
             t.fleetLogistics = 1;
             all.Add(t);
@@ -123,13 +125,13 @@ public static class TechContent
         all.Add(N("EN_RAILGUN", "Railguns", TechBranch.Weapons, 2, 160, new[] { "EN_AUTOCANNON" },
             "Magnetically driven slugs: long range, hard hits, poor against fast targets.", "Designer: Railgun (and spinal railgun)."));
         all.Add(N("EN_KINETIC2", "Hardened Penetrators", TechBranch.Weapons, 2, 150, new[] { "EN_AUTOCANNON" },
-            "Better rounds for the guns you already have.", "Kinetic weapons +15% damage (keeps the starting weapon viable)."));
+            "Better rounds for the guns you already have: tungsten cores and hardened tips that punch through plating.", "Kinetic weapons +15% damage (keeps the starting weapon viable)."));
         all.Add(N("EN_MISSILE", "Missiles", TechBranch.Weapons, 1, 60, null,
-            "Guided launchers. Launcher starting weapon.", "Designer: Missile launcher."));
+            "Guided launchers whose rounds chase their target across the sky. Launcher starting weapon.", "Designer: Missile launcher."));
         all.Add(N("EN_TORPEDO", "Torpedoes", TechBranch.Weapons, 2, 170, new[] { "EN_MISSILE" },
             "Slow, heavy warheads that break capital ships.", "Designer: Torpedo tube; with Hangar Bays, the Bomber squadron hull."));
         all.Add(N("EN_WARHEAD2", "Shaped Warheads", TechBranch.Weapons, 2, 150, new[] { "EN_MISSILE" },
-            "More of each blast goes where it should.", "Explosive weapons +15% damage."));
+            "More of each blast goes where it should: shaped charges drive the warhead into the hull, not the void.", "Explosive weapons +15% damage."));
         // 2026-12-09: Hangar Bays unlock carriers and their craft TOGETHER — before it, the designer hides the
         // Fighter and Bomber Squadron hulls and the Carrier role, and the shipyard offers no Fighter. The
         // Bomber also needs Torpedoes or Ion Cannons (HullBalance.unlockAnyOf).
@@ -145,32 +147,32 @@ public static class TechContent
         all.Add(N("EN_PDC", "Point Defense Cannons", TechBranch.Defense, 2, 120, new[] { "EN_FLAK" },
             "Close-in guns that shoot down missiles and torpedoes.", "Designer: Point Defense Cannon."));
         all.Add(N("EN_ARMOR1", "Composite Armor", TechBranch.Defense, 1, 40, null,
-            "Layered hull plating.", "Designer: Composite Armor.").Start());
+            "Layered hull plating: ceramic, alloy and foam bonded into one tough, light skin. Every navy starts here.", "Designer: Composite Armor.").Start());
         all.Add(N("EN_ARMOR2", "Reactive Armor", TechBranch.Defense, 2, 140, new[] { "EN_ARMOR1" },
             "Plates that answer a kinetic hit with a blast of their own.", "Designer: Reactive Armor (strong vs kinetic)."));
         all.Add(N("EN_ARMOR3", "Ablative Armor", TechBranch.Defense, 2, 140, new[] { "EN_ARMOR1" },
             "Boils away under beam fire instead of melting through.", "Designer: Ablative Armor (strong vs energy)."));
         all.Add(N("EN_ARMOR4", "Spaced Armor", TechBranch.Defense, 2, 140, new[] { "EN_ARMOR1" },
-            "Gaps that make warheads detonate early.", "Designer: Spaced Armor (strong vs explosives)."));
+            "Gaps between the plates that make warheads detonate early, against armour built to take the blast.", "Designer: Spaced Armor (strong vs explosives)."));
         // 2026-12-09: a starting tech — construction ships are basic. (An older campaign that never
         // researched it gets the hull and bay when it does.)
         all.Add(N("EN_CONBAY", "Construction Bays", TechBranch.Hulls, 1, 70, new[] { "EN_HULL1" },
             "Crews and fabricators that build where the ship is.",
             "Designer: Construction Ship hull and Construction Bay (lends Labor to the world it docks at).").Start());
-        // CARGO (2026-12-09): early and cheap, in BOTH pools — twins (TwinOf), so whichever is researched
-        // first completes the other. Either unlocks the Cargo Ship hull, the Cargo Bay and the Transport.
+        // CARGO (2026-12-09): early and cheap. Freight Haulage (Society) was its twin; MERGED into Cargo Bays
+        // 2026-12-10 (tech tree v2 §2.6): Cargo Bays keeps its Engineering pool. Id SO_CARGOBAY kept for saves.
         all.Add(N("EN_CARGOBAY", "Cargo Bays", TechBranch.Hulls, 1, 50, new[] { "EN_HULL1" },
             "Holds, cranes and handling gear for hauling goods between worlds.",
-            "Designer: Cargo Ship hull and Cargo Bay. Shipyard: Transport. (Same discovery as Freight Haulage.)"));
+            "Designer: Cargo Ship hull and Cargo Bay. Shipyard: Transport."));
         all.Add(N("SO_CARGOBAY", "Freight Haulage", TechBranch.Logistics, 1, 50, new[] { "SO_STORAGE" },
             "Standard containers and loading crews that make a hold worth filling.",
-            "Designer: Cargo Ship hull and Cargo Bay. Shipyard: Transport. (Same discovery as Cargo Bays.)"));
+            "Merged into Cargo Bays.").Deprecate("EN_CARGOBAY"));
         all.Add(N("EN_MINEBAY", "Mining Bays", TechBranch.Hulls, 1, 70, new[] { "EN_HULL1" },
-            "Asteroid cutters and ore holds.", "Designer: Mining Bay."));
+            "Asteroid cutters, ore holds and a refinery small enough to fit inside a hull.", "Designer: Mining Bay."));
         all.Add(N("EN_FACTBAY", "Factory Bays", TechBranch.Hulls, 2, 150, new[] { "EN_CONBAY" },
-            "A small factory that travels.", "Designer: Factory Bay."));
+            "A small factory that travels: fabricators, feedstock and the crews to run them, wherever the ship docks.", "Designer: Factory Bay."));
         all.Add(N("EN_DEEPCORE", "Deep Core Mining", TechBranch.Hulls, 3, 300, new[] { "EN_MINEBAY", "X8" },
-            "Mine the world itself, not its surface.", "Unlocks the Deep Core Mine: harvests World Material."));
+            "Mine the world itself, not its surface: shafts sunk through the crust to the riches of the mantle.", "Unlocks the Deep Core Mine: harvests World Material. Designer: Core Drill Bay (twice a Mining Bay's ore)."));
 
         // ================= PHYSICS — sensors, FTL, energy, shields, thrusters, power =================
         prev = null;
@@ -185,16 +187,18 @@ public static class TechContent
             t.surveySpeed = 0.10f;
             t.sensorTier = i;
             if (i == 1) { t.starting = true; t.unlockNote += " Designer: Science Ship hull."; }
+            // Deep Sensors (S1) MERGED into Sensors II 2026-12-10: its +5% research and +15% survey speed ride here.
+            if (i == 2) { t.researchRate = 0.05f; t.surveySpeed += 0.15f; t.unlockNote = "+20% sensor range, +25% survey speed, +5% research."; }
             all.Add(t);
             prev = t.id;
         }
         all.Add(N("PH_DEEPARRAY", "Deep Space Array", TechBranch.Sensors, 3, 360, new[] { "PH_SENS3" },
-            "A planet-sized ear. Limited: one per empire.", "Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
+            "A planet-sized ear listening across light-years. Limited: one per empire.", "Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
         // FTL METHODS (2026-12-10, Systems/FtlRules.cs / FtlTravel.cs). The method picked at game setup is
         // granted (EmpireStart); the rest are mid- to late-game research. Without one, ships still cross
         // between the stars at sublight — slowly. Each keeps its old +15% travel range (in-system reach;
-        // only your best method counts, TechManager.Recompute). Jump Drive and Wormhole Generators are twinned
-        // with the Exploration line's Jump Drives / Wormhole Cartography. Ids are saved: never rename.
+        // only your best method counts, TechManager.Recompute). Jump Drive and Wormhole Generators absorbed the
+        // Exploration line's Jump Drives / Wormhole Cartography (merged 2026-12-10). Ids are saved: never rename.
         all.Add(N("PH_FTL_LANE", "Hyperlane Navigation", TechBranch.Propulsion, 2, 240, new[] { "PH_SENS2" },
             "Chart the natural lanes between nearby stars and ride them. Starting FTL option.",
             "FTL: Hyper Drive in the designer — fast travel along charted hyperlanes. Science Ships with Survey Scopes can scan a system for its lanes; your systems reveal theirs over time.").Range(0.15f));
@@ -212,62 +216,66 @@ public static class TechContent
             "FTL: Warp Coil in the designer — charge (bigger coil cores charge faster), then fly a very fast straight line; no course changes until it drops out.").Range(0.15f));
         // FTL TIERS (ids kept from the ac212df class ladder): FTL II..V improve EVERY method you own — drive
         // rating per tile, jump reach, charge time, lane / warp / fling speed (DesignBalance lists, FtlRules).
-        // "Warp"/"Jump" in the names pick the icons.
-        all.Add(N("PH_FTLD2", "FTL Field Efficiency (FTL II)", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
+        // "Warp"/"Jump" in the names pick the icons. 2026-12-10 (tech tree v2 §2.6): the "(FTL II)" suffixes are
+        // gone from the names; the tier is Tech.level (the icon's level badge). FTL III and FTL V also carry the
+        // range of the merged Jump Drives (+60%) and Wormhole Cartography (+80%): a tier, so every method gets it.
+        all.Add(N("PH_FTLD2", "FTL Field Efficiency", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
             "Fusion-fed drive fields that waste less of themselves.",
-            "FTL II: drive tiles count x1.25, jumps reach further, charges 10% shorter, lanes and warp 20% faster."));
-        all.Add(N("PH_FTLD3", "Warp Miniaturisation (FTL III)", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
+            "FTL II: drive tiles count x1.25, jumps reach further, charges 10% shorter, lanes and warp 20% faster.").AtLevel(2));
+        all.Add(N("PH_FTLD3", "Warp Miniaturisation", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
             "Smaller coils, the same field: small hulls get full use of a drive.",
-            "FTL III: drive tiles count x1.5, longer jumps, charges 20% shorter, lanes and warp 40% faster."));
-        all.Add(N("PH_FTLD4", "Integrated Warp Fields (FTL IV)", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
-            "The field is woven into the hull itself.",
-            "FTL IV: longer jumps, charges 35% shorter, lanes and warp 70% faster."));
-        all.Add(N("PH_FTLD5", "Deep Jump Coils (FTL V)", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4" },
+            "FTL III: drive tiles count x1.5, longer jumps, charges 20% shorter, lanes and warp 40% faster.").Range(0.60f).AtLevel(3));
+        all.Add(N("PH_FTLD4", "Integrated Warp Fields", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
+            "The field is woven into the hull itself, so no part of the ship lags behind the jump.",
+            "FTL IV: longer jumps, charges 35% shorter, lanes and warp 70% faster.").AtLevel(4));
+        all.Add(N("PH_FTLD5", "Deep Jump Coils", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4" },
             "Antimatter-fed coils that throw the field across light-years.",
-            "FTL V: drive tiles count x1.75, the longest jumps, charges halved, lanes and warp twice as fast."));
+            "FTL V: drive tiles count x1.75, the longest jumps, charges halved, lanes and warp twice as fast.").Range(0.80f).AtLevel(5));
         all.Add(N("PH_LASER", "Lasers", TechBranch.Weapons, 1, 60, null,
             "Coherent light: very accurate, never perfect. Energy starting weapon.", "Designer: Laser.").InPool(ResearchPool.Physics));
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },
-            "Tighter beams for the guns you already have.", "Energy weapons +15% damage.").InPool(ResearchPool.Physics));
+            "Tighter beams for the guns you already have: better optics, cleaner pulses, more energy on target.", "Energy weapons +15% damage. Designer: Spinal Lance (a hull-length beam for big ships).").InPool(ResearchPool.Physics));
         all.Add(N("PH_ION", "Ion Cannons", TechBranch.Weapons, 2, 180, new[] { "PH_LASER" },
             "Particle streams that strip shields and overload power systems.",
             "Designer: Ion Cannon (strong vs shields; ionizes its target: slower energy weapons and drives, FTL offline for days); with Hangar Bays, the Bomber squadron hull.").InPool(ResearchPool.Physics));
         all.Add(N("PH_SHIELD1", "Deflector Shields", TechBranch.Defense, 1, 90, new[] { "PH_SENS1" },
-            "Field projectors that absorb incoming fire.", "Designer: Shield Generator.").InPool(ResearchPool.Physics));
+            "Field projectors that absorb incoming fire before it ever reaches the armour.", "Designer: Shield Generator.").InPool(ResearchPool.Physics));
         all.Add(N("PH_SHIELD2", "Shield Harmonics", TechBranch.Defense, 2, 170, new[] { "PH_SHIELD1" },
-            "Shields that recover between hits.", "Designer: Shield Capacitor (faster regeneration).").InPool(ResearchPool.Physics));
+            "Shields that recover between hits: harmonic emitters retune the field as it is struck.", "Designer: Shield Capacitor (faster regeneration).").InPool(ResearchPool.Physics));
+        // Point-Defence Grids (W4) MERGED here 2026-12-10, bringing its -6% build cost.
         all.Add(N("PH_PD", "Tracking Point Defense", TechBranch.Defense, 1, 90, new[] { "PH_SENS1" },
-            "Fire-control that follows anything fast enough to matter.", "Designer: Tracking PD.").InPool(ResearchPool.Physics));
+            "Fire-control that follows anything fast enough to matter, and computers that make every hull cheaper to fit out.", "Designer: Tracking PD.").InPool(ResearchPool.Physics).CostCut(0.06f));
 
         all.Add(N("PH_THR_CHEM", "Chemical Thrusters", TechBranch.Propulsion, 1, 30, null,
-            "Good speed and evasion; thirsty.", "Designer: Chemical Thruster.").Start());
+            "Chemical rockets: good speed and evasion, but thirsty. Every navy's first engine.", "Designer: Chemical Thruster.").Start());
         all.Add(N("PH_THR_ROCKET", "Improved Rocketry", TechBranch.Propulsion, 1, 70, new[] { "PH_THR_CHEM" },
-            "Better chemistry, same idea.", "Designer: Improved Chemical Thruster."));
+            "Better chemistry, same idea: denser propellants and regenerative cooling squeeze out more thrust.", "Designer: Improved Chemical Thruster."));
         all.Add(N("PH_THR_NTR", "Nuclear Thermal Rockets", TechBranch.Propulsion, 2, 130, new[] { "PH_THR_ROCKET", "PH_PWR_FISSION" },
-            "A reactor heats the propellant.", "Designer: Nuclear Thermal Thruster."));
+            "A fission reactor heats the propellant directly: twice the efficiency of any chemical rocket.", "Designer: Nuclear Thermal Thruster."));
         all.Add(N("PH_THR_ELEC", "Electrothermal Thrusters", TechBranch.Propulsion, 2, 130, new[] { "PH_THR_ROCKET" },
             "Arc-heated propellant: an intermediate step to ion drives.", "Designer: Electrothermal Thruster."));
         all.Add(N("PH_THR_ION", "Ion Thrusters", TechBranch.Propulsion, 2, 160, new[] { "PH_THR_ELEC" },
-            "Nearly free to run, slow to accelerate.", "Designer: Ion Thruster."));
+            "Nearly free to run, slow to accelerate: ions flung out at a fraction of light speed. More range on every ship.", "Designer: Ion Thruster.").Range(0.12f));   // + Ion Drives (E1, merged 2026-12-10)
         all.Add(N("PH_THR_PLASMA", "Plasma Thrusters", TechBranch.Propulsion, 3, 240, new[] { "PH_THR_ION", "PH_PWR_FUSION" },
-            "Moderate supply, good efficiency.", "Designer: Plasma Thruster."));
+            "Magnetically confined plasma exhaust: moderate supply, good efficiency and real thrust.", "Designer: Plasma Thruster."));
         all.Add(N("PH_THR_AM", "Antimatter Drive", TechBranch.Propulsion, 3, 380, new[] { "PH_THR_PLASMA", "PH_PWR_AM" },
-            "Enormous thrust from a pinch of fuel.", "Designer: Antimatter Drive."));
+            "Enormous thrust from a pinch of fuel: matter and antimatter meeting in a magnetic nozzle.", "Designer: Antimatter Drive."));
         all.Add(N("PH_THR_GRAV", "Gravitic Drive", TechBranch.Propulsion, 3, 480, new[] { "PH_THR_AM" },
-            "Fall in any direction you like.", "Designer: Gravitic Drive."));
+            "Fall in any direction you like: the drive bends the ship's own gravity instead of throwing mass.", "Designer: Gravitic Drive."));
 
         all.Add(N("PH_PWR_FISSION", "Fission Reactors", TechBranch.Power, 1, 30, null,
-            "Cheap, reliable, modest output.", "Designer: Fission Reactor.").Start());
+            "Cheap, reliable, modest output: the reactor every early hull and colony is built around.", "Designer: Fission Reactor.").Start());
+        // Fusion Power (F2) MERGED here 2026-12-10, bringing its -5% build cost (the surface Fusion Reactor plant is gated on this id now).
         all.Add(N("PH_PWR_FUSION", "Fusion Reactors", TechBranch.Power, 2, 150, new[] { "PH_PWR_FISSION" },
-            "More power per tonne.", "Designer: Fusion Reactor."));
+            "More power per tonne: hydrogen fused in a magnetic bottle, for ships and colonies alike.", "Designer: Fusion Reactor. Unlocks the surface Fusion Reactor plant.").CostCut(0.05f));
         all.Add(N("PH_PWR_AM", "Antimatter Reactors", TechBranch.Power, 3, 300, new[] { "PH_PWR_FUSION" },
-            "Huge output; expensive to fuel.", "Designer: Antimatter Reactor."));
+            "Huge output, expensive to fuel: annihilation turns every gram into pure energy.", "Designer: Antimatter Reactor."));
         all.Add(N("PH_PWR_ZPE", "Zero Point Energy", TechBranch.Power, 3, 520, new[] { "PH_PWR_AM" },
-            "Power from the vacuum itself.", "Designer: Z.P.E. Core."));
+            "Power from the vacuum itself: a reactor that never needs refuelling, if you can keep it stable.", "Designer: Z.P.E. Core."));
         all.Add(N("PH_SCIENCE", "Science Modules", TechBranch.Sensors, 1, 60, new[] { "PH_SENS1" },
             // 2026-12-10: a starting tech, so the standard Science Ship carries its Survey Scopes (an older
             // campaign is granted it on load, CoreSystems.Apply).
-            "Receiver dishes and survey telescopes.", "Designer: Survey Scopes, on the Sensors tab (survey speed, anomaly discovery chance).").Start());
+            "Receiver dishes and survey telescopes that turn any hull into a working observatory.", "Designer: Survey Scopes, on the Sensors tab (survey speed, anomaly discovery chance).").Start());
 
         // ================= SPECIALISED RESEARCH (2026-12-09) =================
         // One building per field. Labs and Research Centres still make GENERAL research, shared out by
@@ -321,13 +329,69 @@ public static class TechContent
             "Bore casings and heat exchangers that survive the crust's own heat.",
             "Unlocks the Geothermal Plant (only on worlds with geothermal activity).").InPool(ResearchPool.Engineering));
 
+        // ================= TECH TREE v2: NEW GENERAL TECHS (2026-12-10, docs/tech-tree-v2.md §2.5) =================
+        // Ids are fixed by the doc: ShipComponents' v2 blocks (and the in-place upgrade lists) name them, so a block
+        // gated on one of these ids unlocks the moment it is researched. The in-place upgrades (Depleted-Core
+        // Rounds, X-Ray Lasers, Hardened Plating, Containment Fields, Antimatter Warheads) are wired into the stats
+        // by phase B5 (ShipDesign.FamilyTechMult and the reactor / armour sums); the blocks work already.
+        all.Add(N("EN_GAUSS", "Gauss Accelerators", TechBranch.Weapons, 3, 320, new[] { "EN_RAILGUN", "PH_PWR_FUSION" },
+            "Coil after coil, each firing a microsecond after the last: a slug leaves the barrel faster than any rail can throw it.",
+            "Designer: Gauss Cannon (the heaviest kinetic gun: hard-hitting, accurate, fast-tracking)."));
+        all.Add(N("EN_KINETIC3", "Depleted-Core Rounds", TechBranch.Weapons, 3, 280, new[] { "EN_KINETIC2" },
+            "Dense, self-sharpening penetrators that keep their mass all the way through the armour.",
+            "Kinetic weapons +15% damage, on top of Hardened Penetrators."));
+        all.Add(N("PH_LASER3", "X-Ray Lasers", TechBranch.Weapons, 3, 300, new[] { "PH_LASER2", "PH_PWR_AM" },
+            "Lasing at wavelengths that no mirror can hold: pumped by annihilation, aimed by magnetic optics.",
+            "Energy weapons +15% damage, on top of Focused Lasers.").InPool(ResearchPool.Physics));
+        all.Add(N("PH_PLASMA", "Plasma Cannons", TechBranch.Weapons, 3, 360, new[] { "PH_ION", "PH_PWR_AM" },
+            "Bolts of star-hot plasma held together just long enough to reach the target.",
+            "Designer: Plasma Cannon (the heaviest energy gun: huge damage, slow, power-hungry).").InPool(ResearchPool.Physics));
+        all.Add(N("EN_SWARM", "Swarm Missiles", TechBranch.Weapons, 3, 300, new[] { "EN_TORPEDO" },
+            "Dozens of tiny missiles per salvo, each one cheap, all of them hard to shoot down.",
+            "Designer: Swarm Missile Pod (many small warheads, very high tracking)."));
+        all.Add(N("EN_HANGAR2", "Flight-Deck Automation", TechBranch.Weapons, 3, 340, new[] { "EN_HANGAR", "EN_FLEET2" },
+            "Robotic handlers, rearming carousels and twin launch rails: a deck that turns strike craft around in minutes.",
+            "Designer: Heavy Flight Deck (a bigger hangar for capital hulls)."));
+        all.Add(N("EN_ARMOR_HARD1", "Hardened Plating I", TechBranch.Defense, 2, 180, new[] { "EN_ARMOR1" },
+            "Work-hardened alloys and better bonding: every plate you already fit stops a little more.",
+            "+10% armour on every armour plate."));
+        all.Add(N("EN_ARMOR_HARD2", "Hardened Plating II", TechBranch.Defense, 3, 300, new[] { "EN_ARMOR_HARD1" },
+            "Grain-controlled crystal metals, grown rather than rolled: the same plate, much harder to break.",
+            "+10% armour on every armour plate (+20% with Hardened Plating I)."));
+        all.Add(N("EN_ARMOR5", "Adaptive Composite", TechBranch.Defense, 3, 320, new[] { "EN_ARMOR2", "EN_ARMOR3", "EN_ARMOR4" },
+            "Hex-cell plating that reacts, ablates and spaces itself as each hit demands: the best of all three schools.",
+            "Designer: Adaptive Composite (good against every damage type)."));
+        all.Add(N("PH_SHIELD3", "Phased Barriers", TechBranch.Defense, 3, 340, new[] { "PH_SHIELD2", "PH_PWR_AM" },
+            "A lattice of phase-shifted fields: what one layer lets through, the next one catches.",
+            "Designer: Phased Barrier (the strongest standard shield).").InPool(ResearchPool.Physics));
+        all.Add(N("PH_PD2", "Phased Point Defense", TechBranch.Defense, 3, 260, new[] { "PH_PD", "PH_LASER2" },
+            "Point defense that fires light instead of shells: nothing fast enough to dodge it, nothing to run out of.",
+            "Designer: Phased Laser PD (burns down missiles and strike craft).").InPool(ResearchPool.Physics));
+        all.Add(N("PH_PWR_CONTAIN", "Containment Fields", TechBranch.Power, 2, 200, new[] { "PH_PWR_FUSION" },
+            "A second magnetic bottle around the first: reactors run hotter, closer to the edge, and safely.",
+            "Every ship reactor +10% output."));
+        all.Add(N("PH_SENS_ARRAY", "Phased Sensor Arrays", TechBranch.Sensors, 3, 300, new[] { "PH_SENS3" },
+            "Flat phased panels that steer their gaze electronically: thousands of small dishes acting as one.",
+            "Designer: Phased Sensor Array (the longest sight of any sensor)."));
+        // Society had only seven tier-1 techs: two more, off the start.
+        var census = N("SO_CENSUS", "Colonial Census", TechBranch.Expansion, 1, 60, null,
+            "Count the people, then plan for them: births, migrations and housing projected years ahead.",
+            "+3% population growth. Planet panel: growth forecast.");
+        census.popGrowth = 0.03f;
+        all.Add(census);
+        var media = N("SO_MEDIA", "Public Broadcasts", TechBranch.Logistics, 1, 70, new[] { "SO_ROADS" },
+            "News, music and the occasional speech, carried to every settlement: people who feel included are happier.",
+            "+5% satisfaction on every world.");
+        media.satisfaction = 0.05f;
+        all.Add(media);
+
         // ================= HIDDEN RARE TECHNOLOGIES =================
         Hidden(all, "HID_CRYSTAL", "Crystalline Armor", ResearchPool.Engineering,
             "Lattice armour grown, not forged. Shrugs off energy weapons.",
             "Designer: Crystalline Armor.", "Found in Xenocryst samples.",
             () => ResearchManager.IsDiscovered(OreType.Xenocryst));
         Hidden(all, "HID_LIVING", "Living Armor", ResearchPool.Society,
-            "A hull skin that heals itself.", "Designer: Living Armor (regenerates).",
+            "A hull skin that heals itself: engineered tissue that grows back over every breach.", "Designer: Living Armor (regenerates).",
             "Your ecologists and armourers compared notes.",
             () => TechManager.IsResearched("X14") && TechManager.IsResearched("EN_ARMOR3"));
         Hidden(all, "HID_LUMEN", "Lumen Hulls", ResearchPool.Physics,
@@ -378,11 +442,12 @@ public static class TechContent
         return false;
     }
 
-    // ---- TWINS: the original tree and the core-systems tree overlap in places ----------------------
-    // The same discovery reached from either tree. Researching one COMPLETES the other when that one's
-    // own requirements are met and it isn't much dearer; otherwise it gives the other insight (a discount)
-    // instead — see TechManager.CompleteTwin. Either way there is never a full second bill for the same
-    // idea, and never a free skip up a chain.
+    // ---- TWINS: the original tree and the core-systems tree overlapped in places ----------------------
+    // RETIRED 2026-12-10 (tech tree v2 §2.6): every pair below is now a MERGE — one id is deprecated
+    // (Tech.deprecated, mergedInto the other), never drawn or queued, and TechDatabase.SyncMerged keeps the two
+    // ids researched together for the player and every rival. The array stays for Has() back-compat until a
+    // save-version bump. TwinOf skips pairs with a deprecated side, so CompleteTwin and the research window's
+    // "Same discovery as" line no longer fire for them; they are kept for any future true twin.
     static readonly string[][] Twins =
     {
         new[] { "W1", "EN_AUTOCANNON" },     // Ballistics / Autocannons (70 / 60)
@@ -396,7 +461,17 @@ public static class TechContent
         new[] { "EN_CARGOBAY", "SO_CARGOBAY" }, // Cargo Bays / Freight Haulage (50 / 50), 2026-12-09
     };
 
+    /// The other half of a LIVE twin pair (null for none, and for a pair with a merged, deprecated side).
     public static string TwinOf(string id)
+    {
+        string twin = RawTwinOf(id);
+        if (twin == null) return null;
+        var a = TechDatabase.Get(id);
+        var b = TechDatabase.Get(twin);
+        return (a != null && a.deprecated) || (b != null && b.deprecated) ? null : twin;
+    }
+
+    static string RawTwinOf(string id)
     {
         foreach (var p in Twins)
         {
@@ -406,17 +481,18 @@ public static class TechContent
         return null;
     }
 
-    /// Researched — or its twin is (TwinOf: the same discovery from the other pool). Gates read this.
+    /// Researched — or its twin / merge partner is. Gates read this.
     public static bool Has(string id)
     {
         if (string.IsNullOrEmpty(id)) return true;
         if (TechManager.IsResearched(id)) return true;
-        string twin = TwinOf(id);
+        string twin = RawTwinOf(id);
         return twin != null && TechManager.IsResearched(twin);
     }
 
     /// 2026-12-09: catalogue classes behind the designer's new gates — the Fighter and the Carrier with the
-    /// squadrons (Hangar Bays), the Transport with the Cargo Ship (Cargo Bays). Deliberately NOT in HullTechFor:
+    /// squadrons (Hangar Bays), the Transport with the Cargo Ship (Cargo Bays); 2026-12-10 the Mining Barge
+    /// (Automated Mining) and the Explorer (Long-Haul Drive Theory). Ships already flying are untouched. Deliberately NOT in HullTechFor:
     /// GrantFlownHulls would hand a pre-core-systems campaign the whole cruiser chain for flying Fighters.
     public static string CatalogueTechFor(UnitType t)
     {
@@ -425,6 +501,9 @@ public static class TechContent
             case UnitType.Fighter: return "EN_HANGAR";
             case UnitType.Carrier: return "EN_HANGAR";       // fields strike craft; still needs Battleship Hulls (HullTechFor) too
             case UnitType.Transport: return "EN_CARGOBAY";
+            // 2026-12-10 (tech tree v2 §1.2): the techs whose text promised these classes now really unlock them.
+            case UnitType.Miner: return "I1";              // Automated Mining
+            case UnitType.Explorer: return "E3";           // Long-Haul Drive Theory
             default: return null;
         }
     }

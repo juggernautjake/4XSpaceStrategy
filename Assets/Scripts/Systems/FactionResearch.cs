@@ -67,6 +67,7 @@ public static class FactionResearch
         // Everyone starts with the outline's basics, like the player.
         foreach (var t in TechDatabase.All) if (t.starting) s.researched.Add(t.id);
         s.researched.Add(s.personality == AIPersonality.Energy ? "PH_LASER" : s.personality == AIPersonality.Kinetic ? "EN_AUTOCANNON" : "EN_MISSILE");
+        TechDatabase.SyncMerged(s.researched);   // merged ids ride with their survivors, as for the player
         states[f.id] = s;
         return s;
     }
@@ -91,6 +92,7 @@ public static class FactionResearch
             {
                 s.pools[focus] -= t.cost;
                 s.researched.Add(t.id);
+                TechDatabase.SyncMerged(s.researched);
                 s.current = null;
             }
         }
@@ -99,7 +101,7 @@ public static class FactionResearch
     static int Count(FactionResearchState s, TechBranch br)
     {
         int n = 0;
-        foreach (var id in s.researched) { var t = TechDatabase.Get(id); if (t != null && t.branch == br) n++; }
+        foreach (var id in s.researched) { var t = TechDatabase.Get(id); if (t != null && !t.deprecated && t.branch == br) n++; }
         return n;
     }
 
@@ -129,13 +131,19 @@ public static class FactionResearch
         };
         order.Sort((x, y) => y.need.CompareTo(x.need));
 
+        // Tech tree v2 (2026-12-10): never a merged node, a secret, or another species' civ tech; never past an
+        // exclusive group's cap (two doctrines). A required building is not tracked for rivals, so it is ignored.
+        var prof = FactionAI.ProfileFor(f);
+        int mySpecies = prof != null ? prof.speciesIndex : -1;
         Tech best = null; ResearchPool chosen = order[0].pool;
         foreach (var (pool, _) in order)
         {
             float bestScore = 0f;
             foreach (var t in TechDatabase.All)
             {
-                if (t.Pool != pool || s.researched.Contains(t.id) || t.hidden) continue;
+                if (t.Pool != pool || s.researched.Contains(t.id) || t.deprecated || TechManager.IsSecret(t)) continue;
+                if (t.species >= 0 && t.species != mySpecies) continue;
+                if (!string.IsNullOrEmpty(t.exclusiveGroup) && GroupTaken(s, t) >= TechManager.ExclusiveCap(t.exclusiveGroup)) continue;
                 bool ok = true;
                 foreach (var p in t.prereqs) if (!s.researched.Contains(p)) { ok = false; break; }
                 if (!ok || t.reqSchematics > 0) continue;
@@ -149,15 +157,25 @@ public static class FactionResearch
             : $"{chosen} need (eng {eng:0.0} / soc {soc:0.0} / phy {phy:0.0}), {s.personality} personality";
     }
 
+    // Members of t's exclusive group (other than t) this rival has researched.
+    static int GroupTaken(FactionResearchState s, Tech t)
+    {
+        var members = TechDatabase.GroupMembers(t.exclusiveGroup);
+        if (members == null) return 0;
+        int n = 0;
+        foreach (var m in members) if (m != t && s.researched.Contains(m.id)) n++;
+        return n;
+    }
+
     static float Match(AIPersonality p, Tech t)
     {
         string id = t.id;
         switch (p)
         {
             case AIPersonality.Energy:
-                return id.StartsWith("PH_LASER") || id == "PH_ION" || id.StartsWith("PH_SHIELD") || id.StartsWith("PH_PWR") ? 2f : 1f;
+                return id.StartsWith("PH_LASER") || id == "PH_ION" || id == "PH_PLASMA" || id.StartsWith("PH_SHIELD") || id.StartsWith("PH_PWR") ? 2f : 1f;
             case AIPersonality.Kinetic:
-                return id == "EN_AUTOCANNON" || id == "EN_RAILGUN" || id == "EN_KINETIC2" || id.StartsWith("EN_ARMOR") ? 2f : 1f;
+                return id == "EN_AUTOCANNON" || id == "EN_RAILGUN" || id == "EN_KINETIC2" || id == "EN_KINETIC3" || id == "EN_GAUSS" || id.StartsWith("EN_ARMOR") ? 2f : 1f;
             case AIPersonality.Economic:
                 return id.StartsWith("SO_") || t.branch == TechBranch.Industry || t.branch == TechBranch.Expansion ? 2f : 1f;
             default: return 1f;
@@ -223,7 +241,20 @@ public static class FactionResearch
                 preferredRole = d.preferredRole, current = d.current, lastReason = d.lastReason
             };
             for (int i = 0; i < 3 && d.pools != null && i < d.pools.Count; i++) s.pools[i] = d.pools[i];
-            if (d.researched != null) foreach (var id in d.researched) s.researched.Add(id);
+            if (d.researched != null) foreach (var id in d.researched) if (!string.IsNullOrEmpty(id)) s.researched.Add(id);
+            // Tech tree v2 merges (2026-12-10): the same migration as the player's (TechManager.Import) — a merged
+            // id brings its survivor, and a merged id being studied becomes its survivor (or nothing, if known).
+            TechDatabase.SyncMerged(s.researched);
+            var cur = TechDatabase.Get(s.current);
+            if (cur != null && cur.deprecated)
+            {
+                var surv = TechDatabase.Resolve(s.current);
+                s.current = surv != null && !surv.deprecated && !s.researched.Contains(surv.id) ? surv.id : null;
+                // Rivals pay on completion and Tick doesn't re-check prerequisites: a survivor whose chain this rival
+                // lacks (Ion Drives -> Ion Thrusters) is dropped instead, and Choose picks afresh (nothing is lost).
+                var st = TechDatabase.Get(s.current);
+                if (st != null) foreach (var p in st.prereqs) if (!s.researched.Contains(p)) { s.current = null; break; }
+            }
             states[d.factionId] = s;
         }
     }

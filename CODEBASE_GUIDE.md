@@ -1116,6 +1116,25 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   destroyed, hardpoints unregistered). The key is the "mesh path" `ShipLights` gets: `ShipHardpoints.Register/
   Unregister` keep generated nozzles/guns (≤ 16, round-robin across groups; `Gun.group`) and `For` skips the
   rotation-staleness check for `gen:` keys; `ShipLights.TryMuzzle` restricts a mount to its own battery's guns.
+- **Built ships always show their own design (2026-12-10 audit).** Every path ends in `UnitModelRenderer.Build` →
+  `ShipModelCache.Acquire(u.BuiltDesign, u.designLayout, UnitModelLibrary.CivIndex(u))`: shipyard build (`QueueDesign`
+  snapshots `LayoutSnapshot` into `BuildOrder.designLayout` → `ApplyDesign` → **`OnUnitsChanged` raised again after
+  ApplyDesign** — CreateUnit's own event fired before the design was on the ship, which used to leave every newly built
+  design on class art), refit (same, the Unit keeps its object), Dev Mode instant builds (`CompleteDevBuilds` → the
+  same `AdvanceBuild`), load (`designLayout` restored before the event). `UnitModelRenderer.Rebuild` now rebuilds a
+  model whose look changed under the same Unit (`Model.lookGen/lookLayout/lookCiv/lookLib`, `LookChanged`); it also
+  listens to `ShipDesignLibrary.OnChanged` (a pre-layout ship follows its live design). `UnitModelLibrary.HasModel` is
+  true for every designed ship while generated looks are on (no token fallback when the class has no art).
+  `UnitModelRenderer.ModelSourceLine(u)` = the Dev Mode line in the unit inspector ("Model: generated from <design>
+  (gen:<hash>:<civ>:<rules>, built layout, <race> style)" or "Model: class art because …"). Catalogue hulls (rival
+  garrisons `RivalFleets`, Dev Ctrl+Shift+E squadrons, orbital-structure ships) have no design and stay class art.
+  Setting: `Graphics.DesignedShipLooks` is reset to ON once (`Graphics.DesignedShipLooks.v2` marker) so an old "off"
+  can't keep class art; the Sandbox "Ship looks" row is the same setting.
+- **Designed-ship thumbnails** (`ShipThumbnails.DesignKey(u)` / `DesignKey(design, type)` / `GetDesign`): a second slot set
+  keyed by the `ShipModelCache` key, rendered by the same runner from the cached meshes (`MakeDesign`); the class
+  thumbnail stands in while it renders. `Icon(parent, Unit)`, `Bind(img, Unit)` and `FollowDesign(img, u)` follow the
+  ship (re-keyed on a refit — `ShipThumbView` compares the layout string reference, no per-frame allocation);
+  `Icon(parent, ShipDesign, type, …)` = the shipyard's design cards. Galaxy tokens are only for units without a model.
 - **`UnitModelRenderer.Build`** uses it when `ShipModelGen.Generated && u.FromDesign`. `CivShipStyle` (per-civ
   numbers; optional `Resources/ship-styles.json` overrides). `ProceduralShips` is now only a shim.
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
@@ -1861,6 +1880,40 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   FleetLogisticsLevel`. **Don't use `Tech.With` on new nodes** — it rewrites every effect field and the unlock note.
 - Hidden techs: `TechManager.IsVisible`, `CheckReveals` (CoreSystemsTicker, 4×/s), `Reveal`, `AddInsight` (debris;
   reaching 1 researches it), `Grant` (starting list), saved revealed/insight.
+- **Tech tree v2 data model** (2026-12-10, docs/tech-tree-v2.md, phases A1/A2). New `Tech` fields, all defaulting to
+  "nothing special": `species` (-1 = all; else SpeciesDatabase index), `hiddenMode` (`enum SecretMode { None, Hidden,
+  Mystery }`, append-only), `mysteryHint`, `discoveryKey`, `anchor`, `constellation` (`TechConstellation.*` consts;
+  null in node data = `TechDatabase.DefaultConstellation` (branch + id prefix), filled at Build), `icon`, `badge`, `level`
+  (0 = derived), `deprecated` + `mergedInto`, `exclusiveGroup`, `reqBuilding` (a `SurfaceBuildingType` NAME, resolved at
+  Build into `reqBuildingType`, -1 = none), `buildingBoost` (`(SurfaceBuildingType type, float mult)`, mult 0 = none),
+  `popGrowth`, `affinity` (`(CelestialBodyType type, float add)[]`, an ARRAY: several civ techs boost two world types),
+  `waterNeedCut`, `satisfaction` (SO_MEDIA's channel). `TechEffects` gained `PopGrowthMult`, `WaterNeedCut` (≤ 0.9),
+  `SatisfactionBonus`, `BuildingTechMult(type)` and `AffinityBonus(type)` (per type, capped at `AffinityCap` 0.2) — folded
+  in `Recompute`, **not read anywhere yet (phase A3)**. Node helpers (`TechExtensions`, set one thing each, unlike
+  `With`): `Deprecate(survivor)`, `Exclusive(group)`, `InConstellation(c)`, `AtLevel(n)`.
+  - **Merges** (`deprecated`): never drawn, planned or queued (`IsVisible` false even in Dev Mode), rivals skip them,
+    `Recompute` skips them (the survivor carries the effect). Ids are kept forever. `TechDatabase.FinishBuild` (end of
+    `Build`) rewrites every prereq naming a deprecated id to its survivor (`Resolve` follows `mergedInto` chains).
+    `TechDatabase.SyncMerged(set)` keeps a researched set consistent both ways (merged id ⇒ survivor; survivor ⇒
+    merged ids, so stray `IsResearched("W1")`-style reads still hold) and runs in `Grant`, `MarkResearched`, `Import`,
+    and for rivals in `FactionResearch` (`For`, `Tick`, `Import`). Load migration: `Import` (researched),
+    `ImportQueue` (a queued merged id becomes its survivor keeping `pointsPaid` and its RP progress, or is dropped with
+    `pointsPaid` refunded (a pre-pay-up-front order: its progress) if the survivor is researched/queued; after any
+    mapping `PruneQueue` drops a survivor whose own prerequisites aren't researched or queued), `ImportHidden` (insight moves to the survivor, max),
+    `ImportPlan` (planned merged ids become the survivor; `PrunePlan` then cleans up), `AddInsight` (a debris field on a
+    merged id teaches the survivor), `GrantWithPrereqs`/`Grant` (grant the survivor). `TechContent.TwinOf` now returns
+    null for any pair with a deprecated side (all nine today), so `CompleteTwin` and the window's "Same discovery" line
+    stay quiet; `TechContent.Has` still checks the raw pair.
+  - **Gates** (`TechManager`): `IsVisible` (deprecated never; other species' civ tech no unless researched; a secret —
+    `IsSecret` = `hidden` or `hiddenMode != None` — only once revealed/researched; Dev Mode shows all but merged);
+    `IsMystery(t)` (unrevealed Mystery of your species: the "?" node, phase A8); `OreGateActive` (= `OreGenerator.Enabled`,
+    false today, so `reqOre` is SKIPPED everywhere — the 19 ore-blocked techs are researchable); `SpeciesMet`;
+    `ExclusiveCap(group)` (`DoctrineGroup` "doctrine" = 2, others 1), `ExclusiveTaken(t, countQueued)`, `ExclusiveMet`
+    (researched + queued; a save already over the cap keeps them); `BuildingMet` / `PlayerHasBuilding(type)` (any player
+    world, cached 1 s per type). `OtherGatesMet` (species, ore, schematics, building, exclusive) is shared by `CanQueue`,
+    `CanResearch`, `RequirementsMet` and the plan's `PlanCheck`; `PlannableEver` refuses merged, other-species, unrevealed
+    and exclusive-full techs. `PrereqNames` (reason strings) names an invisible prereq "an undiscovered technology".
+    `Reveal`/`CheckReveals`/`AddInsight` use `IsSecret`, so hiddenMode techs reveal like `hidden` ones.
 - **Research plan** (2026-12-10, `TechManager.Plan`): an ordered list of tech ids on top of the paid queue, so the
   player can lay out a long-term order. `CanPlan`/`PlannableEver`: anything not researched/queued/planned that is
   visible, not an unopened Ancients tech (`AncientsOpen`, also the window's rule) and within the species' ceiling
@@ -1882,6 +1935,17 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   I–III, kinetic/explosive weapons, hangars, planetcracker, bombard, flak/PDC, armour line, bays, deep core mining,
   Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, five FTL methods incl. Warp Drive + FTL II–V (FtlRules), lasers/ion, shields, tracking PD, thruster
   line, power line, science modules), Hidden (crystalline, living, lumen, monolith, stealth, ZPE-link, xeno).
+  **v2 cleanup (2026-12-10, A2):** merged (deprecated → survivor, effect carried): W1→EN_AUTOCANNON, W2→EN_ARMOR1,
+  W3→PH_SHIELD1, W4→PH_PD (−6% build cost), F2→PH_PWR_FUSION (−5% build cost; the surface Fusion Reactor plant is now
+  gated on PH_PWR_FUSION), E1→PH_THR_ION (+12% range), S1→PH_SENS2 (+5% research, +15% survey), E4→PH_FTL_JUMP (its +60%
+  range moved to PH_FTLD3), E7→PH_FTL_WORM (+80% range moved to PH_FTLD5), SO_CARGOBAY→EN_CARGOBAY. W5 reworked
+  (EN_TORPEDO + PH_PWR_AM, no ore; +20% explosive via FamilyTechMult once B5 wires it; block `torpedo_am`). Renames (ids
+  kept): E2 "Stellar Cartography", E3 "Long-Haul Drive Theory", SO_CARGO "Freight Lines", FTL tiers lose "(FTL II)" and
+  carry `level` 2–5. Doctrine first tiers are `exclusiveGroup` "doctrine" (cap 2). New §2.5 techs (ids fixed by the doc;
+  ShipComponents' v2 blocks name them): EN_GAUSS, EN_KINETIC3, PH_LASER3, PH_PLASMA, EN_SWARM, EN_HANGAR2,
+  EN_ARMOR_HARD1/2, EN_ARMOR5, PH_SHIELD3, PH_PD2, PH_PWR_CONTAIN, PH_SENS_ARRAY, SO_CENSUS (popGrowth 0.03), SO_MEDIA
+  (satisfaction 0.05). The in-place upgrades (KINETIC3, LASER3, ARMOR_HARD, CONTAIN, W5) and SO_CENSUS/SO_MEDIA are text
+  + data until B5/A3 wire them.
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
   Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
   unrevealed hidden techs, has focus buttons in its side panel.
@@ -2027,7 +2091,7 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   UpEnergy / UpExplosive / UpPlating / UpReactor / UpSensor / UpFtl`, filled from kind/family when not set). Gates:
   `Unlocked(c)` = `UnlockedFor(c, null)` (player); `UnlockedFor(c, Faction owner)` — player: TechContent.Has or Dev Mode
   + `SpeciesManager.CurrentIndex`; rival: FactionResearch (twins count) + `FactionAI.ProfileFor(f).speciesIndex`. **A tech
-  id not in TechDatabase = locked, even in Dev Mode** (`TechExists`), so blocks name future techs (EN_GAUSS, TR_*, ...)
+  id not in TechDatabase = locked outside Dev Mode** (`TechExists`; Dev Mode unlocks it since 2026-12-10 "Design as"), so blocks name future techs (EN_GAUSS, TR_*, ...)
   and stay hidden until track A adds them. `LockReason(c, owner)` (used by UnitManager.CanBuildDesign), `OwnerHas`,
   `SpeciesIndexOf`, `IsPlayer` (null = player). In-place upgrades: `UpgradeTechs(family)` (kinetic EN_KINETIC2/3; energy
   PH_LASER2/3 + HID_LUMEN; explosive EN_WARHEAD2 + W5; plating EN_ARMOR_HARD1/2; reactor PH_PWR_CONTAIN; sensor PH_SENS2 +
@@ -2143,6 +2207,17 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   design's role. `ConvertArmourTile` prefers a tile touching the same id (drives added later grow one block). Old campaigns keep
   their saved standard designs (no version marker; only the existing regenerate paths apply). Offline JS mirror: scratchpad
   `preview/gen2.mjs` (+ `defaults2d.mjs`, `preview3d.py`).
+- **Dev Mode "Design as" (2026-12-10)** — `ShipDesign.species` (-1 = the owner's species, default; 0..4 SpeciesDatabase).
+  Carried in `LayoutSnapshot` as an optional trailing `|S<n>` (absent when -1, so every older layout and snapshot is
+  unchanged), parsed by `FromLayout`; `ShipDesignDTO.speciesPlus1` (0 = owner's) for the library. A built ship keeps
+  it through `designLayout`; `UnitModelLibrary.DesignSpecies(u)` → `CivFolderFor` / `CivIndex`, so mesh, generated
+  model (cache key = layout hash, so it differs per race), thumbnails and `RaceVfx` all use that race. Designer: the
+  Dev row's "< As <race> >" stepper (`StepDesignAs`, undoable; your own race stores -1); View 3D and the hull thumbnail
+  use `DesignCiv`. Dev Mode lifts EVERY block gate for the player in `ShipComponents.UnlockedFor` (research, species
+  and — new — techs not in TechDatabase yet). Outside Dev Mode the stepper is hidden; `ShipComponents.ForeignSpecies /
+  ForeignBlocksProblem(d, owner)` ("contains Pyrothian blocks (Dev Mode only)") is a designer Problem, a mark in the
+  design list, and a `CanBuildDesign` refusal. A foreign "Design as" race with no foreign blocks is cosmetic and
+  still builds. `ShipComponents.RaceAdjective(i)`.
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
@@ -2167,7 +2242,8 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
 - `TechContent.TwinOf` — old/new tech pairs (`TechManager.CompleteTwin`: completes the twin only if its requirements
   are met and it costs ≤ 1.5x, else ≤ 75% insight); `HullTechFor` gates the catalogue warships (Fighter Mk II/III too)
   in `UnitManager.CanBuildShip`. `TechManager.AddInsight` stops at 90% while requirements are unmet.
-  `TechContent.Has(id)` = researched or its twin is (every designer gate reads it).
+  `TechContent.Has(id)` = researched or its twin is (every designer gate reads it). Since 2026-12-10 every pair is a
+  MERGE (see "Tech tree v2 data model"): `TwinOf` returns null for them; `Has` still checks the raw pair.
 - **Hull / role gates (2026-12-09)** — EVERY designer hull has `HullBalance.unlockTech` and the designer and shipyard
   HIDE unresearched hulls (`ShipDesignLibrary.HullUnlocked`); roles can be gated too (`RoleBalance.unlockTech`,
   `RoleUnlocked`, `UnlockedRolesFor`, `DefaultRole`; `DesignUnlocked(d, out tech)` = hull AND role). Start set
@@ -2179,7 +2255,8 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   (EN_CARGOBAY, Eng tier 1, 50, needs EN_HULL1) twinned with **Freight Haulage** (SO_CARGOBAY, Society tier 1, 50,
   needs SO_STORAGE) unlocks the `Cargo` hull (flies as `Transport`), the `bay_cargo` part (`ComponentDef.cargo`)
   and the catalogue Transport; a designed transport's supply = `supplyBonus` × `ShipBays.CargoFactor` (bays / 2, ≤ 1.5;
-  catalogue ×1, read by `StationEffects`). Catalogue gates: `TechContent.CatalogueTechFor` (NOT `HullTechFor`, so
+  catalogue ×1, read by `StationEffects`). Catalogue gates: `TechContent.CatalogueTechFor` (2026-12-10 also Miner → I1,
+  Explorer → E3) (NOT `HullTechFor`, so
   `GrantFlownHulls` can't hand an old campaign the cruiser chain), `CatalogueHidden` (design-only or unresearched:
   skipped by ShipyardWindow / InspectorFacilityTabs; `UnitInfo.designOnly`). Civilian default designs:
   `ShipDesignLibrary.CivilianPayload` + `GenerateCivilian` (drives, fission, 2 sensors / construction / cargo bays, no
@@ -2298,7 +2375,10 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
 - **DebrisManager** — `CombatManager.Destroy` spawns a field; nearby `canResearch` ships study it → insight toward its
   tech or points to its pool.
 - **FactionResearch** — rivals' own pools and tree; need-scored pool choice × personality (Balanced/Energy/Kinetic/
-  Economic); preferred ship role.
+  Economic); preferred ship role. `Choose` skips merged, secret (`TechManager.IsSecret`) and other-species techs (the
+  rival's `FactionAI.Profile.speciesIndex`) and respects exclusive caps (`GroupTaken`); `reqBuilding` is ignored for
+  rivals. Researched sets go through `TechDatabase.SyncMerged`; `Import` also maps a merged `current` to its survivor
+  (or clears it if the rival lacks the survivor's prerequisites; `Choose` picks again).
 - **CoreSystems** — `NewGame`, `Capture/Apply` (`SaveGame.core`, `CoreSystemsDTO.present` false in old saves),
   `CoreSystemsTicker` (game-time tick; `ResetClock()` after a load, ≤ 2 days per frame).
 - **SandboxWindow** (Dev Mode; Designer's Sandbox button or Ctrl+Shift+B) — balance sliders, hull/role editing,

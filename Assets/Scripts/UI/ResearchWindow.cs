@@ -1855,7 +1855,7 @@ public class ResearchWindow : MonoBehaviour
             }
             if (t.minEmpireLevel > 1)
                 req.Add($"<color=#{(EmpireTech.Level >= t.minEmpireLevel ? "4DFF6E" : "FF6659")}>Empire Tech Level {t.minEmpireLevel}</color>");
-            if (t.reqOre != OreType.None)
+            if (t.reqOre != OreType.None && TechManager.OreGateActive)   // ores off: the gate is skipped (tech tree v2)
                 req.Add($"<color=#{(ResearchManager.IsDiscovered(t.reqOre) ? "4DFF6E" : "FF6659")}>{OreDatabase.Get(t.reqOre).displayName} discovered</color>");
             if (t.reqSchematics > 0)
                 req.Add($"<color=#{(AncientLore.SchematicsFound >= t.reqSchematics ? "4DFF6E" : "FF6659")}>" +

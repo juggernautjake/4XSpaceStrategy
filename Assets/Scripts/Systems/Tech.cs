@@ -10,6 +10,29 @@ using UnityEngine;
 public enum TechBranch { Foundations, Warfare, Science, Expansion, Exploration, Industry, Doctrine, Ancients,
     Logistics, Hulls, Weapons, Defense, Propulsion, Power, Sensors, Hidden }
 
+/// Tech tree v2 (docs/tech-tree-v2.md §2.3): how a SECRET tech hides. None = an ordinary tech (the older
+/// `hidden` flag still works as it always did). Hidden = not in the tree at all until revealed. Mystery = a
+/// "?" node in its constellation slot until revealed (TechManager.IsMystery; the window draws it, phase A8).
+/// Append only.
+public enum SecretMode { None, Hidden, Mystery }
+
+/// The display constellations of the v2 layout (§2.1) — Tech.constellation holds one of these. Defaulted by
+/// TechDatabase.DefaultConstellation (branch + id prefix) when a node doesn't name one.
+public static class TechConstellation
+{
+    // Engineering
+    public const string HullsFleet = "Hulls & Fleet", Weapons = "Weapons", Defense = "Defense",
+                        BaysMining = "Bays & Mining", IndustryYards = "Industry & Yards";
+    // Physics
+    public const string SensorsScience = "Sensors & Science", Power = "Power", Propulsion = "Propulsion",
+                        Ftl = "FTL", EnergyShields = "Energy Weapons & Shields";
+    // Society
+    public const string Logistics = "Logistics", CitiesAdmin = "Cities & Admin", Terraforming = "Terraforming",
+                        ExpansionLife = "Expansion & Life", Doctrine = "Doctrine";
+    // Cross-pool (drawn in the player's pool colour)
+    public const string Species = "Species", AncientsSecrets = "Ancients & Secrets";
+}
+
 // A single node in the tech tree. Researching it spends Research Points and applies its persistent,
 // stacking effects to the empire. Nodes require their prerequisite node(s), a minimum empire Tech
 // Level, and optionally that a particular ore has been discovered in the field.
@@ -56,6 +79,49 @@ public class Tech
     public int sensorTier;       // sensors level this reaches (re-surveys need DesignBalance.resurveySensorTier)
     public int fleetLogistics;   // +1 Fleet Logistics level: support capacity and designer interior space
 
+    // ---- Tech tree v2 (2026-12-10, docs/tech-tree-v2.md, phase A1) --------------------------------
+    // Every field defaults to "nothing special", so a node that names none of them behaves exactly as before.
+    /// -1 = every species; else the SpeciesDatabase index whose civ tech this is (§2.4). Other species'
+    /// techs are invisible (TechManager.IsVisible), unqueueable, and rivals only study their own.
+    public int species = -1;
+    /// Secret mode (§2.3). Extends `hidden` / `revealWhen` / `revealHint`; Reveal works for both.
+    public SecretMode hiddenMode = SecretMode.None;
+    /// The vague lore line a Mystery node shows instead of anything real ("It survived the star. How?").
+    public string mysteryHint;
+    /// The discovery event key that reveals it (TechDiscovery, phase A5), e.g. "derelict:BlackHole".
+    public string discoveryKey;
+    /// A secret's slot in the layout: the constellation (optionally ":" + a neighbour id) it sits beside.
+    public string anchor;
+    /// Display constellation (TechConstellation.*). Null in the node data = TechDatabase.DefaultConstellation,
+    /// filled in at Build, so it is never null at run time.
+    public string constellation;
+    /// Icon overrides (TechIcons, phase A6): a glyph name / badge glyph name. Null = the keyword rules.
+    public string icon;
+    public string badge;
+    /// Level shown on the icon (Roman numeral badge). 0 = derived (TechIcons.LevelOf: name suffix or chain).
+    public int level;
+    /// Merged away (§2.6): never drawn, searched, queued or planned; rivals skip it; Recompute skips it. The
+    /// id is KEPT forever (saves). Researching `mergedInto` marks this id researched too, and a save holding
+    /// this id is given `mergedInto` (TechDatabase.SyncMerged), so any stray IsResearched(oldId) still holds.
+    public bool deprecated;
+    public string mergedInto;
+    /// Mutually exclusive set (§2.6): at most TechManager.ExclusiveCap(group) members researched or queued.
+    public string exclusiveGroup;
+    /// A SurfaceBuildingType NAME that must stand on any of the player's worlds ("needs a Magma Forge").
+    /// Resolved once at Build into reqBuildingType (-1 = none / unknown name).
+    public string reqBuilding;
+    public int reqBuildingType = -1;
+    /// Multiplies that building type's output (TechEffects.BuildingTechMult). mult 0 = no boost.
+    public (SurfaceBuildingType type, float mult) buildingBoost;
+    /// +fraction population growth (TechEffects.PopGrowthMult).
+    public float popGrowth;
+    /// +habitability ceiling per world type for the player's species (TechEffects.AffinityBonus). Null = none.
+    public (CelestialBodyType type, float add)[] affinity;
+    /// Fraction off the species' water need (TechEffects.WaterNeedCut).
+    public float waterNeedCut;
+    /// +fraction satisfaction (TechEffects.SatisfactionBonus) — Public Broadcasts (§2.5, SO_MEDIA).
+    public float satisfaction;
+
     // Research capacity this project occupies while it is being studied — the research-side twin of a
     // hull's build power. Derived from its point cost, so a cheap node is something a single small lab
     // can take on while a 480 RP precursor project needs most of your laboratories at once.
@@ -93,12 +159,60 @@ public static class TechEffects
     public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
     public static int FleetLogisticsLevel = 0;
 
+    // ---- Tech tree v2 hooks (2026-12-10, phase A1). Aggregated here; READ by phase A3 (one place each). ----
+    /// Population growth multiplier (Population / CityGrowth growth step).
+    public static float PopGrowthMult = 1f;
+    /// Fraction off the player species' water need (WaterSupply: waterNeed × (1 − cut)). 0..0.9.
+    public static float WaterNeedCut = 0f;
+    /// +fraction satisfaction (Satisfaction, one add).
+    public static float SatisfactionBonus = 0f;
+    /// Per world type, at most this much habitability ceiling from techs (tech-tree-v2 A3 risk note).
+    public const float AffinityCap = 0.2f;
+
+    static float[] buildingMult;   // by SurfaceBuildingType ordinal; 1 = no boost
+    static float[] affinityAdd;    // by CelestialBodyType ordinal; 0 = none
+
+    /// Output multiplier for one building type from researched techs (Tech.buildingBoost). 1 = none.
+    public static float BuildingTechMult(SurfaceBuildingType t)
+    {
+        int i = (int)t;
+        return buildingMult != null && i >= 0 && i < buildingMult.Length ? buildingMult[i] : 1f;
+    }
+
+    /// Habitability ceiling added for the player's species on a world type (Tech.affinity), capped.
+    public static float AffinityBonus(CelestialBodyType t)
+    {
+        int i = (int)t;
+        return affinityAdd != null && i >= 0 && i < affinityAdd.Length ? affinityAdd[i] : 0f;
+    }
+
+    /// Recompute only.
+    public static void MulBuilding(SurfaceBuildingType t, float mult)
+    {
+        int i = (int)t;
+        if (buildingMult != null && i >= 0 && i < buildingMult.Length && mult > 0f) buildingMult[i] *= mult;
+    }
+
+    /// Recompute only.
+    public static void AddAffinity(CelestialBodyType t, float add)
+    {
+        int i = (int)t;
+        if (affinityAdd != null && i >= 0 && i < affinityAdd.Length)
+            affinityAdd[i] = Mathf.Min(AffinityCap, affinityAdd[i] + add);
+    }
+
     public static void Reset()
     {
         ResearchRateMult = 1f; BuildCostMult = 1f; BuildTimeMult = 1f;
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
         CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
+        PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f;
+        // Sized once (enum lengths never shrink: both enums are append-only), then refilled in place.
+        if (buildingMult == null) buildingMult = new float[System.Enum.GetValues(typeof(SurfaceBuildingType)).Length];
+        if (affinityAdd == null) affinityAdd = new float[System.Enum.GetValues(typeof(CelestialBodyType)).Length];
+        for (int i = 0; i < buildingMult.Length; i++) buildingMult[i] = 1f;
+        for (int i = 0; i < affinityAdd.Length; i++) affinityAdd[i] = 0f;
     }
 }
 
@@ -149,40 +263,48 @@ public static class TechDatabase
         _all.Add(T("F1", "Applied Materials", TechBranch.Foundations, 1, 60, 1, null,
             "Stronger structural alloys. The root of the warfare and industry branches.")
             .With(oreYield: 0.15f));
+        // MERGED 2026-12-10 (tech tree v2 §2.6) — ids are kept forever for saves; Deprecate() hides the node, and
+        // its survivor carries its effect (Fusion Reactors now has the -5% build cost). TechDatabase.SyncMerged
+        // keeps IsResearched("F2") true for anyone with Fusion Reactors (and any stray read of the old id).
         _all.Add(T("F2", "Fusion Power", TechBranch.Foundations, 1, 80, 1, new[] { "F1" },
             "Reliable fusion reactors power your colonies and drives.")
-            .With(buildCostCut: 0.05f));
+            .With(buildCostCut: 0.05f).Deprecate("PH_PWR_FUSION"));
         _all.Add(T("F3", "Computing Cores", TechBranch.Foundations, 1, 90, 1, new[] { "F1" },
-            "Faster laboratories and control systems.")
+            "Faster laboratories and control systems: every bench computer and every ship's fire-control core runs a generation ahead.")
             .With(researchRate: 0.15f));
-        _all.Add(T("F4", "Orbital Construction", TechBranch.Foundations, 2, 120, 2, new[] { "F1", "F2" },
-            "Build in orbit — enables level-2 shipyards and medium hulls.")
-            .With(buildTimeCut: 0.10f, unlock: "Enables medium hulls (Frigate, Miner, Hauler) once shipyards allow."));
+        _all.Add(T("F4", "Orbital Construction", TechBranch.Foundations, 2, 120, 2, new[] { "F1", "PH_PWR_FUSION" },
+            "Build in orbit: cranes, tethers and pressure docks that let a hull be assembled where it will fly.")
+            .With(buildTimeCut: 0.10f, unlock: "-10% build time. Prerequisite of Modular Shipyards."));
 
         // ---- Warfare (unlock-focused; hulls arrive with the ship roster) ----
+        // W1-W4 MERGED 2026-12-10 into the core-systems nodes they duplicated (tech tree v2 §2.6). Ids kept.
         _all.Add(T("W1", "Ballistics", TechBranch.Warfare, 1, 70, 1, new[] { "F1" },
-            "Mass-driver weaponry.").With(unlock: "Same discovery as Autocannons (completes it, or discounts it). Warship classes come from the Hulls line."));
+            "Mass-driver weaponry.").With(unlock: "Merged into Autocannons.").Deprecate("EN_AUTOCANNON"));
         _all.Add(T("W2", "Armour Plating", TechBranch.Warfare, 1, 90, 1, new[] { "W1" },
-            "Ablative hull armour for your warships.").With(unlock: "Opens War Doctrine and the Warfare line."));
+            "Ablative hull armour for your warships.").With(unlock: "Merged into Composite Armor.").Deprecate("EN_ARMOR1"));
         _all.Add(T("W3", "Energy Shields", TechBranch.Warfare, 2, 140, 2, new[] { "W2", "F2" },
-            "Deflector shields absorb incoming fire.").With(unlock: "Same discovery as Deflector Shields (completes it, or discounts it)."));
+            "Deflector shields absorb incoming fire.").With(unlock: "Merged into Deflector Shields.").Deprecate("PH_SHIELD1"));
         _all.Add(T("W4", "Point-Defence Grids", TechBranch.Warfare, 2, 160, 2, new[] { "W3" },
             "Automated close-in batteries swat down strike craft and missiles before they land, and the fire-control computers make every hull cheaper to fit out.")
-            .With(buildCostCut: 0.06f, unlock: "Hardens warships and stations against strike craft."));
-        var w5 = T("W5", "Antimatter Warheads", TechBranch.Warfare, 3, 300, 4, new[] { "W3" },
-            "Warheads that annihilate rather than explode. Fearsomely expensive, and nothing survives contact with them.");
-        w5.reqOre = OreType.Helium3;
-        _all.Add(w5.With(unlock: "Enables the Dreadnought's main battery."));
-        _all.Add(T("W6", "Adaptive Damage Control", TechBranch.Warfare, 3, 260, 3, new[] { "W4", "I3" },
+            .With(buildCostCut: 0.06f, unlock: "Merged into Tracking Point Defense.").Deprecate("PH_PD"));
+        // W5 REWORKED 2026-12-10 (§1.2): was effect-less, promised a Dreadnought battery that was never built, and
+        // was ore-gated (unreachable). Now an in-place explosive upgrade with its own torpedo block (torpedo_am).
+        _all.Add(T("W5", "Antimatter Warheads", TechBranch.Warfare, 3, 300, 4, new[] { "EN_TORPEDO", "PH_PWR_AM" },
+            "Warheads that annihilate rather than explode: a speck of antimatter in a magnetic bottle, fearsomely expensive, and nothing survives contact with it.")
+            .With(unlock: "Explosive weapons +20% damage. Designer: Antimatter Torpedo (very heavy, very slow).")
+            .InConstellation(TechConstellation.Weapons));
+        _all.Add(T("W6", "Adaptive Damage Control", TechBranch.Warfare, 3, 260, 3, new[] { "PH_PD", "I3" },
             "Self-sealing hulls and drone repair swarms — your fleet stops needing a drydock for every scratch.")
             .With(buildTimeCut: 0.08f, unlock: "Warships repair themselves in the field."));
 
         // ---- Science ----
+        // S1 MERGED 2026-12-10 into Sensors II, which now carries its +5% research and +15% survey speed (§2.6).
         _all.Add(T("S1", "Deep Sensors", TechBranch.Science, 1, 70, 1, new[] { "F3" },
-            "Sharper survey scanners; every survey reads its world faster.").With(researchRate: 0.05f, surveySpeed: 0.15f));
+            "Sharper survey scanners; every survey reads its world faster.").With(researchRate: 0.05f, surveySpeed: 0.15f)
+            .Deprecate("PH_SENS2"));
         _all.Add(T("S2", "Laboratory Networks", TechBranch.Science, 2, 110, 2, new[] { "F3" },
-            "Linked research labs across your colonies.").With(researchRate: 0.25f));
-        _all.Add(T("S3", "Xenoarchaeology", TechBranch.Science, 2, 150, 2, new[] { "S1" },
+            "Linked research labs across your colonies: one experiment's results reach every other bench by morning.").With(researchRate: 0.25f));
+        _all.Add(T("S3", "Xenoarchaeology", TechBranch.Science, 2, 220, 2, new[] { "PH_SENS2" },   // 150 -> 220 2026-12-10: its prereq became Sensors II (200)
             "Study ancient ruins — the door to precursor secrets.").With(researchRate: 0.10f, unlock: "Opens the Ancients research path."));
         var s4 = T("S4", "Exotic Matter Studies", TechBranch.Science, 3, 220, 3, new[] { "S2" },
             "Harness exotic ores — enables level-3 research facilities."); s4.reqOre = OreType.Neutronium;
@@ -203,8 +325,10 @@ public static class TechDatabase
         _all.Add(s7.With(researchCap: 1, researchRate: 0.15f, unlock: "+1 research capacity at every research centre you own."));
 
         // ---- Expansion & Terraforming ----
-        _all.Add(T("X1", "Closed-Loop Life Support", TechBranch.Expansion, 1, 80, 1, new[] { "F2" },
-            "Self-sustaining colonies; cheaper city founding.").With(terraCeiling: 5f));
+        // X1 was behind Fusion Power (F2, T1 80). F2 merged into Fusion Reactors (T2 150), which would have made the root of
+        // all colonisation and terraforming a T2 node and cascaded cost rises down X2..X6. It sits behind F2's own prereq instead.
+        _all.Add(T("X1", "Closed-Loop Life Support", TechBranch.Expansion, 1, 80, 1, new[] { "F1" },
+            "Self-sustaining colonies: air, water and food recycled so tightly that a dome needs almost nothing from outside.").With(terraCeiling: 5f));
         _all.Add(T("X2", "Atmospheric Processing", TechBranch.Expansion, 2, 130, 2, new[] { "X1" },
             "Generate breathable atmospheres on hostile worlds.").With(terraCeiling: 12f));
         var x3 = T("X3", "Hydrosphere Seeding", TechBranch.Expansion, 2, 150, 2, new[] { "X2" },
@@ -213,7 +337,8 @@ public static class TechDatabase
         _all.Add(T("X4", "Climate Engineering", TechBranch.Expansion, 2, 190, 2, new[] { "X2" },
             "Orbital mirrors and shades tune a world's temperature.").With(terraCeiling: 12f, terraSpeed: 0.25f));
         _all.Add(T("X5", "Xeno-Adaptation", TechBranch.Expansion, 3, 260, 3, new[] { "X3", "X4" },
-            "Adapt your colonists to harsher worlds.").With(terraCeiling: 10f, terraSpeed: 0.35f, unlock: "Enables the Colony Ship Mk II."));
+            "Adapt your colonists to harsher worlds: gene therapies, pressure-tolerant lungs and a diet that the local chemistry can supply.")
+            .With(terraCeiling: 10f, terraSpeed: 0.35f));
 
         // ---- Terraforming projects ----
         // Each node below unlocks specific PLANETARY ENGINEERING PROJECTS (see Terraforming.cs). A
@@ -233,7 +358,7 @@ public static class TechDatabase
         x8.reqOre = OreType.Adamantine;
         _all.Add(x8.With(terraCeiling: 6f, unlock: "PROJECTS: Tap the Deep Aquifers · Core Heat Extraction (calm a volcanic world)."));
 
-        _all.Add(T("X14", "Directed Ecopoiesis", TechBranch.Expansion, 2, 230, 3, new[] { "X2", "S1" },
+        _all.Add(T("X14", "Directed Ecopoiesis", TechBranch.Expansion, 2, 230, 3, new[] { "X2", "PH_SENS2" },
             "Purpose-built life — bacteria that make soil out of rock, algae that flood a sky with oxygen, forests that hold a climate steady without any help from you.")
             .With(terraCeiling: 8f, terraSpeed: 0.20f, unlock: "PROJECTS: Microbial Seeding · Oxygen Cascade · Forest Seeding."));
 
@@ -242,7 +367,7 @@ public static class TechDatabase
         x10.reqOre = OreType.Neutronium;
         _all.Add(x10.With(terraCeiling: 8f, unlock: "PROJECTS: Rotational Acceleration · Rotational Braking · Axial Correction."));
 
-        var x11 = T("X11", "Magnetospheric Engineering", TechBranch.Expansion, 3, 340, 4, new[] { "X8", "F2" },
+        var x11 = T("X11", "Magnetospheric Engineering", TechBranch.Expansion, 3, 340, 4, new[] { "X8", "PH_PWR_FUSION" },
             "Give a dead world a magnetic field again — either by restarting its core or by hanging an artificial one in front of it. Without this, every atmosphere you build is eventually stripped away.");
         x11.reqOre = OreType.Neutronium;
         _all.Add(x11.With(terraCeiling: 10f, unlock: "PROJECTS: Core Ignition · Magnetospheric Shield."));
@@ -279,36 +404,48 @@ public static class TechDatabase
         _all.Add(x12.With(terraCeiling: 15f, unlock: "PROJECTS: Shellworld Construction (settle a gas giant) · Gravity Anchors."));
 
         // ---- Exploration (drives that extend travel range, stacking with empire level) ----
+        // E1 / E4 / E7 MERGED 2026-12-10 (§2.6). Ion Drives' +12% range moved to Ion Thrusters. The Jump Drives
+        // (+60%) and Wormhole Cartography (+80%) range bonuses are NOT method bonuses any more: they moved to the
+        // FTL tiers (FTL III / FTL V), which improve every method, so a jump player doesn't get them alone.
         _all.Add(T("E1", "Ion Drives", TechBranch.Exploration, 1, 60, 1, new[] { "F2" },
-            "Efficient ion propulsion — more range on every ship.").With(rangeMult: 0.12f, unlock: "Enables the Scout Mk II."));
-        _all.Add(T("E2", "Long-Range Scanners", TechBranch.Exploration, 1, 90, 1, new[] { "E1" },
-            "See farther; find more points of interest.").With(rangeMult: 0.05f));
-        _all.Add(T("E3", "Warp Coils", TechBranch.Exploration, 2, 160, 2, new[] { "E1" },
-            "Warp-assisted travel greatly extends fleet range.").With(rangeMult: 0.35f, unlock: "Enables the Explorer."));
+            "Efficient ion propulsion — more range on every ship.").With(rangeMult: 0.12f, unlock: "Merged into Ion Thrusters.")
+            .Deprecate("PH_THR_ION"));
+        // Renamed 2026-12-10 (was "Long-Range Scanners", easily confused with the Sensors I-IV line). Id kept.
+        // Tier 1 / 90 -> tier 2 / 180 2026-12-10: its prereq became Ion Thrusters (T2 160) when Ion Drives (E1) merged.
+        _all.Add(T("E2", "Stellar Cartography", TechBranch.Exploration, 2, 180, 2, new[] { "PH_THR_ION" },
+            "Star charts, gravity maps and drift tables: navigators plot shorter, safer courses and find more worth visiting on the way.").With(rangeMult: 0.05f));
+        // Renamed 2026-12-10 (was "Warp Coils", confused with the Warp Drive method and the Warp Coil block). Id kept.
+        _all.Add(T("E3", "Long-Haul Drive Theory", TechBranch.Exploration, 2, 160, 2, new[] { "PH_THR_ION" },
+            "Drive cycles, fuel budgets and crew rotations for voyages measured in months: every fleet reaches much further from home.")
+            .With(rangeMult: 0.35f, unlock: "Shipyard: the Explorer (long-range survey ship)."));
         var e4 = T("E4", "Jump Drives", TechBranch.Exploration, 3, 280, 3, new[] { "E3" },
             "Near-instant jumps across vast distances."); e4.reqOre = OreType.Helium3;
-        _all.Add(e4.With(rangeMult: 0.60f));
-        _all.Add(T("E5", "Autonomous Survey Drones", TechBranch.Exploration, 2, 140, 2, new[] { "E2", "S1" },
+        _all.Add(e4.With(rangeMult: 0.60f, unlock: "Merged into Jump Drive.").Deprecate("PH_FTL_JUMP"));
+        _all.Add(T("E5", "Autonomous Survey Drones", TechBranch.Exploration, 2, 220, 2, new[] { "E2", "PH_SENS2" },   // 140 -> 220: behind Sensors II (200) since S1 merged
             "Every scout carries a swarm of drones that fan out and map a world in a fraction of the time a crew would need.")
-            .With(researchRate: 0.08f, surveySpeed: 0.35f, unlock: "Surveys finish markedly faster."));
+            .With(researchRate: 0.08f, surveySpeed: 0.35f, unlock: "Designer: Survey Drone Bay, on the Sensors tab (survey speed, anomaly discovery chance)."));
         _all.Add(T("E6", "Self-Sufficient Hulls", TechBranch.Exploration, 2, 190, 3, new[] { "E3", "X1" },
             "Closed-loop life support and fuel scoops aboard every ship — your fleet stops needing to come home.")
-            .With(rangeMult: 0.22f, unlock: "Ships endure far longer on hostile worlds."));
+            .With(rangeMult: 0.22f));
         var e7 = T("E7", "Wormhole Cartography", TechBranch.Exploration, 3, 420, 6, new[] { "E4" },
             "Chart the natural folds in space that were always there, and step between stars through them.");
         e7.reqOre = OreType.Neutronium;
-        _all.Add(e7.With(rangeMult: 0.80f, unlock: "The galaxy stops being a place you cross and becomes a place you step through."));
+        _all.Add(e7.With(rangeMult: 0.80f, unlock: "Merged into Wormhole Generators.").Deprecate("PH_FTL_WORM"));
 
         // ---- Industry ----
+        // 2026-12-10: the Miner and the Explorer are gated on the techs whose text promised them
+        // (TechContent.CatalogueTechFor). The "Hauler", "Scout Mk II", "Colony Ship Mk II" and "Mk III refits"
+        // sentences are gone: no such gate exists (the Transport is Cargo Bays').
         _all.Add(T("I1", "Automated Mining", TechBranch.Industry, 1, 70, 1, new[] { "F1" },
-            "Robotic miners boost every ore and metal yield.").With(oreYield: 0.25f, unlock: "Enables the Miner ship."));
+            "Robotic miners boost every ore and metal yield.").With(oreYield: 0.25f, unlock: "Shipyard: the Mining Barge."));
         _all.Add(T("I2", "Refineries", TechBranch.Industry, 1, 110, 1, new[] { "I1" },
-            "Efficient refining lowers build costs.").With(buildCostCut: 0.10f, unlock: "Enables the Hauler. Unlocks the Refinery: the mines' support building (+20% to Mines in its area)."));
+            "Efficient refining lowers build costs: cleaner metal, less scrap, fewer parts rejected at the yard.")
+            .With(buildCostCut: 0.10f, unlock: "Unlocks the Refinery: the mines' support building (+20% to Mines in its area)."));
         _all.Add(T("I3", "Modular Shipyards", TechBranch.Industry, 2, 150, 2, new[] { "I2", "F4" },
             "Prefabricated modules speed construction; enables level-3 shipyards.").With(buildTimeCut: 0.15f));
         var i4 = T("I4", "Nanofabrication", TechBranch.Industry, 3, 240, 3, new[] { "I3" },
             "Atom-precise fabrication makes even capital hulls cheap."); i4.reqOre = OreType.Adamantine;
-        _all.Add(i4.With(buildCostCut: 0.15f, buildTimeCut: 0.10f, unlock: "Enables Mk III refits."));
+        _all.Add(i4.With(buildCostCut: 0.15f, buildTimeCut: 0.10f));
 
         // ---- Shipyard build power (parallel construction) ----
         // These are the "extra power here and there" line: each adds a slipway to EVERY shipyard you own,
@@ -327,38 +464,40 @@ public static class TechDatabase
         // ---- Doctrines (strategic paths — commit resources toward a way of playing) ----
         // Each doctrine is a strong, focused investment. They are deliberately expensive; you can afford
         // to follow only one or two deeply, shaping your empire toward war, science, exploration,
-        // expansion or prosperity.
-        _all.Add(T("D_WAR", "War Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "W2" },
+        // expansion or prosperity. Since 2026-12-10 that is a rule, not advice: the five first tiers are an
+        // exclusive group capped at two (TechManager.ExclusiveCap). Second tiers need their own first tier, so
+        // they inherit the limit. A save that already holds three keeps them (the cap only blocks new ones).
+        _all.Add(T("D_WAR", "War Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "EN_ARMOR1" },
             "Put the empire on a war footing: militarized shipyards turn out warships far faster.")
-            .With(buildTimeCut: 0.15f, unlock: "War focus. Deepen with Total-War Mobilization."));
+            .With(buildTimeCut: 0.15f, unlock: "War focus. Deepen with Total-War Mobilization. Doctrine: you may follow at most two.").Exclusive(TechManager.DoctrineGroup));
         _all.Add(T("D_WAR2", "Total-War Mobilization", TechBranch.Doctrine, 3, 340, 4, new[] { "D_WAR" },
             "A war economy: mass-produced fleets, cheaper and quicker to build.")
             .With(buildTimeCut: 0.15f, buildCostCut: 0.12f));
 
         _all.Add(T("D_SCI", "Science Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "S2" },
             "Enshrine research above all: your laboratories work markedly faster.")
-            .With(researchRate: 0.30f, unlock: "Science focus. Deepen with Grand Unified Theory."));
+            .With(researchRate: 0.30f, unlock: "Science focus. Deepen with Grand Unified Theory. Doctrine: you may follow at most two.").Exclusive(TechManager.DoctrineGroup));
         _all.Add(T("D_SCI2", "Grand Unified Theory", TechBranch.Doctrine, 3, 340, 4, new[] { "D_SCI" },
             "A civilization organized around discovery — research pours in.")
             .With(researchRate: 0.45f));
 
         _all.Add(T("D_EXP", "Exploration Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "E2" },
             "A culture of pathfinders: every ship reaches substantially farther.")
-            .With(rangeMult: 0.30f, unlock: "Exploration focus. Deepen with Boundless Frontier."));
+            .With(rangeMult: 0.30f, unlock: "Exploration focus. Deepen with Boundless Frontier. Doctrine: you may follow at most two.").Exclusive(TechManager.DoctrineGroup));
         _all.Add(T("D_EXP2", "Boundless Frontier", TechBranch.Doctrine, 3, 340, 4, new[] { "D_EXP" },
             "No horizon is out of reach — fleets range across the galaxy.")
             .With(rangeMult: 0.50f));
 
         _all.Add(T("D_TER", "Expansion Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "X2" },
             "Bend every world to habitability: terraforming reaches higher and finishes sooner.")
-            .With(terraCeiling: 12f, terraSpeed: 0.30f, unlock: "Expansion focus. Deepen with Worldshaping."));
+            .With(terraCeiling: 12f, terraSpeed: 0.30f, unlock: "Expansion focus. Deepen with Worldshaping. Doctrine: you may follow at most two.").Exclusive(TechManager.DoctrineGroup));
         _all.Add(T("D_TER2", "Worldshaping", TechBranch.Doctrine, 3, 340, 4, new[] { "D_TER" },
             "Routine planetary engineering makes even dead worlds gardens.")
             .With(terraCeiling: 15f, terraSpeed: 0.40f));
 
         _all.Add(T("D_PROS", "Prosperity Doctrine", TechBranch.Doctrine, 2, 200, 2, new[] { "I2" },
             "A doctrine of peace and plenty: richer yields and cheaper construction.")
-            .With(oreYield: 0.25f, buildCostCut: 0.10f, unlock: "Prosperity focus. Deepen with Post-Scarcity Economy."));
+            .With(oreYield: 0.25f, buildCostCut: 0.10f, unlock: "Prosperity focus. Deepen with Post-Scarcity Economy. Doctrine: you may follow at most two.").Exclusive(TechManager.DoctrineGroup));
         _all.Add(T("D_PROS2", "Post-Scarcity Economy", TechBranch.Doctrine, 3, 340, 4, new[] { "D_PROS" },
             "Automation and abundance: everything you build costs a fraction.")
             .With(oreYield: 0.30f, buildCostCut: 0.18f));
@@ -393,6 +532,130 @@ public static class TechDatabase
 
         _byId = new Dictionary<string, Tech>();
         foreach (var t in _all) _byId[t.id] = t;
+        FinishBuild();
+    }
+
+    // ---- Tech tree v2 (2026-12-10, docs/tech-tree-v2.md §2.6, phase A1) ------------------------------
+    static readonly List<Tech> _deprecated = new List<Tech>();
+    static readonly Dictionary<string, List<Tech>> _groups = new Dictionary<string, List<Tech>>();
+
+    /// One pass after every node exists: rewrite prerequisites that name a deprecated id to its survivor (so
+    /// no content can reintroduce a merged node), resolve reqBuilding names, default constellations, and
+    /// index the deprecated list and exclusive groups.
+    static void FinishBuild()
+    {
+        _deprecated.Clear(); _groups.Clear();
+        var fixedPre = new List<string>();
+        foreach (var t in _all)
+        {
+            if (t.deprecated) _deprecated.Add(t);
+            if (!string.IsNullOrEmpty(t.exclusiveGroup) && !t.deprecated)
+            {
+                if (!_groups.TryGetValue(t.exclusiveGroup, out var members)) { members = new List<Tech>(); _groups[t.exclusiveGroup] = members; }
+                members.Add(t);
+            }
+            if (string.IsNullOrEmpty(t.constellation)) t.constellation = DefaultConstellation(t);
+            t.reqBuildingType = -1;
+            if (!string.IsNullOrEmpty(t.reqBuilding)
+                && System.Enum.TryParse(t.reqBuilding, out SurfaceBuildingType bt)) t.reqBuildingType = (int)bt;
+
+            if (t.prereqs == null || t.prereqs.Length == 0) continue;
+            bool changed = false;
+            fixedPre.Clear();
+            foreach (var p in t.prereqs)
+            {
+                string q = p;
+                if (_byId.TryGetValue(p, out var pt) && pt.deprecated) { q = SurvivorIdRaw(p); changed = true; }
+                if (q == null || q == t.id || fixedPre.Contains(q)) { changed = true; continue; }
+                fixedPre.Add(q);
+            }
+            if (changed) t.prereqs = fixedPre.ToArray();
+        }
+    }
+
+    // mergedInto followed to its end (a survivor that was itself merged later), on the raw dictionary.
+    static string SurvivorIdRaw(string id)
+    {
+        string cur = id;
+        for (int guard = 0; guard < 8; guard++)
+        {
+            if (cur == null || !_byId.TryGetValue(cur, out var t) || !t.deprecated || string.IsNullOrEmpty(t.mergedInto)) return cur;
+            cur = t.mergedInto;
+        }
+        return cur;
+    }
+
+    /// The live tech an id stands for: itself, or — for a deprecated id — the survivor it was merged into.
+    public static Tech Resolve(string id)
+    {
+        if (_byId == null) Build();
+        return id == null ? null : Get(SurvivorIdRaw(id));
+    }
+
+    /// Every deprecated (merged) node, for migration passes.
+    public static List<Tech> Deprecated { get { if (_all == null) Build(); return _deprecated; } }
+
+    /// The non-deprecated members of an exclusive group (null = no such group).
+    public static List<Tech> GroupMembers(string group)
+    {
+        if (_all == null) Build();
+        return group != null && _groups.TryGetValue(group, out var m) ? m : null;
+    }
+
+    /// Keep a researched set consistent with the merges: a deprecated id brings its survivor (an old save),
+    /// and a researched survivor brings every deprecated id merged into it (so IsResearched("F2") or any
+    /// other stray read of an old id still holds). No refunds, no notices.
+    /// Used for the player (TechManager) and every rival (FactionResearch). Returns true if anything was added.
+    public static bool SyncMerged(HashSet<string> set)
+    {
+        if (set == null) return false;
+        bool added = false;
+        foreach (var d in Deprecated)
+        {
+            string s = SurvivorIdRaw(d.id);
+            if (s == null || s == d.id || !_byId.ContainsKey(s)) continue;
+            if (set.Contains(d.id) && set.Add(s)) added = true;
+            if (set.Contains(s) && set.Add(d.id)) added = true;
+        }
+        return added;
+    }
+
+    /// The constellation a node is drawn in when it doesn't name one (§2.1): branch plus id prefix.
+    public static string DefaultConstellation(Tech t)
+    {
+        if (t.species >= 0) return TechConstellation.Species;
+        if (t.hidden || t.hiddenMode != SecretMode.None) return TechConstellation.AncientsSecrets;
+        string id = t.id ?? "";
+        switch (t.branch)
+        {
+            case TechBranch.Foundations:
+                return id == "F2" ? TechConstellation.Power : id == "F3" ? TechConstellation.SensorsScience : TechConstellation.IndustryYards;
+            case TechBranch.Warfare:
+                return id == "W3" || id == "W4" ? TechConstellation.EnergyShields : id == "W2" || id == "W6" ? TechConstellation.Defense : TechConstellation.Weapons;
+            case TechBranch.Science: return TechConstellation.SensorsScience;
+            case TechBranch.Expansion:
+                return id == "X1" || id == "X5" || id.StartsWith("AG_") || id.StartsWith("SO_") ? TechConstellation.ExpansionLife : TechConstellation.Terraforming;
+            case TechBranch.Exploration:
+                return id == "E2" || id == "E5" ? TechConstellation.SensorsScience : id == "E4" || id == "E7" ? TechConstellation.Ftl : TechConstellation.Propulsion;
+            case TechBranch.Industry: return TechConstellation.IndustryYards;
+            case TechBranch.Doctrine: return TechConstellation.Doctrine;
+            case TechBranch.Ancients: return TechConstellation.AncientsSecrets;
+            case TechBranch.Logistics:
+                return id.StartsWith("SO_CIVIC") || id == "SO_ADMIN" || id == "SO_CITYCENTER" || id == "SO_INSTITUTE" || id == "SO_MEDIA"
+                    ? TechConstellation.CitiesAdmin : TechConstellation.Logistics;
+            case TechBranch.Hulls:
+                return id.EndsWith("BAY") || id == "EN_DEEPCORE" ? TechConstellation.BaysMining
+                     : id == "EN_FOUNDRY" ? TechConstellation.IndustryYards : TechConstellation.HullsFleet;
+            case TechBranch.Weapons:
+            case TechBranch.Defense:
+                if (id.StartsWith("PH_")) return TechConstellation.EnergyShields;
+                return t.branch == TechBranch.Weapons ? TechConstellation.Weapons : TechConstellation.Defense;
+            case TechBranch.Propulsion: return id.StartsWith("PH_FTL") ? TechConstellation.Ftl : TechConstellation.Propulsion;
+            case TechBranch.Power: return TechConstellation.Power;
+            case TechBranch.Sensors: return TechConstellation.SensorsScience;
+            case TechBranch.Hidden: return TechConstellation.AncientsSecrets;
+            default: return TechConstellation.IndustryYards;
+        }
     }
 }
 
@@ -410,6 +673,16 @@ public static class TechExtensions
         t.unlockNote = unlock;
         return t;
     }
+
+    // Tech tree v2 node-data helpers (2026-12-10). Unlike With(), each sets ONE thing and leaves the rest.
+    /// Merge this node into `survivor` (§2.6): id kept, never shown or queued again (see Tech.deprecated).
+    public static Tech Deprecate(this Tech t, string survivor) { t.deprecated = true; t.mergedInto = survivor; return t; }
+    /// Member of a mutually exclusive set (TechManager.ExclusiveCap).
+    public static Tech Exclusive(this Tech t, string group) { t.exclusiveGroup = group; return t; }
+    /// Display constellation (TechConstellation.*), overriding TechDatabase.DefaultConstellation.
+    public static Tech InConstellation(this Tech t, string c) { t.constellation = c; return t; }
+    /// Explicit icon level (Roman badge), for a name that no longer carries the numeral.
+    public static Tech AtLevel(this Tech t, int level) { t.level = level; return t; }
 }
 
 // Why a queued project isn't currently being studied — drives the label on its queue widget.
@@ -537,9 +810,10 @@ public static class TechManager
         if (t == null) { reason = "unknown"; return false; }
         if (researched.Contains(t.id)) { reason = "researched"; return false; }
         if (IsQueued(t.id)) { reason = "queued"; return false; }
-        if (!IsVisible(t)) { reason = "undiscovered"; return false; }
+        if (t.deprecated) { reason = MergedReason(t); return false; }
+        if (!IsVisible(t)) { reason = !SpeciesMet(t) ? SpeciesReason(t) : "undiscovered"; return false; }
 
-        // DEV MODE: everything is available. Only the two checks above survive, because they aren't
+        // DEV MODE: everything is available. Only the checks above survive, because they aren't
         // gates — "already researched" and "already queued" are statements about the queue itself, and
         // bypassing them would let you queue the same tech twice.
         //
@@ -553,10 +827,7 @@ public static class TechManager
         { reason = $"needs {t.CapacityCost} research capacity (your labs total {TotalCapacity})"; return false; }
         foreach (var p in t.prereqs)                       // prereq must be researched OR queued ahead
             if (!researched.Contains(p) && !IsQueued(p)) { reason = "needs " + PrereqNames(t); return false; }
-        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre))
-        { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }
-        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
-        { reason = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return false; }
+        if (!OtherGatesMet(t, out reason)) return false;
         // AFFORDABILITY, checked here rather than discovered by Enqueue failing silently. A project is
         // bought in full the moment it is queued, so "can I queue this" and "can I pay for this" are now
         // the same question and the button must say so.
@@ -581,14 +852,134 @@ public static class TechManager
     /// Study already done toward a tech (0..1) — from debris fields. Reaching 1 researches it outright.
     static readonly Dictionary<string, float> insight = new Dictionary<string, float>();
 
-    public static bool IsVisible(Tech t) => t != null && (!t.hidden || revealed.Contains(t.id) || researched.Contains(t.id) || GameMode.DevMode);
+    /// Shown in the tree, lists, tooltips and prerequisite names (tech tree v2 §2.3 / §2.4 rules):
+    ///   - a deprecated (merged) node: never, not even in Dev Mode;
+    ///   - another species' civ tech: no, unless already researched (Dev Mode shows everything);
+    ///   - a secret (`hidden`, or hiddenMode Hidden / Mystery): only once revealed or researched. An
+    ///     unrevealed MYSTERY is still not "visible" — the window may draw it as a "?" (IsMystery), never as itself.
+    public static bool IsVisible(Tech t)
+    {
+        if (t == null || t.deprecated) return false;
+        if (GameMode.DevMode) return true;
+        if (researched.Contains(t.id)) return true;
+        if (!SpeciesMet(t)) return false;
+        return !IsSecret(t) || revealed.Contains(t.id);
+    }
     public static bool IsRevealed(string id) => revealed.Contains(id);
     public static int RevealedCount => revealed.Count;
     public static float InsightOf(string id) => insight.TryGetValue(id, out var v) ? v : 0f;
 
+    /// A secret tech: the older `hidden` flag or a v2 hiddenMode.
+    public static bool IsSecret(Tech t) => t != null && (t.hidden || t.hiddenMode != SecretMode.None);
+
+    /// An unrevealed Mystery of the player's own species: drawn as a "?" with only its mysteryHint (phase A8).
+    /// Never queueable or plannable (it is not IsVisible).
+    public static bool IsMystery(Tech t)
+        => t != null && !t.deprecated && t.hiddenMode == SecretMode.Mystery && !GameMode.DevMode
+           && SpeciesMet(t) && !revealed.Contains(t.id) && !researched.Contains(t.id);
+
+    // ---- Tech tree v2 gates (2026-12-10, docs/tech-tree-v2.md §1.2 / §2.4 / §2.6, phase A1) ----------
+    /// Ores are switched off (OreGenerator.Enabled = false), so ResearchManager.Discover never fires and every
+    /// `reqOre` tech — and everything behind it — could never be researched. While ores are off the ore gate is
+    /// SKIPPED, everywhere (CanQueue, RequirementsMet, CanResearch, the plan); it returns when ores do.
+    public static bool OreGateActive => OreGenerator.Enabled;
+    public static bool OreMet(Tech t) => t == null || t.reqOre == OreType.None || !OreGateActive || ResearchManager.IsDiscovered(t.reqOre);
+
+    /// Everyone's tech, or the player's own species' civ tech.
+    public static bool SpeciesMet(Tech t) => t == null || t.species < 0 || t.species == SpeciesManager.CurrentIndex;
+
+    /// The doctrines' exclusive group (D_WAR, D_SCI, D_EXP, D_TER, D_PROS): at most two.
+    public const string DoctrineGroup = "doctrine";
+    /// How many members of an exclusive group may be researched or queued. Unknown groups: one (a true either/or).
+    public static int ExclusiveCap(string group) => group == DoctrineGroup ? 2 : 1;
+
+    /// Members of t's exclusive group (other than t) already researched, or also queued when `countQueued`.
+    public static int ExclusiveTaken(Tech t, bool countQueued)
+    {
+        if (t == null || string.IsNullOrEmpty(t.exclusiveGroup)) return 0;
+        var members = TechDatabase.GroupMembers(t.exclusiveGroup);
+        if (members == null) return 0;
+        int n = 0;
+        foreach (var m in members)
+            if (m != t && (researched.Contains(m.id) || (countQueued && IsQueued(m.id)))) n++;
+        return n;
+    }
+
+    /// Room left in t's exclusive group (researched + queued). A save that already holds more keeps them.
+    public static bool ExclusiveMet(Tech t)
+        => t == null || string.IsNullOrEmpty(t.exclusiveGroup) || ExclusiveTaken(t, true) < ExclusiveCap(t.exclusiveGroup);
+
+    /// The reqBuilding gate: that building stands on any of the player's worlds (counted at most once a second).
+    public static bool BuildingMet(Tech t) => t == null || t.reqBuildingType < 0 || PlayerHasBuilding((SurfaceBuildingType)t.reqBuildingType);
+
+    static float[] buildingCheckedAt;
+    static bool[] buildingHave;
+
+    public static bool PlayerHasBuilding(SurfaceBuildingType type)
+    {
+        int i = (int)type;
+        if (buildingCheckedAt == null)
+        {
+            int n = System.Enum.GetValues(typeof(SurfaceBuildingType)).Length;
+            buildingCheckedAt = new float[n]; buildingHave = new bool[n];
+            for (int k = 0; k < n; k++) buildingCheckedAt[k] = -10f;
+        }
+        if (i < 0 || i >= buildingHave.Length) return false;
+        if (Time.unscaledTime - buildingCheckedAt[i] < 1f) return buildingHave[i];
+        buildingCheckedAt[i] = Time.unscaledTime;
+        bool have = false;
+        if (SystemContext.Galaxy != null)
+            foreach (var b in SystemContext.AllBodies())
+                if (b != null && b.owner == FactionManager.Player && SurfaceBuildManager.CountOf(b, type) > 0) { have = true; break; }
+        buildingHave[i] = have;
+        return have;
+    }
+
+    static string MergedReason(Tech t)
+    {
+        var s = TechDatabase.Resolve(t.id);
+        return s != null && s != t ? $"merged into {s.name}" : "retired";
+    }
+
+    static string SpeciesReason(Tech t)
+    {
+        var sp = SpeciesDatabase.Get(t.species);
+        var mine = SpeciesManager.Current;
+        string theirs = sp != null ? sp.name : "Another species'";
+        string ours = mine != null ? mine.name : "different";
+        return theirs + " technology. Your people are " + ours;
+    }
+
+    static string ExclusiveReason(Tech t)
+    {
+        int cap = ExclusiveCap(t.exclusiveGroup);
+        string plural = cap == 1 ? "" : "s";
+        return $"you already follow {ExclusiveTaken(t, true)} of {cap} {t.exclusiveGroup}{plural}";
+    }
+
+    /// The gates after prerequisites, shared by CanQueue, CanResearch and the plan: species, ore (only while
+    /// ores exist), ancient schematics, a required building, the exclusive group. Dev Mode callers skip this.
+    static bool OtherGatesMet(Tech t, out string reason)
+    {
+        reason = null;
+        if (!SpeciesMet(t)) { reason = SpeciesReason(t); return false; }
+        if (!OreMet(t)) { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }
+        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
+        { reason = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return false; }
+        if (!BuildingMet(t))
+        {
+            var info = SurfaceBuildingDatabase.Get((SurfaceBuildingType)t.reqBuildingType);
+            string bname = info != null ? info.name : t.reqBuilding;
+            reason = $"needs a {bname} on any of your worlds";
+            return false;
+        }
+        if (!ExclusiveMet(t)) { reason = ExclusiveReason(t); return false; }
+        return true;
+    }
+
     public static void Reveal(Tech t, string because)
     {
-        if (t == null || !t.hidden || revealed.Contains(t.id)) return;
+        if (t == null || !IsSecret(t) || t.deprecated || revealed.Contains(t.id)) return;
         revealed.Add(t.id);
         NotificationManager.Instance?.Push($"Hidden technology discovered: {t.name}",
             (string.IsNullOrEmpty(because) ? t.revealHint : because) + "  " + t.desc, null, NotifKind.Research);
@@ -600,7 +991,7 @@ public static class TechManager
     {
         foreach (var t in TechDatabase.All)
         {
-            if (!t.hidden || revealed.Contains(t.id) || researched.Contains(t.id) || t.revealWhen == null) continue;
+            if (!IsSecret(t) || t.deprecated || revealed.Contains(t.id) || researched.Contains(t.id) || t.revealWhen == null) continue;
             bool hit;
             try { hit = t.revealWhen(); } catch { hit = false; }
             if (hit) Reveal(t, t.revealHint);
@@ -617,8 +1008,10 @@ public static class TechManager
     public static bool AddInsight(string id, float amount, string because)
     {
         var t = TechDatabase.Get(id);
+        // A merged id (a debris field saved before the merge) teaches its survivor instead.
+        if (t != null && t.deprecated) { t = TechDatabase.Resolve(id); if (t == null || t.deprecated) return false; id = t.id; }
         if (t == null || researched.Contains(id) || amount <= 0f) return false;
-        if (t.hidden) Reveal(t, because);
+        if (IsSecret(t)) Reveal(t, because);
         float v = Mathf.Clamp01(InsightOf(id) + amount);
         if (v >= 0.999f && !RequirementsMet(t)) v = Mathf.Max(InsightOf(id), InsightCapUnmet);
         insight[id] = v;
@@ -639,16 +1032,15 @@ public static class TechManager
         return false;
     }
 
-    /// Everything but the price: researched prerequisites, empire level, discovered ore, schematics.
+    /// Everything but the price: researched prerequisites, empire level, discovered ore (while ores exist),
+    /// schematics, species, a required building and the exclusive group. A merged node never qualifies.
     public static bool RequirementsMet(Tech t)
     {
-        if (t == null) return false;
+        if (t == null || t.deprecated) return false;
         if (GameMode.DevMode) return true;
         if (EmpireTech.Level < t.minEmpireLevel) return false;
         if (t.prereqs != null) foreach (var p in t.prereqs) if (!researched.Contains(p)) return false;
-        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre)) return false;
-        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics) return false;
-        return true;
+        return OtherGatesMet(t, out _);
     }
 
     /// Grant a tech and, first, every prerequisite under it (an old save keeping a hull class it flies:
@@ -657,6 +1049,12 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id) || depth > 40) return;
+        // A merged id grants its survivor's chain; SyncMerged (in Grant) then marks the old id too.
+        if (t.deprecated)
+        {
+            var s = TechDatabase.Resolve(id);
+            if (s != null && !s.deprecated && s != t) { GrantWithPrereqs(s.id, depth + 1); return; }
+        }
         if (t.prereqs != null) foreach (var p in t.prereqs) GrantWithPrereqs(p, depth + 1);
         Grant(id);
     }
@@ -666,9 +1064,16 @@ public static class TechManager
     {
         var t = TechDatabase.Get(id);
         if (t == null || researched.Contains(id)) return;
+        // A merged id: grant its survivor (SyncMerged keeps the old id researched alongside it).
+        if (t.deprecated)
+        {
+            var s = TechDatabase.Resolve(id);
+            if (s != null && !s.deprecated && s != t) { Grant(s.id); researched.Add(id); return; }
+        }
         // The twin too (pairs are the same discovery at the same tier), so a reload — which completes
         // twins for older saves — never hands over something the live game didn't.
         researched.Add(id);
+        TechDatabase.SyncMerged(researched);
         CompleteTwin(t, giveInsight: false);   // a free grant completes a twin, but hands out no head start
         Recompute();
         OnChanged?.Invoke();
@@ -685,9 +1090,12 @@ public static class TechManager
 
     static void CompleteTwin(Tech t, bool giveInsight = true)
     {
+        // TwinOf skips pairs with a merged (deprecated) side, which since 2026-12-10 is all nine of them:
+        // those are kept in step by TechDatabase.SyncMerged instead. This stays for any future true twin.
+        if (t == null || t.deprecated) return;
         string twin = TechContent.TwinOf(t.id);
         var tt0 = TechDatabase.Get(twin);
-        if (twin == null || researched.Contains(twin) || tt0 == null) return;
+        if (twin == null || researched.Contains(twin) || tt0 == null || tt0.deprecated) return;
         if (!RequirementsMet(tt0) || tt0.cost > t.cost * TwinCostSlack)
         {
             if (!giveInsight) return;
@@ -715,7 +1123,20 @@ public static class TechManager
         revealed.Clear(); insight.Clear();
         if (rev != null) foreach (var id in rev) revealed.Add(id);
         if (ids != null && vals != null)
-            for (int i = 0; i < ids.Count && i < vals.Count; i++) insight[ids[i]] = vals[i];
+            for (int i = 0; i < ids.Count && i < vals.Count; i++)
+            {
+                // Insight saved against a merged id is carried to its survivor (the larger of the two).
+                string key = ids[i];
+                var kt = TechDatabase.Get(key);
+                if (kt != null && kt.deprecated)
+                {
+                    var surv = TechDatabase.Resolve(key);
+                    if (surv == null || surv.deprecated) continue;
+                    key = surv.id;
+                }
+                if (key == null) continue;
+                if (!insight.TryGetValue(key, out float had) || vals[i] > had) insight[key] = vals[i];
+            }
         OnChanged?.Invoke();
     }
 
@@ -889,8 +1310,18 @@ public static class TechManager
         reason = null;
         if (t == null) { reason = "unknown technology"; return false; }
         if (researched.Contains(t.id)) return true;
+        // Tech tree v2: a merged node, another species' tech and an unrevealed Mystery are never planned.
+        if (t.deprecated) { reason = MergedReason(t); return false; }
+        if (!GameMode.DevMode && !SpeciesMet(t))
+        { reason = depth == 0 ? SpeciesReason(t) : "needs another species' technology"; return false; }
         if (!IsVisible(t) || (t.branch == TechBranch.Ancients && !AncientsOpen))
         { reason = depth == 0 ? "undiscovered" : "needs an undiscovered technology"; return false; }
+        if (!GameMode.DevMode && !string.IsNullOrEmpty(t.exclusiveGroup)
+            && ExclusiveTaken(t, false) >= ExclusiveCap(t.exclusiveGroup))
+        {
+            reason = depth == 0 ? ExclusiveReason(t) : $"needs {t.name}, but {ExclusiveReason(t)}";
+            return false;
+        }
         if (!GameMode.DevMode && t.minEmpireLevel > EmpireTech.MaxLevel)
         {
             reason = depth == 0
@@ -1089,10 +1520,8 @@ public static class TechManager
         if (EmpireTech.Level < t.minEmpireLevel) { why = $"needs Empire Tech Level {t.minEmpireLevel}"; return PlanWait.Other; }
         if (t.CapacityCost > TotalCapacity)
         { why = $"needs research capacity: {t.CapacityCost} (your labs total {TotalCapacity})"; return PlanWait.Other; }
-        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre))
-        { why = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return PlanWait.Other; }
-        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
-        { why = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return PlanWait.Other; }
+        // Species, ore (only while ores exist), schematics, a required building, the exclusive group.
+        if (!OtherGatesMet(t, out string gate)) { why = gate; return PlanWait.Other; }
         int shortBy = PriceOf(t) - ResearchManager.PoolPoints(t.Pool);
         if (shortBy > 0) { why = $"needs {shortBy} more {t.Pool} points"; return PlanWait.Points; }
         return PlanWait.Ready;
@@ -1153,7 +1582,15 @@ public static class TechManager
         plan.Clear(); planWhy.Clear();
         if (ids != null)
             foreach (var id in ids)
-                if (!string.IsNullOrEmpty(id) && !plan.Contains(id)) { plan.Add(id); planWhy.Add(""); }
+            {
+                if (string.IsNullOrEmpty(id)) continue;
+                // A merged id planned in an older save is planned as its survivor (PrunePlan then drops it if
+                // it is researched, queued, or now out of order).
+                string pid = id;
+                var pt = TechDatabase.Get(id);
+                if (pt != null && pt.deprecated) { var surv = TechDatabase.Resolve(id); if (surv == null || surv.deprecated) continue; pid = surv.id; }
+                if (!plan.Contains(pid)) { plan.Add(pid); planWhy.Add(""); }
+            }
         PrunePlan(null);
         PlanVersion++;
         planDirty = true;
@@ -1229,21 +1666,27 @@ public static class TechManager
         reason = null;
         if (t == null) { reason = "unknown"; return false; }
         if (researched.Contains(t.id)) { reason = "researched"; return false; }
+        if (t.deprecated) { reason = MergedReason(t); return false; }
         if (EmpireTech.Level < t.minEmpireLevel) { reason = $"needs Empire Tech Level {t.minEmpireLevel}"; return false; }
-        if (!IsVisible(t)) { reason = "undiscovered"; return false; }
+        if (!IsVisible(t)) { reason = !SpeciesMet(t) ? SpeciesReason(t) : "undiscovered"; return false; }
         if (!PrereqsMet(t)) { reason = "needs " + PrereqNames(t); return false; }
-        if (t.reqOre != OreType.None && !ResearchManager.IsDiscovered(t.reqOre))
-        { reason = $"discover {OreDatabase.Get(t.reqOre).displayName} first"; return false; }
-        if (t.reqSchematics > 0 && AncientLore.SchematicsFound < t.reqSchematics)
-        { reason = $"recover {t.reqSchematics} ancient schematic(s) — {AncientLore.SchematicsFound}/{t.reqSchematics}"; return false; }
+        if (!GameMode.DevMode && !OtherGatesMet(t, out reason)) return false;
         if (ResearchManager.PoolPoints(t.Pool) < PriceOf(t)) { reason = $"need {PriceOf(t)} {t.Pool} RP"; return false; }
         return true;
     }
 
+    // Never names a prerequisite the player can't see (an undiscovered secret, another species' tech): the
+    // research window's rule, so a reason string can't leak what a secret is called (tech tree v2 §1.7 / §2.3).
     static string PrereqNames(Tech t)
     {
         var missing = new List<string>();
-        foreach (var p in t.prereqs) if (!researched.Contains(p)) { var pt = TechDatabase.Get(p); missing.Add(pt != null ? pt.name : p); }
+        foreach (var p in t.prereqs)
+            if (!researched.Contains(p))
+            {
+                var pt = TechDatabase.Get(p);
+                string pname = pt == null ? p : IsVisible(pt) ? pt.name : "an undiscovered technology";
+                if (!missing.Contains(pname)) missing.Add(pname);
+            }
         return string.Join(", ", missing);
     }
 
@@ -1259,6 +1702,7 @@ public static class TechManager
     static void MarkResearched(Tech t)
     {
         researched.Add(t.id);
+        TechDatabase.SyncMerged(researched);   // a survivor also marks the ids merged into it (tech tree v2 §2.6)
         planDirty = true;   // drop it (and its twin) from the plan; its planned dependents may now go
         CompleteTwin(t);
         Recompute();
@@ -1278,9 +1722,16 @@ public static class TechManager
         int sp = 0, rc = 0;
         int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
         float ftlBest = 0f;
+        float pg = 0f, wc = 0f, sat = 0f;
         foreach (var id in researched)
         {
             var t = TechDatabase.Get(id); if (t == null) continue;
+            // A merged id rides along with its survivor (SyncMerged), and the survivor carries its effects,
+            // so counting it too would double them (tech tree v2 §2.6).
+            if (t.deprecated) continue;
+            pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction;
+            if (t.buildingBoost.mult > 0f) TechEffects.MulBuilding(t.buildingBoost.type, t.buildingBoost.mult);
+            if (t.affinity != null) foreach (var a in t.affinity) TechEffects.AddAffinity(a.type, a.add);
             rr += t.researchRate; bc += t.buildCostCut; bt += t.buildTimeCut;
             tc += t.terraCeiling; ts += t.terraSpeed; oy += t.oreYield;
             // FTL METHODS don't stack: a fleet travels by one of them, so only the best counts
@@ -1303,6 +1754,9 @@ public static class TechManager
             rr += 0.6f; oy += 0.5f; rm += 0.6f; ts += 0.6f; tc += 15f; bc += 0.2f; bt += 0.2f;
         }
         TechEffects.ShipyardPowerBonus = sp;
+        TechEffects.PopGrowthMult = 1f + pg;
+        TechEffects.WaterNeedCut = Mathf.Clamp(wc, 0f, 0.9f);
+        TechEffects.SatisfactionBonus = sat;
         TechEffects.ResearchCapacityBonus = rc;
         TechEffects.ResearchRateMult = 1f + rr;
         TechEffects.BuildCostMult = Mathf.Clamp(1f - bc, 0.4f, 1f);
@@ -1335,7 +1789,10 @@ public static class TechManager
     {
         researched.Clear();
         queue.Clear(); Paused = false;
-        if (ids != null) foreach (var id in ids) researched.Add(id);
+        if (ids != null) foreach (var id in ids) if (!string.IsNullOrEmpty(id)) researched.Add(id);
+        // Tech tree v2 merges (2026-12-10): a save holding a merged id (W1, F2, E4…) gets its survivor, with no
+        // refund or notification; the old id stays in the set. A save holding a survivor gets the merged ids.
+        TechDatabase.SyncMerged(researched);
         // An older save researched one half of a twin pair before twins existed: complete the other.
         foreach (var id in new List<string>(researched)) { var t = TechDatabase.Get(id); if (t != null) CompleteTwin(t); }
         Recompute();
@@ -1355,17 +1812,48 @@ public static class TechManager
     {
         queue.Clear();
         Paused = paused;
+        bool migrated = false;
         if (dtos != null)
             foreach (var d in dtos)
-                if (TechDatabase.Get(d.id) != null && !researched.Contains(d.id))
-                    queue.Add(new ResearchOrder
+            {
+                var dt = TechDatabase.Get(d.id);
+                if (dt == null) continue;
+                // Old saves predate paying up front, so their in-flight projects were never
+                // charged. Treat them as fully paid — the alternative is billing the player a
+                // second time for work they already have on the bar.
+                int paid = d.pointsPaid > 0 ? d.pointsPaid : dt.cost;
+                // A dropped copy gives back only what was really spent: an order from before paying up front
+                // (pointsPaid 0) had sunk its progress, not its full cost.
+                int refund = d.pointsPaid > 0 ? d.pointsPaid : Mathf.RoundToInt(Mathf.Max(0f, d.progress));
+                string qid = d.id;
+                float progress = d.progress;
+                if (dt.deprecated)
+                {
+                    // Tech tree v2 (2026-12-10): a queued merged project becomes its survivor, keeping what
+                    // was paid and the work done (as RP, kept short of completion) — or, if the survivor is
+                    // already researched or queued, it is dropped and what was paid comes back in full.
+                    var surv = TechDatabase.Resolve(d.id);
+                    if (surv == null || surv.deprecated || researched.Contains(surv.id) || Find(surv.id) != null)
                     {
-                        id = d.id, progress = d.progress, paused = d.paused,
-                        // Old saves predate paying up front, so their in-flight projects were never
-                        // charged. Treat them as fully paid — the alternative is billing the player a
-                        // second time for work they already have on the bar.
-                        pointsPaid = d.pointsPaid > 0 ? d.pointsPaid : TechDatabase.Get(d.id).cost
-                    });
+                        if (refund > 0) ResearchManager.AddPoints(dt.Pool, refund);
+                        continue;
+                    }
+                    qid = surv.id;
+                    progress = Mathf.Min(progress, surv.cost * 0.99f);
+                    migrated = true;
+                }
+                else if (researched.Contains(d.id)) continue;
+                else if (Find(d.id) != null)
+                {
+                    // Already queued as the survivor of a merged entry above: one copy, the rest refunded.
+                    if (refund > 0) ResearchManager.AddPoints(dt.Pool, refund);
+                    continue;
+                }
+                queue.Add(new ResearchOrder { id = qid, progress = progress, paused = d.paused, pointsPaid = paid });
+            }
+        // A survivor can need prerequisites its merged id didn't (Ion Drives -> Ion Thrusters needs Electrothermal
+        // Thrusters): drop, with the usual refund, what can't be reached from the researched set and the queue.
+        if (migrated) PruneQueue();
         Schedule();
         OnChanged?.Invoke();
     }
