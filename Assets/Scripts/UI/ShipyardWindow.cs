@@ -348,12 +348,12 @@ public class ShipyardWindow : MonoBehaviour
 
         // Title row: the ship's icon next to its name and gates.
         var titleRow = UIFactory.NewUI(card.transform, "Title");
-        UIFactory.AddLayout(titleRow, 22);
+        UIFactory.AddLayout(titleRow, 40);
         var hl = titleRow.AddComponent<HorizontalLayoutGroup>();
         hl.spacing = 6; hl.childControlWidth = true; hl.childControlHeight = true;
         hl.childForceExpandWidth = false; hl.childAlignment = TextAnchor.MiddleLeft;
 
-        AddIcon(titleRow.transform, info.type, 20);
+        AddIcon(titleRow.transform, info.type, 40);
 
         string gates = "";
         if (info.minShipyardLevel > 1) gates += $"  <size=11><color=#C9A94D>[Lv{info.minShipyardLevel} shipyard]</color></size>";
@@ -391,8 +391,18 @@ public class ShipyardWindow : MonoBehaviour
 
         var h = d.Hull; var r = d.Role;
         string flag = h != null && h.flagship ? "  <size=11><color=#D98CFF>[flagship]</color></size>" : "";
-        UIFactory.WrapText(card.transform, $"<b>{d.name}</b>{flag}  <size=11><color=#9FB4C8>{(h != null ? h.name : d.hull)} · {(r != null ? r.name : "no role")} · size {d.size}" +
+        // The hull it rolls out as (HullBalance.modelType), as a thumbnail beside the title.
+        var dTitle = UIFactory.NewUI(card.transform, "Title");
+        var dhl = dTitle.AddComponent<HorizontalLayoutGroup>();
+        dhl.spacing = 6; dhl.childControlWidth = true; dhl.childControlHeight = true;
+        dhl.childForceExpandWidth = false; dhl.childForceExpandHeight = false; dhl.childAlignment = TextAnchor.MiddleLeft;
+        if (UnitManager.DesignModelType(d, out UnitType dType))
+            ShipThumbnails.Icon(dTitle.transform, dType, ShipThumbnails.PlayerCiv, 40f,
+                ShipThumbnails.Tip(dType, ShipThumbnails.PlayerCiv, false) + $"\n<size=10><color=#9FB4C8>Design: {d.name}</color></size>");
+        var dName = UIFactory.WrapText(dTitle.transform, $"<b>{d.name}</b>{flag}  <size=11><color=#9FB4C8>{(h != null ? h.name : d.hull)} · {(r != null ? r.name : "no role")} · size {d.size}" +
             $" · Lv{UnitManager.DesignYardLevel(d)} shipyard</color></size>", UITheme.BodySize, UITheme.Text);
+        var dnle = UIFactory.Ensure<LayoutElement>(dName.gameObject);
+        dnle.flexibleWidth = 1f; dnle.preferredWidth = 1f;   // take the row's remaining width and wrap in it
         var cost = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.SubText);
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
@@ -515,7 +525,7 @@ public class ShipyardWindow : MonoBehaviour
             (from, to) => { UnitManager.Instance?.MoveOrder(from, to); ResyncRowOrder(); },
             () => { });
 
-        AddIcon(card.transform, order.type, 24);
+        AddIcon(card.transform, order.type, 36);
 
         // Name + state + a progress bar that keeps its fill while paused.
         var mid = UIFactory.NewUI(card.transform, "Mid");
@@ -628,16 +638,11 @@ public class ShipyardWindow : MonoBehaviour
         }
     }
 
-    // The ship's placeholder token, reused from the fleet map so a hull looks the same everywhere.
+    // The hull's thumbnail in your civilization's art (ShipThumbnails), with the ship type on hover.
     static void AddIcon(Transform parent, UnitType type, float size)
     {
-        var go = UIFactory.NewUI(parent, "Icon");
-        var img = go.AddComponent<Image>();
-        img.sprite = UnitIconRenderer.Sprite(type);
-        img.preserveAspect = true;
-        img.raycastTarget = false;
-        var le = go.AddComponent<LayoutElement>();
-        le.preferredWidth = size; le.minWidth = size; le.preferredHeight = size; le.flexibleWidth = 0;
+        ShipThumbnails.Icon(parent, type, ShipThumbnails.PlayerCiv, size,
+                            ShipThumbnails.Tip(type, ShipThumbnails.PlayerCiv, false));
     }
 
     // One-line summary of a hull's passive station/worker effects (blank for plain ships).

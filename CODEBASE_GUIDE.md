@@ -872,11 +872,51 @@ never invisible. Setting "Pixelated ships" (on by default, PlayerPrefs `Graphics
 - **Parked inside a well without docking** (AI / Dev fleets, point moves): the drawn hull keeps the offset it
   parked at and circles the world with it (the sim point stays put; combat, markers and box-select read the
   drawn transform — `BoxSelectController` now projects `UnitVisuals.TransformOf`).
-- **Parked in open space**: a slow Perlin drift round its spot, the bob, a nose swaying a few degrees.
+- **Parked in open space**: a slow horizontal Perlin drift round its spot and a few degrees of YAW sway.
+- **No bobbing, level flight (2026-12-09)**: the idle `Mathf.Sin` bob on the hull's height is gone, and so is the
+  open-space ROLL sway (it rocked a long hull's flanks). Under way the momentum model (`Steer`) is PLANAR — the
+  marker is flattened to the hull's own height, velocity is horizontal, the nose never pitches — and the height
+  eases exponentially (`HeightEaseRate`, no overshoot) to cruise height = marker height + `DockLift` (0.35, the
+  docked height) when bound for a world, so leaving and arriving never step it. `Steer` is sub-stepped at
+  `SteerStep` (1/30 s, ≤ 8 steps) for 5x / slow frames, and holds `flightPos` while paused (it used to snap to
+  the marker). `Separate` pushes are horizontal only. Docked rings turn on a per-world angle integrated per
+  frame (`WorldAngle`; was `OrbitClock × rate`, which stepped late in a session and jumped when the rate changed;
+  `OrbitClock` is now a double), parked-in-well ships integrate their own `wellAngle` from where they parked,
+  and an anchorage re-deal (a ship joins/leaves) glides each hull to its new slot in polar form
+  (`slotAng/slotR`, `SlotEaseRate`). Hulls are positioned by their visual CENTRE (`Model.pivotLocal`, root =
+  pos − TransformVector(pivotLocal)), so an off-centre mesh pivot no longer swings the hull round as it turns,
+  banks or (stations) spins.
 - **Arrivals settle** (`Settle`, 1.4 s): the jump from flight to orbit/park is eased away, so a ship flies into
   orbit. **Departures** start from where the hull is drawn (flightPos follows it while parked) with an initial
   heading toward the destination, not from the world's centre where the sim marker sets off.
 - **Stations** circle their world at 0.3× and spin at 0.5× their old rates — slow and stately.
+
+### ShipThumbnails.cs  *(a portrait of every hull × civilization, for the menus — 2026-12-09)*
+- **`ShipThumbnails.Get(type, civ, out ready)`** — cached 128² Texture2D per (UnitType, civ index; -1 = player's).
+  Lazy: queues the pair and returns a 32 px procedural 2D silhouette placeholder until ready. **`Icon(parent,
+  type|unit, civ, size, tip)`** builds a RawImage (+ LayoutElement), **`Bind(rawImage, …)`** re-points one;
+  both attach `ShipThumbView` (swaps in the finished picture; re-asks after `Invalidate`) and `ShipThumbTip`
+  (hover = ship type [+ design, + "<Civ> hull" for rivals]; leaving onto a row with its own `HoverTip` restores
+  the row's tip). `Tip(type, civ, showCiv)` / `Tip(unit)`, `CivOf(unit)` (= `UnitModelLibrary.CivIndex`, the
+  map's rule), `PlayerCiv`, `Invalidate()` (livery / species change hook it).
+- **Rendering** (`ShipThumbnailRunner`, one DontDestroyOnLoad GameObject): ≤ 2 per frame (stops after 4 ms) in
+  LateUpdate. Instantiates the civ's mesh (`UnitModelLibrary.CivPathFor` → `_hi` LOD if present, else shared
+  class mesh) under a stage at y = −20,000 with `modelRotation` (bow +Z), colliders/animators off, shadows off,
+  `HullMaterials.Prepare` (livery on the player's civ); fits to 10 units; ACTIVATES the stage only for the
+  capture; orthographic camera (disabled, `Camera.Render()` like PlanetGlobeWindow; no post, no AA, no HDR,
+  no shadows) from above the starboard quarter (bow → upper right; stations more top-down), framed on the
+  meshes' projected oriented bounds; warm key / cool civ-tinted rim / dim fill point lights (intensity =
+  irradiance × d²). 256² ARGB32 sRGB RT → `ReadPixels` → box-filtered to 128² and composited on the CPU over a
+  dark disc with a ring in the species colour and a 1 px glow round the hull. If the clear alpha does not
+  survive URP (checked once on a corner pixel) it renders black + white and recovers alpha. Model destroyed,
+  stage deactivated in a `finally`; RT released after ~90 idle frames. No mesh at all → the 2D silhouette
+  (`ShipSilhouettes`: polygons/discs/rings per class, bow up, drawn rotated 40°).
+- **Where they appear**: `ShipRosterUI.Row` (Fleet window, both Orbit tabs; owner-colour glyph as a corner
+  badge), `FleetRosterPanel` ship rows, `BodyUnitsPanel` grid, `UnitInfoPanel` (64 px beside the name),
+  Inspector ship Overview (80 px) and multi-select list, `ShipyardWindow` catalogue cards (40 px), design cards
+  (the design's model class) and the stocks queue (36 px), `ShipDesignerWindow` hull stepper.
+- **Dev**: Sandbox → "Ship thumbnails" opens `UI/ShipThumbnailGallery.cs` — every class × civ + the 2D fallback
+  column, "Re-render all".
 
 ### Dev: Ctrl+Shift+E — start a fight  *(Systems/DevCheats.cs, `DevBattle`)*
 Dev Mode only. Spawns a hostile squadron of the first faction at war with the player (Dreadnought, Cruiser,
@@ -1300,7 +1340,7 @@ power from.
 
 ### ShipyardWindow.cs  *(catalogue + live stocks)*
 - Top: stockpile, pooled **build power** (free/total) and the selected yard's own contribution.
-- **Catalogue** — icon, name, resources, build power, time. Bright + clickable when affordable, dimmed
+- **Catalogue** — hull thumbnail (ShipThumbnails), name, resources, build power, time. Bright + clickable when affordable, dimmed
   and inert when not, with the reason on the button. Clicking queues one; click again to queue another.
 - **On the stocks** — every ship building or queued, each with a progress bar, a drag grip, pause
   (hands its power to the next ship) and cancel (full refund).

@@ -187,7 +187,7 @@ public class FleetRosterPanel : MonoBehaviour
                    () => { UnitSelection.SelectOnly(ship); UnitInfoPanel.Instance?.Show(ship); },
                    null,
                    Magazines.CarriesOrdnance(ship) ? Magazines.AmmoFraction(ship) : -1f,
-                   "Unit_Ship", ship.MaxShield > 0 ? ship.ShieldFraction : -1f);
+                   "Unit_Ship", ship.MaxShield > 0 ? ship.ShieldFraction : -1f, ship);
         }
     }
 
@@ -195,7 +195,7 @@ public class FleetRosterPanel : MonoBehaviour
     /// leaf, which is what makes ships un-openable without a separate row type.
     void AddRow(int indent, string label, int count, float condition, string tip,
                 System.Action onSelect, System.Action onExpand, float supply = -1f,
-                string icon = null, float shield = -1f)
+                string icon = null, float shield = -1f, Unit thumbOf = null)
     {
         var row = UIFactory.NewUI(list, "Row");
         var bg = row.AddComponent<Image>();
@@ -212,7 +212,17 @@ public class FleetRosterPanel : MonoBehaviour
         // scrolled to the top of the panel looks exactly like a fleet row. The mark says what the row
         // is on its own, without the reader having to go and find its parent. One hull, three or six,
         // so the scale carries the meaning and no legend is needed.
-        if (!string.IsNullOrEmpty(icon))
+        if (thumbOf != null)
+        {
+            // A ship row shows the hull itself (ShipThumbnails; hover = ship type).
+            var th = ShipThumbnails.Icon(row.transform, thumbOf, 22f);
+            var thrt = th.rectTransform;
+            thrt.anchorMin = thrt.anchorMax = new Vector2(0, 0.5f);
+            thrt.pivot = new Vector2(0, 0.5f);
+            thrt.anchoredPosition = new Vector2(left, 0);
+            left += 26f;
+        }
+        else if (!string.IsNullOrEmpty(icon))
         {
             var kg = UIFactory.NewUI(row.transform, "Kind");
             var kind = kg.AddComponent<RawImage>();

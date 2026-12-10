@@ -45,6 +45,7 @@ public class ShipDesignerWindow : MonoBehaviour
     TMP_Text hullLabel, roleLabel, sizeLabel, costText, statusText, powerText, statsText, hoverText, problemsText, hintText, spaceText;
     RectTransform listHolder, paletteHolder, gridHolder, powerFill, spaceFill;
     Image powerFillImg, spaceFillImg;
+    RawImage hullThumb;   // the hull's model class, as a thumbnail in the hull stepper (ShipThumbnails)
     UnityEngine.UI.Button paintButton, moveButton, arcsButton, mirrorButton;
     bool showAllArcs;
     // MIRROR (polish 2026-12-09): paint / erase on one side of the ship's long axis and the other side
@@ -155,7 +156,9 @@ public class ShipDesignerWindow : MonoBehaviour
         Width(nameField.gameObject, 210f);
         nameField.onEndEdit.AddListener(v => { if (working != null) { working.name = v; BuildStats(); } });
         Btn(row1, "Random", () => { if (working == null) return; working.name = ShipDesign.RandomName(); nameField.text = working.name; BuildStats(); }, 70f);
-        hullLabel = Stepper(row1, () => StepHull(-1), () => StepHull(1), 260f);
+        hullLabel = Stepper(row1, () => StepHull(-1), () => StepHull(1), 292f);
+        hullThumb = ShipThumbnails.Icon(hullLabel.transform.parent, UnitType.Fighter, ShipThumbnails.PlayerCiv, 28f, null);
+        hullThumb.transform.SetSiblingIndex(1);   // between "<" and the hull's name
         roleLabel = Stepper(row1, () => StepRole(-1), () => StepRole(1), 200f);
         sizeLabel = Stepper(row1, () => StepSize(-1), () => StepSize(1), 240f);
         costText = UIFactory.Text(row1, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Right);
@@ -644,6 +647,10 @@ public class ShipDesignerWindow : MonoBehaviour
     void RefreshHeader()
     {
         var h = working.Hull;
+        if (hullThumb != null && UnitManager.DesignModelType(working, out UnitType hullType))
+            ShipThumbnails.Bind(hullThumb, hullType, ShipThumbnails.PlayerCiv,
+                ShipThumbnails.Tip(hullType, ShipThumbnails.PlayerCiv, false) +
+                (h != null ? $"\n<size=10><color=#9FB4C8>{h.name} hull</color></size>" : ""));
         hullLabel.text = h != null ? $"{h.name}  <size=10><color=#9FB4C8>size {h.size}{(h.flagship ? " · flagship" : "")}" +
             $"{(ShipDesignLibrary.CanSupport(h) ? " · support" : "")}</color></size>" : working.hull;
         var r = working.Role;

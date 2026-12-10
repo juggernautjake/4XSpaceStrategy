@@ -163,11 +163,12 @@ public class BodyUnitsPanel : MonoBehaviour
 
         var iconGo = UIFactory.NewUI(item.transform, "Icon");
         var raw = iconGo.AddComponent<RawImage>();
-        raw.texture = UnitIconRenderer.Get(u.type);
         var irt = raw.rectTransform;
         irt.anchorMin = new Vector2(0.15f, 0.34f); irt.anchorMax = new Vector2(0.85f, 0.96f);
         irt.offsetMin = Vector2.zero; irt.offsetMax = Vector2.zero;
-        raw.raycastTarget = false;
+        // The hull's thumbnail (ShipThumbnails). No tip of its own: the cell's hover (UnitIconHover)
+        // already names the ship and its type, and a second tip would fight it.
+        ShipThumbnails.Bind(raw, u.type, ShipThumbnails.CivOf(u), null);
 
         var label = UIFactory.Text(item.transform, u.name, 9, UITheme.Text, TextAlignmentOptions.Center);
         var lrt = label.rectTransform;

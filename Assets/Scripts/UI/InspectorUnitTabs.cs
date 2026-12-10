@@ -24,6 +24,10 @@ public partial class InspectorWindow
         var u = target.unit;
 
         var card = Card(p);
+        // The hull's portrait (ShipThumbnails; hover = ship type).
+        var portraitHolder = UIFactory.NewUI(card, "Portrait");
+        UIFactory.AddLayout(portraitHolder, 84f, 84f);
+        ShipThumbnails.Icon(portraitHolder.transform, u, 80f);
         Stat(card, "Class", () => u.FromDesign
             ? $"{u.designName} <color=#9FB4C8>(design, drawn as {u.Info.name})</color>" : u.Info.name);
         if (u.FromDesign)
@@ -419,7 +423,14 @@ public partial class InspectorWindow
         {
             var cap = u;
             var card = Card(p);
-            var t = UIFactory.WrapText(card, "", UITheme.SmallSize, UITheme.Text);
+            var shipRow = UIFactory.NewUI(card, "ShipRow");
+            var srh = shipRow.AddComponent<HorizontalLayoutGroup>();
+            srh.spacing = 6; srh.childAlignment = TextAnchor.MiddleLeft;
+            srh.childControlWidth = true; srh.childControlHeight = true;
+            srh.childForceExpandWidth = false; srh.childForceExpandHeight = false;
+            ShipThumbnails.Icon(shipRow.transform, cap, 26f);
+            var t = UIFactory.WrapText(shipRow.transform, "", UITheme.SmallSize, UITheme.Text);
+            t.GetComponent<LayoutElement>().preferredWidth = 1f;
             live.Text(t, () => $"<b>{cap.name}</b>  <size=10><color=#9FB4C8>{TaskLine(cap)}</color></size>");
         }
     }

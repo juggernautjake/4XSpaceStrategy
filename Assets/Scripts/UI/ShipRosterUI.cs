@@ -40,14 +40,19 @@ public static class ShipRosterUI
         h.childControlWidth = true; h.childControlHeight = true;
         h.childForceExpandWidth = false; h.childForceExpandHeight = false;
 
-        // ---- class glyph in the owner's colour, exactly as on the map ----
-        var gGo = UIFactory.NewUI(row.transform, "Glyph");
+        // ---- the hull's thumbnail (ShipThumbnails; hover = ship type), with the map's class glyph in
+        // the owner's colour as a corner badge, so the list and the map still read as the same objects ----
+        var thumb = ShipThumbnails.Icon(row.transform, u, 30f);
+        var gGo = UIFactory.NewUI(thumb.transform, "Glyph");
         var glyph = gGo.AddComponent<RawImage>();
         glyph.texture = ShipGlyphs.For(u);
         glyph.color = FactionManager.OwnerColor(u.owner);
         glyph.raycastTarget = false;
-        var gle = gGo.AddComponent<LayoutElement>();
-        gle.preferredWidth = gle.minWidth = 18; gle.preferredHeight = gle.minHeight = 18; gle.flexibleWidth = 0;
+        var grt = glyph.rectTransform;
+        grt.anchorMin = grt.anchorMax = new Vector2(1f, 0f);
+        grt.pivot = new Vector2(1f, 0f);
+        grt.sizeDelta = new Vector2(11f, 11f);
+        grt.anchoredPosition = new Vector2(2f, -1f);
 
         // ---- name, and class · owner · status ----
         var text = UIFactory.Text(row.transform, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);

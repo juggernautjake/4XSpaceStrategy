@@ -25,6 +25,7 @@ public class UnitInfoPanel : MonoBehaviour
     TMP_Text queueHeader;
     string lastQueueSig = "";
     Unit current;
+    RawImage portrait;   // the ship's hull thumbnail beside its name (ShipThumbnails; hover = ship type)
 
     bool QueueMode => queueModeToggle != null && queueModeToggle.isOn;
 
@@ -59,7 +60,16 @@ public class UnitInfoPanel : MonoBehaviour
         UIFactory.ScrollView(holder, out RectTransform content);
 
         // Name is read-only until you press Edit Name (so a stray click can't rename a ship).
-        nameInput = UIFactory.InputField(content, "Ship name…", "", 44f);
+        // The hull's portrait beside the name.
+        var nameRow = UIFactory.NewUI(content, "NameRow");
+        UIFactory.AddLayout(nameRow, 64f, 64f);
+        var nrh = nameRow.AddComponent<HorizontalLayoutGroup>();
+        nrh.spacing = 8; nrh.childAlignment = TextAnchor.MiddleLeft;
+        nrh.childControlWidth = true; nrh.childControlHeight = true;
+        nrh.childForceExpandWidth = false; nrh.childForceExpandHeight = false;
+        portrait = ShipThumbnails.Icon(nameRow.transform, UnitType.Scout, ShipThumbnails.PlayerCiv, 64f, null);
+        nameInput = UIFactory.InputField(nameRow.transform, "Ship name…", "", 44f);
+        UIFactory.Ensure<LayoutElement>(nameInput.gameObject).flexibleWidth = 1f;
         nameInput.interactable = false;
         if (nameInput.textComponent != null) nameInput.textComponent.fontSize = UITheme.HeaderSize;
         var phc = nameInput.placeholder as TMP_Text; if (phc != null) phc.fontSize = UITheme.HeaderSize;
@@ -208,6 +218,7 @@ public class UnitInfoPanel : MonoBehaviour
         if (u == null) { root.SetActive(false); return; }
         nameInput.text = u.name;
         titleText.text = u.name;
+        if (portrait != null) ShipThumbnails.Bind(portrait, u);
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
         Refresh();

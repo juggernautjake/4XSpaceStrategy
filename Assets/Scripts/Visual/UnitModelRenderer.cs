@@ -210,6 +210,30 @@ public static class UnitModelLibrary
         return CivFolders[Mathf.Clamp(idx, 0, CivFolders.Length - 1)];
     }
 
+    /// How many civilizations have fleet art of their own (SpeciesDatabase order). ShipThumbnails.
+    public static int CivCount => CivFolders.Length;
+
+    /// The civilization index (SpeciesDatabase order) whose art this unit flies — the same rule as
+    /// CivFolder, so a thumbnail always shows the hull the map draws.
+    public static int CivIndex(Unit u)
+    {
+        string f = CivFolderFor(u);
+        for (int i = 0; i < CivFolders.Length; i++) if (CivFolders[i] == f) return i;
+        return 0;
+    }
+
+    /// The civ-specific Resources path for a class and civilization, or null if that art does not
+    /// exist. CivPath without a Unit — for menus that list a class rather than a ship (ShipThumbnails).
+    public static string CivPathFor(UnitType t, int civ)
+    {
+        if (civ < 0 || civ >= CivFolders.Length) return null;
+        string c = CivFolders[civ];
+        var info = UnitDatabase.Get(t);
+        string folder = (info != null && info.isStation) ? "Stations" : "Ships";
+        string path = $"SpaceAssets/{folder}/{c}/{c}_{t}";
+        return Prefab(path, true) != null ? path : null;
+    }
+
     /// The civ-specific Resources path for this unit, or null if that art does not exist.
     ///
     /// Stations live under Stations/ and hulls under Ships/, matching where the importer writes them;
@@ -386,9 +410,13 @@ public class UnitModelRenderer : MonoBehaviour
         public float speed;     // orbital degrees/sec
         public float phase;     // current orbital angle
         public float height;    // vertical offset of the orbital ring
-        public float bob;       // free-flyer idle bob phase
+        // (No idle bob any more — 2026-12-09: ships hold a level height; see MOVEMENT LIFE.)
         public bool animated;   // the FBX brought its own clip, so don't add procedural motion
         public ShipLights lights;   // running lights, engines and muzzle flash; cached, not searched for
+        /// The hull's visual centre in the root's local space. Positions are applied to the CENTRE
+        /// (root = pos − TransformVector(pivotLocal)), so a mesh authored off-centre turns, banks and
+        /// spins about itself instead of swinging round its pivot (2026-12-09, no bobbing).
+        public Vector3 pivotLocal;
         public float bank;      // current roll into a turn, eased rather than tracked exactly
 
         /// How far this hull has stood off its station to keep clear of its neighbours, carried
@@ -437,6 +465,17 @@ public class UnitModelRenderer : MonoBehaviour
         /// The cached low-orbit radius for the world it is docked at (ZoomFieldRules walks the moons).
         public CelestialBody orbitFor;
         public float orbitRadius;
+
+        /// The anchorage slot it is drawn at, in polar form (degrees round the world, distance out),
+        /// eased toward the slot FleetFormation assigns — so a ship joining or leaving reshuffles the
+        /// ring smoothly instead of every hull jumping to its new slot. Reset per world.
+        public CelestialBody slotFor;
+        public float slotAng, slotR;
+
+        /// Parked inside a well without docking: its own angle round the world, integrated per frame
+        /// (rate × dt) rather than recomputed from the global clock, so a rate change never jumps it.
+        public float wellAngle;
+        public bool wellAngleSet;
 
         /// Idle in open space: the heading it came to rest on, swayed around rather than overwritten.
         public Quaternion idleRot;
@@ -706,6 +745,7 @@ public class UnitModelRenderer : MonoBehaviour
 
         // Clickable, exactly like a token.
         var bounds = WorldBounds(go);
+        Vector3 pivotLocal = go.transform.InverseTransformPoint(bounds.center);
         var box = go.AddComponent<BoxCollider>();
         box.center = go.transform.InverseTransformPoint(bounds.center);
         box.size = bounds.size / Mathf.Max(0.0001f, go.transform.lossyScale.x);
@@ -761,9 +801,9 @@ public class UnitModelRenderer : MonoBehaviour
             speed = 10f + (float)rng.NextDouble() * 14f,
             phase = (float)rng.NextDouble() * 360f,
             height = ((float)rng.NextDouble() - 0.5f) * 0.5f,
-            bob = (float)rng.NextDouble() * 10f,
             animated = animated,
-            lights = lights
+            lights = lights,
+            pivotLocal = pivotLocal
         };
     }
 
@@ -1036,6 +1076,9 @@ public class UnitModelRenderer : MonoBehaviour
         {
             var m = separating[i];
             Vector3 want = pushes[i];
+            // Keep-clear moves are HORIZONTAL (2026-12-09). Two hulls at slightly different heights used
+            // to shove each other up and down as they passed — a bob. Height belongs to the flight model.
+            want.y = 0f;
 
             float cap = Mathf.Max(0.05f, m.entry.size * MaxStandoff);
             if (want.sqrMagnitude > cap * cap) want = want.normalized * cap;
@@ -1086,6 +1129,8 @@ public class UnitModelRenderer : MonoBehaviour
 
         if (!m.animated && m.entry.spin > 0f)
             m.go.transform.Rotate(Vector3.up, m.entry.spin * StationSpinScale * dt, Space.World);
+        // Spin about the station's CENTRE, not its mesh pivot (see pivotLocal).
+        m.go.transform.position = pos - m.go.transform.TransformVector(m.pivotLocal);
     }
 
     // ============================================================================================
@@ -1103,7 +1148,8 @@ public class UnitModelRenderer : MonoBehaviour
     // circles the world with it. Drawing only; combat reads drawn positions (CombatManager.PosOf), and
     // box-select and the markers read the drawn transform.
     //
-    // PARKED IN OPEN SPACE: a slow drift and a bob round its spot, its nose swaying a degree or two.
+    // PARKED IN OPEN SPACE: a slow horizontal drift round its spot, its nose swaying a degree or two.
+    // NO BOB anywhere (2026-12-09): the hull's height never oscillates.
     //
     // ARRIVING anywhere: the hull keeps its offset from where its new mode wants it and eases it away
     // over SettleSeconds — it flies into orbit rather than appearing there. DEPARTING: the momentum
@@ -1112,17 +1158,56 @@ public class UnitModelRenderer : MonoBehaviour
     // ============================================================================================
 
     const float SettleSeconds = 1.4f;
+
+    /// How far above its world's centre a docked hull orbits — and the height a ship bound for a world
+    /// cruises at, so arriving and leaving never step the height.
+    const float DockLift = 0.35f;
+
+    /// How quickly a ship under way eases to its cruise height (per second, exponential: no overshoot).
+    const float HeightEaseRate = 1.6f;
     const float OrbitBankDeg = 9f;
 
-    /// Scaled game seconds, the one clock every anchorage turns on.
-    static float OrbitClock;
+    /// Scaled game seconds — drives the open-space drift and sway. DOUBLE, not float: a float clock
+    /// hours into a session (at 5x) has a resolution of hundredths of a second, and anything multiplied
+    /// off it steps visibly instead of moving.
+    static double OrbitClock;
+
+    // ---- ONE ANGLE PER WORLD (2026-12-09) ----
+    //
+    // The anchorage used to be placed at `OrbitClock * rate`: one clock for everyone, which kept the
+    // spacing, but (a) a float clock loses precision as it grows, so after a long session the ring
+    // advanced in visible steps, and (b) the rate depends on the world's drawn radius, so any change to
+    // it multiplied by a large clock threw the whole ring round in one frame. Now each world keeps its
+    // own angle, advanced ONCE per frame by rate × dt and wrapped — still one clock per world (spacing
+    // holds), always continuous, and exact however long the game runs.
+    class WorldSpin { public float angle; public int frame = -1; }
+    static readonly Dictionary<CelestialBody, WorldSpin> worldSpin = new Dictionary<CelestialBody, WorldSpin>();
+
+    static float WorldAngle(CelestialBody b, float degPerSec, float dt)
+    {
+        if (b == null) return 0f;
+        if (!worldSpin.TryGetValue(b, out WorldSpin s))
+        {
+            s = new WorldSpin { angle = WorldPhase(b) };
+            worldSpin[b] = s;
+        }
+        if (s.frame != Time.frameCount)
+        {
+            s.frame = Time.frameCount;
+            s.angle = Mathf.Repeat(s.angle + degPerSec * dt, 360f);
+        }
+        return s.angle;
+    }
+
+    /// How quickly a reshuffled anchorage slot glides to its new place (per second, exponential).
+    const float SlotEaseRate = 2.2f;
 
     /// Ease a mode change: record the jump, then let it decay.
     static Vector3 Settle(Model m, int mode, Vector3 pos, float dt)
     {
         if (m.mode >= 0 && mode != m.mode && mode != 0 && m.go != null)
         {
-            Vector3 off = (m.go.transform.position - m.sep) - pos;
+            Vector3 off = (m.go.transform.position + m.go.transform.TransformVector(m.pivotLocal) - m.sep) - pos;
             // A hull that was nowhere near (built in place, or an F10 rebuild) does not fly in from afar.
             m.settleOffset = off.sqrMagnitude < 40f * 40f ? off : Vector3.zero;
             m.settleT = 0f;
@@ -1170,6 +1255,7 @@ public class UnitModelRenderer : MonoBehaviour
             m.parkKeySet = true;
             m.parkKey = u.parkPosition;
             m.parkHost = ZoomFieldRules.HostAt(u.parkPosition);
+            m.wellAngleSet = false;   // a new parking spot: start the circle where the ship parked
             if (m.parkHost != null && m.parkHost.visualObject != null)
                 m.parkRel = u.parkPosition - m.parkHost.visualObject.transform.position;
             else m.parkHost = null;
@@ -1212,9 +1298,14 @@ public class UnitModelRenderer : MonoBehaviour
     // and still read as the thing the icon belongs to.
     const float LagSeconds = 1.5f, MinLagUnits = 3f, MaxLagUnits = 16f;
 
+    /// The longest single integration step Steer takes; a longer frame is split (see TickShip).
+    const float SteerStep = 1f / 30f;
+
     Vector3 Steer(Unit u, Model m, Vector3 marker, float dt)
     {
-        if (dt <= 0f) return marker;
+        // Paused: hold where the hull IS. Returning the marker here snapped a turning ship onto its icon
+        // on pause and back out to its flight path on unpause (2026-12-09).
+        if (dt <= 0f) return m.flightReady ? m.flightPos : marker;
 
         if (!m.flightReady)
         {
@@ -1395,8 +1486,8 @@ public class UnitModelRenderer : MonoBehaviour
     /// every frame, read as jitter) at fast-forward; this approaches 1 smoothly instead.
     static float Damp(float rate, float dt) => 1f - Mathf.Exp(-rate * Mathf.Max(0f, dt));
 
-    // A ship: sits where the unit is, points along its course, and idles with a slow bob so it reads
-    // as alive rather than as a prop.
+    // A ship: sits where the unit is, points along its course, and idles in orbit or with a slow
+    // horizontal drift so it reads as alive rather than as a prop (no vertical bob since 2026-12-09).
     void TickShip(UnitManager um, Unit u, Model m, float dt)
     {
         Vector3 pos = um.UnitPos(u);
@@ -1433,19 +1524,45 @@ public class UnitModelRenderer : MonoBehaviour
             if (m.mode > 0)
             {
                 Vector3 outward = u.travelTo - m.flightPos;
+                outward.y = 0f;
                 if (outward.sqrMagnitude > 1e-4f) m.flightVel = outward.normalized * 0.6f;
             }
+
+            // ---- LEVEL FLIGHT (2026-12-09: no bobbing) ----
+            //
+            // The momentum model used to chase the marker in 3D. The marker runs between world CENTRES
+            // while a docked hull sits DockLift above its world, so every trip began with the hull
+            // dropping and ended with it climbing, and the chase (with braking) could dip past the
+            // height it wanted and come back — read as the ship bobbing in flight. Now the steering is
+            // PLANAR (the marker is flattened to the hull's own height, velocity is horizontal) and the
+            // height eases separately, exponentially, toward cruise height: the marker's height plus
+            // the dock lift when bound for a world. Exponential easing cannot overshoot, and it is the
+            // same at any frame rate or game speed.
+            float cruiseY = pos.y + (u.travelTarget != null ? DockLift : 0f);
+            m.flightVel.y = 0f;
+            Vector3 flatMarker = new Vector3(pos.x, m.flightReady ? m.flightPos.y : cruiseY, pos.z);
 
             // MOMENTUM. The marker is where the simulation says the ship is; this is where a thing with
             // mass would actually be, chasing that marker under a turn rate and an acceleration it
             // cannot exceed. Order a reversal and the hull carries on the old way while it hauls its
             // nose round, swings wide, and only builds speed again once it is pointing somewhere useful.
             // See ShipPhysics. Returns the marker itself for anything with no meaningful momentum.
-            pos = Steer(u, m, pos, dt);
+            //
+            // SUB-STEPPED (2026-12-09). At 5x, or on a slow frame, one step of the integrator can carry
+            // the hull past its marker and back again the next frame — a shiver on arrival. Short fixed
+            // steps keep the flight smooth at any game speed and frame rate.
+            int steerSteps = Mathf.Clamp(Mathf.CeilToInt(dt / SteerStep), 1, 8);
+            float steerDt = dt / steerSteps;
+            Vector3 steered = pos;
+            for (int si = 0; si < steerSteps; si++) steered = Steer(u, m, flatMarker, steerDt);
+            m.flightVel.y = 0f;
+            m.flightPos = new Vector3(steered.x, Mathf.Lerp(steered.y, cruiseY, Damp(HeightEaseRate, dt)), steered.z);
+            pos = m.flightPos;
 
             // The hull points where it is GOING, not down the straight line between its endpoints —
             // through a turn those are different directions, and the difference is the turn.
             if (m.flightVel.sqrMagnitude > 0.0004f) dir = m.flightVel;
+            dir.y = 0f;   // level attitude: the nose never pitches up and down with the course
 
             if (dir.sqrMagnitude > 0.0001f)
             {
@@ -1486,7 +1603,23 @@ public class UnitModelRenderer : MonoBehaviour
             // A fixed-radius ring divided by the count packs twenty ships a tenth of a unit apart, and
             // hulls are up to 0.40 across, so a well-defended world drew as one solid ring of
             // interpenetrating geometry instead of as a fleet standing off it.
-            Vector3 anchor = FleetFormation.AnchorOffset(idx, count, standoff, 0.34f);
+            Vector3 slot = FleetFormation.AnchorOffset(idx, count, standoff, 0.34f);
+
+            // GLIDE TO A NEW SLOT (2026-12-09). When a ship joins or leaves, AnchorOffset re-deals every
+            // slot and the hulls used to jump to theirs in one frame. The drawn slot is kept in polar form
+            // and eased toward the assigned one (frame-rate independent), round the ring rather than
+            // through the world. A new world starts exactly on its slot; Settle flies it in.
+            float slotAng = Mathf.Atan2(slot.z, slot.x) * Mathf.Rad2Deg;
+            float slotR = new Vector2(slot.x, slot.z).magnitude;
+            if (m.slotFor != u.location) { m.slotFor = u.location; m.slotAng = slotAng; m.slotR = slotR; }
+            else
+            {
+                float k = Damp(SlotEaseRate, dt);
+                m.slotAng += Mathf.DeltaAngle(m.slotAng, slotAng) * k;
+                m.slotR = Mathf.Lerp(m.slotR, slotR, k);
+            }
+            float sa = m.slotAng * Mathf.Deg2Rad;
+            Vector3 anchor = new Vector3(Mathf.Cos(sa) * m.slotR, 0f, Mathf.Sin(sa) * m.slotR);
 
             // ============================================================================================
             // PARKED SHIPS ORBIT — slowly, and on purpose
@@ -1504,13 +1637,14 @@ public class UnitModelRenderer : MonoBehaviour
             // make a hull hard to click. A ship you cannot reliably click is worse than a ship that does
             // not move.
             //
-            // ONE CLOCK PER WORLD (OrbitClock), not a phase per ship: a phase that each ship started
+            // ONE ANGLE PER WORLD (WorldAngle), not a phase per ship: a phase that each ship started
             // counting when IT arrived would put every later arrival at a different angle round the same
-            // ring, and the spacing would be lost the moment a second ship docked.
-            m.parkPhase = Mathf.Repeat(OrbitClock * OrbitRate(planetR, standoff) + WorldPhase(u.location), 360f);
+            // ring, and the spacing would be lost the moment a second ship docked. Integrated per frame,
+            // so it is continuous at any game speed and however long the session has run.
+            m.parkPhase = WorldAngle(u.location, OrbitRate(planetR, standoff), dt);
             anchor = Quaternion.Euler(0f, m.parkPhase, 0f) * anchor;
 
-            pos = host.position + Vector3.up * 0.35f + anchor;
+            pos = host.position + Vector3.up * DockLift + anchor;
             pos = Settle(m, 1, pos, dt);
 
             // Nose ALONG the orbit rather than at the world, banked into the curve (the world is to
@@ -1536,9 +1670,12 @@ public class UnitModelRenderer : MonoBehaviour
             Vector3 flat = new Vector3(m.parkRel.x, 0f, m.parkRel.z);
             float field = ZoomFieldRules.Radius(wellHost);
             float r = Mathf.Clamp(flat.magnitude, planetR + 0.4f, Mathf.Max(planetR + 0.4f, field * 0.85f));
-            float start = Mathf.Atan2(flat.z, flat.x) * Mathf.Rad2Deg;
-            // Clockwise from above, like the anchorage: the angle DEcreases in atan2's frame.
-            float ang = (start - Mathf.Repeat(OrbitClock * OrbitRate(planetR, r), 360f)) * Mathf.Deg2Rad;
+            // Clockwise from above, like the anchorage: the angle DEcreases in atan2's frame. Its own
+            // angle, starting exactly where it parked and integrated per frame (no clock product, so no
+            // jump on parking and no stepping late in a session).
+            if (!m.wellAngleSet) { m.wellAngleSet = true; m.wellAngle = Mathf.Atan2(flat.z, flat.x) * Mathf.Rad2Deg; }
+            m.wellAngle = Mathf.Repeat(m.wellAngle - OrbitRate(planetR, r) * dt, 360f);
+            float ang = m.wellAngle * Mathf.Deg2Rad;
             Vector3 radial = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
             pos = host.position + radial * r + Vector3.up * m.parkRel.y;
             pos = Settle(m, 2, pos, dt);
@@ -1555,7 +1692,7 @@ public class UnitModelRenderer : MonoBehaviour
             // Parked in open space: a slow drift round its spot and a nose that sways a little, so a
             // ship waiting in the dark reads as crewed rather than as a prop.
             pos = Settle(m, 3, pos, dt);
-            float t = OrbitClock * 0.18f;
+            float t = (float)(OrbitClock * 0.18);
             float seed = (u.id % 97) * 1.37f;
             pos += new Vector3(Mathf.PerlinNoise(t, seed) - 0.5f, 0f, Mathf.PerlinNoise(seed, t) - 0.5f) * 0.16f;
 
@@ -1567,8 +1704,9 @@ public class UnitModelRenderer : MonoBehaviour
                 m.idleRot = Quaternion.RotateTowards(m.idleRot, Quaternion.LookRotation(arcBow, Vector3.up),
                                                      DesignBalance.Current.arcTurnDegPerDay * dt);
             float yaw = (Mathf.PerlinNoise(t * 0.7f, seed + 3.1f) - 0.5f) * 6f;
-            float roll = Mathf.Sin(OrbitClock * 0.6f + seed) * 3f;
-            Quaternion sway = Quaternion.Euler(0f, yaw, roll);
+            // No ROLL sway any more (2026-12-09): a rocking roll lifts and drops a long hull's flanks,
+            // which reads as bobbing. Only the heading drifts, which keeps every part of it level.
+            Quaternion sway = Quaternion.Euler(0f, yaw, 0f);
             m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, m.idleRot * sway * m.entry.modelRotation, Damp(1.5f, dt));
         }
 
@@ -1583,18 +1721,22 @@ public class UnitModelRenderer : MonoBehaviour
         else
         {
             m.idleRotSet = false;
+            m.slotFor = null;          // a re-dock starts on its slot (Settle flies it in)
+            m.wellAngleSet = false;
             Settle(m, 0, pos, dt);
         }
 
         // ---- and if somebody is shooting at it, it does not sit still ----
         pos += CombatWeave(u, m, dt);
 
-        if (!m.animated)
-        {
-            m.bob += dt;
-            pos += Vector3.up * Mathf.Sin(m.bob * 1.4f) * 0.05f;   // gentle idle bob
-        }
-        m.go.transform.position = pos;
+        // NO IDLE BOB (2026-12-09, owner's request). A sine on the height read as the hull bouncing
+        // up and down while it orbited; a ship in orbit or under way now holds a level height and all
+        // its life comes from motion along the orbit, the bank and the open-space drift (horizontal).
+        //
+        // PIVOT-CENTRED: `pos` is where the hull's CENTRE belongs. An imported mesh whose pivot is off
+        // its centre used to swing round the pivot as it turned and banked — a docked ship turns a full
+        // circle per orbit, so the hull traced a little loop that read as bobbing. See pivotLocal.
+        m.go.transform.position = pos - m.go.transform.TransformVector(m.pivotLocal);
 
         // ---- how hard the engines are burning -------------------------------------------------
         //

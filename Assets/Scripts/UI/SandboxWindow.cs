@@ -177,6 +177,7 @@ public class SandboxWindow : MonoBehaviour
                 () => { ProceduralShips.SetEnabled(!ProceduralShips.Enabled); Rebuild(); }));
         Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
             ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
+        Row(("Ship thumbnails (every hull × civ)", () => ShipThumbnailGallery.Toggle(transform.parent)));
 
         Section("TEST");
         Row(("Reveal hidden techs", () =>
@@ -187,6 +188,30 @@ public class SandboxWindow : MonoBehaviour
             ("Fog tint in Dev Mode: " + (FogTint.ForceInDev ? "on" : "off"), () => { FogTint.ForceInDev = !FogTint.ForceInDev; Rebuild(); }));
         UIFactory.WrapText(list, "<b>Rival research (AI)</b>", UITheme.SmallSize, UITheme.Accent);
         aiText = UIFactory.WrapText(list, AiReadout(), UITheme.SmallSize, UITheme.Text);
+        ShipVoiceRows();
+    }
+
+    /// Dev audition of every ship voice (ShipVoices): the name plays the full voice (selection / launch),
+    /// "order" the quieter cut played when a hull is queued. Two voices per row.
+    void ShipVoiceRows()
+    {
+        Section("SHIP VOICES");
+        int voiceCount = System.Enum.GetValues(typeof(ShipVoice)).Length;
+        for (int vi = 0; vi < voiceCount; vi += 2)
+        {
+            var va = (ShipVoice)vi;
+            if (vi + 1 >= voiceCount)
+            {
+                Row((ShipVoices.Name(va), () => SimpleAudio.AuditionShipVoice(va, false)),
+                    ("order", () => SimpleAudio.AuditionShipVoice(va, true)));
+                continue;
+            }
+            var vb = (ShipVoice)(vi + 1);
+            Row((ShipVoices.Name(va), () => SimpleAudio.AuditionShipVoice(va, false)),
+                ("order", () => SimpleAudio.AuditionShipVoice(va, true)),
+                (ShipVoices.Name(vb), () => SimpleAudio.AuditionShipVoice(vb, false)),
+                ("order", () => SimpleAudio.AuditionShipVoice(vb, true)));
+        }
     }
 
     static string AiReadout()
