@@ -300,7 +300,7 @@ public static class WaterSupply
         return false;
     }
 
-    /// "Terrans must found cities near water — within 3 tiles of a lake or coast".
+    /// "Terrans must found cities near water — within 6 tiles of a lake or coast" (waterSiteRange; 3 until 2026-12-10).
     public static string SeatRefusal(CelestialBody b)
     {
         string who = SurfaceBuildManager.BuilderName(b);
@@ -312,7 +312,8 @@ public static class WaterSupply
     }
 
     /// Is any of these cells within waterSiteRange tiles of liquid water? Rounded like the Hydro Index's
-    /// rings (SurfaceIndex.Water), so "3 tiles" is the same 3 the overlay's rings show.
+    /// rings (SurfaceIndex.Water), so "6 tiles" is the same 6 the overlay's rings show — the default range
+    /// equals SurfaceIndex.HydroReach (6), so every ring the Hydro overlay paints on land is valid seat ground.
     public static bool SeatNearWater(CelestialBody b, List<Vector2Int> cells)
     {
         var s = SitesFor(b);

@@ -159,7 +159,8 @@ public class DesignBalanceData
     // upkeep is population units x waterPerPop x waterNeed per day. A sandbox file saved before these
     // existed leaves them at these defaults (FromJsonOverwrite only sets fields it names).
     public float waterPerPop = 0.05f;            // water per population unit per day (10 units = 0.5/day)
-    public int waterSiteRange = 3;               // a Terran city seat must stand within this many tiles of a lake or coast
+    public int waterSiteRange = 6;               // a Terran city seat must stand within this many tiles of a lake or coast (2026-12-10: 3 -> 6)
+    public int waterSiteRangeRev = 1;            // 2026-12-10: a sandbox file without this predates 3 -> 6 (DesignBalance.Reload; not tied to balanceVersion)
     public int pumpLakeReach = 2;                // a Hydro Pump must stand within this many tiles of a lake or river
     public float waterDeclineDelayDays = 10f;    // days the taps may run dry before people start to die (growth stops at once)
     public float dehydrationScale = 0.006f;      // population lost per day per unit, x the shortfall (famine is 0.004)
@@ -332,6 +333,14 @@ public static class DesignBalance
                 JsonUtility.FromJsonOverwrite(text, probe);
                 JsonUtility.FromJsonOverwrite(text, d);
                 if (probe.balanceVersion < Version) UpgradeOldFile(d, probe.balanceVersion);
+                // City-seat water range 3 -> 6 (2026-12-10), migrated on its own marker rather than on
+                // balanceVersion: a file written before it pinned the old default 3, so 3 there means
+                // "the default" and becomes the new one. A deliberately different number is kept.
+                var waterProbe = new WaterRangeProbe();
+                JsonUtility.FromJsonOverwrite(text, waterProbe);
+                if (waterProbe.waterSiteRangeRev < 1 && d.waterSiteRange == 3)
+                    d.waterSiteRange = new DesignBalanceData().waterSiteRange;
+                d.waterSiteRangeRev = 1;
             }
         }
         catch (Exception e) { Debug.LogWarning($"[DesignBalance] saved sandbox balance unreadable ({e.Message})."); }
@@ -343,6 +352,7 @@ public static class DesignBalance
     }
 
     [Serializable] public class VersionProbe { public int balanceVersion = 0; }
+    [Serializable] public class WaterRangeProbe { public int waterSiteRangeRev = 0; }
 
     /// A sandbox file saved under older defaults: put back the defaults that changed since, so a stale
     /// file cannot silently keep the old numbers (every field is written by SaveUser, tuned or not).

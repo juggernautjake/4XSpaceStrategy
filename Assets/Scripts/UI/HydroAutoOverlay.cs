@@ -9,7 +9,9 @@
 // which case their choice stands.
 //
 // Polled once a frame by PlanetViewWindow (Sync), which early-outs when nothing changed: no allocation.
-// Only for a species the water rule binds (WaterSupply.SeatRuleApplies); everyone else is left alone.
+// Only for a species the water rule binds (WaterSupply.SeatRuleApplies) — except the Planet Capitol, which
+// brings it up for every species (2026-12-10). Includes the new game's founding capitol, which is picked up
+// from the Civil tray card like any other piece (HomeworldOnboarding PlaceCapitol step).
 // ============================================================================================
 public static class HydroAutoOverlay
 {
@@ -31,7 +33,12 @@ public static class HydroAutoOverlay
         if (b == lastBody && h == lastHeld) return;
         lastBody = b; lastHeld = h;
 
-        bool want = b != null && held.HasValue && Triggers(held.Value) && WaterSupply.SeatRuleApplies(b);
+        // The Planet Capitol brings it up for EVERY species (2026-12-10, "activate Hydro Index when the
+        // planet Capitol is selected"): where the capital stands decides where the colony's water comes
+        // from, so the overlay is useful even where the seat rule does not bind. The other seat classes
+        // keep the rule's gate. Harmless where the index is not surveyed: IndexToggles.Active filters it.
+        bool want = b != null && held.HasValue && Triggers(held.Value)
+                 && (held.Value == SurfaceBuildingType.PlanetCapitol || WaterSupply.SeatRuleApplies(b));
         if (autoBody != null && (!want || autoBody != b)) Restore();
         if (want && autoBody == null)
         {

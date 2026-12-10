@@ -71,8 +71,11 @@ public partial class PlanetViewWindow
             string water = sea && fresh ? "sea, lakes and rivers"
                          : sea ? "sea" : fresh ? "lakes and rivers" : "<color=#FF6B61>no surface water</color>";
             Note(card, $"<color=#9FB4C8>Water:</color> {water}");
+            int seatRange = DesignBalance.Current.waterSiteRange;
             if (!WaterSupply.AnySeatSite(b))
-                Note(card, "<color=#FFC252>Little water near open ground: your capitol may stand anywhere here, but later cities need a lake or coast, and you'll want a Desalination Plant or Hydro Pump early.</color>");
+                Note(card, $"<color=#FFC252>Little water near open ground: your capitol may stand anywhere here, but later cities need to be within {seatRange} tiles of a lake or coast, and you'll want a Desalination Plant or Hydro Pump early.</color>");
+            else
+                Note(card, $"<color=#9FB4C8>Your capitol must stand within {seatRange} tiles of a lake or coast.</color>");
         }
 
         // The ground: which indexes this world has, with the best reading where the survey has read it.

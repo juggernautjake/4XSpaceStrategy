@@ -144,6 +144,11 @@ public static class PlanetTerrainGenerator
         /// Equal to `terrain` on a tile that is neither flooded nor frozen. Never itself a water type.
         public TerrainType ground;
 
+        /// What this tile would be WITHOUT the shoreline beach band (2026-12-10): equal to `terrain`
+        /// except on a Beach, where it is the land biome the classifier would otherwise have returned.
+        /// ApplyWaterAndShores reverts a beach to this when it stands more than one tile from the water.
+        public TerrainType inland;
+
         public float shade;      // 0..1 per-pixel brightness jitter
         public float elevation;  // 0..1
         public bool water;
@@ -364,6 +369,10 @@ public static class PlanetTerrainGenerator
         GeothermalMap.HotspotIntensity(body);   // seeds the intensity cache HotspotAt reads per cell
         yield return null;
 
+        // What each cell would be without the beach band (Sample.inland), kept only for the shore pass
+        // below — one array per world build, not per frame.
+        var inland = new TerrainType[width, height];
+
         var clock = System.Diagnostics.Stopwatch.StartNew();
         for (int x = 0; x < width; x++)
         {
@@ -376,6 +385,7 @@ public static class PlanetTerrainGenerator
                 // wants both every frame the cursor moves, and re-deriving them means re-running the
                 // whole noise field for one cell.
                 surface.tiles[x, y] = new TerrainTile(s.terrain, s.ground, s.shade, s.elevation);
+                inland[x, y] = s.inland;
             }
 
             // Checked per COLUMN, not per cell: Stopwatch.Elapsed is not free, and a single column is a
@@ -408,7 +418,7 @@ public static class PlanetTerrainGenerator
         // carrying the frontier across frames, which is a lot of state for a pass that is a few
         // milliseconds even on the largest grid — it is the DESPECKLE above that was the expensive one,
         // because that one is genuinely per-cell work with a neighbourhood scan inside it.
-        ApplyWaterAndShores(surface);
+        ApplyWaterAndShores(surface, inland);
         ForestFoothills(body, surface);
 
         done?.Invoke(surface);
@@ -600,9 +610,14 @@ public static class PlanetTerrainGenerator
     //   2. Shorelines: soft lowland immediately touching the open ocean becomes BEACH, so coasts read as
     //      beaches rather than jungle/desert running straight into the surf. Cold/rocky shores are left as
     //      the classifier set them (a snowy or cliff coast, not a sandy one).
+    //   3. Beaches stay on the shore (2026-12-10, "make beaches smaller, max 1 grid from the water
+    //      source"): a Beach with no liquid water (Ocean, Reef, Lake, River) among its 8 neighbours goes
+    //      back to the land biome the classifier would have given it without the beach band (`inland`,
+    //      from Sample.inland). The classifier's band is an ELEVATION band, so on a gentle coast it ran
+    //      several tiles inland; this trims it to the one-tile strip that touches the water.
     // Longitude wraps in x (a 2:1 map); latitude does not (the poles are edges). Deterministic — the same
     // grid in gives the same grid out — so save/load and terraform re-runs reproduce it exactly.
-    static void ApplyWaterAndShores(PlanetSurface surf)
+    static void ApplyWaterAndShores(PlanetSurface surf, TerrainType[,] inland)
     {
         int w = surf.width, h = surf.height;
         if (w <= 0 || h <= 0) return;
@@ -674,6 +689,21 @@ public static class PlanetTerrainGenerator
                 if (coastal) tiles[x, y].type = TerrainType.Beach;
             }
 
+        // ---- 2b) ...and no beach further than one tile from the water ----
+        // Water tiles are never rewritten here, so reading the live grid is safe (no snapshot needed).
+        // A cell whose stored inland type is not usable land (should not happen: only a Beach sample
+        // carries a different one, and it is always land) simply stays a beach.
+        if (inland != null && inland.GetLength(0) == w && inland.GetLength(1) == h)
+            for (int x = 0; x < w; x++)
+                for (int y = 0; y < h; y++)
+                {
+                    if (tiles[x, y].type != TerrainType.Beach) continue;
+                    if (BesideLiquid(tiles, w, h, x, y)) continue;
+                    var back = inland[x, y];
+                    if (back == TerrainType.Beach || IsCover(back)) continue;
+                    tiles[x, y].type = back;
+                }
+
         // ---- 3) Keep `ground` honest ----
         //
         // Both passes above rewrite `type` — a lake becomes an ocean, a jungle becomes a beach — without
@@ -686,6 +716,27 @@ public static class PlanetTerrainGenerator
         for (int x = 0; x < w; x++)
             for (int y = 0; y < h; y++)
                 if (!IsCover(tiles[x, y].type)) tiles[x, y].ground = tiles[x, y].type;
+    }
+
+    /// Is any of the 8 neighbours (Chebyshev distance 1, longitude wrapping) LIQUID water — sea, reef,
+    /// lake or river? The same set WaterSupply.IsLiquid calls drinkable; sea ice does not make a beach.
+    static bool BesideLiquid(TerrainTile[,] tiles, int w, int h, int x, int y)
+    {
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            int ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                var n = tiles[((x + dx) % w + w) % w, ny];
+                if (n == null) continue;
+                var nt = n.type;
+                if (nt == TerrainType.Ocean || nt == TerrainType.Reef
+                    || nt == TerrainType.Lake || nt == TerrainType.River) return true;
+            }
+        }
+        return false;
     }
 
     static void PushWater(TerrainTile[,] tiles, bool[,] visited, Stack<int> stack, int nx, int ny, int h)
@@ -1099,9 +1150,22 @@ public static class PlanetTerrainGenerator
             if (IsCover(groundUnder)) groundUnder = TerrainType.Barren;
         }
 
+        // WHAT A BEACH WOULD BE IF IT WERE NOT A BEACH (2026-12-10). The beach band is an elevation band
+        // (Terran: 0.36..0.40 above the sea line; an ocean world's low island shore), so on gentle ground
+        // it runs several tiles inland. ApplyWaterAndShores keeps only the strip touching the water and
+        // turns the rest back into this — the climate biome the same tile would otherwise have read as,
+        // through the same climate coherence. Only Terran and the ocean world ever return Beach.
+        TerrainType inlandType = t;
+        if (t == TerrainType.Beach)
+            inlandType = classifyType == CelestialBodyType.OceanPlanet
+                ? TerrainType.Island
+                : ClimateCoherence(TerranGround(landHeight, seaShift, moisture, temperature, ridge),
+                                   tileC, freezeC, boilC, baseC, internalC);
+
         return new Sample
         {
             ground = groundUnder,
+            inland = inlandType,
             // landHeight, not the sea-relative figure: callers asking a tile's elevation want the
             // ground's real height, which does not change when the tide comes in.
             // Clamped only HERE, on the way out: Sample.elevation is documented 0..1 and SurfaceIndex
@@ -1941,7 +2005,14 @@ public static class PlanetTerrainGenerator
         // beach that hugs it. Everything below is ground, and ground does not care where the tide is.
         if (elev < 0.36f + sea) return temp < 0.22f ? TerrainType.FrozenSea : TerrainType.Ocean;
         if (elev < 0.40f + sea) return temp < 0.22f ? TerrainType.Snow : TerrainType.Beach;
+        return TerranGround(elev, sea, moist, temp, ridge);
+    }
 
+    /// Terran ground above the shoreline band — split out of Terran (2026-12-10) so SampleNormalized can
+    /// ask what a beach-band tile would be WITHOUT the band (Sample.inland), for the beaches that
+    /// ApplyWaterAndShores trims back to one tile from the water.
+    static TerrainType TerranGround(float elev, float sea, float moist, float temp, float ridge)
+    {
         // THE CEILING. Alpine ground is mountain — see MountainHeight. This is not the Highlands band
         // coming back: that was a BAND at 0.66 that swallowed a third of every temperate world's map and
         // stripped the climate out of it. This is one cut ~6,200 m up, where bare rock genuinely is the
