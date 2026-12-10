@@ -7732,7 +7732,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             var f = constructionFills[i];
             if (f.img == null || f.job == null) continue;
 
-            float line = Mathf.Lerp(f.lineBottom, f.lineTop, Mathf.Clamp01(f.job.Progress));
+            // The art rises in the CLADDING stage, over the frame ConstructionAnim has put up (ConstructionFx).
+            float line = Mathf.Lerp(f.lineBottom, f.lineTop, ConstructionFx.CladFraction(f.job.type, f.job.Progress));
             float span = f.cellTop - f.cellBottom;
             float frac = span > 0f ? Mathf.Clamp01((line - f.cellBottom) / span) : 0f;
             // Snap to 1/32 of a cell (two texels of 16px art): finer movement is invisible and would

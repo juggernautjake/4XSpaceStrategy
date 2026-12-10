@@ -65,6 +65,7 @@ public class BuildingAnimator : MonoBehaviour
         a.layer = UIFactory.NewUI(a.root, "BuildingAnim").GetComponent<RectTransform>();
         UIFactory.Stretch(a.layer);
         a.layer.SetAsFirstSibling();   // under SurfaceFx's content: power flow and areas draw over it
+        ConstructionAnim.Attach(fx, a.root, a.layer);   // building sites (UI/ConstructionAnim.cs) — just above this layer
         return a;
     }
 
@@ -731,6 +732,7 @@ public class BuildingAnimator : MonoBehaviour
 
     void AddConstruction(Status st)
     {
+        if (ConstructionAnim.Handles) return;   // per-category, per-race sites are ConstructionAnim's now
         var e = Add(Kind.Crane, st, new Vector2(st.max.x - 0.2f, st.max.y + 0.1f), new Color(1f, 0.82f, 0.25f), 5f, 0.06f, true);
         if (e != null) e.b = new Vector2(-Mathf.Min(1.6f, (st.max.x - st.min.x) * 0.8f + 0.3f), 0f);
         Add(Kind.Weld, st, st.centre, Spark, 0.35f, 0.14f, false);

@@ -1492,6 +1492,9 @@ GameObject per tile — a 40×20 world is 800 cells. Structures and the ghost ar
   Every fill cell is clipped to the job's progress line, which runs from the footprint's lowest row bottom
   (0%) to its highest row top (100%): `anchorMax.y` and `uvRect.height` shrink together, so the finished art
   rises bottom-up across the whole footprint at true scale. Written only when a cell's fraction moves 1/32.
+  Since 2026-12-10 the line follows `ConstructionFx.CladFraction(type, progress)`, not raw progress: the art
+  rises in the CLADDING stage (40–90%) over the frame ConstructionAnim draws, and SWEEP builds (farm, road,
+  water, solar) only reveal it from 88% (see "Construction animation" below).
 Hover is POLLED (`ScreenToCell`), not `IPointerMoveHandler`, whose dispatch depends on the input module.
 
 ### Survey.cs — the two survey levels  *(rules + readouts, 2026-10-11)*
@@ -1833,10 +1836,67 @@ Replaced the old per-Farm `Kind.Mover` (a bounding-box ping-pong that ran off no
     - Generators run by their efficiency; wind turbines by their tile's Wind Index.
     - Condition multiplies tempo by (0.5 + 0.5 x health). Below 60% health a building smokes and sparks.
     - Factories slow to 0.35x when nothing is being built (`Industry.Busy`).
-    - Construction sites get a swinging crane and sparks on the fill line. A paused job's crane is still.
+    - Construction sites are drawn by ConstructionAnim (next section); `AddConstruction` steps aside while
+      `ConstructionAnim.Handles` (the old generic crane + weld is the fallback only).
   - Phases are hashed from position. Organic species breathe their lights; the others blink.
   - **LOD:** nothing below 6 px per tile; below 14 px, only each building's primary effect, at half the particle rate.
   - **Caps:** 900 persistent images; a fixed pool of 240 particles. Textures are made once; there are no per-frame allocations.
+
+### Construction animation  *(Visual/ConstructionFx.cs, UI/ConstructionAnim.cs, UI/ConstructionAnimRecipes.cs, UI/ConstructionAnimGraphic.cs — 2026-12-10)*
+Every queued surface job's site looks like what is being built, in the owner's race, and moves on GAME time.
+- **Where:** `ConstructionAnim` is attached by `BuildingAnimator.Attach` (one line) to the SurfaceFx object. It draws
+  ONE `ConstructionAnimGraphic` (a MaskableGraphic mesh: a quad list in grid units, one procedural 8-sprite atlas,
+  colour per vertex) just above BuildingAnimator's layer and below SurfaceFx's content, plus a seam twin that draws
+  the same list one world over (`ShareFrom`). It only reads `SurfaceBuildQueue.Peek` and the building list.
+- **Categories** (`ConstructionFx.TryCategory`, an explicit case per `SurfaceBuildingType`; `node
+  tools/construction-anim-check.mjs` fails on any unmapped type and prints the table):
+  - Mine (Mine, Deep Core Mine): pits dug, spoil piles, drill rigs raised with spinning bits, a hauler.
+  - Farm (Farmland): plots tilled row by row on a serpentine, sprouts following; the machine is the race's.
+  - Power: thermal (Combustion, Steam Turbine, Fission, Fusion) = lattice, cooling towers rising and steaming, a
+    core glowing on; geothermal = bores then vents breathing faster; solar (Solar Array, Sun Grove) = racks then
+    panels laid one by one; wind = masts, then rotors fitted and spun up; grid (Power Node, Capacitor, Power
+    Distribution) = an A-frame pylon, cables strung, an arc when energised.
+  - Factory (Factory, Refinery, Magma Forge, Orbital Foundry): girders level by level, welding at the top level, a
+    crane swinging, a stack topping out with its first smoke.
+  - Housing (Habitat, City Block, Settlement, Town, City, Arcology, Spawning Reef, Mother Tree): floors stacking in
+    scaffolding, workers on the boards, windows lighting one by one.
+  - Lab (Research Lab/Center, Particle Accelerator, Deep Space Array, Cultural Institute, Resonance Spire, Deep
+    Archive): a round pad, a dome closing segment by segment (each carried in), lit from inside, antenna.
+  - Spaceport (Spaceport, Surface Shipyard): pad poured outward, markings painted, a gantry rising, its arm swung,
+    landing lights chasing.
+  - Storage (Storage Depot, Storage Facility, Cryo Vault): racks, crates delivered from outside the plot and stacked.
+  - Water (Hydro Plant, Hydro Pump, Desalination, Irrigation Hub, Tidal Generator): trench, pipes laid, intake
+    housing, water filling with ripples.
+  - Road (Road, Logistics Hub): a paver sweeping along the painted run (job.cells order), gravel ahead.
+  - Civic (Capitol, Colony Ship Base, City Center, Planetary Administration): stepped plinth, colonnade, pediment,
+    flag run up, spotlights. Defence (Proving Grounds): berm, walls built round in turn, turret ring, gun, searchlight.
+- **Stages by `job.Progress`:** survey 0–6% (stakes at the footprint's real corners, a scan line, a surveyor; also
+  while materials are still hauling, `deliveryLeft > 0`), foundation 6–22% (dug, then poured row by row), frame
+  22–48% (`FrameFraction` 20–56%), cladding 48–86% (the real art rises: `CladFraction` 40–90%, everything structural
+  in the overlay is clipped ABOVE that line so the art swallows the frame), finishing 86–100% (cranes come down,
+  lights on, tidy-up dust). SWEEP categories (farm, road, water, solar) lay their own surface cell by cell and their
+  art rises only from 88%.
+- **Race flavour** (same mechanics; `ConstructionFx.Race(sp)`; spark = RaceVfx `tracerColour`, Pyrothian pour =
+  `damageColour`, smoke = `damageSmoke`, lamp/glow = BuildingArt): Terran steel members, a lattice crane with a
+  yellow-and-black jib and hook, hard-hat workers, weld flashes and streak sparks, brisk triangle-wave swing;
+  Aquarii bowed pearl members with teal ball joints, a two-segment hydraulic arm spraying a water jet, drones,
+  bubbles; Pyrothian basalt with pulsing glowing seams, columns CAST with a molten top, a magma ladle that drips,
+  embers, molten pours that cool; Cryithn lattices of growing glinting crystals, a levitating crystal holding the
+  load in a beam (no mast), frost glints, slow (pace 0.65); Sylvan vines with leaves as members, a curling tendril
+  for a crane, beetle workers, spores and falling leaves.
+- **Events** (found by watching, no hooks): a job leaving the queue finished → completion flourish (glow pop, ring,
+  dust puff, race burst, lights coming on); unfinished → dismantled in dust; a building disappearing → demolition
+  (collapse, chunks, dust cloud; skipped when something new stands on it, or for mass changes > 12); a building's
+  level or type changing → upgrade (scaffold wrap, sparks, shine sweep, pop). Nothing fires for changes made while
+  the window was shut.
+- **Budget:** only sites inside the viewport (`RectMask2D`) are drawn; at most `ConstructionFx.MaxAnimatedSites`
+  move (Combat effects quality High/Medium/Low = 24/12/5, running jobs first), the rest are a still picture of their
+  stage; particles 320/180/80; events 10/6/3. Nothing below 6 px per tile; no particles or workers below 14 px.
+  Per site ≤ 220 quads, overall ≤ 6000. Sites, events and particles are pooled; the frame allocates nothing; while
+  the game is paused and the view is still, the mesh is not rebuilt. Motion is game time capped at 3x speed.
+- **Preview without Unity:** `node tools/construction-anim-preview.mjs <outDir>` (a line-for-line JS mirror with
+  its own rasterizer) writes per-race category × stage sheets, power variants, a race comparison, motion frames and
+  the events. `ONLY=terran,events` limits it. Keep it in step with the C#.
 
 ### InspectorWindow.cs + InspectorBodyTabs / InspectorUnitTabs / InspectorFacilityTabs / InspectorStarTabs
 **One tabbed window for everything you can click on.** `partial class InspectorWindow`.
