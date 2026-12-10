@@ -26,25 +26,62 @@ public static class SaveSystem
         return name.Trim();
     }
 
+    /// The file name (no extension) a save called `name` is written to. Two titles with the same key
+    /// are the same save: Save() with either one overwrites that file. Compare keys case-insensitively
+    /// — Windows file names are.
+    public static string FileKey(string name) => Sanitize(name);
+
     static string PathFor(string name) => Path.Combine(Dir, Sanitize(name) + ".json");
 
-    public static bool Exists(string name) => File.Exists(PathFor(name));
-
-    public static void Save(SaveGame game)
+    /// `name` as a file name exactly as ListSaves reported it (SaveHeader.fileName) when that file
+    /// exists — not re-sanitized, since Sanitize's Trim could point at a different file — else the
+    /// sanitized title's file. Only a bare file name is used verbatim (no separators or other invalid
+    /// characters), so the path never leaves the Saves folder.
+    static string ExistingPathFor(string name)
     {
+        if (!string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+        {
+            string exact = Path.Combine(Dir, name + ".json");
+            if (File.Exists(exact)) return exact;
+        }
+        return PathFor(name);
+    }
+
+    public static bool Exists(string name) => File.Exists(ExistingPathFor(name));
+
+    /// `fileName`: overwrite this existing save's own file (SaveHeader.fileName) instead of the file the
+    /// title maps to — an overwrite must land on the save the player confirmed, never on another save
+    /// that happens to own the title's file name. Returns false if nothing was written.
+    ///
+    /// Written to a temp file first and swapped in, so a failed write (disk full, crash) leaves the old
+    /// save intact rather than truncated.
+    public static bool Save(SaveGame game, string fileName = null)
+    {
+        string tmp = null;
         try
         {
+            string path = string.IsNullOrEmpty(fileName) ? PathFor(game.saveName) : ExistingPathFor(fileName);
+            tmp = path + ".tmp";   // "*.json.tmp" is not listed by ListSaves' "*.json"
             // COMPACT, not pretty-printed. JsonUtility's pretty printer puts every element of a list on
             // its own indented line, and a save now carries terrain grids and flattened plate layouts —
             // thousands of numbers per world. Pretty-printing roughly doubled the file and the time to
             // parse it back, in exchange for readability a multi-megabyte file does not have anyway.
             string json = JsonUtility.ToJson(game, false);
-            File.WriteAllText(PathFor(game.saveName), json);
-            Debug.Log($"Saved '{game.saveName}' -> {PathFor(game.saveName)}");
+            File.WriteAllText(tmp, json);
+            if (!File.Exists(path)) File.Move(tmp, path);
+            else
+            {
+                try { File.Replace(tmp, path, null); }
+                catch (System.NotSupportedException) { File.Copy(tmp, path, true); File.Delete(tmp); }
+            }
+            Debug.Log($"Saved '{game.saveName}' -> {path}");
+            return true;
         }
         catch (System.Exception e)
         {
             Debug.LogError($"Save failed: {e.Message}");
+            try { if (tmp != null && File.Exists(tmp)) File.Delete(tmp); } catch { }
+            return false;
         }
     }
 
@@ -52,7 +89,7 @@ public static class SaveSystem
     {
         try
         {
-            string p = PathFor(name);
+            string p = ExistingPathFor(name);
             if (!File.Exists(p)) { Debug.LogWarning($"No save named '{name}'"); return null; }
             return JsonUtility.FromJson<SaveGame>(File.ReadAllText(p));
         }
@@ -65,7 +102,7 @@ public static class SaveSystem
 
     public static void Delete(string name)
     {
-        string p = PathFor(name);
+        string p = ExistingPathFor(name);
         if (File.Exists(p)) File.Delete(p);
     }
 
@@ -86,6 +123,7 @@ public static class SaveSystem
                 var g = JsonUtility.FromJson<SaveHeader>(File.ReadAllText(file));
                 if (g != null)
                 {
+                    g.fileName = Path.GetFileNameWithoutExtension(file);
                     if (string.IsNullOrEmpty(g.saveName))
                         g.saveName = Path.GetFileNameWithoutExtension(file);
                     result.Add(g);

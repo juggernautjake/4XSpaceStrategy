@@ -99,6 +99,7 @@ public class EscapeMenu : MonoBehaviour
         // ...and never while a prompt is using Escape to mean "abandon what I was typing". A dialog
         // that dismisses itself AND pauses the game is answering one keypress twice.
         if (NamePrompt.SwallowsEscape) return;
+        if (SaveLoadMenu.SwallowsEscape) return;   // Esc cancelling an Overwrite / Delete confirm
         if (HomeworldOnboardingUI.SwallowsEscape) return;
         if (PlanetViewWindow.SwallowsEscape) return;   // Esc restoring a maximised map pane
         if (LoadingFiesta.Active) return;   // the fiesta owns every key until it ends

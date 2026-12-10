@@ -28,6 +28,10 @@ using System.Collections.Generic;
 public class SaveHeader
 {
     public string saveName;
+    /// The file this header was read from, without ".json" — filled by SaveSystem.ListSaves, never
+    /// written to disk. The save menu matches, loads, deletes and overwrites by THIS, so a save whose
+    /// title no longer sanitizes to its file name still resolves to the one file it came from.
+    [System.NonSerialized] public string fileName;
     public string savedAtIso;
     public string summary;
     public int formatVersion;
