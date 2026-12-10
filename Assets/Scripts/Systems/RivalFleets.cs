@@ -112,7 +112,8 @@ public static class RivalFleets
             worlds.Sort((a, c) => c.population.CompareTo(a.population));
 
             int have = 0;
-            foreach (var u in um.Units) if (u != null && u.owner == f && !u.IsDestroyed) have++;
+            // Warships only: a rival's Wormhole Gate / Fling Beacon (OrbitalStructures) is not garrison.
+            foreach (var u in um.Units) if (u != null && u.owner == f && !u.IsDestroyed && !u.Info.isStation) have++;
             if (have >= Target(worlds.Count)) continue;
 
             var type = Pick(f);

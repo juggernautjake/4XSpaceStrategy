@@ -22,7 +22,9 @@ public static class StationEffects
     // parked in the void is not running a supply route, and now stops being paid for one.
     static bool Deployed(Unit u)
         => u != null && u.owner == FactionManager.Player && u.status != UnitStatus.Traveling
-           && (u.location != null || (u.inSpace && u.Info != null && u.Info.deepSpace));
+           && (u.location != null || (u.inSpace && u.Info != null && u.Info.deepSpace)
+               // 2026-12-10: a structure built at a placed site (between the planets / on an orbit line).
+               || (u.inSpace && OrbitalStructures.IsPlaced(u)));
 
     public static void Tick(float dt)
     {

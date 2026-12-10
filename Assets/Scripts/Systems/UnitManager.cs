@@ -96,13 +96,31 @@ public class UnitManager : MonoBehaviour
     public static float TravelTime(float distance, int slowestSpeed)
         => TravelTime(distance, slowestSpeed, 1f);
 
-    /// The same, quickened by `speedMult` — an FTL trip's transit multiplier (FtlRules.TripSpeedMult; 1 inside
-    /// a system). The order and every ETA preview pass the same multiplier, so the quote matches the trip.
+    /// The same, quickened by `speedMult`. (Trips between the stars are timed by FtlTravel — SublightDays
+    /// and the FTL methods — not by this, which caps at MaxTravelSeconds.)
     public static float TravelTime(float distance, int slowestSpeed, float speedMult)
         => Mathf.Clamp(distance / (Mathf.Max(1, slowestSpeed) * EffSpeedScale() * Mathf.Max(1f, speedMult)), MinTravelSeconds, MaxTravelSeconds);
 
-    /// Transit multiplier for this group going to this point: the owner's FTL speed when it is a jump.
-    public float TripSpeedMult(List<Unit> group, Vector3 to) => FtlRules.TripSpeedMult(group, ShipRoster.SystemAt(to));
+    /// The group's ETA to a point, as an order would fly it: in-system the ordinary TravelTime, between the
+    /// stars the method Issue would pick (FtlTravel.AutoMethod). No allocation (hover previews).
+    public float TripDays(List<Unit> group, Vector3 to, out FtlMethod method)
+    {
+        method = FtlMethod.Sublight;
+        if (group == null || group.Count == 0) return 0f;
+        var toSys = ShipRoster.SystemAt(to);
+        bool far = false; int slow = int.MaxValue;
+        for (int i = 0; i < group.Count; i++)
+        {
+            var gu = group[i];
+            if (gu == null) continue;
+            slow = Mathf.Min(slow, Mathf.Max(1, gu.Speed));
+            if (FtlTravel.IsInterstellar(gu, toSys)) far = true;
+        }
+        if (slow == int.MaxValue) return 0f;
+        if (!far) return TravelTime(Vector3.Distance(UnitPos(group[0]), to), slow);
+        method = FtlTravel.AutoMethod(group, to, out float days);
+        return days;
+    }
 
     /// However short the hop, a crossing takes this long — and however long, never longer than this.
     public const float MinTravelSeconds = 3f, MaxTravelSeconds = 120f;
@@ -733,20 +751,17 @@ public class UnitManager : MonoBehaviour
         int slow = int.MaxValue;
         foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
 
-        Vector3 from = UnitPos(group[0]);
-
-        // FTL (2026-12-10, FtlRules): a trip out of the system needs every ship to be able to jump. A
-        // system-bound ship's order is dropped (it parks where it is) and the player is told what unlocks it.
+        // BETWEEN THE STARS (2026-12-10, FtlTravel): a ship whose trip leaves its system goes on its own —
+        // by the order's FTL method, its own fastest, or sublight (always possible, just slow). Only the
+        // ships staying inside the system fly the ordinary trip below.
         var toSystem = Ionization.SystemOfBody(target);
-        if (FtlRules.Blocks(group, toSystem, out string ftlWhy))
-        {
-            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }
-            FtlRules.Notify(group, ftlWhy);
-            OnUnitsChanged?.Invoke();
-            return;
-        }
-        // A jump crosses at the empire's FTL transit speed (1 inside a system).
-        float ftlMult = FtlRules.TripSpeedMult(group, toSystem);
+        group = SendFar(group, target, WorldPos(target), toSystem);
+        if (group.Count == 0) { OnUnitsChanged?.Invoke(); return; }
+        slow = int.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        float ftlMult = 1f;
+
+        Vector3 from = UnitPos(group[0]);
 
         // Intercept trajectory: solve for where a moving target will be when the fleet arrives, so the
         // ships fly a straight line to that predicted point rather than chasing the live position.
@@ -778,15 +793,7 @@ public class UnitManager : MonoBehaviour
             return;
         }
 
-        // An Ionized drive (Ion Cannon, 2026-12-09) can't make an FTL trip: no leaving the system until it
-        // clears. Dropped like an out-of-range order, so it doesn't retry every frame.
-        if (Ionization.BlocksFtl(group, Ionization.SystemOfBody(target), out string ionWhy))
-        {
-            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }   // StopActivity: a ship redirected mid-flight parks where it is
-            Ionization.NotifyFtlBlocked(group, ionWhy);
-            OnUnitsChanged?.Invoke();
-            return;
-        }
+        // (An Ionized drive no longer drops the order: it only keeps the ship off FTL — FtlRules.ShipCan.)
 
         // Stations in the formation, so the fleet crosses as a wedge rather than as one overlapping
         // point. Purely a drawing concern — see FleetFormation.
@@ -969,32 +976,19 @@ public class UnitManager : MonoBehaviour
         if (group == null || group.Count == 0) return;
         int slow = int.MaxValue;
         foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
-        Vector3 from = UnitPos(group[0]);
-
-        // FTL (2026-12-10): see SendUnits. Deep space between stars counts as leaving the system.
+        // Between the stars (FtlTravel): see SendUnits. Deep space between stars counts as leaving the system.
         var toSystem = ShipRoster.SystemAt(worldPos);
-        if (FtlRules.Blocks(group, toSystem, out string ftlWhy))
-        {
-            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }
-            FtlRules.Notify(group, ftlWhy);
-            OnUnitsChanged?.Invoke();
-            return;
-        }
-        float duration = TravelTime(Vector3.Distance(from, worldPos), slow, FtlRules.TripSpeedMult(group, toSystem));
+        group = SendFar(group, null, worldPos, toSystem);
+        if (group.Count == 0) { OnUnitsChanged?.Invoke(); return; }
+        slow = int.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        Vector3 from = UnitPos(group[0]);
+        float duration = TravelTime(Vector3.Distance(from, worldPos), slow);
 
         if (!CanReach(group, worldPos, out string reason))
         {
             foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); u.status = UnitStatus.Idle; }
             NotificationManager.Instance?.Push("Out of range", reason, null, NotifKind.Danger);
-            OnUnitsChanged?.Invoke();
-            return;
-        }
-
-        // An Ionized drive can't make an FTL trip (see SendUnits).
-        if (Ionization.BlocksFtl(group, ShipRoster.SystemAt(worldPos), out string ionWhy))
-        {
-            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }   // parks a mid-flight ship (see SendUnits)
-            Ionization.NotifyFtlBlocked(group, ionWhy);
             OnUnitsChanged?.Invoke();
             return;
         }
@@ -1018,6 +1012,47 @@ public class UnitManager : MonoBehaviour
             u.missionTimer = 0f;
         }
         OnUnitsChanged?.Invoke();
+    }
+
+    /// Starts every ship of `group` whose trip leaves its system (FtlTravel.Begin, else a sublight crossing
+    /// timed by FtlTravel.SublightDays) and returns the ships that stay inside the system (the same list
+    /// when there are none to send).
+    List<Unit> SendFar(List<Unit> group, CelestialBody target, Vector3 dest, StarSystemData toSystem)
+    {
+        List<Unit> stay = null;
+        for (int gi = 0; gi < group.Count; gi++)
+        {
+            var fu = group[gi];
+            bool far = fu != null && FtlTravel.IsInterstellar(fu, toSystem);
+            if (!far) { if (stay != null) stay.Add(fu); continue; }
+            if (stay == null) { stay = new List<Unit>(group.Count); for (int k = 0; k < gi; k++) stay.Add(group[k]); }
+            if (FtlTravel.Begin(this, fu, target, dest)) continue;
+            SendSublight(fu, target, dest);
+        }
+        return stay ?? group;
+    }
+
+    /// One ship's sublight crossing between the stars (aimed where a moving body will be).
+    void SendSublight(Unit u, CelestialBody target, Vector3 dest)
+    {
+        Vector3 origin = UnitPos(u);
+        int sp = Mathf.Max(1, u.Speed);
+        Vector3 aim = dest;
+        float days = FtlTravel.SublightDays(sp, origin, aim);
+        var orbit = target != null && target.visualObject != null ? target.visualObject.GetComponent<OrbitController>() : null;
+        if (orbit != null)
+            for (int i = 0; i < 4; i++) { aim = orbit.PredictWorldPosition(days); days = FtlTravel.SublightDays(sp, origin, aim); }
+        FtlTravel.Clear(u);
+        if (u.location != null && u.location.units != null) u.location.units.Remove(u);
+        u.location = null;
+        u.inSpace = false;
+        u.status = UnitStatus.Traveling;
+        u.travelTarget = target;
+        u.travelFrom = origin;
+        u.travelTo = aim;
+        u.travelElapsed = 0f;
+        u.travelDuration = days;
+        u.missionTimer = 0f;
     }
 
     // ---- Travel range ----
@@ -1046,36 +1081,16 @@ public class UnitManager : MonoBehaviour
     public bool CanReachQuiet(List<Unit> group, Vector3 targetPos)
         => CanReachCore(group, targetPos, false, out _, out _);
 
-    // 2026-12-10 FTL progression: a move that leaves the system is an FTL JUMP. Every ship must be able to
-    // jump (FtlRules.CanJump), and the reach is the empire's FTL jump range (FtlRules.JumpRange: per FTL
-    // tier, x the same drive / Empire Tech / relay multiplier as sublight range) instead of the fleet's
-    // sublight range, which still limits moves inside a system.
+    // 2026-12-10 FTL: a move that leaves the system is never out of reach — a ship without a usable FTL
+    // method crosses at sublight (FtlTravel). Range only limits moves inside a system.
     bool CanReachCore(List<Unit> group, Vector3 targetPos, bool explain, out string reason, out bool noFtl)
     {
         reason = null; noFtl = false;
         if (group == null || group.Count == 0) return true;
         var toSys = ShipRoster.SystemAt(targetPos);
-        bool jump = false;
         for (int i = 0; i < group.Count; i++)
-        {
-            var gu = group[i];
-            if (gu == null || !FtlRules.IsJump(gu, toSys)) continue;
-            jump = true;
-            if (!FtlRules.CanJump(gu, explain, out string jwhy)) { reason = jwhy; noFtl = true; return false; }
-        }
+            if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) return true;
         float dist = Vector3.Distance(UnitPos(group[0]), targetPos);
-        if (jump)
-        {
-            float jr = FtlRules.JumpRange(group[0].owner);
-            if (dist > jr)
-            {
-                if (explain)
-                    reason = $"{dist:F0} units away · FTL jump range {jr:F0} ({FtlRules.TierName(FtlRules.LevelOf(group[0].owner))}). " +
-                             "Research the next FTL tier, upgrade drives or build relays to jump further.";
-                return false;
-            }
-            return true;
-        }
         float range = GroupRange(group);
         if (range >= float.MaxValue) return true;              // all-unlimited (e.g. probes)
         if (dist > range)
@@ -1140,21 +1155,41 @@ public class UnitManager : MonoBehaviour
     public void IssueAction(List<Unit> group, OrderKind kind, CelestialBody target, bool queue)
         => Issue(group, () => new ShipOrder { kind = kind, target = target }, queue);
 
-    void Issue(List<Unit> group, System.Func<ShipOrder> make, bool queue)
+    /// A move by a method the player picked (FleetMovementController / SendToWindow menus): ships that can't
+    /// use it stay put (FtlTravel.SplitFor says why). Sublight is always possible.
+    public void IssueMoveVia(List<Unit> group, CelestialBody target, FtlMethod method)
+        => Issue(group, () => new ShipOrder { kind = OrderKind.Move, target = target }, false, (int)method);
+
+    public void IssueMovePointVia(List<Unit> group, Vector3 pt, bool dock, FtlMethod method)
+        => Issue(group, () => new ShipOrder { kind = OrderKind.Move, isPoint = true, point = pt, dock = dock }, false, (int)method);
+
+    void Issue(List<Unit> group, System.Func<ShipOrder> make, bool queue) => Issue(group, make, queue, -1);
+
+    void Issue(List<Unit> group, System.Func<ShipOrder> make, bool queue, int ftlRequest)
     {
         if (group == null) return;
 
-        // FTL (2026-12-10): a fresh order that leaves the system splits the group — the ships that can't jump
-        // keep what they were doing (a hold-position included: the split comes before ReleaseHold) and one
-        // message says what unlocks them; the rest go. (A queued order is checked when it starts: by then the
-        // ship may be somewhere else.)
+        // FTL (2026-12-10, FtlTravel): a fresh order that leaves the system is stamped with HOW the group
+        // crosses — the method the player picked (ships that can't use it stay put), else the fastest one
+        // every ship can use, so the fleet travels together — and the longest charge among them, so it
+        // jumps / enters warp together. A queued order is decided when it starts (the ship may be elsewhere).
+        int stampFtl = -1; float stampCharge = 0f;
         if (!queue)
         {
             var probeOrder = make();
             if (probeOrder != null && (probeOrder.isPoint || probeOrder.target != null))
             {
+                Vector3 toPos = probeOrder.isPoint ? probeOrder.point : WorldPos(probeOrder.target);
                 var toSys = probeOrder.isPoint ? ShipRoster.SystemAt(probeOrder.point) : Ionization.SystemOfBody(probeOrder.target);
-                group = FtlRules.SplitForOrder(group, toSys);
+                bool anyFar = false;
+                for (int i = 0; i < group.Count; i++) if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) { anyFar = true; break; }
+                if (anyFar)
+                {
+                    FtlMethod how;
+                    if (ftlRequest >= 0) { how = (FtlMethod)ftlRequest; group = FtlTravel.SplitFor(group, how, toPos); stampFtl = ftlRequest; }
+                    else { how = FtlTravel.AutoMethod(group, toPos, out _); if (how != FtlMethod.Sublight) stampFtl = (int)how; }
+                    if (stampFtl > 0) stampCharge = FtlTravel.GroupCharge(group, how, toPos);
+                }
             }
         }
 
@@ -1167,8 +1202,19 @@ public class UnitManager : MonoBehaviour
         foreach (var u in group)
         {
             if (u == null) continue;
+            var made = make();
+            if (made != null) { made.ftl = stampFtl; made.ftlCharge = stampCharge; }
+            // In warp or inside a hyperlane the course can't change: the new orders wait for the drop-out.
+            if (!queue && FtlTravel.Committed(u))
+            {
+                u.orders.Clear();
+                u.orders.Add(made);
+                u.queuePaused = false;
+                FtlTravel.MarkDropOut(u);
+                continue;
+            }
             if (!queue) { u.orders.Clear(); StopActivity(u); }
-            u.orders.Add(make());
+            u.orders.Add(made);
             u.queuePaused = false;
             if (u.status == UnitStatus.Idle) StartNext(u);
         }
@@ -1226,7 +1272,10 @@ public class UnitManager : MonoBehaviour
         {
             u.parkPosition = Vector3.Lerp(u.travelFrom, u.travelTo, u.TravelProgress);
             u.inSpace = true;
+            if (u.ftlPhase == FtlTravel.PhaseTransit) FtlVisuals.Flash(u.parkPosition, FtlVisuals.WarpColour, u);   // dropped out
         }
+        FtlTravel.Clear(u);   // a charge, warp or lane trip ends here (Stop All = "drop out of warp")
+        Hyperlanes.CancelScan(u);
         u.travelTarget = null;
         if (u.status != UnitStatus.Idle) u.status = UnitStatus.Idle;
     }
@@ -1399,6 +1448,24 @@ public class UnitManager : MonoBehaviour
 
         // A probe that reaches the end of its trajectory goes dark rather than "arriving".
         if (u.Info.isProbe) { ProbeLoseSignal(u, "reached the end of its trajectory"); return true; }
+
+        // An FTL leg (FtlTravel): charge done -> jump / enter warp; lane legs; drop-out. LegArrive falls
+        // through to the ordinary arrival below.
+        if (u.ftlPhase != FtlTravel.PhaseNone)
+        {
+            int leg = FtlTravel.OnLegDone(this, u);
+            if (leg == FtlTravel.LegContinue) return true;
+            if (leg == FtlTravel.LegPark)
+            {
+                u.travelTarget = null;
+                u.location = null;
+                u.inSpace = true;
+                u.parkPosition = u.travelTo;
+                u.status = UnitStatus.Idle;
+                if (!u.queuePaused) StartNext(u);
+                return true;
+            }
+        }
 
         // Arrive.
         var dest = u.travelTarget;
@@ -1950,12 +2017,15 @@ public class UnitManager : MonoBehaviour
                 designName = u.designName ?? "", designWeapons = u.designWeapons ?? "", designLayout = u.designLayout ?? "",
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
                 designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield,
-                ftl = u.ftlGrandfathered ? 1 : 0
+                ftl = u.ftlGrandfathered ? 1 : 0,
+                ftlMode = u.ftlMode, ftlPhase = u.ftlPhase,
+                ftlDestX = u.ftlDest.x, ftlDestY = u.ftlDest.y, ftlDestZ = u.ftlDest.z,
+                ftlRoute = new List<int>(u.ftlRoute), ftlFromSys = u.ftlFromSys, ftlDropOut = u.ftlDropOut
             };
             if (u.location == null) { var p = UnitPos(u); d.inSpace = true; d.px = p.x; d.py = p.y; d.pz = p.z; }
             foreach (var s in u.samples) d.samples.Add(s);
             foreach (var o in u.orders)
-                d.orders.Add(new OrderDTO { kind = (int)o.kind, targetId = o.target != null ? o.target.id : -1, targetSys1 = SysKey(o.target), isPoint = o.isPoint, px = o.point.x, py = o.point.y, pz = o.point.z, dock = o.dock });
+                d.orders.Add(new OrderDTO { kind = (int)o.kind, targetId = o.target != null ? o.target.id : -1, targetSys1 = SysKey(o.target), isPoint = o.isPoint, px = o.point.x, py = o.point.y, pz = o.point.z, dock = o.dock, ftl = o.ftl, ftlCharge = o.ftlCharge });
             list.Add(d);
         }
         return list;
@@ -2123,8 +2193,16 @@ public class UnitManager : MonoBehaviour
                 u.travelDuration = d.travelDuration;
                 u.travelFrom = new Vector3(d.fromX, d.fromY, d.fromZ);
                 u.travelTo = new Vector3(d.toX, d.toY, d.toZ);
+                // The FTL plan (FtlTravel). An older save has none (0): the ship arrives as it always did.
+                u.ftlMode = d.ftlMode; u.ftlPhase = d.ftlPhase;
+                u.ftlDest = new Vector3(d.ftlDestX, d.ftlDestY, d.ftlDestZ);
+                u.ftlRoute.Clear();
+                if (d.ftlRoute != null) u.ftlRoute.AddRange(d.ftlRoute);
+                u.ftlFromSys = d.ftlFromSys; u.ftlDropOut = d.ftlDropOut;
+                if (u.status != UnitStatus.Traveling) FtlTravel.Clear(u);
                 if (u.status == UnitStatus.Traveling && u.travelDuration <= 0f)
                 {
+                    FtlTravel.Clear(u);
                     u.status = UnitStatus.Idle;
                     u.travelTarget = null;
                     u.travelElapsed = u.travelDuration = 0f;
@@ -2137,7 +2215,7 @@ public class UnitManager : MonoBehaviour
                     {
                         CelestialBody tgt = null;
                         tgt = Resolve(od.targetSys1, od.targetId, byId);
-                        u.orders.Add(new ShipOrder { kind = (OrderKind)od.kind, target = tgt, isPoint = od.isPoint, point = new Vector3(od.px, od.py, od.pz), dock = od.dock });
+                        u.orders.Add(new ShipOrder { kind = (OrderKind)od.kind, target = tgt, isPoint = od.isPoint, point = new Vector3(od.px, od.py, od.pz), dock = od.dock, ftl = od.ftl, ftlCharge = od.ftlCharge });
                     }
 
                 units.Add(u);

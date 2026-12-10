@@ -30,6 +30,9 @@ public static class GameBootstrap
         Safe("SquadronAI", () => SquadronAI.Create());                // standing orders: intercept, evade-and-report, escort, patrol
         Safe("PatrolTool", () => PatrolTool.Create());                // click out a patrol route
         Safe("RallyTool", () => RallyTool.Create());                 // click a squadron's fall-back point
+        Safe("OrbitalPlacementTool", () => OrbitalPlacementTool.Create());   // place an orbital structure: between planets or on an orbit line (2026-12-10)
+        Safe("OrbitalStructures", () => OrbitalStructuresDriver.Create());   // orbit riders + construction ships building sites
+        Safe("OrbitalSiteRenderer", () => OrbitalSiteRenderer.Create());     // construction-site ghost, scaffold and progress bar
         Safe("FleetMovementController", () => FleetMovementController.Create());
         Safe("TargetIndicator", () => TargetIndicator.Create());           // pulsing lock-on ring for right-click sends
         Safe("FocusTargetMarker", () => FocusTargetMarker.Create());       // a red ring on whatever the selection is concentrating on

@@ -109,6 +109,7 @@ public class BoxSelectController : MonoBehaviour
     {
         if (OverBlockingUI(Input.mousePosition)) return;
         if (FleetMovementController.Instance != null && FleetMovementController.Instance.IsTargeting) return;
+        if (OrbitalPlacementTool.Busy) return;   // placing an orbital structure (2026-12-10)
         if (PlanetViewWindow.Instance != null && PlanetViewWindow.Instance.IsOpen) return;   // its map owns drags
 
         // Track the press wherever it starts — including on a token or a planet. A drag is unambiguously

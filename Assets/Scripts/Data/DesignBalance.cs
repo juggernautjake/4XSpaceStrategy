@@ -233,16 +233,44 @@ public class DesignBalanceData
     public float ionBaseSusceptibility = 0.35f;
     public float ionShieldDependence = 0.15f;
 
-    // ---- FTL progression (2026-12-10, Systems/FtlRules.cs) ------------------------------------------
-    // Who may jump between stars is per hull (HullBalance.ftlLevel / ftlDrive) and per catalogue class
-    // (UnitInfo.ftlLevel). From ftlIntegratedLevel no hull needs FTL Drive parts. A hull that needs them must
-    // carry drive rating >= max(1, ceil(size x ftlDrivePerSize)). Per empire FTL level (index 0..5): the jump
-    // range in world units (x ShipUpgrades.RangeMult; 0 = unlimited) that replaces sublight range on FTL trips,
-    // and the transit-speed multiplier on FTL trips. Neighbouring stars are ~2,100-3,000 units apart.
+    // ---- FTL methods (2026-12-10, Systems/FtlRules.cs, FtlTravel.cs, Hyperlanes.cs) ---------------------
+    // A design needs drive rating max(1, ceil(size x ftlDrivePerSize)) for 100% efficiency in a method; below
+    // ftlMinEfficiency it can't use it. Lists are indexed by the empire's FTL level (0..5; 1 = owning a method,
+    // 2..5 = FTL II..V): drive rating per tile x ftlRatingMult, charge x ftlChargeMult, jump reach in world
+    // units (x efficiency x ShipUpgrades.RangeMult; 0 = unlimited; warp reach x warpRangeMult), lane / warp /
+    // fling speed x ftlSpeedMult. Neighbouring stars are ~2,100-3,000 units apart; 1 game second = 1 day.
+    // ftlIntegratedLevel is no longer read (kept so older sandbox files load the same).
     public int ftlIntegratedLevel = 4;
-    public float ftlDrivePerSize = 0.1f;
-    public List<float> ftlJumpRange = new List<float> { 0f, 3000f, 4500f, 6500f, 9500f, 0f };
-    public List<float> ftlSpeedMult = new List<float> { 1f, 1.5f, 2f, 2.5f, 3.5f, 4.5f };
+    public float ftlDrivePerSize = 0.25f;
+    public float ftlMinEfficiency = 0.5f;
+    public List<float> ftlJumpRange = new List<float> { 0f, 3200f, 4000f, 5000f, 6500f, 8500f };
+    public List<float> ftlSpeedMult = new List<float> { 1f, 1f, 1.2f, 1.4f, 1.7f, 2f };
+    public List<float> ftlRatingMult = new List<float> { 1f, 1f, 1.25f, 1.5f, 1.5f, 1.75f };
+    public List<float> ftlChargeMult = new List<float> { 1f, 1f, 0.9f, 0.8f, 0.65f, 0.5f };
+    // Sublight between the stars: outside detection circles at this fraction of a ship's speed (units/day
+    // = speed x 6 x upgrades), never below the floor; a crossing never takes longer than sublightMaxDays.
+    public float sublightInterstellarMult = 0.4f;
+    public float sublightInterstellarFloor = 16f;
+    public float sublightMaxDays = 3650f;
+    // Hyperlanes: speed in a lane (units/day); the gates sit this fraction of the way out to the detection edge.
+    public float laneSpeed = 260f;
+    public float laneGateFrac = 0.8f;
+    // Lane discovery: a Survey Scope scan takes laneScanDays / (1 + laneScanPerScope x (scopes - 1)); each day
+    // an uncharted lane touching an owned / visited system is charted with this chance.
+    public float laneScanDays = 16f;
+    public float laneScanPerScope = 0.5f;
+    public float laneOwnedChancePerDay = 0.03f;
+    public float laneVisitedChancePerDay = 0.006f;
+    // Jump: charge days (/ efficiency). Warp: charge days, shortened by a bigger coil core
+    // (/ (1 + warpChargePerTile x (core tiles - 1))), speed in units/day.
+    public float jumpChargeDays = 5f;
+    public float warpChargeDays = 8f;
+    public float warpChargePerTile = 0.35f;
+    public float warpSpeed = 420f;
+    public float warpRangeMult = 1.6f;
+    // Fling Beacons: throw speed (units/day) and a multiplier on FtlStructures.FlingEnergyCost.
+    public float flingSpeed = 320f;
+    public float flingEnergyMult = 1f;
 
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
@@ -252,7 +280,7 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 5;
+    public const int Version = 6;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -415,6 +443,14 @@ public static class DesignBalance
             foreach (var hb5 in d.hulls)
                 foreach (var db5 in def.hulls)
                     if (db5.id == hb5.id) { hb5.ftlLevel = db5.ftlLevel; hb5.ftlDrive = db5.ftlDrive; break; }
+        }
+        if (from < 6)
+        {
+            // 2026-12-10 FTL methods: the drive need per size and the per-level reach / speed lists changed
+            // meaning (class ladder -> per-method drives and efficiency). New fields load their defaults.
+            d.ftlDrivePerSize = def.ftlDrivePerSize;
+            d.ftlJumpRange = new List<float>(def.ftlJumpRange);
+            d.ftlSpeedMult = new List<float>(def.ftlSpeedMult);
         }
         d.balanceVersion = Version;
     }

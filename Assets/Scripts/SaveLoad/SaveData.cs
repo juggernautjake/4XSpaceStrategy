@@ -575,6 +575,13 @@ public class UnitDTO
     /// 2026-12-10 FTL progression (FtlRules): 1 = keeps FTL for good (Unit.ftlGrandfathered), 0 = follows the
     /// rules. -1 (the initializer, which every older save reads) = written before the rules: grandfathered.
     public int ftl = -1;
+    /// 2026-12-10 FTL travel plan (Unit.ftlMode .. ftlDropOut, FtlTravel). An older save reads 0 / empty:
+    /// no plan, so a ship in flight arrives as it always did.
+    public int ftlMode, ftlPhase;
+    public float ftlDestX, ftlDestY, ftlDestZ;
+    public List<int> ftlRoute = new List<int>();
+    public int ftlFromSys = -1;
+    public bool ftlDropOut;
 
     /// The ship's name. It used to be rebuilt on load as "<class> <id>", which is what a ship is
     /// called when it rolls off the stocks — so a renamed ship lost its name, and any ship whose id
@@ -616,4 +623,7 @@ public class OrderDTO
     public float px, py, pz;
     /// ShipOrder.dock — an older save loads false, i.e. the old hold-position behaviour.
     public bool dock;
+    /// ShipOrder.ftl / ftlCharge (2026-12-10). An older save: -1 = the ship picks its own fastest way.
+    public int ftl = -1;
+    public float ftlCharge;
 }

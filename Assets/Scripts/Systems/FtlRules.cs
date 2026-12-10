@@ -3,68 +3,149 @@ using System.Text;
 using UnityEngine;
 
 // ============================================================================================
-// FTL PROGRESSION (2026-12-10) — which ships may jump between stars, and how well
+// FTL METHODS AND DRIVES (2026-12-10, rewritten the same day — replaces the class ladder of ac212df)
 //
-// "In the more advanced techs we are able to give more and more ships faster than light travel, until all
-// ships can have FTL travel." An FTL TRIP is any move that leaves the star system a ship is in (into
-// another system's detection circle, or out into the deep space between stars). A move inside the
-// system is always allowed: a ship without FTL is SYSTEM-BOUND, not grounded.
+// "All ships should be allowed to use Sublight propulsion to leave their solar system ... FTL is just a
+// quicker traversal method." Nothing is ever stranded: a trip between the stars without FTL is SUBLIGHT,
+// drastically slower outside a system (FtlTravel.SublightDays). FTL methods are faster ways across:
 //
-// THE EMPIRE'S FTL LEVEL (PlayerLevel / LevelOf), a ladder:
-//   0      no FTL method at all (never happens to the player: every empire starts with one)
-//   1      FTL I   — any FTL method: Hyperlane Navigation, Jump Drive, Wormhole Generators, Fling Beacons
-//                    (the empire-creation pick; Jump Drives / Wormhole Cartography count through their twins)
-//   2..5   FTL II..V — PH_FTLD2..5 (TechContent), each needing the one before
-// WHAT EACH SHIP NEEDS (data: HullBalance.ftlLevel / ftlDrive for designs, UnitInfo.ftlLevel for the
-// catalogue — DefaultHullLevel / UnitDatabase are the built-in tables):
-//   FTL I   pathfinders (Scout and Science hulls; catalogue scouts, explorers, research and colony
-//           ships) with no drive part; capital hulls (Cruiser, Battleship, Dreadnought, Titan) with an
-//           FTL Drive; catalogue capitals (Cruiser, Carrier, Dreadnought) — their drive is built in
-//   FTL II  medium warships (Missile Boat, Gunship, Destroyer) with an FTL Drive; catalogue Frigate,
-//           Fighter Mk II / III
-//   FTL III civilian hulls (Construction, Cargo) and the Corvette with an FTL Drive; the Compact FTL Drive
-//           part (counts double); catalogue Miner, Transport, Terraformer, Construction Ship
-//   FTL IV  INTEGRATED DRIVES (DesignBalance.ftlIntegratedLevel): no hull needs a drive part any more;
-//           every other hull and the catalogue Fighter and space stations jump
-//   FTL V   fighter and bomber squadrons jump on their own
-// Probes are exempt (they coast at sublight and ignore range, as before).
-// DRIVE PARTS: a design needs FTL Drive RATING >= DriveNeeded(size) = max(1, ceil(size x ftlDrivePerSize))
-// (ShipDesignStats.ftlDrive: FTL Drive 1 per tile, Compact FTL Drive 2).
-// BETTER JUMPS: each level has a jump RANGE (DesignBalance.ftlJumpRange[level] x ShipUpgrades.RangeMult,
-// 0 = unlimited) that replaces a ship's sublight range on FTL trips, and a TRANSIT speed multiplier
-// (ftlSpeedMult[level]) applied to UnitManager.TravelTime on FTL trips only.
-// GRANDFATHERING: a ship from a save written before this existed (UnitDTO.ftl == -1) keeps FTL for good
-// (Unit.ftlGrandfathered) — every ship had FTL then, so none is stranded.
-// RIVALS: their level is their own research (FactionResearch), floored at FTL I. Their garrisons never
-// leave their worlds and their expansion is abstract (FactionAI), so nothing of theirs is stranded.
+//   Hyperlane  (PH_FTL_LANE)  — a HYPER DRIVE along charted hyperlanes only (Hyperlanes.cs: a fixed lane
+//                               graph between nearby stars, hidden until scanned or found over time)
+//   Jump       (PH_FTL_JUMP)  — a JUMP DRIVE: charge, then teleport to any point within jump range
+//   Warp       (PH_FTL_WARP)  — WARP COILS: charge (bigger cores charge faster), then a very fast straight
+//                               line that cannot change course until it drops out
+//   Wormhole   (PH_FTL_WORM)  — no drive: Wormhole Gates built by Construction Ships (hooks in FtlTravel)
+//   Fling      (PH_FTL_FLING) — no drive: Fling Beacons built by Construction Ships (hooks in FtlTravel)
+//
+// THE EMPIRE starts with the method picked at game setup (EmpireStart.Ftl); the others are mid- to late-game
+// Physics techs (TechContent). PH_FTLD2..5 (ids kept) are FTL II..V: upgrades that apply to every method you
+// own — more drive rating per tile, longer jumps, shorter charges, faster lanes and warp (DesignBalance lists,
+// indexed by level).
+//
+// DRIVES (ShipComponents, ComponentDef.ftlDrive = rating per tile, ftlMethod = which method): Hyper Drive,
+// Jump Drive, Warp Coil. Offered in the designer for the methods the empire owns, on every hull but the
+// hangar-sized Fighter / Bomber squadrons (ShipComponents.AllowedOn). The ac212df "FTL Drive" / "Compact FTL
+// Drive" (ids ftl_drive / ftl_drive_compact) still load: they are LEGACY UNIVERSAL drives (ftlMethod Sublight)
+// whose rating counts for every drive method; they are no longer offered for new designs, and the STANDARD
+// designs have theirs converted to the empire's primary drive on load (ShipDesignLibrary.ConvertLegacyDrives).
+//
+// EFFICIENCY: a design needs drive RATING DriveNeeded(size) = max(1, ceil(size x ftlDrivePerSize)) — bigger
+// hulls need more drive tiles. Efficiency = rating x RatingMult(level) / needed, capped at 1. Below
+// ftlMinEfficiency (50%) the method can't be used; between, charges take longer (/ eff), jumps reach less
+// (x eff) and lanes / warp are slower (x eff). Catalogue ships and grandfathered ships (saves from before
+// FTL rules, Unit.ftlGrandfathered) have built-in drives for every method their empire owns, at 100%.
+// Probes and stations have none. Ionized ships (Ion Cannon) can't use FTL but may still go sublight.
 // ============================================================================================
+
+/// How a ship crosses between the stars. APPEND-ONLY: saved as an int (Unit.ftlMode, ShipOrder.ftl).
+/// On a drive component, Sublight means a legacy UNIVERSAL drive (counts for every drive method).
+public enum FtlMethod { Sublight, Hyperlane, Jump, Warp, Wormhole, Fling }
+
 public static class FtlRules
 {
     public const int MaxLevel = 5;
-    /// The four FTL methods: any one is FTL I.
-    public static readonly string[] MethodTechs = { "PH_FTL_LANE", "PH_FTL_JUMP", "PH_FTL_WORM", "PH_FTL_FLING" };
-    /// Index = level. Levels 0 and 1 have no single tech (1 = any method).
+    /// The methods as techs. Warp (PH_FTL_WARP) is new 2026-12-10; the other four ids are the ones every save has.
+    public static readonly string[] MethodTechs = { "PH_FTL_LANE", "PH_FTL_JUMP", "PH_FTL_WORM", "PH_FTL_FLING", "PH_FTL_WARP" };
+    /// Index = level. Level 1 = owning any method; 2..5 = the upgrade chain.
     public static readonly string[] TierTechs = { null, null, "PH_FTLD2", "PH_FTLD3", "PH_FTLD4", "PH_FTLD5" };
+    /// Legacy universal drives (ac212df) — still load, no longer offered.
     public const string DriveId = "ftl_drive", CompactDriveId = "ftl_drive_compact";
+    public const string HyperDriveId = "ftl_hyper", JumpDriveId = "ftl_jump", WarpCoilId = "ftl_warp";
+    public const string WarpTech = "PH_FTL_WARP";
+    /// Every FTL method, in the order menus list them.
+    public static readonly FtlMethod[] Methods = { FtlMethod.Hyperlane, FtlMethod.Jump, FtlMethod.Warp, FtlMethod.Wormhole, FtlMethod.Fling };
 
-    static float nextNotify;
+    // ---- Methods ---------------------------------------------------------------------------------
 
-    // ---- The empire's level -----------------------------------------------------------------------
+    public static string TechOf(FtlMethod m)
+    {
+        switch (m)
+        {
+            case FtlMethod.Hyperlane: return "PH_FTL_LANE";
+            case FtlMethod.Jump: return "PH_FTL_JUMP";
+            case FtlMethod.Warp: return WarpTech;
+            case FtlMethod.Wormhole: return "PH_FTL_WORM";
+            case FtlMethod.Fling: return "PH_FTL_FLING";
+            default: return null;
+        }
+    }
 
-    public static int IntegratedLevel => Mathf.Clamp(DesignBalance.Current.ftlIntegratedLevel, 1, MaxLevel + 1);
+    public static string Name(FtlMethod m)
+    {
+        switch (m)
+        {
+            case FtlMethod.Hyperlane: return "Hyperlane";
+            case FtlMethod.Jump: return "Jump";
+            case FtlMethod.Warp: return "Warp";
+            case FtlMethod.Wormhole: return "Wormhole";
+            case FtlMethod.Fling: return "Fling";
+            default: return "Sublight";
+        }
+    }
+
+    /// Hyper Drive, Jump Drive and Warp Coils are parts; Wormholes and Fling Beacons are structures.
+    public static bool NeedsDrive(FtlMethod m) => m == FtlMethod.Hyperlane || m == FtlMethod.Jump || m == FtlMethod.Warp;
+
+    public static string DriveIdOf(FtlMethod m)
+        => m == FtlMethod.Hyperlane ? HyperDriveId : m == FtlMethod.Jump ? JumpDriveId : m == FtlMethod.Warp ? WarpCoilId : null;
+
+    public static string DriveName(FtlMethod m)
+        => m == FtlMethod.Hyperlane ? "Hyper Drive" : m == FtlMethod.Jump ? "Jump Drive" : m == FtlMethod.Warp ? "Warp Coil" : "FTL drive";
+
+    /// "Hyperlane Navigation" — the tech's own name.
+    public static string TechName(FtlMethod m)
+    {
+        var t = TechDatabase.Get(TechOf(m));
+        return t != null ? t.name : Name(m);
+    }
+
+    /// Does this owner have the method? Player: researched (or its twin), or Dev Mode. Rivals: their research.
+    public static bool Owns(Faction f, FtlMethod m)
+    {
+        if (m == FtlMethod.Sublight) return true;
+        string t = TechOf(m);
+        if (t == null || f == null) return false;
+        if (f == FactionManager.Player) return GameMode.DevMode || TechContent.Has(t);
+        return FactionResearch.Has(f, t);
+    }
+
+    public static bool PlayerOwns(FtlMethod m) => Owns(FactionManager.Player, m);
+
+    /// The method picked at game setup (EmpireStart.Ftl).
+    public static FtlMethod StartMethod()
+    {
+        switch (EmpireStart.Ftl)
+        {
+            case StartingFtl.JumpDrive: return FtlMethod.Jump;
+            case StartingFtl.WormholeGenerators: return FtlMethod.Wormhole;
+            case StartingFtl.FlingBeacons: return FtlMethod.Fling;
+            default: return FtlMethod.Hyperlane;
+        }
+    }
+
+    /// The drive a STANDARD design carries: the starting method's when it uses one, else the first drive
+    /// method the empire owns (Hyperlane, Jump, Warp). Sublight = none (a Wormhole or Fling start).
+    public static FtlMethod PrimaryDriveMethod()
+    {
+        var s = StartMethod();
+        if (NeedsDrive(s) && PlayerOwns(s)) return s;
+        if (PlayerOwns(FtlMethod.Hyperlane)) return FtlMethod.Hyperlane;
+        if (PlayerOwns(FtlMethod.Jump)) return FtlMethod.Jump;
+        if (PlayerOwns(FtlMethod.Warp)) return FtlMethod.Warp;
+        return FtlMethod.Sublight;
+    }
+
+    // ---- The empire's FTL level (the PH_FTLD2..5 upgrade chain) -------------------------------------
 
     public static int PlayerLevel()
     {
         if (GameMode.DevMode) return MaxLevel;
-        bool method = false;
-        for (int i = 0; i < MethodTechs.Length; i++) if (TechContent.Has(MethodTechs[i])) { method = true; break; }
-        if (!method) return 0;
         int lvl = 1;
         for (int i = 2; i <= MaxLevel; i++) { if (TechContent.Has(TierTechs[i])) lvl = i; else break; }
         return lvl;
     }
 
-    /// An owner's FTL level. No owner (wrecks, derelicts) = not gated. Rivals: their research, at least FTL I.
+    /// An owner's level. No owner = the top (never gated). Rivals: their own research.
     public static int LevelOf(Faction f)
     {
         if (f == null) return MaxLevel;
@@ -74,18 +155,9 @@ public static class FtlRules
         return lvl;
     }
 
-    public static string TierName(int level) => level <= 0 ? "no FTL" : "FTL " + TechContent.Roman(level);
+    public static string TierName(int level) => level <= 0 ? "no FTL" : "FTL " + TechContent.Roman(Mathf.Min(level, MaxLevel));
 
-    /// What to research for a level: "Compact Warp Cores (FTL II)".
-    public static string TierTechName(int level)
-    {
-        if (level <= 1) return "an FTL method (Hyperlane Navigation, Jump Drive, Wormhole Generators or Fling Beacons)";
-        if (level > MaxLevel) return "nothing yet";
-        var t = TechDatabase.Get(TierTechs[level]);
-        return t != null ? t.name : TierName(level);
-    }
-
-    /// The FTL level a tech gives (1 for a method, 2..5 for the tiers), or 0.
+    /// 1 for a method tech, 2..5 for an upgrade tier, else 0.
     public static int LevelOfTech(string id)
     {
         if (string.IsNullOrEmpty(id)) return 0;
@@ -94,327 +166,361 @@ public static class FtlRules
         return 0;
     }
 
-    // ---- Jump range and transit speed ---------------------------------------------------------------
+    public static FtlMethod MethodOfTech(string id)
+    {
+        for (int i = 0; i < Methods.Length; i++) if (TechOf(Methods[i]) == id) return Methods[i];
+        return FtlMethod.Sublight;
+    }
 
     static float At(List<float> list, int i, float fallback)
         => list != null && i >= 0 && i < list.Count ? list[i] : fallback;
 
-    /// FTL jump reach in world units at a level (float.MaxValue = unlimited). Scaled like sublight range by
-    /// the empire's drive research, Empire Tech level and relays (ShipUpgrades.RangeMult).
-    public static float JumpRangeAt(int level)
+    static int Lv(int level) => Mathf.Clamp(level, 1, MaxLevel);
+
+    /// Drive rating per tile, x this (FTL II..V make every drive tile count for more).
+    public static float RatingMult(int level) => Mathf.Max(0.1f, At(DesignBalance.Current.ftlRatingMult, Lv(level), 1f));
+    /// Jump / warp charge time, x this.
+    public static float ChargeMult(int level) => Mathf.Max(0.05f, At(DesignBalance.Current.ftlChargeMult, Lv(level), 1f));
+    /// Lane and warp transit speed, x this.
+    public static float SpeedMult(int level) => Mathf.Max(0.1f, At(DesignBalance.Current.ftlSpeedMult, Lv(level), 1f));
+    /// Base jump reach in world units at a level (float.MaxValue = unlimited), before efficiency and ShipUpgrades.RangeMult.
+    public static float BaseRange(int level)
     {
-        if (level <= 0) return 0f;
-        float r = At(DesignBalance.Current.ftlJumpRange, Mathf.Min(level, MaxLevel), 0f);
-        return r <= 0f ? float.MaxValue : r * Mathf.Max(0.1f, ShipUpgrades.RangeMult);
+        float r = At(DesignBalance.Current.ftlJumpRange, Lv(level), 3200f);
+        return r <= 0f ? float.MaxValue : r;
     }
 
-    public static float JumpRange(Faction f) => JumpRangeAt(LevelOf(f));
+    public static float MinEfficiency => Mathf.Clamp(DesignBalance.Current.ftlMinEfficiency, 0.05f, 1f);
 
-    /// Transit-speed multiplier on FTL trips at a level (>= 1).
-    public static float SpeedMultAt(int level)
-        => level <= 0 ? 1f : Mathf.Max(1f, At(DesignBalance.Current.ftlSpeedMult, Mathf.Min(level, MaxLevel), 1f));
+    // ---- Drives on designs ------------------------------------------------------------------------
 
-    public static float SpeedMult(Faction f) => SpeedMultAt(LevelOf(f));
+    /// Every hull but the hangar-sized squadrons may carry FTL drives (Scout, Science, Corvette and larger).
+    public static bool HullTakesDrive(HullBalance h) => h != null && !h.squadron;
 
-    static string RangeText(float r) => r >= float.MaxValue ? "unlimited" : r.ToString("N0");
-
-    // ---- What a hull / ship needs -------------------------------------------------------------------
-
-    /// Built-in table (HullBalance.ftlLevel 0 / a hull added by a mod falls here too).
-    public static int DefaultHullLevel(string hullId)
-    {
-        switch (hullId)
-        {
-            case "Scout": case "Science": return 1;                                          // pathfinders
-            case "Cruiser": case "Battleship": case "Dreadnought": case "Titan": return 1;   // capital, with a drive
-            case "MissileBoat": case "Gunship": case "Destroyer": return 2;                 // medium, with a drive
-            case "Corvette": case "Construction": case "Cargo": return 3;                   // small + civilian, with a drive
-            case "Fighter": case "Bomber": return 5;                                        // squadrons
-            default: return 4;
-        }
-    }
-
-    /// Built-in table: does this hull need FTL Drive parts (below the integrated level)? Pathfinders and
-    /// squadrons don't (a squadron can't mount one at all — ShipComponents.AllowedOn).
-    public static bool DefaultHullDrive(string hullId)
-    {
-        switch (hullId)
-        {
-            case "Scout": case "Science": case "Fighter": case "Bomber": return false;
-            default: return true;
-        }
-    }
-
-    public static int HullLevel(HullBalance h)
-        => h == null ? IntegratedLevel : (h.ftlLevel > 0 ? Mathf.Clamp(h.ftlLevel, 1, MaxLevel) : DefaultHullLevel(h.id));
-
-    public static bool HullDrive(HullBalance h)
-        => h != null && !h.squadron && (h.ftlLevel > 0 ? h.ftlDrive : DefaultHullDrive(h.id));
-
-    /// Does this hull need drive parts at the PLAYER's current level?
-    public static bool HullNeedsDriveNow(HullBalance h) => HullDrive(h) && PlayerLevel() < IntegratedLevel;
-
-    /// FTL Drive rating a design of this size needs.
+    /// Drive rating a design of this size needs for 100% efficiency.
     public static int DriveNeeded(int size)
         => Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(1, size) * Mathf.Max(0f, DesignBalance.Current.ftlDrivePerSize) - 0.001f));
 
-    /// The level a ship needs, and whether drive parts are part of the rule. 0 = exempt (probes).
-    static int NeedLevel(Unit u, out bool drive, out HullBalance hull)
+    /// A design's raw rating for a method: its own drive tiles plus any legacy universal drive tiles.
+    public static float DesignRating(ShipDesignStats s, FtlMethod m)
     {
-        drive = false; hull = null;
-        if (u == null || u.Info == null || u.Info.isProbe) return 0;
-        var d = u.FromDesign ? u.BuiltDesign : null;
-        hull = d != null ? d.Hull : null;
-        if (hull != null) { drive = HullDrive(hull); return HullLevel(hull); }
-        return Mathf.Clamp(u.Info.ftlLevel, 0, MaxLevel);
+        if (s == null) return 0f;
+        float own = m == FtlMethod.Hyperlane ? s.ftlHyper : m == FtlMethod.Jump ? s.ftlJump : m == FtlMethod.Warp ? s.ftlWarp : 0f;
+        return own + s.ftlLegacy;
     }
 
-    /// "Corvette", "Cruiser", "Scout Mk II" — the hull a rule names.
-    public static string ClassName(Unit u)
+    /// 0..1: how well a design's drive serves a method at an FTL level.
+    public static float DesignEfficiency(ShipDesign d, ShipDesignStats s, FtlMethod m, int level)
     {
-        if (u == null) return "ship";
-        var d = u.FromDesign ? u.BuiltDesign : null;
+        if (d == null || !HullTakesDrive(d.Hull) || !NeedsDrive(m)) return 0f;
+        return Mathf.Clamp01(DesignRating(s, m) * RatingMult(level) / DriveNeeded(d.size));
+    }
+
+    /// The design already carries the full rating for this method.
+    public static bool DesignHasDrive(ShipDesign d, FtlMethod m, int level)
+        => d != null && DesignEfficiency(d, ShipDesignStats.Of(d), m, level) >= 0.999f;
+
+    /// A STANDARD design whose hull takes a drive but lacks the full rating of the empire's primary drive.
+    public static bool DesignWantsDrive(ShipDesign d)
+    {
         var h = d != null ? d.Hull : null;
-        return h != null ? h.name : (u.Info != null ? u.Info.name : "ship");
+        if (h == null || !HullTakesDrive(h)) return false;
+        var m = PrimaryDriveMethod();
+        return m != FtlMethod.Sublight && !DesignHasDrive(d, m, PlayerLevel());
     }
 
-    static float DriveRating(Unit u)
+    // ---- Drives on ships --------------------------------------------------------------------------
+
+    /// Does this ship carry FTL drives at all? Designs: any hull but a squadron. Catalogue: everything but the
+    /// Fighter / Bomber squadrons, probes and stations.
+    public static bool ShipTakesDrive(Unit u)
     {
-        if (u == null || !u.FromDesign) return 0f;
-        var s = u.BuiltStats;
-        return s != null ? s.ftlDrive : 0f;
+        if (u == null || u.Info == null || u.Info.isProbe || u.Info.isStation) return false;
+        var d = u.FromDesign ? u.BuiltDesign : null;
+        if (d != null) return HullTakesDrive(d.Hull);
+        return u.type != UnitType.Fighter && u.type != UnitType.FighterII && u.type != UnitType.FighterIII && u.type != UnitType.Bomber;
     }
 
-    /// May this ship make an FTL trip right now? `explain` false builds no string (per-frame previews).
-    public static bool CanJump(Unit u, bool explain, out string why)
+    /// 0..1 efficiency of the ship's drive for a method. Catalogue and grandfathered ships: built in, 1.
+    public static float ShipEfficiency(Unit u, FtlMethod m)
     {
-        why = null;
-        if (u == null || u.owner == null || u.ftlGrandfathered) return true;
-        int need = NeedLevel(u, out bool drive, out HullBalance hull);
-        if (need <= 0) return true;
-        int have = LevelOf(u.owner);
-        if (have < need)
+        if (!ShipTakesDrive(u)) return 0f;
+        if (!NeedsDrive(m)) return 1f;
+        var d = u.FromDesign ? u.BuiltDesign : null;
+        if (d == null || u.ftlGrandfathered) return 1f;
+        return DesignEfficiency(d, u.BuiltStats, m, LevelOf(u.owner));
+    }
+
+    /// May this ship use the method right now, and how well (eff 0..1)? `explain` false builds no strings
+    /// (per-frame previews). Wormhole and Fling need no drive — whether a gate / beacon serves the trip is
+    /// FtlTravel's question. Sublight: always.
+    public static bool ShipCan(Unit u, FtlMethod m, bool explain, out float eff, out string why)
+    {
+        eff = 0f; why = null;
+        if (m == FtlMethod.Sublight) { eff = 1f; return true; }
+        if (u == null || u.Info == null) return false;
+        if (u.Info.isProbe) { if (explain) why = "probes coast at sublight"; return false; }
+        if (u.Info.isStation) { if (explain) why = "stations don't travel between stars by FTL"; return false; }
+        if (!Owns(u.owner, m)) { if (explain) why = "research " + TechName(m); return false; }
+        if (Ionization.Ionized(u)) { if (explain) why = $"drive ionized for {Ionization.RemainingDays(u):0} more days (sublight still works)"; return false; }
+        if (!NeedsDrive(m)) { eff = 1f; return true; }
+        if (!ShipTakesDrive(u)) { if (explain) why = "fighter and bomber squadrons carry no FTL drive"; return false; }
+        eff = ShipEfficiency(u, m);
+        if (eff + 0.0001f < MinEfficiency)
         {
             if (explain)
-                why = $"{u.name}: {Plural(ClassName(u))} can't jump between stars yet — research {TierTechName(need)} ({TierName(need)})" +
-                      (drive && need < IntegratedLevel ? ", and fit an FTL Drive" : "") + ". It can still move inside its system.";
+                why = eff <= 0.0001f ? $"no {DriveName(m)} fitted"
+                    : $"{DriveName(m)} too small for the hull ({eff * 100f:0}% — needs {MinEfficiency * 100f:0}%)";
             return false;
-        }
-        if (drive && have < IntegratedLevel)
-        {
-            int size = hull != null && u.BuiltDesign != null ? u.BuiltDesign.size : 1;
-            int req = DriveNeeded(size);
-            float rating = DriveRating(u);
-            if (rating + 0.001f < req)
-            {
-                if (explain)
-                    why = $"{u.name} has no FTL Drive (rating {rating:0}/{req}) — refit it to a design that carries one, " +
-                          $"or research {TierTechName(IntegratedLevel)} ({TierName(IntegratedLevel)}) for built-in drives. It can still move inside its system.";
-                return false;
-            }
         }
         return true;
     }
 
-    static string Plural(string n)
-        => string.IsNullOrEmpty(n) ? "ships" : (n.EndsWith("s") ? n : n + "s");
+    public static bool ShipCan(Unit u, FtlMethod m) => ShipCan(u, m, false, out _, out _);
 
-    /// Is a move to `to` an FTL trip for this ship? Leaving its system (or entering deep space from it).
-    /// A ship already adrift between stars (no system) may always move: it is coming in, not jumping out.
-    public static bool IsJump(Unit u, StarSystemData to)
+    /// The largest connected run of Warp Coils (one design system) — bigger cores charge faster.
+    /// Legacy drives and catalogue ships count as a 2-tile core.
+    public static int WarpCoreTiles(Unit u)
     {
-        if (u == null || (u.Info != null && u.Info.isProbe)) return false;
-        var from = ShipRoster.SystemOf(u);
-        return from != null && from != to;
+        if (u == null) return 1;
+        var d = u.FromDesign ? u.BuiltDesign : null;
+        if (d == null || u.ftlGrandfathered) return 2;
+        var s = u.BuiltStats;
+        if (s == null) return 1;
+        int core = s.warpCore;
+        if (core <= 0 && s.ftlLegacy > 0f) core = 2;
+        return Mathf.Max(1, core);
     }
 
-    /// The first ship of `group` that would need FTL for a trip to `to` and can't make it.
-    public static bool Blocks(List<Unit> group, StarSystemData to, out string why)
+    /// Jump / warp charge-up in days for this ship (Sublight / Hyperlane: none).
+    public static float ChargeDays(Unit u, FtlMethod m, float eff)
     {
-        why = null;
-        if (group == null) return false;
-        for (int i = 0; i < group.Count; i++)
+        var b = DesignBalance.Current;
+        float e = Mathf.Max(MinEfficiency, eff);
+        int lvl = u != null ? LevelOf(u.owner) : 1;
+        if (m == FtlMethod.Jump) return Mathf.Max(0.5f, b.jumpChargeDays * ChargeMult(lvl) / e);
+        if (m == FtlMethod.Warp)
         {
-            var u = group[i];
-            if (u == null || !IsJump(u, to)) continue;
-            if (!CanJump(u, true, out why)) return true;
+            int tiles = Mathf.Clamp(WarpCoreTiles(u), 1, 12);
+            float size = 1f / (1f + Mathf.Max(0f, b.warpChargePerTile) * (tiles - 1));
+            return Mathf.Max(0.5f, b.warpChargeDays * ChargeMult(lvl) * size / e);
         }
-        return false;
+        return 0f;
     }
 
-    /// The trip's transit multiplier: the owner's FTL speed when any ship of the group jumps, else 1.
-    public static float TripSpeedMult(List<Unit> group, StarSystemData to)
+    /// Jump reach (world units) for this ship; warp reach is this x warpRangeMult. float.MaxValue = unlimited.
+    public static float JumpRange(Unit u, float eff)
     {
-        if (group == null) return 1f;
-        for (int i = 0; i < group.Count; i++)
-        {
-            var u = group[i];
-            if (u != null && IsJump(u, to)) return SpeedMult(u.owner);
-        }
-        return 1f;
+        float r = BaseRange(u != null ? LevelOf(u.owner) : 1);
+        if (r >= float.MaxValue) return r;
+        return r * Mathf.Clamp01(eff) * Mathf.Max(0.1f, ShipUpgrades.RangeMult);
     }
 
-    /// Tell the player (throttled; only when one of the ships is theirs).
-    public static void Notify(List<Unit> group, string why)
+    public static float WarpRange(Unit u, float eff)
     {
-        if (group == null || string.IsNullOrEmpty(why) || Time.unscaledTime < nextNotify) return;
-        bool mine = false;
-        for (int i = 0; i < group.Count; i++) if (group[i] != null && group[i].owner == FactionManager.Player) { mine = true; break; }
-        if (!mine) return;
-        nextNotify = Time.unscaledTime + 6f;
-        var nm = NotificationManager.Instance;
-        if (nm != null) nm.Push("No FTL", why, null, NotifKind.Danger);
+        float r = JumpRange(u, eff);
+        return r >= float.MaxValue ? r : r * Mathf.Max(0.1f, DesignBalance.Current.warpRangeMult);
     }
 
-    /// An order for a whole group (UnitManager.Issue): the system-bound ships that would have to jump stay
-    /// where they are (their orders untouched) and one message says why; the rest go. Returns the group to
-    /// order — the same list when nobody stays, else a new one.
-    public static List<Unit> SplitForOrder(List<Unit> group, StarSystemData to)
+    /// Units per day along a hyperlane / in warp.
+    public static float LaneSpeed(Unit u, float eff)
+        => Mathf.Max(1f, DesignBalance.Current.laneSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult));
+
+    public static float WarpSpeed(Unit u, float eff)
+        => Mathf.Max(1f, DesignBalance.Current.warpSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult));
+
+    static string RangeText(float r) => r >= float.MaxValue ? "unlimited" : r.ToString("N0");
+
+    static string Pct(float e) => (e * 100f).ToString("0") + "%";
+
+    /// "██████░░░░" — a ten-cell gauge.
+    static string Gauge(float frac)
     {
-        if (group == null) return group;
-        List<Unit> go = null;
-        int stayed = 0; string first = null;
-        for (int i = 0; i < group.Count; i++)
-        {
-            var u = group[i];
-            bool stays = u != null && IsJump(u, to) && !CanJump(u, false, out _);
-            if (stays)
-            {
-                if (go == null) { go = new List<Unit>(group.Count); for (int k = 0; k < i; k++) go.Add(group[k]); }
-                stayed++;
-                if (first == null) CanJump(u, true, out first);
-                continue;
-            }
-            if (go != null) go.Add(u);
-        }
-        if (go == null) return group;
-        string msg = stayed == 1 ? first : $"{stayed} ships stayed in their system. {first}";
-        Notify(group, msg);
-        return go;
+        int n = Mathf.Clamp(Mathf.RoundToInt(Mathf.Clamp01(frac) * 10f), 0, 10);
+        return new string('█', n) + new string('░', 10 - n);
     }
 
-    // ---- Readouts -----------------------------------------------------------------------------------
+    // ---- Readouts ---------------------------------------------------------------------------------
 
-    /// "FTL: yes · jump range 3,450 · transit ×1.5" / "FTL: no — research …" for a ship's panels.
+    /// The ship panel / Inspector "FTL" line: each method the owner has, and how this ship does with it.
     public static string StatusLine(Unit u)
     {
         if (u == null) return "";
         if (u.Info != null && u.Info.isProbe) return "<color=#9FB4C8>none needed: a probe coasts at sublight and ignores range</color>";
+        if (u.Info != null && u.Info.isStation) return "<color=#9FB4C8>none: stations cross between stars at sublight</color>";
         if (u.owner == null) return "<color=#9FB4C8>unknown</color>";
-        int lvl = LevelOf(u.owner);
-        if (!CanJump(u, true, out string why))
+        var sb = new StringBuilder();
+        bool any = false;
+        for (int i = 0; i < Methods.Length; i++)
         {
-            int cut = why.IndexOf(": ");
-            string body = cut >= 0 && !string.IsNullOrEmpty(u.name) && why.StartsWith(u.name) ? why.Substring(cut + 2) : why;
-            return $"<color=#FFB070>no — system-bound</color>  <size=10><color=#9FB4C8>{body}</color></size>";
+            var m = Methods[i];
+            if (!Owns(u.owner, m)) continue;
+            if (sb.Length > 0) sb.Append(" · ");
+            if (!NeedsDrive(m))
+            {
+                sb.Append("<color=#C9A94D>").Append(Name(m)).Append("</color> ").Append(m == FtlMethod.Wormhole ? "(via your gates)" : "(via your beacons)");
+                any = true;
+                continue;
+            }
+            if (!ShipTakesDrive(u)) { sb.Append(Name(m)).Append(" <color=#FFB070>no drive (squadron)</color>"); continue; }
+            float eff = ShipEfficiency(u, m);
+            if (eff + 0.0001f < MinEfficiency)
+            {
+                sb.Append(Name(m)).Append(eff <= 0.0001f ? " <color=#FFB070>no drive</color>" : $" <color=#FFB070>{Pct(eff)} (too weak)</color>");
+                continue;
+            }
+            any = true;
+            string col = eff >= 0.999f ? "4DFF6E" : "FFD24D";
+            sb.Append("<color=#").Append(col).Append('>').Append(Name(m)).Append(' ').Append(Pct(eff)).Append("</color>");
+            if (m == FtlMethod.Jump) sb.Append($" <size=10><color=#9FB4C8>(reach {RangeText(JumpRange(u, eff))}, charge {ChargeDays(u, m, eff):0.#} d)</color></size>");
+            else if (m == FtlMethod.Warp) sb.Append($" <size=10><color=#9FB4C8>(charge {ChargeDays(u, m, eff):0.#} d, core {WarpCoreTiles(u)} tiles)</color></size>");
         }
-        string how = u.ftlGrandfathered ? "legacy drive" : TierName(lvl);
-        return $"<color=#4DFF6E>yes</color> ({how})  <size=10><color=#9FB4C8>jump range {RangeText(JumpRangeAt(Mathf.Max(1, lvl)))} · transit ×{SpeedMultAt(lvl):0.#}</color></size>";
+        string ion = Ionization.Ionized(u) ? "<color=#9FCBFF>ionized — FTL offline</color> · " : "";
+        if (sb.Length == 0) return ion + "<color=#FFB070>sublight only</color> <size=10><color=#9FB4C8>(slow between the stars — research or fit a drive)</color></size>";
+        return ion + sb + (any ? "" : " <size=10><color=#9FB4C8>· sublight between the stars meanwhile</color></size>");
     }
 
     /// One short line for the ship tooltip.
     public static string ShortLine(Unit u)
     {
         if (u == null || u.owner != FactionManager.Player || (u.Info != null && u.Info.isProbe)) return "";
-        if (CanJump(u, false, out _)) return "<color=#4DFF6E>FTL: yes</color>";
-        int need = NeedLevel(u, out bool drive, out _);
-        return PlayerLevel() < need
-            ? $"<color=#FFB070>FTL: no</color> (unlocks with {TierName(need)})"
-            : "<color=#FFB070>FTL: no</color> (needs an FTL Drive)";
+        var sb = new StringBuilder();
+        for (int i = 0; i < Methods.Length; i++)
+        {
+            if (!ShipCan(u, Methods[i])) continue;
+            if (sb.Length > 0) sb.Append(", ");
+            sb.Append(Name(Methods[i]));
+        }
+        return sb.Length > 0 ? "<color=#4DFF6E>FTL:</color> " + sb : "<color=#FFB070>FTL: none</color> (sublight between stars)";
     }
 
-    /// The designer's FTL line for a design under current research.
+    /// The designer's FTL row: the rating the hull needs, then a gauge per drive method the empire owns.
     public static string DesignLine(ShipDesign d, ShipDesignStats s)
     {
         var h = d != null ? d.Hull : null;
         if (h == null) return "";
-        int need = HullLevel(h), have = PlayerLevel();
-        bool drive = HullDrive(h);
-        int req = DriveNeeded(d.size);
-        float rating = s != null ? s.ftlDrive : 0f;
-        if (have < need)
-            return $"<color=#FFB070>no</color> — {Plural(h.name)} jump from {TierName(need)}: research {TierTechName(need)}" +
-                   (drive && need < IntegratedLevel ? $", and fit FTL Drive rating {rating:0}/{req}" : "");
-        if (!drive || have >= IntegratedLevel)
-            return $"<color=#4DFF6E>yes</color> — {(drive ? "integrated drive" : "no drive part needed")} · jump range {RangeText(JumpRangeAt(have))} · transit ×{SpeedMultAt(have):0.#}";
-        if (rating + 0.001f < req)
-            return $"<color=#FFB070>no</color> — fit FTL Drive rating {rating:0}/{req} (or research {TierTechName(IntegratedLevel)} for built-in drives)";
-        return $"<color=#4DFF6E>yes</color> — FTL Drive {rating:0}/{req} · jump range {RangeText(JumpRangeAt(have))} · transit ×{SpeedMultAt(have):0.#}";
+        if (!HullTakesDrive(h))
+            return "<color=#FFB070>none</color> — a squadron carries no FTL drive; it crosses between stars at sublight (slowly)";
+        int need = DriveNeeded(d.size), lvl = PlayerLevel();
+        float mult = RatingMult(lvl);
+        var sb = new StringBuilder();
+        sb.Append($"needs drive rating <b>{need}</b> <size=10><color=#9FB4C8>(size {d.size}; {TierName(lvl)}: x{mult:0.##} per tile)</color></size>");
+        bool anyDrive = false;
+        for (int i = 0; i < Methods.Length; i++)
+        {
+            var m = Methods[i];
+            if (!PlayerOwns(m)) continue;
+            if (!NeedsDrive(m)) { sb.Append($"\n   <color=#C9A94D>{Name(m)}</color> <size=10><color=#9FB4C8>no drive needed (Construction Ships build the {(m == FtlMethod.Wormhole ? "gates" : "beacons")})</color></size>"); continue; }
+            anyDrive = true;
+            float eff = DesignEfficiency(d, s, m, lvl);
+            float rating = DesignRating(s, m) * mult;
+            string col = eff >= 0.999f ? "4DFF6E" : eff + 0.0001f >= MinEfficiency ? "FFD24D" : "FF6659";
+            sb.Append($"\n   {DriveName(m)} <color=#{col}>{Gauge(eff)} {Pct(eff)}</color> <size=10><color=#9FB4C8>({rating:0.#}/{need})");
+            if (eff >= 0.999f) sb.Append(" full speed");
+            else if (eff + 0.0001f >= MinEfficiency) sb.Append($" works: charge x{1f / Mathf.Max(0.01f, eff):0.#}, reach and speed x{eff:0.##}");
+            else sb.Append($" below {Pct(MinEfficiency)}: can't use {Name(m)} — add {DriveName(m)} tiles");
+            if (m == FtlMethod.Warp && s != null && s.warpCore > 0) sb.Append($"; largest core {s.warpCore} tiles (bigger charges faster)");
+            sb.Append("</color></size>");
+        }
+        if (!anyDrive) sb.Append("\n   <size=10><color=#9FB4C8>no drive method researched — sublight between the stars</color></size>");
+        return sb.ToString();
     }
 
     /// A drive part's designer tooltip.
     public static string DriveTip(ComponentDef c)
     {
         if (c == null || c.ftlDrive <= 0f) return "";
-        return $"<color=#8FD0FF>FTL Drive rating {c.ftlDrive:0}</color> per tile. A hull that needs a drive jumps between stars once its rating reaches " +
-               $"1 per {Mathf.RoundToInt(1f / Mathf.Max(0.01f, DesignBalance.Current.ftlDrivePerSize))} hull size (at least 1). " +
-               $"Not needed from {TierName(IntegratedLevel)}; squadrons can't mount one.";
+        var b = DesignBalance.Current;
+        string per = $"Rating {c.ftlDrive:0.#} per tile; a hull needs 1 per {Mathf.RoundToInt(1f / Mathf.Max(0.01f, b.ftlDrivePerSize))} size for full efficiency (below {Pct(MinEfficiency)} it can't be used).";
+        switch (c.ftlMethod)
+        {
+            case FtlMethod.Hyperlane:
+                return $"<color=#8FD0FF>Hyper Drive</color> — travel along charted hyperlanes at {b.laneSpeed:0} units/day. {per}";
+            case FtlMethod.Jump:
+                return $"<color=#8FD0FF>Jump Drive</color> — charge {b.jumpChargeDays:0.#} days, then teleport anywhere within {RangeText(BaseRange(PlayerLevel()))} units. {per}";
+            case FtlMethod.Warp:
+                return $"<color=#8FD0FF>Warp Coil</color> — charge, then {b.warpSpeed:0} units/day in a straight line (no course changes until it drops out). Coils joined into one bigger core charge faster. {per}";
+            default:
+                return $"<color=#8FD0FF>Legacy FTL drive</color> — counts toward every drive method you own. No longer built: use a Hyper Drive, Jump Drive or Warp Coil. {per}";
+        }
     }
 
-    /// The research card's short effect: "FTL II · jump range 4,500 · transit ×2".
+    /// The research card's short effect.
     public static string TechSummary(Tech t)
     {
-        int lvl = t != null ? LevelOfTech(t.id) : 0;
+        if (t == null) return null;
+        int lvl = LevelOfTech(t.id);
         if (lvl <= 0) return null;
-        float r = At(DesignBalance.Current.ftlJumpRange, lvl, 0f);
-        return $"{TierName(lvl)} · jump range {(r <= 0f ? "unlimited" : r.ToString("N0"))} · transit ×{SpeedMultAt(lvl):0.#}";
+        var b = DesignBalance.Current;
+        if (lvl >= 2)
+            return $"{TierName(lvl)} · drive rating x{RatingMult(lvl):0.##} · jump reach {RangeText(BaseRange(lvl))} · charge x{ChargeMult(lvl):0.##} · lane / warp speed x{SpeedMult(lvl):0.##}";
+        switch (MethodOfTech(t.id))
+        {
+            case FtlMethod.Hyperlane: return $"Hyperlanes: {b.laneSpeed:0} units/day along charted lanes · scan for lanes with Survey Scopes";
+            case FtlMethod.Jump: return $"Jump: charge {b.jumpChargeDays:0.#} days, teleport up to {RangeText(BaseRange(1))} units";
+            case FtlMethod.Warp: return $"Warp: charge {b.warpChargeDays:0.#} days (less with bigger cores), {b.warpSpeed:0} units/day straight line";
+            case FtlMethod.Wormhole: return "Wormholes: instant between your Wormhole Gates (built by Construction Ships)";
+            case FtlMethod.Fling: return "Fling: launch ships from your Fling Beacons (Energy per flight)";
+        }
+        return null;
     }
 
-    /// "Cruiser, Battleship (with an FTL Drive); Scout, …" — every class whose FTL arrives at this level.
+    /// The research card's "Unlocks FTL for" line.
     public static string UnlocksFor(Tech t)
     {
         int lvl = t != null ? LevelOfTech(t.id) : 0;
         if (lvl <= 0) return null;
-        var sb = new StringBuilder();
-        var hulls = new List<string>();
-        foreach (var h in DesignBalance.Current.hulls)
-        {
-            if (h == null || HullLevel(h) != lvl) continue;
-            hulls.Add(HullDrive(h) && lvl < IntegratedLevel ? h.name + " (with an FTL Drive)" : h.name);
-        }
-        var cat = new List<string>();
-        bool stations = false;
-        foreach (var info in UnitDatabase.All)
-        {
-            if (info == null || info.designOnly || info.isProbe || info.ftlLevel != lvl) continue;
-            if (info.isStation) { stations = true; continue; }
-            if (info.name.Contains(" Mk ")) continue;
-            cat.Add(info.name);
-        }
-        if (stations) cat.Add("space stations");
-        if (hulls.Count > 0) sb.Append("designs: ").Append(string.Join(", ", hulls));
-        if (cat.Count > 0) { if (sb.Length > 0) sb.Append("; "); sb.Append("catalogue: ").Append(string.Join(", ", cat)); }
-        if (lvl == IntegratedLevel) { if (sb.Length > 0) sb.Append(". "); sb.Append("No hull needs an FTL Drive part any more — every ship but a squadron jumps"); }
-        if (lvl == 3) { if (sb.Length > 0) sb.Append(". "); sb.Append("Designer: Compact FTL Drive (rating 2 per tile)"); }
-        if (lvl == 1) sb.Append(" (any one FTL method gives FTL I)");
-        return sb.Length > 0 ? sb.ToString() : null;
+        if (lvl >= 2) return "every FTL method you own (better drives on every ship that carries one; ships already built benefit too)";
+        var m = MethodOfTech(t.id);
+        if (NeedsDrive(m)) return $"Designer: {DriveName(m)} on Scout, Science, Corvette and every larger hull (not fighter or bomber squadrons)";
+        return m == FtlMethod.Wormhole ? "any ship, through Wormhole Gates your Construction Ships build"
+                                       : "any ship, from Fling Beacons your Construction Ships build";
     }
 
-    // ---- Standard designs follow the research (ShipDesignLibrary.FitFtlDrive) -------------------------
+    // ---- Research ---------------------------------------------------------------------------------
 
-    /// A design whose hull may jump at the player's level but still lacks the drive rating it needs.
-    public static bool DesignWantsDrive(ShipDesign d)
-    {
-        var h = d != null ? d.Hull : null;
-        if (h == null || !HullNeedsDriveNow(h) || HullLevel(h) > PlayerLevel()) return false;
-        var s = ShipDesignStats.Of(d);
-        return s.ftlDrive + 0.001f < DriveNeeded(d.size);
-    }
-
-    /// TechManager.MarkResearched: an FTL tier (or method) was finished — the standard designs of the hulls
-    /// it frees get their drive fitted, and the player is told what can now jump.
+    /// TechManager.MarkResearched: a method or an upgrade tier was finished — standard designs get the
+    /// primary drive (converted from legacy drives / topped up) and the player hears what changed.
     public static void OnResearched(Tech t)
     {
         int lvl = t != null ? LevelOfTech(t.id) : 0;
         if (lvl <= 0) return;
         int fitted = ShipDesignLibrary.FitStandardFtlDrives();
-        if (lvl == 1) return;   // a second FTL method changes nothing about who may jump
+        Hyperlanes.NotifyChanged();
         var nm = NotificationManager.Instance;
         if (nm == null) return;
-        string unl = UnlocksFor(t);
-        nm.Push($"{TierName(PlayerLevel())}: more ships can jump",
-            (string.IsNullOrEmpty(unl) ? "" : "Unlocks FTL for " + unl + ". ") +
-            (fitted > 0 ? $"{fitted} standard design{(fitted == 1 ? "" : "s")} now carr{(fitted == 1 ? "ies" : "y")} an FTL Drive; refit ships built to the old version. " : "") +
-            $"Jump range {RangeText(JumpRangeAt(PlayerLevel()))}, transit ×{SpeedMultAt(PlayerLevel()):0.#}.", null, NotifKind.Research);
+        string fit = fitted > 0 ? $" {fitted} standard design{(fitted == 1 ? "" : "s")} now carr{(fitted == 1 ? "ies" : "y")} the drive; refit ships built to the old version." : "";
+        if (lvl >= 2)
+        {
+            nm.Push($"{TierName(PlayerLevel())}: better FTL drives", (TechSummary(t) ?? "") + "." + fit, null, NotifKind.Research);
+            return;
+        }
+        var m = MethodOfTech(t.id);
+        string how = m == FtlMethod.Hyperlane ? "Ships with a Hyper Drive travel charted hyperlanes. Science Ships with Survey Scopes can scan a system for its lanes; your systems reveal theirs over time."
+                   : m == FtlMethod.Jump ? "Ships with a Jump Drive charge, then teleport to any point within range."
+                   : m == FtlMethod.Warp ? "Ships with Warp Coils charge, then cross in a fast straight line. Bigger coil cores charge faster."
+                   : m == FtlMethod.Wormhole ? "Construction Ships can build Wormhole Gates."
+                   : "Construction Ships can build Fling Beacons.";
+        nm.Push($"New FTL method: {Name(m)}", how + fit, null, NotifKind.Research);
+    }
+
+    // ---- Kept from the class ladder (ac212df) so DesignBalance's defaults still compile --------------
+    // HullBalance.ftlLevel / ftlDrive are no longer read: every hull but a squadron may carry drives.
+    public static int DefaultHullLevel(string hullId)
+    {
+        switch (hullId)
+        {
+            case "Fighter": case "Bomber": return 5;
+            default: return 1;
+        }
+    }
+
+    public static bool DefaultHullDrive(string hullId)
+    {
+        switch (hullId)
+        {
+            case "Fighter": case "Bomber": return false;
+            default: return true;
+        }
     }
 }

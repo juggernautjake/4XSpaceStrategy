@@ -19,6 +19,11 @@ public class ShipOrder
     /// orbit there on arrival (UnitManager.Travel). AI-issued moves — patrol legs, escorts, intercept
     /// standoffs, rally — leave this false and keep their exact points.
     public bool dock;
+    /// 2026-12-10 FTL (FtlTravel): the method this order crosses between the stars by — (int)FtlMethod the
+    /// player picked or UnitManager.Issue chose for the whole group; -1 = the ship picks its own fastest.
+    public int ftl = -1;
+    /// The group's longest jump / warp charge (days), so a fleet enters FTL together.
+    public float ftlCharge;
 
     public string Describe()
     {
@@ -182,6 +187,14 @@ public class Unit
     /// 2026-12-10 FTL progression (FtlRules): a ship from a save written before the rules existed keeps FTL
     /// for good — every ship could cross between stars then, so none is stranded. Saved (UnitDTO.ftl).
     public bool ftlGrandfathered;
+
+    /// 2026-12-10 FTL TRAVEL PLAN (FtlTravel; all saved in UnitDTO). ftlPhase 0 = none (ordinary travel):
+    /// 1 charging, 2 in transit (warp / inside a hyperlane: committed), 3 approaching a hyperlane gate.
+    public int ftlMode, ftlPhase;
+    public Vector3 ftlDest;                          // where the whole trip ends
+    public List<int> ftlRoute = new List<int>();     // hyperlane systems still to reach (galaxy indices)
+    public int ftlFromSys = -1;                      // the system the current lane leg starts from
+    public bool ftlDropOut;                          // new orders wait: drop out at the end of this leg
 
     string builtLayoutKey; ShipDesign builtDesign;
     /// The design this ship was BUILT to (parsed from designLayout, cached), or the live design of that

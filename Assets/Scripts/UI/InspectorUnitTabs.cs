@@ -109,6 +109,9 @@ public partial class InspectorWindow
             ? $"<color=#8FD0FF>Carrying {u.samples.Count} ore sample(s)</color> — take them to a world with a research centre."
             : "");
 
+        // Construction ships: build orbital structures at placed sites (InspectorOrbitalSection, 2026-12-10).
+        BuildOrbitalConstruction(p, u);
+
         // Actions. Each explains itself when it can't be used.
         Header(p, "ACTIONS");
 
@@ -329,6 +332,7 @@ public partial class InspectorWindow
             return deployed ? $"<color=#4DFF6E>deployed & working</color> ({where})"
                             : "<color=#FFBF4D>not yet deployed — send it into position</color>";
         });
+        StructurePlacementStats(card, u);   // where a placed structure stands (InspectorOrbitalSection)
 
         Header(p, "PASSIVE EFFECTS");
         var fx = Card(p);

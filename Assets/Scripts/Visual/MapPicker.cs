@@ -425,6 +425,7 @@ public class MapPickerDriver : MonoBehaviour
         if (!Input.GetMouseButtonDown(0)) return;
         if (!MapPicker.Owns) return;
         if (BoxSelectController.SwallowsClick) return;   // Ctrl+drag box-select owns this press
+        if (OrbitalPlacementTool.Busy) return;           // placing an orbital structure owns the click (2026-12-10)
         var es = EventSystem.current;
         if (es != null && es.IsPointerOverGameObject()) return;
         if (GenesisSequence.Running) return;

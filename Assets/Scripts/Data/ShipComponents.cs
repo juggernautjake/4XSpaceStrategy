@@ -56,6 +56,11 @@ public class ComponentDef
     /// 2026-12-10: FTL Drive rating per tile (FtlRules): a hull that needs a drive may jump between stars once
     /// its design's total (ShipDesignStats.ftlDrive) reaches FtlRules.DriveNeeded(size). 0 = not a drive.
     public float ftlDrive;
+    /// 2026-12-10 FTL methods: which method the drive serves (Hyperlane / Jump / Warp). Sublight on a drive =
+    /// a LEGACY universal drive (ftl_drive / ftl_drive_compact) whose rating counts for every drive method.
+    public FtlMethod ftlMethod;
+    /// No longer offered in the designer palette (still loads, still works). The legacy FTL drives.
+    public bool legacy;
 
     public bool IsWeapon => kind == ComponentKind.Weapon;
     public DamageKind Damage => family == WeaponFamily.Energy ? DamageKind.Energy
@@ -83,7 +88,7 @@ public static class ShipComponents
         if (c.hangarOnly && !h.hangarAllowed) { why = "hangar bays fit capital and carrier hulls only"; return false; }
         if (c.flagshipOnly && !h.flagship) { why = "fleet-command components fit flagship hulls only"; return false; }
         if (c.spinal && h.size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
-        if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (Squadron Jump Coils give squadrons FTL)"; return false; }
+        if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (squadrons cross between stars at sublight, or by gates and beacons)"; return false; }
         return true;
     }
 
@@ -202,15 +207,25 @@ public static class ShipComponents
         var lumen = C("shield_lumen", "Lumen Emitter", ComponentKind.Shield, "HID_LUMEN", 40, 40, 4f, "Shield emitters built into the hull.");
         lumen.shield = 80f; lumen.shieldRegen = 5f;
         // ---- FTL drives (2026-12-10, Systems/FtlRules.cs) ----
-        // The interstellar drive a hull that needs one must carry (capital hulls from FTL I, medium warships from
-        // FTL II, civilian hulls and corvettes from FTL III). Always offered: every empire starts with an FTL
-        // method. The compact drive (FTL III) counts double. From FTL IV drives are built into every hull.
-        var ftlDrive = C(FtlRules.DriveId, "FTL Drive", ComponentKind.Special, "", 30, 20, 2f,
-            "The interstellar drive: lets a hull that needs one jump between stars (rating 1 per tile).");
-        ftlDrive.ftlDrive = 1f; ftlDrive.supply = 0.1f;
-        var ftlCompact = C(FtlRules.CompactDriveId, "Compact FTL Drive", ComponentKind.Special, "PH_FTLD3", 24, 18, 1.5f,
-            "A miniaturised interstellar drive: rating 2 per tile, so small hulls can carry one.");
-        ftlCompact.ftlDrive = 2f; ftlCompact.supply = 0.1f;
+        // One drive per drive method, offered once the method is researched, on every hull but the squadrons.
+        // Rating 1 per tile; a hull needs max(1, ceil(size x ftlDrivePerSize)) for full efficiency (FtlRules).
+        var hyper = C(FtlRules.HyperDriveId, "Hyper Drive", ComponentKind.Special, "PH_FTL_LANE", 26, 18, 2f,
+            "Travels charted hyperlanes between nearby stars (rating 1 per tile).");
+        hyper.ftlDrive = 1f; hyper.ftlMethod = FtlMethod.Hyperlane; hyper.supply = 0.1f;
+        var jumpDrive = C(FtlRules.JumpDriveId, "Jump Drive", ComponentKind.Special, "PH_FTL_JUMP", 30, 24, 2f,
+            "Charges, then teleports the ship to any point within jump range (rating 1 per tile).");
+        jumpDrive.ftlDrive = 1f; jumpDrive.ftlMethod = FtlMethod.Jump; jumpDrive.supply = 0.1f;
+        var warpCoil = C(FtlRules.WarpCoilId, "Warp Coil", ComponentKind.Special, "PH_FTL_WARP", 34, 28, 2f,
+            "Charges, then flies a fast straight line. Coils joined into one bigger core charge faster (rating 1 per tile).");
+        warpCoil.ftlDrive = 1f; warpCoil.ftlMethod = FtlMethod.Warp; warpCoil.supply = 0.1f;
+        // LEGACY (ac212df): still load and still work — their rating counts for every drive method — but no
+        // longer offered; standard designs swap them for the empire's drive (ShipDesignLibrary.Import).
+        var ftlDrive = C(FtlRules.DriveId, "FTL Drive (legacy)", ComponentKind.Special, "", 30, 20, 2f,
+            "An older universal interstellar drive: counts toward every drive method you own (rating 1 per tile). No longer built.");
+        ftlDrive.ftlDrive = 1f; ftlDrive.supply = 0.1f; ftlDrive.legacy = true;
+        var ftlCompact = C(FtlRules.CompactDriveId, "Compact FTL Drive (legacy)", ComponentKind.Special, "", 24, 18, 1.5f,
+            "An older miniaturised universal drive: rating 2 per tile for every drive method you own. No longer built.");
+        ftlCompact.ftlDrive = 2f; ftlCompact.supply = 0.1f; ftlCompact.legacy = true;
         var cloak = C("phase_cloak", "Phase Cloak", ComponentKind.Special, "HID_STEALTH", 50, 60, 6f, "Hard to see, harder to hit.");
         cloak.stealth = 1f; cloak.evasion = 0.10f;
 

@@ -190,35 +190,41 @@ public static class TechContent
         }
         all.Add(N("PH_DEEPARRAY", "Deep Space Array", TechBranch.Sensors, 3, 360, new[] { "PH_SENS3" },
             "A planet-sized ear. Limited: one per empire.", "Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
-        // FTL METHODS. For now each is +15% travel range and only your best one counts (TechManager.
-        // Recompute), so the empire-creation pick is a free head start rather than a different travel
-        // model — hyperlane graphs, built wormhole pairs and beacons are not in the game yet. Jump Drive and
-        // Wormhole Generators are twinned with the Exploration line's Jump Drives / Wormhole Cartography.
-        const string ftlNote = "FTL: +15% travel range (only your best FTL method counts).";
-        all.Add(N("PH_FTL_LANE", "Hyperlane Navigation", TechBranch.Propulsion, 1, 60, null,
-            "Follow the natural lanes between stars. Starting FTL option.", ftlNote).Range(0.15f));
-        all.Add(N("PH_FTL_JUMP", "Jump Drive", TechBranch.Propulsion, 2, 200, null,
-            "Fold space around the hull and step across. Starting FTL option.", ftlNote).Range(0.15f));
-        all.Add(N("PH_FTL_WORM", "Wormhole Generators", TechBranch.Propulsion, 2, 200, null,
-            "Open short-lived wormholes ahead of the fleet. Starting FTL option.", ftlNote).Range(0.15f));
-        all.Add(N("PH_FTL_FLING", "Fling Beacons", TechBranch.Propulsion, 2, 200, null,
-            "Launch ships from beacon to beacon. Starting FTL option.", ftlNote).Range(0.15f));
-        // FTL PROGRESSION (2026-12-10, Systems/FtlRules.cs). Any FTL method above is FTL I: pathfinders (scouts,
-        // explorers, science and colony ships) and capital hulls carrying an FTL Drive may jump between stars.
-        // Each tier frees more classes and jumps further and faster (DesignBalance.ftlJumpRange / ftlSpeedMult);
-        // the research card lists exactly who (FtlRules.UnlocksFor). "Warp"/"Jump" in the names pick the icons.
-        all.Add(N("PH_FTLD2", "Compact Warp Cores (FTL II)", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
-            "Fusion-fed warp cores small enough for a destroyer's keel.",
-            "FTL II: medium warships (Missile Boat, Gunship, Destroyer; Frigate) jump with an FTL Drive. Longer, faster jumps."));
+        // FTL METHODS (2026-12-10, Systems/FtlRules.cs / FtlTravel.cs). The method picked at game setup is
+        // granted (EmpireStart); the rest are mid- to late-game research. Without one, ships still cross
+        // between the stars at sublight — slowly. Each keeps its old +15% travel range (in-system reach;
+        // only your best method counts, TechManager.Recompute). Jump Drive and Wormhole Generators are twinned
+        // with the Exploration line's Jump Drives / Wormhole Cartography. Ids are saved: never rename.
+        all.Add(N("PH_FTL_LANE", "Hyperlane Navigation", TechBranch.Propulsion, 2, 240, new[] { "PH_SENS2" },
+            "Chart the natural lanes between nearby stars and ride them. Starting FTL option.",
+            "FTL: Hyper Drive in the designer — fast travel along charted hyperlanes. Science Ships with Survey Scopes can scan a system for its lanes; your systems reveal theirs over time.").Range(0.15f));
+        all.Add(N("PH_FTL_JUMP", "Jump Drive", TechBranch.Propulsion, 2, 320, new[] { "PH_PWR_FUSION" },
+            "Fold space around the hull and step across. Starting FTL option.",
+            "FTL: Jump Drive in the designer — charge for days, then teleport to any point within jump range.").Range(0.15f));
+        all.Add(N("PH_FTL_WORM", "Wormhole Generators", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD2" },
+            "Hold a wormhole open between two gates. Starting FTL option.",
+            "FTL: Construction Ships build Wormhole Gates — any ship steps from one of your gates to another, no drive needed.").Range(0.15f));
+        all.Add(N("PH_FTL_FLING", "Fling Beacons", TechBranch.Propulsion, 3, 440, new[] { "PH_FTLD2" },
+            "Throw ships across the dark from a beacon. Starting FTL option.",
+            "FTL: Construction Ships build Fling Beacons — any ship in that system can be flung to any point, for Energy that grows with distance.").Range(0.15f));
+        all.Add(N("PH_FTL_WARP", "Warp Drive", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD3", "PH_PWR_AM" },
+            "Bend space ahead and behind: fast, straight, and no turning back until you drop out.",
+            "FTL: Warp Coil in the designer — charge (bigger coil cores charge faster), then fly a very fast straight line; no course changes until it drops out.").Range(0.15f));
+        // FTL TIERS (ids kept from the ac212df class ladder): FTL II..V improve EVERY method you own — drive
+        // rating per tile, jump reach, charge time, lane / warp / fling speed (DesignBalance lists, FtlRules).
+        // "Warp"/"Jump" in the names pick the icons.
+        all.Add(N("PH_FTLD2", "FTL Field Efficiency (FTL II)", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
+            "Fusion-fed drive fields that waste less of themselves.",
+            "FTL II: drive tiles count x1.25, jumps reach further, charges 10% shorter, lanes and warp 20% faster."));
         all.Add(N("PH_FTLD3", "Warp Miniaturisation (FTL III)", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
-            "Warp coils a freighter can afford and a corvette can carry.",
-            "FTL III: civilian hulls and Corvettes jump with an FTL Drive. Designer: Compact FTL Drive (rating 2 per tile). Longer, faster jumps."));
+            "Smaller coils, the same field: small hulls get full use of a drive.",
+            "FTL III: drive tiles count x1.5, longer jumps, charges 20% shorter, lanes and warp 40% faster."));
         all.Add(N("PH_FTLD4", "Integrated Warp Fields (FTL IV)", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
-            "The warp field is woven into the hull itself: every ship is its own drive.",
-            "FTL IV: no hull needs an FTL Drive part — every ship but a squadron, and space stations, can jump. Longer, faster jumps."));
-        all.Add(N("PH_FTLD5", "Squadron Jump Coils (FTL V)", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4", "EN_HANGAR" },
-            "Jump coils the size of a cockpit: strike craft cross between stars on their own.",
-            "FTL V: fighter and bomber squadrons jump too — every ship has FTL. Unlimited jump range, fastest transit."));
+            "The field is woven into the hull itself.",
+            "FTL IV: longer jumps, charges 35% shorter, lanes and warp 70% faster."));
+        all.Add(N("PH_FTLD5", "Deep Jump Coils (FTL V)", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4" },
+            "Antimatter-fed coils that throw the field across light-years.",
+            "FTL V: drive tiles count x1.75, the longest jumps, charges halved, lanes and warp twice as fast."));
         all.Add(N("PH_LASER", "Lasers", TechBranch.Weapons, 1, 60, null,
             "Coherent light: very accurate, never perfect. Energy starting weapon.", "Designer: Laser.").InPool(ResearchPool.Physics));
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },

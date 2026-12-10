@@ -109,13 +109,14 @@ public static class ShipRoster
         if (u == null) return "";
         switch (u.status)
         {
-            case UnitStatus.Traveling:   return "Moving";
+            case UnitStatus.Traveling:   return FtlTravel.StatusWord(u) ?? "Moving";   // "Charging", "In warp", ... (FtlTravel)
             case UnitStatus.Exploring:   return "Surveying";
             case UnitStatus.Researching: return "Deep survey";
             case UnitStatus.Colonizing:  return "Colonizing";
             case UnitStatus.Returning:   return "Returning";
         }
         if (u.Info.isStation) return "Deployed";
+        if (Hyperlanes.IsScanning(u, out _, out _)) return "Lane scan";
         if (u.location != null) return u.location.owner == u.owner && u.owner != null ? "Docked" : "In orbit";
         if (u.inSpace) return ZoomFieldRules.HostAt(u.parkPosition) != null ? "In orbit" : "Holding";
         return "Idle";

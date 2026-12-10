@@ -18,6 +18,7 @@ public class UnitInfoPanel : MonoBehaviour
     TMP_Text hullLabel, shieldLabel;
     GameObject shieldHalf;
     Button surveyBtn, researchBtn, colonizeBtn, terraformBtn, returnBtn, scrapBtn, pauseBtn;
+    Button laneBtn; TMP_Text laneLabel;   // "Scan for Hyperlanes" (2026-12-10, Hyperlanes)
     TMP_Text researchLabel;
     TMP_Text pauseLabel, colonizeLabel, terraformLabel;
     Toggle queueModeToggle;
@@ -133,6 +134,9 @@ public class UnitInfoPanel : MonoBehaviour
         colonizeLabel = colonizeBtn.GetComponentInChildren<TMP_Text>();
         terraformBtn = UIFactory.Button(content, ResourceIcons.Tag(StatIcon.Terraform) + "Terraform", DoTerraform, 28);
         terraformLabel = terraformBtn.GetComponentInChildren<TMP_Text>();
+        // Science ships with Survey Scopes chart the hyperlanes out of the system they are in (Hyperlanes).
+        laneBtn = UIFactory.Button(content, ResourceIcons.Tag(StatIcon.Survey) + "Scan for Hyperlanes", DoLaneScan, 28);
+        laneLabel = laneBtn.GetComponentInChildren<TMP_Text>();
 
         var row = UIFactory.NewUI(content, "Row"); UIFactory.AddLayout(row, 30);
         var h = row.AddComponent<HorizontalLayoutGroup>(); h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
@@ -304,6 +308,14 @@ public class UnitInfoPanel : MonoBehaviour
         SendToWindow.Instance?.Open(fleet);
     }
 
+    void DoLaneScan()
+    {
+        if (current == null) return;
+        if (Hyperlanes.IsScanning(current, out _, out _)) Hyperlanes.CancelScan(current);
+        else Hyperlanes.StartScan(current);
+        Refresh();
+    }
+
     void DoReturn()
     {
         if (current == null || current.location == null) return;
@@ -326,7 +338,7 @@ public class UnitInfoPanel : MonoBehaviour
         {
             case UnitStatus.Traveling:
                 prog = u.TravelProgress;
-                task = $"Traveling to {(u.travelTarget != null ? u.travelTarget.name : "?")} ({GameCalendar.Duration(Mathf.Max(0f, u.travelDuration - u.travelElapsed))})";
+                task = FtlTravel.TaskText(u) ?? $"Traveling to {(u.travelTarget != null ? u.travelTarget.name : "?")} ({GameCalendar.Duration(Mathf.Max(0f, u.travelDuration - u.travelElapsed))})";
                 break;
             case UnitStatus.Exploring:
                 prog = Survey.Progress(u.location, false);
@@ -342,6 +354,11 @@ public class UnitInfoPanel : MonoBehaviour
                 break;
             case UnitStatus.Returning: task = "Returning home"; break;
             default: task = u.location != null ? $"Idle at {u.location.name}" : "Idle"; break;
+        }
+        if (u.status != UnitStatus.Traveling && Hyperlanes.IsScanning(u, out float laneProg, out float laneLeft))
+        {
+            prog = laneProg;
+            task = $"<color=#8FB8FF>Scanning for hyperlanes</color> ({GameCalendar.Duration(laneLeft)} left)";
         }
         if (u.queuePaused) task += "  <color=#FFBF4D>(paused)</color>";
 
@@ -419,7 +436,7 @@ public class UnitInfoPanel : MonoBehaviour
 
         // Ionized by an Ion Cannon (2026-12-09): what it costs, and when the FTL drive is back.
         string ionLine = Ionization.Ionized(u) ? "\n" + Ionization.StatusLine(u) : "";
-        // FTL (2026-12-10, FtlRules): can it jump between stars, and if not, what unlocks it.
+        // FTL (2026-12-10, FtlRules): each method the empire has, and how well this ship's drive serves it.
         string ftlLine = "\n<color=#8FD0FF>FTL:</color> " + FtlRules.StatusLine(u);
 
         body.text =
@@ -452,6 +469,27 @@ public class UnitInfoPanel : MonoBehaviour
         if (pauseLabel != null) pauseLabel.text = u.queuePaused ? ResourceIcons.With(StatIcon.Play, "Resume Queue") : ResourceIcons.With(StatIcon.Pause, "Pause Queue");
 
         UpdateColonizeButton(u, t);
+
+        // Scan for Hyperlanes: only on ships with Survey Scopes (2026-12-10, Hyperlanes).
+        bool scopes = u.owner == FactionManager.Player && Hyperlanes.ScopeCount(u) > 0;
+        laneBtn.gameObject.SetActive(scopes);
+        if (scopes)
+        {
+            if (Hyperlanes.IsScanning(u, out float scanProg, out _))
+            {
+                laneBtn.interactable = true;
+                if (laneLabel != null) laneLabel.text = $"{ResourceIcons.Tag(StatIcon.Stop)}Cancel hyperlane scan ({scanProg * 100f:0}%)";
+            }
+            else
+            {
+                bool canScan = Hyperlanes.CanScan(u, true, out string scanWhy);
+                laneBtn.interactable = canScan;
+                if (laneLabel != null)
+                    laneLabel.text = canScan
+                        ? $"{ResourceIcons.Tag(StatIcon.Survey)}Scan for Hyperlanes ({GameCalendar.Duration(Hyperlanes.ScanDays(u))})"
+                        : $"{ResourceIcons.Tag(StatIcon.Survey)}Scan for Hyperlanes — {scanWhy}";
+            }
+        }
 
         // Terraform button only exists for terraformer-capable ships.
         terraformBtn.gameObject.SetActive(u.Info.canTerraform);

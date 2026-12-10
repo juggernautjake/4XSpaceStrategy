@@ -94,9 +94,10 @@ public class FleetMovementController : MonoBehaviour
 
         Vector3 targetNow = BodyPos(hovered);
         float dist = Vector3.Distance(origin, targetNow);
-        // An FTL jump crosses at the empire's FTL transit speed (FtlRules), the same multiplier the order uses.
-        float fm = UnitManager.Instance != null ? UnitManager.Instance.TripSpeedMult(fleet, targetNow) : 1f;
-        float dur = UnitManager.TravelTime(dist, slow, fm);
+        // Between the stars the trip is timed as the order will fly it (FtlTravel: the auto-picked method).
+        var umA = UnitManager.Instance;
+        FtlMethod armedMethod = FtlMethod.Sublight;
+        float dur = umA != null ? umA.TripDays(fleet, targetNow, out armedMethod) : UnitManager.TravelTime(dist, slow);
 
         bool predict = Input.GetKey(PredictKey);
         Vector3 endPoint = targetNow;
@@ -111,7 +112,7 @@ public class FleetMovementController : MonoBehaviour
                 for (int i = 0; i < 3; i++)
                 {
                     Vector3 p = oc.PredictWorldPosition(t);
-                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow, fm);
+                    t = umA != null ? umA.TripDays(fleet, p, out _) : UnitManager.TravelTime(Vector3.Distance(origin, p), slow);
                 }
                 endPoint = oc.PredictWorldPosition(t);
                 dur = t;
@@ -121,9 +122,9 @@ public class FleetMovementController : MonoBehaviour
         }
         else marker.SetActive(false);
 
-        // Colour the path by whether the fleet can actually reach it (range gate, and FTL for another system).
+        // Colour the path by whether the fleet can reach it (in-system range) and HOW it crosses between stars.
         bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReachQuiet(fleet, UnitManager.Instance.WorldPos(hovered));
-        line.startColor = line.endColor = reach ? new Color(0.6f, 0.85f, 1f, 0.9f) : new Color(1f, 0.45f, 0.4f, 0.95f);
+        line.startColor = line.endColor = PathColour(reach, fleet, targetNow, armedMethod);
 
         line.SetPosition(0, origin);
         line.SetPosition(1, endPoint);
@@ -202,8 +203,9 @@ public class FleetMovementController : MonoBehaviour
 
         int slow = int.MaxValue;
         foreach (var u in sel) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
-        float fm = UnitManager.Instance != null ? UnitManager.Instance.TripSpeedMult(sel, targetNow) : 1f;   // FTL transit (FtlRules)
-        float dur = UnitManager.TravelTime(Vector3.Distance(origin, targetNow), slow, fm);
+        var umP = UnitManager.Instance;
+        FtlMethod passiveMethod = FtlMethod.Sublight;   // FtlTravel: the method the order would auto-pick
+        float dur = umP != null ? umP.TripDays(sel, targetNow, out passiveMethod) : UnitManager.TravelTime(Vector3.Distance(origin, targetNow), slow);
 
         bool predict = Input.GetKey(PredictKey);
         Vector3 endPoint = targetNow;
@@ -216,7 +218,7 @@ public class FleetMovementController : MonoBehaviour
                 for (int i = 0; i < 3; i++)
                 {
                     Vector3 p = oc.PredictWorldPosition(t);
-                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow, fm);
+                    t = umP != null ? umP.TripDays(sel, p, out _) : UnitManager.TravelTime(Vector3.Distance(origin, p), slow);
                 }
                 endPoint = oc.PredictWorldPosition(t);
                 dur = t;
@@ -227,7 +229,7 @@ public class FleetMovementController : MonoBehaviour
         else marker.SetActive(false);
 
         bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReachQuiet(sel, endPoint);
-        line.startColor = line.endColor = reach ? new Color(0.6f, 0.85f, 1f, 0.9f) : new Color(1f, 0.45f, 0.4f, 0.9f);
+        line.startColor = line.endColor = PathColour(reach, sel, endPoint, passiveMethod);
         line.enabled = true;
         line.SetPosition(0, origin);
         line.SetPosition(1, endPoint);
@@ -374,10 +376,66 @@ public class FleetMovementController : MonoBehaviour
         return g;
     }
 
+    /// The path's colour: red out of range, else by how it crosses between the stars (2026-12-10, FtlTravel) —
+    /// amber sublight, violet jump, cyan warp, blue hyperlane, gold gate / beacon — and pale blue inside a system.
+    static Color PathColour(bool reach, List<Unit> group, Vector3 to, FtlMethod method)
+    {
+        if (!reach) return new Color(1f, 0.45f, 0.4f, 0.95f);
+        var toSys = ShipRoster.SystemAt(to);
+        bool far = false;
+        for (int i = 0; i < group.Count; i++) if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) { far = true; break; }
+        if (!far) return new Color(0.6f, 0.85f, 1f, 0.9f);
+        switch (method)
+        {
+            case FtlMethod.Jump: return FtlVisuals.JumpColour;
+            case FtlMethod.Warp: return FtlVisuals.WarpColour;
+            case FtlMethod.Hyperlane: return FtlVisuals.LaneColour;
+            case FtlMethod.Wormhole: return FtlVisuals.WormholeColour;
+            case FtlMethod.Fling: return FtlVisuals.FlingColour;
+            default: return new Color(1f, 0.69f, 0.35f, 0.9f);
+        }
+    }
+
+    /// Between the stars (2026-12-10, FtlTravel): " — Jump, charge 5 days" for the order's main line (the
+    /// method Issue will pick), or "" inside a system.
+    static string AutoSuffix(List<Unit> group, Vector3 to)
+    {
+        var toSys = ShipRoster.SystemAt(to);
+        bool far = false;
+        for (int i = 0; i < group.Count; i++) if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) { far = true; break; }
+        if (!far) return "";
+        var m = FtlTravel.AutoMethod(group, to, out float days);
+        float charge = FtlTravel.GroupCharge(group, m, to);
+        return " <color=#9FB4C8>(" + FtlTravel.Label(m, days, charge) + ")</color>";
+    }
+
+    /// One line per way across (sublight and every FTL method the empire has): ETA, how many ships can, or
+    /// why none can. Only for a fresh (not queued) order between the stars.
+    static void AddMethodOptions(List<ContextMenu.Option> opts, List<Unit> group, Vector3 to, System.Action<FtlMethod> send)
+    {
+        var toSys = ShipRoster.SystemAt(to);
+        bool far = false;
+        for (int i = 0; i < group.Count; i++) if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) { far = true; break; }
+        if (!far) return;
+        foreach (var ch in FtlTravel.Choices(group, to))
+        {
+            if (ch.able == 0)
+            {
+                opts.Add(new ContextMenu.Option($"      <color=#8A94A0>by {FtlRules.Name(ch.method)} — {ch.why}</color>", () => { }, false));
+                continue;
+            }
+            string label = "      by " + FtlTravel.Label(ch.method, ch.days, ch.charge);
+            if (ch.able < ch.total) label += $" <color=#FFB070>({ch.able}/{ch.total} ships; the rest stay)</color>";
+            var pick = ch.method;
+            opts.Add(new ContextMenu.Option(label, () => send(pick)));
+        }
+    }
+
     // Right-click a body or empty space with ships selected -> confirm sending them there.
     void HandleRightClickMove()
     {
         if (!Input.GetMouseButtonDown(1)) return;
+        if (OrbitalPlacementTool.Busy) return;   // right-click cancels a structure placement (2026-12-10)
         if (cam == null) cam = Camera.main;
         if (cam == null) return;
         if (UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;
@@ -426,7 +484,11 @@ public class FleetMovementController : MonoBehaviour
             bool reach = mgr == null || mgr.CanReach(group, mgr.WorldPos(body), out bodyWhy, out bodyNoFtl);
             var options = new List<ContextMenu.Option>();
             if (reach)
-                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}", () => mgr?.IssueMove(group, body, queue)));
+            {
+                Vector3 bodyAt = mgr != null ? mgr.WorldPos(body) : BodyPos(body);
+                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}{AutoSuffix(group, bodyAt)}", () => mgr?.IssueMove(group, body, queue)));
+                if (!queue && mgr != null) AddMethodOptions(options, group, bodyAt, m => mgr.IssueMoveVia(group, body, m));
+            }
             else
             {
                 string bodyTitle = bodyNoFtl ? $"No FTL — {body.name}" : $"Out of range — {body.name}";
@@ -459,8 +521,9 @@ public class FleetMovementController : MonoBehaviour
             bool ptNoFtl = false;
             bool reach = mgr == null || mgr.CanReach(group, pt, out ptWhy, out ptNoFtl);
             var opts = new List<ContextMenu.Option>();
-            // ANOTHER STAR, picked from the galaxy map (2026-12-10): "jump there" arrives at the near edge of that
-            // system — not on top of its sun — and holds position, ready for the next order inside it.
+            // ANOTHER STAR, picked from the galaxy map (2026-12-10): "go there" arrives at the near edge of that
+            // system — not on top of its sun — and holds position, ready for the next order inside it. Between
+            // the stars it lists every way across (FtlTravel: sublight and each FTL method, with ETAs).
             var ptSys = ShipRoster.SystemAt(pt);
             var fleetSys = group.Count > 0 ? ShipRoster.SystemOf(group[0]) : null;
             if (mgr != null && ptSys != null && ptSys != fleetSys && ZoomFieldRules.HostAt(pt) == null)
@@ -474,7 +537,10 @@ public class FleetMovementController : MonoBehaviour
                 string jumpWhy = null;
                 bool jumpNoFtl = false;
                 if (mgr.CanReach(group, edge, out jumpWhy, out jumpNoFtl))
-                    opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: jump to {sysName}", () => mgr.IssueMovePoint(group, edge, queue, false)));
+                {
+                    opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: go to {sysName}{AutoSuffix(group, edge)}", () => mgr.IssueMovePoint(group, edge, queue, false)));
+                    if (!queue) AddMethodOptions(opts, group, edge, m => mgr.IssueMovePointVia(group, edge, false, m));
+                }
                 else
                 {
                     string jumpTitle = jumpNoFtl ? $"No FTL — {sysName}" : $"Out of jump range — {sysName}";
@@ -488,7 +554,9 @@ public class FleetMovementController : MonoBehaviour
                 // Inside a planet's orbital field the point IS that planet's orbit, and the menu says so.
                 var orbitOf = ZoomFieldRules.HostAt(pt);
                 string where = orbitOf != null ? $"move into {orbitOf.name}'s orbit" : "move here (deep space)";
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}{AutoSuffix(group, pt)}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
+                if (!queue && mgr != null && (ptSys == null || ptSys == fleetSys || ZoomFieldRules.HostAt(pt) != null))
+                    AddMethodOptions(opts, group, pt, m => mgr.IssueMovePointVia(group, pt, true, m));
             }
             else
             {

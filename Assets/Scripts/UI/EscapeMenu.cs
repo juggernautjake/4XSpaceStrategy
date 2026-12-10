@@ -109,6 +109,7 @@ public class EscapeMenu : MonoBehaviour
         // they run first they have already disarmed; this covers the order where this runs first.
         if (FleetMovementController.Instance != null && FleetMovementController.Instance.IsTargeting) return;
         if (PatrolTool.Instance != null && PatrolTool.Instance.IsArming) return;
+        if (OrbitalPlacementTool.Busy) return;   // Esc cancels a structure placement (2026-12-10)
 
         // ONE THING PER KEYPRESS, TOP DOWN. An open window closes before the pause menu opens; with the
         // menu up, a window opened FROM it (Settings, Save / Load) closes before the menu does. Only when

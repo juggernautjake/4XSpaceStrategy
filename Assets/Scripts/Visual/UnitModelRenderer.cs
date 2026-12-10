@@ -99,7 +99,7 @@ public static class UnitModelLibrary
         // a new station class should appear at a sane size on the day it is added, not vanish until
         // somebody remembers this table.
         foreach (var info in UnitDatabase.All)
-            if (info != null && info.isStation && !map.ContainsKey(info.type))
+            if (info != null && info.isStation && !info.proceduralModel && !map.ContainsKey(info.type))   // gates/beacons: OrbitalStructureVisuals
                 Station(info.type, 0.30f);
 
         // The colony ship — the one hull big and characterful enough to be worth a mesh. It's also the

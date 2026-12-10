@@ -977,7 +977,11 @@ public class ShipDesignStats
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
-    public float ftlDrive;       // FTL Drive rating (2026-12-10, FtlRules.DriveNeeded / CanJump)
+    public float ftlDrive;       // FTL Drive rating, every drive (2026-12-10, FtlRules)
+    /// Per method (FtlRules.DesignRating): Hyper Drive, Jump Drive, Warp Coil tiles, and legacy universal drives
+    /// (counted for every method); warpCore = tiles in the largest connected Warp Coil system.
+    public float ftlHyper, ftlJump, ftlWarp, ftlLegacy;
+    public int warpCore;
     /// Control (2026-12-09): does the hull need a Control Room (not a squadron), how many tiles count as one,
     /// the capacity they give, what the systems use, and the accuracy / fire-rate penalty for the excess.
     public bool needsControl;
@@ -1011,6 +1015,7 @@ public class ShipDesignStats
         {
             bool facing = d.SystemExposed(sys);
             var sc = ShipComponents.Get(sys[0].id);
+            if (sc != null && sc.ftlDrive > 0f && sc.ftlMethod == FtlMethod.Warp) s.warpCore = Mathf.Max(s.warpCore, sys.Count);
             s.controlUsed += ShipDesign.ControlCost(sc);   // per SYSTEM, not per tile (0 for reactors, armour, control)
             if (sc != null && sc.kind == ComponentKind.PointDefense)
                 s.pdSystems.Add(new PdSystemStats
@@ -1031,6 +1036,13 @@ public class ShipDesignStats
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
                 s.ftlDrive += c.ftlDrive;
+                if (c.ftlDrive > 0f)
+                {
+                    if (c.ftlMethod == FtlMethod.Hyperlane) s.ftlHyper += c.ftlDrive;
+                    else if (c.ftlMethod == FtlMethod.Jump) s.ftlJump += c.ftlDrive;
+                    else if (c.ftlMethod == FtlMethod.Warp) s.ftlWarp += c.ftlDrive;
+                    else s.ftlLegacy += c.ftlDrive;
+                }
                 if (c.control > 0f) { s.controlRooms++; s.controlCap += c.control * DesignBalance.Current.controlPerRoom; }
                 // A buried point-defence turret has no field of fire, so it screens nothing.
                 bool screens = c.kind != ComponentKind.PointDefense || facing;
@@ -1487,7 +1499,7 @@ public static class ShipDesignLibrary
         for (; fi < free.Count; fi++) PutAt(free[fi].x, free[fi].y, fi < enclosed ? ShipDesign.FrameId : "arm_composite");
         // Every same-component run becomes one system, with its primary on the right tile.
         d.Normalize();
-        if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);   // 2026-12-10: the hull may jump now: carry the drive
+        if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);   // 2026-12-10: carry the empire's primary FTL drive
         return d;
     }
 
@@ -1528,20 +1540,29 @@ public static class ShipDesignLibrary
         return !d.MissingControlRoom;
     }
 
-    /// 2026-12-10 FTL progression (FtlRules): give a STANDARD design the FTL Drive rating its hull needs, in
-    /// place — Hull Frame tiles (enclosed first), then armour, become drives (the Compact FTL Drive once it is
-    /// researched), and one more becomes a fission reactor if that leaves it underpowered. The shape, and so
-    /// every facing, is unchanged. Each needs a free interior tile. True if the design now has its rating.
+    /// 2026-12-10 FTL methods (FtlRules): give a STANDARD design the full rating of the empire's primary drive
+    /// (FtlRules.PrimaryDriveMethod: Hyper Drive, Jump Drive or Warp Coil), in place — legacy universal drive
+    /// tiles become that drive first, then Hull Frame tiles (enclosed first), then armour; one more becomes a
+    /// fission reactor if that leaves it underpowered. The shape, and so every facing, is unchanged. Each new
+    /// tile needs a free interior tile. True if the design now has the full rating.
     public static bool FitFtlDrive(ShipDesign d)
     {
-        if (d == null || d.Hull == null) return false;
-        int need = FtlRules.DriveNeeded(d.size);
-        var compact = ShipComponents.Get(FtlRules.CompactDriveId);
-        var basic = ShipComponents.Get(FtlRules.DriveId);
-        var drive = compact != null && ShipComponents.Unlocked(compact) ? compact : basic;
+        if (d == null || d.Hull == null || !FtlRules.HullTakesDrive(d.Hull)) return false;
+        var m = FtlRules.PrimaryDriveMethod();
+        var drive = ShipComponents.Get(FtlRules.DriveIdOf(m));
         if (drive == null || drive.ftlDrive <= 0f) return false;
+        int lvl = FtlRules.PlayerLevel();
         bool changed = false;
-        for (int guard = 0; guard < 8 && ShipDesignStats.Of(d).ftlDrive + 0.001f < need; guard++)
+        foreach (var lp in d.parts)
+        {
+            var lc = lp != null ? ShipComponents.Get(lp.id) : null;
+            if (lc == null || !lc.legacy || lc.ftlDrive <= 0f) continue;
+            lp.id = drive.id;
+            lp.group = 0; lp.primary = false; lp.facing = 0;
+            changed = true;
+        }
+        if (changed) d.Normalize();
+        for (int guard = 0; guard < 12 && !FtlRules.DesignHasDrive(d, m, lvl); guard++)
         {
             if (!ConvertArmourTile(d, drive.id)) break;
             changed = true;
@@ -1551,7 +1572,19 @@ public static class ShipDesignLibrary
             var st = ShipDesignStats.Of(d);
             if (st.powerUse > st.powerGen + 0.01f) ConvertArmourTile(d, "pwr_fission");
         }
-        return ShipDesignStats.Of(d).ftlDrive + 0.001f >= need;
+        return FtlRules.DesignHasDrive(d, m, lvl);
+    }
+
+    /// Does the design still carry a legacy universal FTL drive (ftl_drive / ftl_drive_compact)?
+    public static bool HasLegacyDrive(ShipDesign d)
+    {
+        if (d == null) return false;
+        foreach (var p in d.parts)
+        {
+            var c = p != null ? ShipComponents.Get(p.id) : null;
+            if (c != null && c.legacy && c.ftlDrive > 0f) return true;
+        }
+        return false;
     }
 
     static bool ConvertArmourTile(ShipDesign d, string id)
@@ -1579,7 +1612,7 @@ public static class ShipDesignLibrary
     {
         int n = 0;
         foreach (var d in designs)
-            if (d != null && d.isDefault && FtlRules.DesignWantsDrive(d) && FitFtlDrive(d)) n++;
+            if (d != null && d.isDefault && (HasLegacyDrive(d) || FtlRules.DesignWantsDrive(d)) && FitFtlDrive(d)) n++;
         if (n > 0) Changed();
         return n;
     }
@@ -1751,7 +1784,8 @@ public static class ShipDesignLibrary
                 // designs are left as they were: they show "needs a Control Room" and won't build until fixed.
                 if (d.isDefault) FitControlRoom(d);
                 // 2026-12-10 FTL progression: a standard design whose hull may already jump gets its FTL Drive.
-                if (d.isDefault && FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);
+                // (2026-12-10 FTL methods: legacy universal drives become the empire's primary drive.)
+                if (d.isDefault && (HasLegacyDrive(d) || FtlRules.DesignWantsDrive(d))) FitFtlDrive(d);
                 // 2026-12-10: a STANDARD design over its hull's interior budget (Science / Construction cut to 10)
                 // is generated afresh under the same name, so the campaign can still build its basics; ships
                 // built to the old one read "out of date". The player's own designs load as they are and show

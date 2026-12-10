@@ -96,7 +96,9 @@ public class UnitTokenRenderer : MonoBehaviour
         go.transform.SetParent(transform, false);
         go.transform.localScale = Vector3.one * 0.8f;   // ship symbols 50% smaller relative to the view
 
-        var icon = MakeQuad(go.transform, UnitIconRenderer.Get(u.type), Color.white, new Vector3(0, 0, 0), 1f);
+        // 2026-12-10: a Wormhole Gate / Fling Beacon carries its procedural model instead of the class icon.
+        if (u.Info != null && u.Info.proceduralModel) OrbitalStructureVisuals.AttachModel(go.transform, u);
+        else MakeQuad(go.transform, UnitIconRenderer.Get(u.type), Color.white, new Vector3(0, 0, 0), 1f);
 
         // THE PLAYER'S OWN SHIPS WEAR THE PLAYER'S MARK. Everyone else keeps the plain disc tinted to
         // their faction colour, which is what every ship wore before there was a mark to choose — the

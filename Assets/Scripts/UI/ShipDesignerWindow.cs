@@ -751,7 +751,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
             var kind = CatKinds[k];
             var list = new List<ComponentDef>();
             foreach (var c in ShipComponents.All)
-                if (c.kind == kind && ShipComponents.Unlocked(c) && ShipComponents.AllowedOn(c, hull, out _)) list.Add(c);
+                if (c.kind == kind && !c.legacy && ShipComponents.Unlocked(c) && ShipComponents.AllowedOn(c, hull, out _)) list.Add(c);   // legacy FTL drives: load, not offered
             if (list.Count == 0) continue;
             bool open = !collapsed.Contains(kind);
             var head = UIFactory.Button(paletteHolder, $"{(open ? "-" : "+")}  {ResourceIcons.CategoryTag(kind)}{CatNames[k]}  <color=#9FB4C8>({list.Count})</color>",

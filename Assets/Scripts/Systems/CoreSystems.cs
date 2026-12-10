@@ -25,6 +25,8 @@ public static class CoreSystems
         RivalFleets.Reset();
         TradeRoutes.Reset();
         FogOwnerRings.Reset();
+        OrbitalStructures.Reset();    // placed structures and construction sites (2026-12-10)
+        Hyperlanes.Reset();           // charted hyperlanes and lane scans (2026-12-10, FTL)
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -43,6 +45,9 @@ public static class CoreSystems
             factionResearch = FactionResearch.Export(),
             resurveyed = AnomalyResurvey.Export(),
             tradeRoutes = TradeRoutes.Export(),
+            orbital = OrbitalStructures.Export(),
+            lanesFound = Hyperlanes.ExportFound(),
+            laneScans = Hyperlanes.ExportScans(),
         };
         foreach (var v in ResearchManager.ExportPools()) d.researchPools.Add(v);
         foreach (var v in ResearchManager.ExportFocus()) d.researchFocus.Add(v);
@@ -60,6 +65,12 @@ public static class CoreSystems
         AnomalyResurvey.Reset();
         RivalFleets.Reset();
         TradeRoutes.Reset();
+        // Placed structures / construction sites (2026-12-10). Absent in older saves: nothing placed, and
+        // every existing station stays docked where it was.
+        OrbitalStructures.Import(d != null ? d.orbital : null);
+        // Charted hyperlanes (2026-12-10). Older saves: none charted; the lane graph itself is rebuilt
+        // from the galaxy seed, so every save has one.
+        Hyperlanes.Import(d != null ? d.lanesFound : null, d != null ? d.laneScans : null);
         if (d == null || !d.present)
         {
             // A save from before the core systems: forget the last session's hidden-tech state and choices,
@@ -130,6 +141,11 @@ public class CoreSystemsDTO
     public List<FactionResearchDTO> factionResearch = new List<FactionResearchDTO>();
     public List<string> resurveyed = new List<string>();
     public List<TradeRouteDTO> tradeRoutes = new List<TradeRouteDTO>();
+    /// 2026-12-10: placed orbital structures and construction sites (OrbitalStructures). Empty in older saves.
+    public OrbitalStructuresDTO orbital = new OrbitalStructuresDTO();
+    /// 2026-12-10 FTL: the player's charted hyperlanes (Hyperlanes.Key) and lane scans under way. Empty in older saves.
+    public List<int> lanesFound = new List<int>();
+    public List<LaneScanDTO> laneScans = new List<LaneScanDTO>();
 }
 
 // ============================================================================================
@@ -210,6 +226,8 @@ public class CoreSystemsTicker : MonoBehaviour
     void Update()
     {
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
+        FtlVisuals.Ensure();   // hyperlanes, charge rings, jump flashes (2026-12-10)
+        Hyperlanes.ChartHomeIfBlind();   // a Hyperlane start knows its home system's lanes (once per new game / load)
         double now = GameCalendar.TotalDays;
         if (lastDay < 0 || now < lastDay) { lastDay = now; return; }
         float dt = Mathf.Min((float)(now - lastDay), MaxStepDays);
@@ -226,6 +244,7 @@ public class CoreSystemsTicker : MonoBehaviour
         FactionResearch.Tick(dt);
         RivalFleets.Tick(dt);
         TradeRoutes.Tick(dt);
+        Hyperlanes.Tick(dt);
         AnomalyResurvey.Tick(dt);
         ShipRepair.Tick(dt);
         FogOwnerRings.Tick();

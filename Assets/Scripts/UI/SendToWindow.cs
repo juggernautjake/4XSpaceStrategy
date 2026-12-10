@@ -138,11 +138,15 @@ public class SendToWindow : MonoBehaviour
                 string kind = target.parentBody != null ? $"moon of {target.parentBody.name}" : target.type.ToString();
                 string owner = target.owner != null ? $" · {FactionManager.OwnerLabel(target.owner)}" : "";
 
-                // Can this fleet get there (sublight range in its own system; FTL and jump range in another —
-                // 2026-12-10, FtlRules)? Still listed when it can't, marked, so the player sees what is missing.
-                bool noFtl = false;
-                bool canGo = UnitManager.Instance == null || UnitManager.Instance.CanReach(fleet, UnitManager.Instance.WorldPos(target), out _, out noFtl);
-                string gate = canGo ? "" : noFtl ? " · <color=#FFB070>no FTL</color>" : " · <color=#FFB070>out of range</color>";
+                // Can this fleet get there (sublight range inside its own system)? Another system is always
+                // reachable — at sublight at worst — so the row says HOW and how long (2026-12-10, FtlTravel).
+                bool canGo = UnitManager.Instance == null || UnitManager.Instance.CanReach(fleet, UnitManager.Instance.WorldPos(target), out _, out _);
+                string gate = canGo ? "" : " · <color=#FFB070>out of range</color>";
+                if (canGo && UnitManager.Instance != null && Interstellar(target))
+                {
+                    float rowDays = UnitManager.Instance.TripDays(fleet, UnitManager.Instance.WorldPos(target), out FtlMethod rowMethod);
+                    gate = $" · <color={(rowMethod == FtlMethod.Sublight ? "#FFB070" : "#8FD0FF")}>{FtlRules.Name(rowMethod)}, {GameCalendar.Duration(rowDays)}</color>";
+                }
 
                 var b2 = UIFactory.Button(list, "", () => Choose(target), 30);
                 var lbl = b2.GetComponentInChildren<TMP_Text>();
@@ -158,6 +162,14 @@ public class SendToWindow : MonoBehaviour
             UIFactory.Label(list,
                 "Nowhere known yet. Survey a world and it appears here.",
                 UITheme.SmallSize, UITheme.SubText, 40);
+    }
+
+    /// Does the trip leave a ship's system (FtlTravel)?
+    bool Interstellar(CelestialBody target)
+    {
+        var toSys = Ionization.SystemOfBody(target);
+        for (int i = 0; i < fleet.Count; i++) if (FtlTravel.IsInterstellar(fleet[i], toSys)) return true;
+        return false;
     }
 
     /// Somewhere you have actually been or charted. Owning it counts too — the home world and its moons
@@ -183,7 +195,13 @@ public class SendToWindow : MonoBehaviour
         var v = card.gameObject.AddComponent<VerticalLayoutGroup>();
         v.padding = new RectOffset(10, 10, 8, 8); v.spacing = 5;
         v.childControlWidth = true; v.childControlHeight = true; v.childForceExpandWidth = true;
-        UIFactory.AddLayout(card.gameObject, 108, 108);
+        // Between the stars: one button per way across (2026-12-10, FtlTravel), each with its ETA, and the
+        // methods no ship can use with the reason.
+        List<FtlTravel.Choice> ways = null;
+        if (UnitManager.Instance != null && Interstellar(pending))
+            ways = FtlTravel.Choices(fleet, UnitManager.Instance.WorldPos(pending));
+        int extra = ways != null ? ways.Count * 30 + 22 : 0;
+        UIFactory.AddLayout(card.gameObject, 108 + extra, 108 + extra);
         confirmRow = card.gameObject;
 
         string who = fleet.Count == 1 ? fleet[0].name : $"{fleet.Count} ships";
@@ -198,8 +216,32 @@ public class SendToWindow : MonoBehaviour
         UIFactory.AddLayout(row, 30, 30);
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 6; h.childControlWidth = true; h.childForceExpandWidth = true;
-        UIFactory.Button(row.transform, "Confirm", Confirm, 28);
+        UIFactory.Button(row.transform, ways != null ? "Confirm (fastest for all)" : "Confirm", Confirm, 28);
         UIFactory.Button(row.transform, "Cancel", () => { pending = null; Rebuild(); }, 28);
+
+        if (ways == null) return;
+        var waysHead = UIFactory.Text(card.transform, "Or choose how to cross:", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
+        UIFactory.AddLayout(waysHead.gameObject, 18);
+        foreach (var w in ways)
+        {
+            if (w.able == 0)
+            {
+                var no = UIFactory.Text(card.transform, $"<color=#8A94A0>{FtlRules.Name(w.method)} — {w.why}</color>", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
+                UIFactory.AddLayout(no.gameObject, 26);
+                continue;
+            }
+            var how = w.method;
+            string text = FtlTravel.Label(w.method, w.days, w.charge) + (w.able < w.total ? $"  ({w.able}/{w.total} ships)" : "");
+            UIFactory.Button(card.transform, text, () => ConfirmVia(how), 26);
+        }
+    }
+
+    void ConfirmVia(FtlMethod how)
+    {
+        if (pending == null || fleet.Count == 0) { Hide(); return; }
+        var umv = UnitManager.Instance;
+        if (umv != null) umv.IssueMoveVia(new List<Unit>(fleet), pending, how);
+        Hide();
     }
 
     string EtaLine()
@@ -211,26 +253,23 @@ public class SendToWindow : MonoBehaviour
         Vector3 dest = um.WorldPos(pending);
         float dist = Vector3.Distance(from, dest);
 
-        // Can't go: say why (no FTL for another system, or out of range) instead of an ETA.
-        if (!um.CanReach(fleet, dest, out string why, out bool noFtl))
-            return $"<color=#FFB070>{(noFtl ? "No FTL" : "Out of range")}:</color> {why}";
+        // Can't go: say why (out of range inside the system) instead of an ETA.
+        if (!um.CanReach(fleet, dest, out string why, out _))
+            return $"<color=#FFB070>Out of range:</color> {why}";
 
-        // The SLOWEST ship sets the pace, matching UnitManager.SendUnits — a fleet arrives together. The same
-        // clock as the order (UnitManager.TravelTime, with the FTL transit multiplier on a jump); this used to
-        // divide distance by speed alone, which ignored the speed scale, relays and the 3-120 day clamp.
-        int slow = int.MaxValue;
-        foreach (var u in fleet) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
-        float mult = um.TripSpeedMult(fleet, dest);
-        float seconds = UnitManager.TravelTime(dist, slow, mult);
-        return $"{dist:F0} units away · about {GameCalendar.Duration(seconds)}" + (mult > 1.001f ? $" (FTL jump, transit ×{mult:0.#})" : " at the fleet's slowest speed");
+        // The same clock as the order (UnitManager.TripDays): in-system the slowest ship's TravelTime; between
+        // the stars the method the order will auto-pick (FtlTravel) — sublight when no FTL suits every ship.
+        float seconds = um.TripDays(fleet, dest, out FtlMethod how);
+        if (!Interstellar(pending)) return $"{dist:F0} units away · about {GameCalendar.Duration(seconds)} at the fleet's slowest speed";
+        return $"{dist:F0} units away · {(how == FtlMethod.Sublight ? "<color=#FFB070>sublight</color>" : FtlRules.Name(how))}, about {GameCalendar.Duration(seconds)}";
     }
 
     void Confirm()
     {
         if (pending == null || fleet.Count == 0) { Hide(); return; }
 
-        // Through the order queue (IssueMove), like a map order: it replaces what the ships were doing, splits
-        // off ships that can't make an FTL jump (FtlRules.SplitForOrder), and the move is saved with the game.
+        // Through the order queue (IssueMove), like a map order: it replaces what the ships were doing, picks
+        // the fastest way across every ship can use (FtlTravel), and the move is saved with the game.
         // SendUnits directly left any old order at the front of the queue, and a refused send dropped it.
         var umc = UnitManager.Instance;
         if (umc != null) umc.IssueMove(new List<Unit>(fleet), pending, false);

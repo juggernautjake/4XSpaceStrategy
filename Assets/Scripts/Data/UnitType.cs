@@ -25,12 +25,16 @@ public enum UnitType
     ConstructionShip,
     // 2026-12-09: the Ship Designer's Bomber squadron hull flies as this class (design-only; draws the
     // Fighter's art, UnitModelLibrary.ArtType). Appended: saves store ordinals.
-    Bomber
+    Bomber,
+    // 2026-12-10: FTL infrastructure, built ONLY by construction ships at a placed site (OrbitalStructures.cs):
+    // the Wormhole Gate (Wormhole Generators empires) and the Fling Beacon (Fling Beacon empires). Drawn by
+    // OrbitalStructureVisuals, not a mesh. Appended: saves store ordinals.
+    WormholeGate, FlingBeacon
 }
 
 // The function a space station performs while deployed. Auras/effects are applied by the station
 // systems and ColonyManager while the station is stationed (location == a body, or parked in deep space).
-public enum StationRole { None, Battle, Research, Relay, Supply, MultiRole, Terraform, DeepSpace, Mega }
+public enum StationRole { None, Battle, Research, Relay, Supply, MultiRole, Terraform, DeepSpace, Mega, WormholeGate, FlingBeacon }
 
 // Static definition of a ship class: costs, build time, base stats, capabilities, and a placeholder
 // icon (a coloured geometric token so each class is recognizable).
@@ -86,6 +90,10 @@ public class UnitInfo
     public StationRole stationRole = StationRole.None;
     public bool deepSpace = false;      // deep-space station: parks in open space, runs on starlight
     public int stationLevel = 1;        // structure tier (mega = the "little moon")
+    /// 2026-12-10: built ONLY by construction ships at a placed site (OrbitalStructures), never at a shipyard.
+    public bool constructionOnly = false;
+    /// 2026-12-10: drawn by OrbitalStructureVisuals' procedural model (no mesh, no icon token).
+    public bool proceduralModel = false;
 
     // Passive effects applied by StationEffects/ColonyManager while the unit is DEPLOYED (idle, not
     // travelling): at a body, or — for deep-space stations — parked in open space.
@@ -315,6 +323,23 @@ public static class UnitDatabase
             700, 620, 85f, 14, 600, 2, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 3, iconColor: new Color(0.55f, 0.75f, 1f), minShipyardLevel: 3, range: 0, power: 8);
         hyper.isStation = true; hyper.stationRole = StationRole.Relay; hyper.deepSpace = true; hyper.minEmpireLevel = 5; hyper.relayBoost = 0.45f;
         _all[(int)UnitType.HyperRelay] = hyper;
+
+        // ================= FTL INFRASTRUCTURE (2026-12-10, OrbitalStructures / FtlStructures) =================
+        // Built only by construction ships at a placed site — between the planets or riding a planet's orbit
+        // line. buildTime is the WORK: days for one point of Labor (a Construction Bay).
+        var gate = new UnitInfo(UnitType.WormholeGate, "Wormhole Gate",
+            "A ring of exotic-matter emitters holding a stable wormhole mouth open. Your ships use your gates to cross between systems that both have one. Built by construction ships between the planets or on a planet's orbit line. Requires Wormhole Generators.",
+            260, 220, 40f, 18, 520, 1, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 3, iconColor: new Color(0.72f, 0.48f, 1f), minShipyardLevel: 1, range: 0, power: 1);
+        gate.isStation = true; gate.stationRole = StationRole.WormholeGate; gate.deepSpace = true;
+        gate.designOnly = true; gate.constructionOnly = true; gate.proceduralModel = true;
+        _all[(int)UnitType.WormholeGate] = gate;
+
+        var beacon = new UnitInfo(UnitType.FlingBeacon, "Fling Beacon",
+            "A colossal charging coil and launch dish that flings any ship toward a distant star — the further the throw, the more energy each launch costs. Built by construction ships between the planets or on a planet's orbit line. Requires Fling Beacons.",
+            480, 420, 64f, 14, 460, 1, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 3, iconColor: new Color(1f, 0.72f, 0.32f), minShipyardLevel: 1, range: 0, power: 1);
+        beacon.isStation = true; beacon.stationRole = StationRole.FlingBeacon; beacon.deepSpace = true;
+        beacon.designOnly = true; beacon.constructionOnly = true; beacon.proceduralModel = true;
+        _all[(int)UnitType.FlingBeacon] = beacon;
 
         // ---- Survey speed (see UnitInfo.surveyRate) ----
         //
