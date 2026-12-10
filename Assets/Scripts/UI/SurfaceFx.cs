@@ -9,8 +9,8 @@ using UnityEngine.UI;
 //
 //   ANIMATIONS    Small effects that say what each building is DOING: smoke from combustion stacks
 //                 and factories, steam from turbines, reactors and geothermal vents, wind-turbine blades
-//                 turning, sparks at the mine head and on the shipyard slips, a little machine working
-//                 the farm rows, panels glinting, water running past the hydro dam, windows twinkling
+//                 turning, sparks at the mine head and on the shipyard slips, farmers ploughing the
+//                 fields (FARMERS below: one per three chained farm tiles), panels glinting, water running past the hydro dam, windows twinkling
 //                 in the habitats and the city, and blinking beacons on masts, labs, the spaceport and
 //                 the capitol. A building that wants power and is not getting it stands STILL and shows
 //                 a slow red warning blink instead — the animation is a status readout, not decoration.
@@ -186,7 +186,7 @@ public class SurfaceFx : MonoBehaviour
     // ANIMATIONS
     // ==============================================================================================
 
-    enum Kind { Puff, Spin, Blink, Spark, Mover, Glint, Flow, Twinkle, Warning }
+    enum Kind { Puff, Spin, Blink, Spark, Glint, Flow, Twinkle, Warning }
 
     class Emitter
     {
@@ -209,6 +209,7 @@ public class SurfaceFx : MonoBehaviour
 
     readonly List<Emitter> emitters = new List<Emitter>();
     readonly List<Particle> particles = new List<Particle>();
+    readonly Stack<Particle> spareParticles = new Stack<Particle>();
     CelestialBody cur;
     string animSig;
     float nextSigCheck;
@@ -231,6 +232,8 @@ public class SurfaceFx : MonoBehaviour
             foreach (var p in SurfaceBuildManager.On(b))
                 sb.Append(p.type).Append(',').Append(p.x).Append(',').Append(p.y).Append(',').Append(p.rotation)
                   .Append(',').Append(p.TileCount).Append(';');
+        // A repainted field can keep its origin and tile count; the farm hash sees its cells.
+        sb.Append("F").Append(FarmHash(b));
         return sb.ToString();
     }
 
@@ -238,8 +241,9 @@ public class SurfaceFx : MonoBehaviour
     {
         foreach (var e in emitters) if (e.img != null) Destroy(e.img.gameObject);
         emitters.Clear();
-        foreach (var pt in particles) Recycle(pt.img, animPool);
+        foreach (var pt in particles) { Recycle(pt.img, animPool); spareParticles.Push(pt); }
         particles.Clear();
+        SyncFarmers(b);
         if (b?.surface == null) return;
 
         foreach (var p in SurfaceBuildManager.On(b))
@@ -277,9 +281,7 @@ public class SurfaceFx : MonoBehaviour
                 case SurfaceBuildingType.Mine:
                     foreach (var c in cells) Add(Kind.Spark, p, new Vector2(c.x + 0.5f, c.y + 0.25f), mn, mx, Spark, 0.7f, ph + c.x * 0.13f, 0.14f);
                     break;
-                case SurfaceBuildingType.Farm:
-                    Add(Kind.Mover, p, Centre(cells), mn, mx, new Color(0.95f, 0.75f, 0.2f, 1f), 7f, ph, 0.22f);
-                    break;
+                // Farm: no emitter — its farmers are laid out per PATCH of chained fields (FARMERS below).
                 case SurfaceBuildingType.SolarArray:
                     Add(Kind.Glint, p, Centre(cells), mn, mx, new Color(1f, 1f, 1f, 0.85f), 4.5f, ph, 0.5f);
                     break;
@@ -335,7 +337,6 @@ public class SurfaceFx : MonoBehaviour
             case Kind.Spin: e.img = Sprite(animLayer, Blades(), c); break;
             case Kind.Blink:
             case Kind.Warning: e.img = Sprite(animLayer, SoftDot(), c); break;
-            case Kind.Mover: e.img = Sprite(animLayer, Square(), c); break;
             case Kind.Glint: e.img = Sprite(animLayer, SoftDot(), c); break;
         }
         emitters.Add(e);
@@ -412,18 +413,6 @@ public class SurfaceFx : MonoBehaviour
                     Place(e.img, e.at, e.size * px * (0.8f + 0.4f * a), e.color, a);
                     break;
                 }
-                case Kind.Mover:
-                {
-                    // Back and forth across the field, stepping up a row each pass — a harvester working rows.
-                    float span = Mathf.Max(0.01f, e.max.x - e.min.x - 0.3f);
-                    float rows = Mathf.Max(1f, e.max.y - e.min.y);
-                    float pass = (t / e.period + e.phase) * 2f;
-                    int lane = Mathf.FloorToInt(pass) % Mathf.Max(1, Mathf.RoundToInt(rows));
-                    float u = Mathf.PingPong(pass, 1f);
-                    var at = new Vector2(e.min.x + 0.15f + u * span, e.min.y + 0.5f + lane);
-                    Place(e.img, at, e.size * px, e.color, 1f);
-                    break;
-                }
                 case Kind.Glint:
                 {
                     float k = Mathf.Repeat(t / e.period + e.phase, 1f);
@@ -435,6 +424,8 @@ public class SurfaceFx : MonoBehaviour
             }
         }
 
+        TickFarmers(dt, t, px);
+
         // Particles: drift, grow, fade.
         for (int i = particles.Count - 1; i >= 0; i--)
         {
@@ -443,6 +434,7 @@ public class SurfaceFx : MonoBehaviour
             if (pt.age >= pt.life || pt.img == null)
             {
                 Recycle(pt.img, animPool);
+                spareParticles.Push(pt);
                 particles.RemoveAt(i);
                 continue;
             }
@@ -455,7 +447,12 @@ public class SurfaceFx : MonoBehaviour
     void Emit(Vector2 at, Vector2 vel, float life, float s0, float s1, Color c)
     {
         if (particles.Count >= MaxParticles) return;
-        particles.Add(new Particle { img = Dot(animLayer, animPool, c), at = at, vel = vel, life = life, size0 = s0, size1 = s1, color = c });
+        // The Particle records are pooled too (spareParticles): the farmers' harvest chaff made this a
+        // steady trickle of small objects on a big agricultural world.
+        var pt = spareParticles.Count > 0 ? spareParticles.Pop() : new Particle();
+        pt.img = Dot(animLayer, animPool, c);
+        pt.at = at; pt.vel = vel; pt.age = 0f; pt.life = life; pt.size0 = s0; pt.size1 = s1; pt.color = c;
+        particles.Add(pt);
     }
 
     void Place(RawImage img, Vector2 gridAt, float sizePx, Color c, float alpha)
@@ -467,6 +464,540 @@ public class SurfaceFx : MonoBehaviour
         rt.anchoredPosition = Local(gridAt.x, gridAt.y);
         rt.sizeDelta = new Vector2(sizePx, sizePx);
         img.color = new Color(c.r, c.g, c.b, alpha);
+    }
+
+    // ==============================================================================================
+    // FARMERS (2026-12-09)
+    //
+    // The little orange-yellow machines that work the fields. They used to be one per Farmland piece,
+    // ping-ponging across its bounding box — which ran them off the field whenever it was not a
+    // rectangle, and had nothing to do with what the field yielded. Now:
+    //
+    //   PATCHES    Every farm tile on the world (all Farmland pieces, every drawn cell) is split into
+    //              4-connected components, east-west wrap included. A patch is a chain of fields;
+    //              fields that do not touch never share a farmer, and no farmer ever leaves its patch.
+    //   COUNT      ceil(tiles / 3) farmers per patch (1-3 -> 1, 4-6 -> 2, 7-9 -> 3, ...), capped at
+    //              MaxFarmersPerPatch, and MaxFarmers across the world.
+    //   REGIONS    Each farmer gets its own connected work area of ~3 tiles: the patch's tiles in a
+    //              serpentine (boustrophedon) sweep — rows bottom to top, alternate rows reversed — cut
+    //              into consecutive runs. If a run is not connected, the areas are BFS-grown in sweep
+    //              order instead and the smallest merged into a neighbour until the count is right.
+    //   ROUTES     A farmer ploughs each of its tiles in three furrows (a serpentine inside the tile),
+    //              brings the crop in at the end of the last furrow, and moves on to its next tile
+    //              through its own area (BFS path, tile centres). Every waypoint is at least FarmInset
+    //              from its tile's edge and every leg joins two points of one tile or of two edge-
+    //              adjacent tiles — whose union is a rectangle — so a farmer is always on farm ground.
+    //   NO OVERLAP Areas are disjoint, and on top of that every tile has an occupant (farmOcc): a farmer
+    //              claims a tile before it drives in and frees the one behind once it arrives, waits if
+    //              the tile is held, and after a staggered timeout turns round and runs its route the
+    //              other way (so two that meet head-on always come apart). With the inset, two farmers
+    //              are never closer than 2 x FarmInset = 0.4 tile; a farmer is 0.27 tile long.
+    //   HARVEST    The pace is the field's yield per tile (FarmPiece.quality = efficiency x level x
+    //              condition x Irrigation Hub synergy x power, refreshed once a second): a rich, watered,
+    //              upgraded field is worked briskly with short harvest beats and more chaff; a poor one
+    //              slowly. An unpowered field's farmer crawls (no harvest); a dead one stands idle.
+    //              Now and then a harvest floats a small Food icon up (throttled world-wide).
+    //
+    // Laid out only when the farm tiles change (FarmHash); the per-frame tick allocates nothing.
+    // ==============================================================================================
+
+    const int FarmTilesPerFarmer = 3;
+    const int MaxFarmersPerPatch = 24;      // a huge belt still reads as busy; past that it is only cost
+    const int MaxFarmers = 160;             // across the whole world
+    const float FarmerSpeed = 0.85f;        // tiles per second at pace 1
+    const float FarmInset = 0.2f;           // how near a tile's edge a farmer drives
+    const float FoodPopLife = 1.4f;
+    const int MaxFoodPops = 4;
+    static readonly Color FarmerColor = new Color(0.95f, 0.75f, 0.2f, 1f);
+    static readonly Color FarmerSlow = new Color(0.7f, 0.58f, 0.32f, 1f);   // unpowered / dead field
+    static readonly Color Chaff = new Color(0.97f, 0.86f, 0.45f, 0.9f);
+
+    const byte WpTravel = 0, WpFurrow = 1, WpHarvest = 2;
+
+    struct FarmWp { public Vector2 at; public int tile; public byte kind; }
+
+    class FarmPiece { public PlacedBuilding p; public float quality = 1f, pace = 1f; public bool working = true; }
+
+    class Farmer
+    {
+        public RawImage img;
+        public readonly List<FarmWp> route = new List<FarmWp>();   // cyclic
+        public int next, dir = 1, tile = -1, claim = -1;
+        public Vector2 pos;                                          // grid units, x kept in [0, W)
+        public float heading, pause, wait, seed;
+    }
+
+    class FoodPop { public RawImage img; public Vector2 at; public float age = -1f; }
+
+    // Per farm TILE (index into these lists), rebuilt with the layout.
+    readonly List<Vector2Int> farmCell = new List<Vector2Int>();    // its cell, x wrapped into [0, W)
+    readonly List<int> farmPieceOf = new List<int>();               // -> farmPieces
+    readonly List<int> farmPatchOf = new List<int>();
+    readonly List<int> farmRegion = new List<int>();                // whose work area (per patch)
+    readonly List<int> farmOcc = new List<int>();                   // the farmer holding it, or -1
+    readonly List<int> farmUx = new List<int>();                    // x unwrapped across its patch (sweep order)
+    readonly List<int> farmMark = new List<int>();                  // BFS visit stamps
+    readonly List<int> farmPrev = new List<int>();                  // BFS parents
+    readonly Dictionary<int, int> farmAt = new Dictionary<int, int>();   // y * W + x -> tile
+
+    readonly List<FarmPiece> farmPieces = new List<FarmPiece>();
+    readonly List<Farmer> farmers = new List<Farmer>();
+    readonly List<RawImage> farmerImgs = new List<RawImage>();      // pooled across layouts
+    readonly List<FoodPop> foodPops = new List<FoodPop>();
+    readonly List<int> farmPatch = new List<int>(), farmQueue = new List<int>(), farmWork = new List<int>(),
+                       farmPath = new List<int>(), farmRegionSize = new List<int>();
+    long farmHash;
+    CelestialBody farmBody;   // the world the layout is for (cur can change up to 0.5 s before the rebuild)
+    int farmStamp;
+    float farmPaceTimer, foodPopCooldown;
+    System.Comparison<int> serpCmp;
+
+    /// Everything the farmer layout depends on: the farms, their cells, the map size.
+    long FarmHash(CelestialBody b)
+    {
+        if (b == null || b.surface == null) return 0L;
+        const long P = 1099511628211L;
+        long h = 1469598103934665603L;
+        h = (h ^ b.GetHashCode()) * P;
+        h = (h ^ b.surface.width) * P;
+        h = (h ^ b.surface.height) * P;
+        foreach (var p in SurfaceBuildManager.On(b))
+        {
+            if (p.Type != SurfaceBuildingType.Farm) continue;
+            h = (h ^ p.GetHashCode()) * P;
+            h = (h ^ p.x) * P; h = (h ^ p.y) * P; h = (h ^ p.rotation) * P;
+            if (p.HasDrawnShape)
+                for (int i = 0; i < p.cellsX.Count && i < p.cellsY.Count; i++)
+                {
+                    h = (h ^ p.cellsX[i]) * P;
+                    h = (h ^ (p.cellsY[i] + 7919)) * P;
+                }
+        }
+        return h == 0L ? 1L : h;
+    }
+
+    void SyncFarmers(CelestialBody b)
+    {
+        long hash = FarmHash(b);
+        if (hash == farmHash) return;
+        farmHash = hash;
+        RebuildFarmers(b);
+    }
+
+    /// The farm tile next to `ti` in direction k (0 east, 1 west, 2 north, 3 south), or -1.
+    int FarmNeighbour(int ti, int k)
+    {
+        var c = farmCell[ti];
+        int w = W, nx = c.x, ny = c.y;
+        if (k == 0) nx = (c.x + 1) % w;
+        else if (k == 1) nx = (c.x - 1 + w) % w;
+        else if (k == 2) ny = c.y + 1;
+        else ny = c.y - 1;
+        if (ny < 0 || ny >= H) return -1;
+        return farmAt.TryGetValue(ny * w + nx, out int n) && n != ti ? n : -1;
+    }
+
+    void RebuildFarmers(CelestialBody b)
+    {
+        for (int i = 0; i < farmerImgs.Count; i++) if (farmerImgs[i] != null) farmerImgs[i].enabled = false;
+        for (int i = 0; i < foodPops.Count; i++) { foodPops[i].age = -1f; if (foodPops[i].img != null) foodPops[i].img.enabled = false; }
+        farmers.Clear(); farmPieces.Clear(); farmAt.Clear();
+        farmCell.Clear(); farmPieceOf.Clear(); farmPatchOf.Clear(); farmRegion.Clear();
+        farmOcc.Clear(); farmUx.Clear(); farmMark.Clear(); farmPrev.Clear();
+        farmStamp = 0; farmPaceTimer = 0f;
+        farmBody = b;
+        if (b == null || b.surface == null) return;
+        int w = W, h = H;
+
+        foreach (var p in SurfaceBuildManager.On(b))
+        {
+            if (p.Type != SurfaceBuildingType.Farm) continue;
+            var cells = SurfaceBuildingDatabase.Footprint(p);
+            if (cells == null || cells.Count == 0) continue;
+            int piece = farmPieces.Count;
+            farmPieces.Add(new FarmPiece { p = p });
+            foreach (var c in cells)
+            {
+                if (c.y < 0 || c.y >= h) continue;
+                int cx = ((c.x % w) + w) % w;
+                int key = c.y * w + cx;
+                if (farmAt.ContainsKey(key)) continue;
+                farmAt[key] = farmCell.Count;
+                farmCell.Add(new Vector2Int(cx, c.y));
+                farmPieceOf.Add(piece);
+                farmPatchOf.Add(-1); farmRegion.Add(-1); farmOcc.Add(-1);
+                farmUx.Add(cx); farmMark.Add(0); farmPrev.Add(-1);
+            }
+        }
+
+        // Patches: flood-fill over edge-adjacent farm tiles, recording an unwrapped x as it goes so a
+        // patch straddling the seam still sweeps in one piece.
+        int patches = 0;
+        for (int s = 0; s < farmCell.Count; s++)
+        {
+            if (farmPatchOf[s] >= 0) continue;
+            farmPatch.Clear();
+            farmPatchOf[s] = patches; farmUx[s] = farmCell[s].x; farmPatch.Add(s);
+            for (int qi = 0; qi < farmPatch.Count; qi++)
+            {
+                int cell0 = farmPatch[qi];
+                for (int k = 0; k < 4; k++)
+                {
+                    int nb = FarmNeighbour(cell0, k);
+                    if (nb < 0 || farmPatchOf[nb] >= 0) continue;
+                    farmPatchOf[nb] = patches;
+                    farmUx[nb] = farmUx[cell0] + (k == 0 ? 1 : k == 1 ? -1 : 0);
+                    farmPatch.Add(nb);
+                }
+            }
+            if (farmers.Count < MaxFarmers) BuildPatch(farmPatch);
+            patches++;
+        }
+        RefreshFarmPace();
+    }
+
+    /// Serpentine sweep order: rows bottom to top, even rows west to east, odd rows east to west.
+    int SerpCompare(int a, int b)
+    {
+        int ya = farmCell[a].y, yb = farmCell[b].y;
+        if (ya != yb) return ya.CompareTo(yb);
+        int xa = (ya & 1) == 0 ? farmUx[a] : -farmUx[a];
+        int xb = (yb & 1) == 0 ? farmUx[b] : -farmUx[b];
+        if (xa != xb) return xa.CompareTo(xb);
+        return a.CompareTo(b);
+    }
+
+    /// One patch: how many farmers, whose tiles are whose, and each farmer's route.
+    void BuildPatch(List<int> patch)
+    {
+        int n = patch.Count;
+        if (n == 0) return;
+        if (serpCmp == null) serpCmp = SerpCompare;
+        patch.Sort(serpCmp);
+
+        int want = Mathf.Min((n + FarmTilesPerFarmer - 1) / FarmTilesPerFarmer, MaxFarmersPerPatch);
+        want = Mathf.Min(want, MaxFarmers - farmers.Count);
+        if (want <= 0) return;
+        int size = n / want, extra = n % want;
+
+        // 1. Consecutive runs of the sweep.
+        int regions = want;
+        farmRegionSize.Clear();
+        int cursor = 0;
+        for (int r = 0; r < want; r++)
+        {
+            int len = size + (r < extra ? 1 : 0);
+            farmRegionSize.Add(len);
+            for (int j = 0; j < len; j++) farmRegion[patch[cursor++]] = r;
+        }
+        bool connected = true;
+        for (int r = 0; r < want && connected; r++) connected = RegionConnected(patch, r, farmRegionSize[r]);
+
+        if (!connected)
+        {
+            // 2. Grow areas by BFS from the first unassigned tile in sweep order (each one connected
+            //    by construction)...
+            for (int j = 0; j < n; j++) farmRegion[patch[j]] = -1;
+            farmRegionSize.Clear();
+            regions = 0;
+            for (int j = 0; j < n; j++)
+            {
+                int seedTile = patch[j];
+                if (farmRegion[seedTile] >= 0) continue;
+                int target = Mathf.Max(1, size + (regions < extra ? 1 : 0));
+                farmQueue.Clear(); farmQueue.Add(seedTile); farmRegion[seedTile] = regions;
+                for (int qi = 0; qi < farmQueue.Count && farmQueue.Count < target; qi++)
+                    for (int k = 0; k < 4 && farmQueue.Count < target; k++)
+                    {
+                        int nb = FarmNeighbour(farmQueue[qi], k);
+                        if (nb < 0 || farmRegion[nb] >= 0) continue;
+                        farmRegion[nb] = regions; farmQueue.Add(nb);
+                    }
+                farmRegionSize.Add(farmQueue.Count);
+                regions++;
+            }
+            // 3. ...then merge the smallest into its smallest neighbour until the count is right. Two
+            //    touching connected areas make a connected one, so every area stays drivable.
+            while (regions > want)
+            {
+                int small = 0;
+                for (int r = 1; r < regions; r++) if (farmRegionSize[r] < farmRegionSize[small]) small = r;
+                int dest = -1;
+                for (int j = 0; j < n; j++)
+                {
+                    int tj = patch[j];
+                    if (farmRegion[tj] != small) continue;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int nb = FarmNeighbour(tj, k);
+                        if (nb < 0) continue;
+                        int rr = farmRegion[nb];
+                        if (rr != small && (dest < 0 || farmRegionSize[rr] < farmRegionSize[dest])) dest = rr;
+                    }
+                }
+                if (dest < 0) break;
+                int last = regions - 1;
+                for (int j = 0; j < n; j++) if (farmRegion[patch[j]] == small) farmRegion[patch[j]] = dest;
+                farmRegionSize[dest] += farmRegionSize[small];
+                if (small != last)
+                {
+                    for (int j = 0; j < n; j++) if (farmRegion[patch[j]] == last) farmRegion[patch[j]] = small;
+                    farmRegionSize[small] = farmRegionSize[last];
+                }
+                farmRegionSize.RemoveAt(last);
+                regions--;
+            }
+        }
+
+        // 4. A farmer per area, its tiles in sweep order.
+        for (int r = 0; r < regions && farmers.Count < MaxFarmers; r++)
+        {
+            farmWork.Clear();
+            for (int j = 0; j < n; j++) if (farmRegion[patch[j]] == r) farmWork.Add(patch[j]);
+            if (farmWork.Count > 0) MakeFarmer(farmWork, r);
+        }
+    }
+
+    bool RegionConnected(List<int> patch, int region, int size)
+    {
+        int start = -1;
+        for (int j = 0; j < patch.Count; j++) if (farmRegion[patch[j]] == region) { start = patch[j]; break; }
+        if (start < 0) return false;
+        farmStamp++;
+        farmQueue.Clear(); farmQueue.Add(start); farmMark[start] = farmStamp;
+        for (int qi = 0; qi < farmQueue.Count; qi++)
+            for (int k = 0; k < 4; k++)
+            {
+                int nb = FarmNeighbour(farmQueue[qi], k);
+                if (nb < 0 || farmMark[nb] == farmStamp || farmRegion[nb] != region) continue;
+                farmMark[nb] = farmStamp; farmQueue.Add(nb);
+            }
+        return farmQueue.Count == size;
+    }
+
+    void MakeFarmer(List<int> work, int region)
+    {
+        var f = new Farmer();
+        int count = work.Count;
+        for (int i = 0; i < count; i++)
+        {
+            AddTileWork(f, work[i]);
+            if (count > 1) AddFarmPath(f, work[i], work[(i + 1) % count], region);
+        }
+        if (f.route.Count == 0) return;
+
+        int idx = farmers.Count;
+        while (farmerImgs.Count <= idx) farmerImgs.Add(Sprite(animLayer, Square(), FarmerColor));
+        if (farmerImgs[idx] == null) farmerImgs[idx] = Sprite(animLayer, Square(), FarmerColor);
+        f.img = farmerImgs[idx];
+        f.pos = f.route[0].at;
+        f.tile = f.route[0].tile;
+        f.next = f.route.Count > 1 ? 1 : 0;
+        f.seed = Random.value * 10f;
+        f.pause = Random.Range(0f, 1.2f);   // so the farmers of a patch don't move in lockstep
+        farmOcc[f.tile] = idx;
+        farmers.Add(f);
+    }
+
+    /// Three furrows across the tile, a serpentine of its own (even rows plough west to east, odd rows
+    /// back, matching the patch sweep), and the harvest at the end of the last one.
+    void AddTileWork(Farmer f, int ti)
+    {
+        var c = farmCell[ti];
+        float a = (c.y & 1) == 0 ? FarmInset : 1f - FarmInset, z = 1f - a;
+        AddWp(f, c.x + a, c.y + 0.27f, ti, WpTravel);
+        AddWp(f, c.x + z, c.y + 0.27f, ti, WpFurrow);
+        AddWp(f, c.x + z, c.y + 0.5f, ti, WpFurrow);
+        AddWp(f, c.x + a, c.y + 0.5f, ti, WpFurrow);
+        AddWp(f, c.x + a, c.y + 0.73f, ti, WpFurrow);
+        AddWp(f, c.x + z, c.y + 0.73f, ti, WpHarvest);
+    }
+
+    static void AddWp(Farmer f, float x, float y, int ti, byte kind)
+        => f.route.Add(new FarmWp { at = new Vector2(x, y), tile = ti, kind = kind });
+
+    /// The tile centres strictly between `from` and `to`, through the farmer's own area (BFS).
+    void AddFarmPath(Farmer f, int origin, int to, int region)
+    {
+        if (origin == to) return;
+        farmStamp++;
+        farmQueue.Clear(); farmQueue.Add(origin); farmMark[origin] = farmStamp; farmPrev[origin] = -1;
+        bool found = false;
+        for (int qi = 0; qi < farmQueue.Count && !found; qi++)
+        {
+            int at = farmQueue[qi];
+            for (int k = 0; k < 4; k++)
+            {
+                int nb = FarmNeighbour(at, k);
+                if (nb < 0 || farmMark[nb] == farmStamp || farmRegion[nb] != region) continue;
+                farmMark[nb] = farmStamp; farmPrev[nb] = at; farmQueue.Add(nb);
+                if (nb == to) { found = true; break; }
+            }
+        }
+        if (!found) return;   // an area is connected by construction
+        farmPath.Clear();
+        for (int step = farmPrev[to]; step >= 0 && step != origin; step = farmPrev[step]) farmPath.Add(step);
+        for (int j = farmPath.Count - 1; j >= 0; j--)
+        {
+            var c = farmCell[farmPath[j]];
+            AddWp(f, c.x + 0.5f, c.y + 0.5f, farmPath[j], WpTravel);
+        }
+    }
+
+    /// Each field's yield per tile, and the pace its farmers work at. Once a second, not per frame.
+    void RefreshFarmPace()
+    {
+        for (int i = 0; i < farmPieces.Count; i++)
+        {
+            var piece = farmPieces[i];
+            var p = piece.p;
+            if (p == null || p.Info == null || cur == null) { piece.working = false; piece.quality = 0f; piece.pace = 0f; continue; }
+            float power = PowerGrid.PowerFactor(cur, p);
+            piece.working = Working(p);
+            piece.quality = Mathf.Clamp01(p.efficiency) * p.LevelMult * Mathf.Clamp01(p.health)
+                          * (1f + SurfaceSynergy.Bonus(cur, p)) * power;
+            piece.pace = piece.quality <= 0.02f ? 0f
+                       : piece.working ? Mathf.Clamp(0.45f + 0.55f * piece.quality, 0.45f, 1.6f)
+                       : 0.25f;   // unpowered: a crawl, and no harvest
+        }
+    }
+
+    void TickFarmers(float dt, float t, float px)
+    {
+        if (farmers.Count == 0) return;
+        if (farmBody != cur)
+        {
+            // Another world is showing and the layout has not caught up yet: hide the old farmers rather
+            // than drive them over the new map's size.
+            for (int i = 0; i < farmers.Count; i++) if (farmers[i].img != null) farmers[i].img.enabled = false;
+            for (int i = 0; i < foodPops.Count; i++) if (foodPops[i].img != null) foodPops[i].img.enabled = false;
+            return;
+        }
+        farmPaceTimer -= dt;
+        if (farmPaceTimer <= 0f) { farmPaceTimer = 1f; RefreshFarmPace(); }
+        foodPopCooldown -= dt;
+        float w = W;
+
+        for (int i = 0; i < farmers.Count; i++)
+        {
+            var f = farmers[i];
+            int count = f.route.Count;
+            var here = farmPieces[farmPieceOf[f.tile]];
+            bool still = false;
+            if (f.pause > 0f) { f.pause -= dt; still = true; }
+            else if (here.pace <= 0f || count < 2) still = true;
+            else
+            {
+                var wp = f.route[f.next];
+                bool blocked = false;
+                if (wp.tile != f.tile && f.claim != wp.tile)
+                {
+                    int holder = farmOcc[wp.tile];
+                    if (holder >= 0 && holder != i)
+                    {
+                        // Held by another farmer: wait, working the ground where it stands; after a
+                        // while (staggered by index, so two never give way at once) turn round.
+                        blocked = true;
+                        f.wait += dt;
+                        if (f.wait > 1.5f + 0.5f * (i % 4))
+                        {
+                            f.wait = 0f;
+                            f.dir = -f.dir;
+                            f.next = ((f.next + f.dir) % count + count) % count;
+                        }
+                    }
+                    else { farmOcc[wp.tile] = i; f.claim = wp.tile; f.wait = 0f; }
+                }
+
+                if (blocked) still = true;
+                else
+                {
+                    float dx = wp.at.x - f.pos.x;
+                    if (dx > w * 0.5f) dx -= w; else if (dx < -w * 0.5f) dx += w;
+                    float dy = wp.at.y - f.pos.y;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    float travel = FarmerSpeed * here.pace * dt;
+                    if (dist > 0.0001f)
+                        f.heading = Mathf.MoveTowardsAngle(f.heading, Mathf.Atan2(dy, dx) * Mathf.Rad2Deg, 540f * dt);
+                    if (dist <= travel)
+                    {
+                        f.pos = wp.at;
+                        if (wp.tile != f.tile)
+                        {
+                            if (farmOcc[f.tile] == i) farmOcc[f.tile] = -1;
+                            f.tile = wp.tile; f.claim = -1;
+                        }
+                        if (wp.kind == WpHarvest) FarmHarvest(f, farmPieces[farmPieceOf[wp.tile]]);
+                        f.next = ((f.next + f.dir) % count + count) % count;
+                    }
+                    else
+                    {
+                        f.pos.x = Mathf.Repeat(f.pos.x + dx / dist * travel, w);
+                        f.pos.y += dy / dist * travel;
+                    }
+                }
+            }
+            DrawFarmer(f, px, t, still, here.working && here.pace > 0f);
+        }
+        TickFoodPops(dt, px);
+    }
+
+    void DrawFarmer(Farmer f, float px, float t, bool still, bool working)
+    {
+        var img = f.img;
+        if (img == null) return;
+        if (!img.enabled) img.enabled = true;
+        var rt = img.rectTransform;
+        rt.anchoredPosition = Local(f.pos.x, f.pos.y);
+        rt.sizeDelta = new Vector2(Mathf.Max(3f, 0.27f * px), Mathf.Max(2f, 0.17f * px));   // long along its heading
+        float wobble = still && working ? Mathf.Sin(t * 18f + f.seed) * 6f : 0f;             // busy on the spot
+        rt.localRotation = Quaternion.Euler(0f, 0f, f.heading + wobble);
+        img.color = working ? FarmerColor : FarmerSlow;
+    }
+
+    /// The end of a tile's last furrow: a beat to bring it in, as long as the field is poor.
+    void FarmHarvest(Farmer f, FarmPiece piece)
+    {
+        if (!piece.working || piece.quality <= 0.02f) { f.pause = 0.6f; return; }
+        float q = piece.quality;
+        f.pause = Mathf.Lerp(1.1f, 0.4f, Mathf.InverseLerp(0.25f, 2f, q));
+        int puffs = 2 + Mathf.Clamp(Mathf.RoundToInt(q * 2f), 0, 4);
+        for (int k = 0; k < puffs; k++)
+            Emit(f.pos + new Vector2(Random.Range(-0.1f, 0.1f), Random.Range(-0.06f, 0.06f)),
+                 new Vector2(Random.Range(-0.25f, 0.25f), Random.Range(0.15f, 0.45f)), 0.8f, 0.07f, 0.13f, Chaff);
+        if (foodPopCooldown <= 0f && Random.value < 0.3f * Mathf.Clamp(q, 0.3f, 1.5f))
+        {
+            foodPopCooldown = 3f;
+            ShowFoodPop(f.pos);
+        }
+    }
+
+    void ShowFoodPop(Vector2 at)
+    {
+        FoodPop slot = null;
+        for (int i = 0; i < foodPops.Count; i++) if (foodPops[i].age < 0f) { slot = foodPops[i]; break; }
+        if (slot == null)
+        {
+            if (foodPops.Count >= MaxFoodPops) return;
+            slot = new FoodPop { img = Sprite(animLayer, ResourceIcons.TextureOf(ResourceKind.Food), Color.white) };
+            foodPops.Add(slot);
+        }
+        slot.at = at + new Vector2(0f, 0.2f);
+        slot.age = 0f;
+    }
+
+    void TickFoodPops(float dt, float px)
+    {
+        for (int i = 0; i < foodPops.Count; i++)
+        {
+            var pop = foodPops[i];
+            if (pop.age < 0f) continue;
+            pop.age += dt;
+            if (pop.age >= FoodPopLife) { pop.age = -1f; if (pop.img != null) pop.img.enabled = false; continue; }
+            float k = pop.age / FoodPopLife;
+            float alpha = (k < 0.2f ? k / 0.2f : 1f - (k - 0.2f) / 0.8f) * 0.85f;
+            Place(pop.img, pop.at + new Vector2(0f, 0.35f * k), Mathf.Max(8f, 0.32f * px), Color.white, alpha);
+        }
     }
 
     // ==============================================================================================
@@ -926,7 +1457,7 @@ public class SurfaceFx : MonoBehaviour
 
     int TwinLayer(RectTransform layer, float mapW, int used, List<Graphic> pool, RectTransform parent)
     {
-        if (layer == null) return used;
+        if (layer == null || !layer.gameObject.activeSelf) return used;   // a hidden layer has no twins
         for (int i = 0; i < layer.childCount; i++)
         {
             var src = layer.GetChild(i).GetComponent<Graphic>();
