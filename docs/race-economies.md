@@ -113,7 +113,13 @@ Design rules I held myself to:
 
 - **Need:** Light and Water. A world's Solar Index scales their growth. Food is not eaten in the usual sense; the **Food stockpile is their Biomass**, and it is what they *build with*.
 - **Build with:** **Biomass (Food) + Energy**, a small Metal share. Large buildings (4+ tiles), ships and space structures carry a higher Metal share. Every Sylvan building also *makes* a little Food.
-- **Power:** sunlight. Sun Groves (exists) are their power plant and read the Solar Index. Combustion is unavailable to them (they don't burn their own kind). Fission arrives late and costs them extra.
+- **Power:** solar first, then wind and water: the clean, living kinds of power.
+  - Solar Arrays become **Leaf Arrays**: fields of light-harvesting leaves, the strongest Sylvan boost (×1.4).
+  - Wind Farms become **Whisper Reeds** (×1.2).
+  - Hydro Plants become **Root Weirs** (×1.2).
+  - Sun Groves (exists) are their all-round power plant.
+  - Combustion is unavailable to them (they don't burn their own kind).
+  - Leaf, reed and root techs (§11.5) push this much further.
 - **Signature mechanic: Maturing Growth.** Sylvan buildings are grown, so they **mature**: they finish construction at ~70% output and grow to 100% over ~60 days (up to 110% with SY_ROOTS). The capitol is the **Mother Tree**. Towns are **Great Seedlings** that mature into **Great Trees**, lesser Mother Trees with their own growth aura. Patience is rewarded; demolishing and rebuilding is punished.
 - **Society:** root network. Sylvan worlds connected by trade routes or hyperlanes share a fraction of their Food and growth (SY_ROOTS raises it). Adjacent plant buildings boost each other (a grove next to a grove).
 - **Industry:** growth vats instead of factories. Mines at −30%. Farms (Grove Gardens) at +40%.
@@ -184,3 +190,212 @@ Each phase is playable on its own; balance numbers live in `DesignBalance.cs`.
 3. **Terran World Specialisation**: Terrans only, or a shared mechanic with Terrans getting the strongest version?
 4. **Order:** Pyrothians next (biggest change), or Terrans first (smallest change, sets the baseline)?
 5. Anything in a race's identity here that doesn't match how you imagine them?
+
+## 11. Race technology catalogues
+
+Each race's biology opens technologies no other race would think of. The 39 race techs that exist (tech-tree-v2 §2.4) are the first branch of each catalogue. These lists are the full **pool** to build from over phases E2–E8, not one big drop.
+
+**How to read the tables:**
+- **T** is the tier (1 early, 4 late).
+- **Hook** says how it plugs into the game:
+  - *boost*: building output multiplier (exists)
+  - *block*: ship block (exists)
+  - *bldg*: new building
+  - *profile*: a race-profile number (§8)
+  - *mech*: touches the race's signature mechanic
+  - *new*: needs a small new system
+- *(exists)* marks techs already in the game.
+
+Each race has the same six lines, so the trees look alike in shape but differ in content:
+1. **Power**
+2. **Materials**
+3. **Life & Growth**
+4. **Society & Mind**
+5. **Ships**
+6. **Space & Mega-projects**
+
+### 11.1 Terrans: technology as a second body
+
+Terrans can't change their bodies, so they build better tools. Their catalogue is about refining and organising: the industrial chain and the institutions.
+
+| Line | T | Tech | What it does | Hook |
+|---|---|---|---|---|
+| Power | 1 | Grid Synchronisation | Power Distribution adjacency +50% | boost |
+| Power | 2 | Orbital Solar Satellites | Orbital structure that beams +8 energy to the world below, ignoring night and weather | bldg (orbital) |
+| Power | 3 | Tokamak Arrays | Fusion Reactors +30%, cheaper fuel | boost |
+| Power | 4 | Antimatter Containment | Antimatter Plant: enormous output, catastrophic if destroyed | bldg |
+| Materials | 1 | Alloy Metallurgy | Factory makes Alloys from Metal (the Terran chain begins) | mech |
+| Materials | 2 | Nanocomposites | Alloy-costed buildings −20% Alloys, +20% HP | profile |
+| Materials | 3 | Metamaterials | Unlocks stealth plating and adaptive armour blocks | block |
+| Life | 1 | Water Reclamation *(exists)* | Water need −30% | profile |
+| Life | 2 | Vertical Farming | Farms can be built in cities (City Block gains a small food output) | boost |
+| Life | 3 | Gene Therapy | Habitability +0.1 on Barren / Ice (pairs with Pressure Domes) | profile |
+| Society | 1 | Scientific Method *(exists)* | +8% research | profile |
+| Society | 2 | World Charters | Unlocks World Specialisation (§3) | mech |
+| Society | 2 | Civic Forum | Building: Satisfaction + Society research | bldg |
+| Society | 3 | Interstellar Commerce | Trade routes +25%, Exchange building turns surplus into any resource at a rate | new |
+| Society | 4 | United Directorate *(exists)* | Capital range +1, sharing +5% | profile |
+| Ships | 1 | Modular Plating *(exists)* | Fast-repair armour | block |
+| Ships | 2 | Coilgun Batteries *(exists)* | Railgun line | block |
+| Ships | 2 | Drone Bays | Small automated fighters, no crew | block |
+| Ships | 3 | Integrated Command *(exists)* | Fleet logistics +1 | block |
+| Ships | 3 | Point-Defence Networks | Shared PD between ships in formation | block + new |
+| Space | 3 | Orbital Ring | Mega-structure around a world: +housing, +shipyard capacity | bldg (orbital) |
+| Space | 4 | Space Elevator | Halves the cost of launching anything from that world | bldg |
+
+### 11.2 Aquarii: the ocean is a machine
+
+The ocean is the Aquarii's farm, mine, power plant and highway. Their technology works *with* water: pressure, current, salt, shell, and living sea-things they breed.
+
+| Line | T | Tech | What it does | Hook |
+|---|---|---|---|---|
+| Power | 1 | Tidal Harmonics *(exists)* | Tidal Generator +30% | boost |
+| Power | 1 | Current Turbines | Building: seafloor turbines in ocean currents, steady power on any ocean tile | bldg |
+| Power | 2 | Thermal Gradient (OTEC) | OTEC Plant: power from warm-surface / cold-deep difference | bldg |
+| Power | 2 | Voltaic Reefs | Bred electric reef organisms: a reef tile makes a little power *and* Nacre | bldg |
+| Power | 3 | Hydrothermal Gardens | Seafloor geothermal vents: power + food together | bldg |
+| Materials | 1 | Nacre Culture | Nacre Beds (signature resource) | mech |
+| Materials | 2 | Seafloor Dredging | Metal from water tiles by depth, not mineral ground | bldg |
+| Materials | 2 | Pressure Forging | Deep-sea forges make denser metal: deep-ocean worlds give Metal +25% | profile |
+| Materials | 3 | Brine Chemistry | Desalination also yields salts → small Metal + research | boost |
+| Life | 1 | Kelp Cultivation *(exists)* | Farms +15% | boost |
+| Life | 2 | Brood Currents *(exists)* | Spawning Reef +25%, growth +5% | boost |
+| Life | 2 | Tide Calendars | Spawning Seasons can be timed (choose the world that spawns) | mech |
+| Life | 3 | Pelagic Colonisation *(exists)* | Ice / Ocean habitability up | profile |
+| Life | 3 | Deep Habitats | Crowding threshold +25% on ocean worlds (they live in the deep too) | mech |
+| Society | 1 | Echo-Location Arrays *(exists)* | Sonar sensor block | block |
+| Society | 2 | Song Lines | Whale-song relay network: connected Aquarii worlds share Satisfaction and research | new |
+| Society | 3 | Clan Moots | Crowding unrest halved; crowded worlds give +Labor instead | mech |
+| Ships | 1 | Bio-Hydraulic Armour *(exists)* | Self-sealing armour | block |
+| Ships | 2 | Water-Film Shields *(exists)* | Shield block | block |
+| Ships | 2 | Pressure Torpedoes | Slow, devastating vs. armour, can be intercepted | block |
+| Ships | 2 | Ink Clouds | Countermeasure block: one-shot cloud, enemy accuracy −30% for 10 s | block |
+| Ships | 3 | Hydro-Jet Drives | Water-propellant engines: fast, fuelled from the Water stockpile | block + mech |
+| Ships | 3 | Leviathan Broods *(exists)* | Regrowing squadrons | block |
+| Ships | 4 | Void Leviathans | Bred living capital ship: regenerates, grows stronger with age | new |
+| Space | 3 | Orbital Oceans | Water-filled orbital habitat: housing for Aquarii anywhere | bldg (orbital) |
+| Space | 4 | Comet Seeding | Steer ice comets into a dry world: raises its water coverage (Aquarii terraforming) | new |
+
+### 11.3 Pyrothians: the furnace that thinks
+
+Pyrothian technology is heat, pressure and crystal. They cast instead of assemble, sing to crystals instead of wiring them, and treat a planet's core as a resource.
+
+| Line | T | Tech | What it does | Hook |
+|---|---|---|---|---|
+| Power | 1 | Vent Mining *(exists)* | Geothermal +20%, ore yield +5% | boost |
+| Power | 1 | Thermoelectric Skins | Every Pyrothian building makes a little power from its own heat | profile |
+| Power | 2 | Magma Taps | Building: power + Heat on high-Geothermal tiles | bldg |
+| Power | 2 | Solar Furnaces | Mirror fields focus sunlight into heat; best on worlds close to the star | bldg |
+| Power | 3 | Mantle Bores | Raise a world's Heat Budget permanently (slow, expensive) | mech |
+| Power | 4 | Core Tap | Draw on the planet's core: huge power + Heat, raises quake risk | bldg + mech |
+| Materials | 1 | Basalt Casting | Buildings poured from lava: −30% Metal on volcanic tiles | profile |
+| Materials | 1 | Crystal Gardens | Grow Crystal (signature resource) | mech |
+| Materials | 2 | Obsidian Glassworks | Volcanic glass: armour block and building HP +25% | block + profile |
+| Materials | 3 | Diamond Presses | Building on high-pressure worlds: Crystal + research | bldg |
+| Materials | 3 | Living Crystal | Pyrothian buildings and armour slowly self-repair | profile |
+| Life | 1 | Magma Nursery | Where new Pyrothians are budded (population only grows near one) | mech |
+| Life | 2 | Crushing-Air Habitats *(exists)* | Rocky / Barren habitability up | profile |
+| Life | 3 | Thermal Bloom | Nurseries bud faster when the world has spare Heat | mech |
+| Society | 1 | Resonance Spires | Crystal research towers *(building exists)* | — |
+| Society | 2 | Harmonic Lattices *(exists)* | Resonance Spire +30% | boost |
+| Society | 2 | Ancestor Geodes | Fallen Pyrothians crystallise into memory stones: losses become research instead of only loss | new |
+| Society | 3 | Caste Forges | Choose a world's caste (miners / smiths / singers): +30% to one category | mech |
+| Ships | 1 | Slag Plating *(exists)* | Heavy armour | block |
+| Ships | 2 | Cast Hulls | Hulls poured from basalt: very tough, slow to build, cheap in Energy | profile + block |
+| Ships | 2 | Magma Reactors *(exists)* | Power block | block |
+| Ships | 2 | Magma Cannon | Molten slugs: hit damage + burning damage over time | block |
+| Ships | 3 | Heat Lance | Vents the ship's own reactor heat as a beam: stronger the more power it has spare | block |
+| Ships | 3 | Resonance Cannon *(exists)* | Crystal energy weapon, good vs. shields | block |
+| Ships | 3 | Crystal Shard Flak | Point defence that shatters missiles and fighters | block |
+| Ships | 4 | Thermal Carapace *(exists)* | Top-tier armour | block |
+| Space | 3 | Stellar Forges | Orbital forge skimming close to the star: big Metal + Crystal | bldg (orbital) |
+| Space | 4 | World Ignition | Reverse terraforming: reheat a dead, cold world into a Pyrothian one | new |
+
+### 11.4 Cryithn: patience made into machines
+
+Cold is the Cryithn's advantage. Superconductors work, nothing spoils, and time is cheap for them. Their technology is about efficiency, storage, sleep and very long timescales.
+
+| Line | T | Tech | What it does | Hook |
+|---|---|---|---|---|
+| Power | 1 | Radio-Thermal Cores | Building: small steady power anywhere, no index needed | bldg |
+| Power | 2 | Superconducting Grids | Power draw −40% → −55%, no transmission loss | profile |
+| Power | 2 | Cryo-Batteries | Power storage that never drains: Capacitor ×3 | boost |
+| Power | 3 | Aurora Harvesters | Draw power from a world's magnetosphere: strong near gas giants and active stars | bldg |
+| Power | 3 | Superconducting Cores *(exists)* | Ship power block | block |
+| Materials | 1 | Ice Quarries | Cut Ice (signature resource) | mech |
+| Materials | 2 | Ice-Crete | Ice reinforced with fibre: Cryithn buildings +40% HP on cold worlds | profile |
+| Materials | 3 | Metallic Hydrogen | Extracted from gas giants: a dense fuel and armour material | new |
+| Life | 1 | Fungal Galleries | Underground farms that need no light | bldg |
+| Life | 2 | Burrow Cities *(exists)* | Barren / Moon / Asteroid habitability | profile |
+| Life | 2 | Hibernation Halls | Part of the population sleeps: no food, no output, but ages (Elder Wisdom) safely | mech |
+| Life | 3 | Long Sleep | Hibernating colonists for new colonies: new worlds start "older" | mech |
+| Society | 1 | Deep Cold Storage *(exists)* | Cryo Vault +25% | boost |
+| Society | 2 | Ancestral Memory *(exists)* | Deep Archive +30% | boost |
+| Society | 2 | Elder Lore *(exists)* | Ruin schematics, secret-tech hints | — |
+| Society | 3 | The Long Count *(exists)* | Research capacity +1 | profile |
+| Society | 3 | Memory Crystals | Knowledge survives death: losing population keeps half its Elder Wisdom | mech |
+| Ships | 1 | Crystal Lenses *(exists)* | Precise sensors | block |
+| Ships | 2 | Cryo-Focused Lasers *(exists)* | Precise laser | block |
+| Ships | 2 | Comet Hulls | Ice-armoured hulls: armour ablates under fire and refreezes over time | block |
+| Ships | 3 | Cryo Lances | Freezing beam: target's speed and fire rate drop | block |
+| Ships | 3 | Sleeper Crews | Crew hibernate between orders: huge range, almost no supply use | profile |
+| Space | 3 | Comet Harvesters | Catch comets for Ice + Water in orbit | bldg (orbital) |
+| Space | 4 | Oort Archives | Outer-system vault station: research and an empire-wide storage bonus | bldg (orbital) |
+
+### 11.5 Sylvans: leaf, bark, root, seed (and the hive)
+
+A Sylvan isn't one plant but a collective, and their technology grows. Leaves capture light better than any panel. Bark and chitin become armour. Roots carry water, power and thought. **Insect symbionts** (pollinators, hive-workers, chitin-shell beetles) are their hands. Everything is alive, so it heals, grows, and gets better with age.
+
+| Line | T | Tech | What it does | Hook |
+|---|---|---|---|---|
+| Power | 1 | Canopy Engineering *(exists)* | Sun Grove +25% | boost |
+| Power | 1 | Photon Leaves | Leaf Arrays: leaves tuned to every colour of light, Solar +20% more | boost |
+| Power | 2 | Quantum Chloroplasts | Near-perfect light capture: Solar output gets a floor, so dim stars and night hurt half as much | profile |
+| Power | 2 | Whisper Reed Beds | Wind: reeds that flex and generate, +25%, plus food | boost |
+| Power | 2 | Root Weirs | Living dams of root and silt: Hydro +25%, and they raise the Hydro Index next to them | boost + new |
+| Power | 3 | Transpiration Spires | Giant trees that pull water up: produce Water *and* power on Fertile ground | bldg |
+| Power | 3 | Mycelial Grid | Fungal threads replace power lines: power range +2, no Power Nodes needed | profile |
+| Power | 4 | Starlight Bloom | Leaves that feed on starlight alone: Sylvans can grow in the dark outer system | profile |
+| Materials | 1 | Heartwood | Buildings grown from heartwood: +20% HP, Biomass instead of Metal | profile |
+| Materials | 2 | Ironbark | Bark that takes up trace metals from the soil: buildings' Metal cost −30% | profile |
+| Materials | 2 | Amber Resin | Resin as glue and seal: Amber Vaults (storage), ship breach sealant | bldg + block |
+| Materials | 2 | Root Taps | Slow mining *anywhere*: roots draw trace minerals without a Mineral Index | bldg |
+| Materials | 3 | Petrified Heartwood | Wood turned part stone: large buildings and hulls need less Metal | profile |
+| Life | 1 | Grove Gardens | Farms ×1.4 (the Sylvan staple) | profile |
+| Life | 1 | Pollinator Swarms | Insect symbionts: adjacent farms and groves +10% each | new (adjacency) |
+| Life | 2 | Hive Symbiosis | Beetle and ant workers: +Labor on every Sylvan world | profile |
+| Life | 2 | Seed Vaults | New colonies start with a Great Seedling and stored Biomass | mech |
+| Life | 2 | Spore Colonies *(exists)* | Ice habitability, faster terraforming | profile |
+| Life | 3 | Accelerated Maturity | Buildings mature in half the time (Maturing Growth) | mech |
+| Society | 2 | Root Networks *(exists)* | Sharing +5%, Mother Tree +20% | boost |
+| Society | 2 | Dreaming Grove | The collective dreams through the mycelium: Society research building | bldg |
+| Society | 3 | Canopy Council | Consensus government: Satisfaction can't fall below 50% on worlds with a Great Tree | mech |
+| Society | 4 | Gaian Accord *(exists)* | Terraforming ceiling and speed, growth | profile |
+| Ships | 1 | Photon Sails *(exists)* | Light-driven thrusters, no fuel | block |
+| Ships | 1 | Seed Yards | Ships are *grown*, not built: Biomass cost, longer build, regenerate | profile |
+| Ships | 2 | Grown Hulls (bark) *(exists)* | Regenerating bark armour | block |
+| Ships | 2 | Chitin Carapace | Beetle-shell hull plating: light, strong vs. kinetic, regrows | block |
+| Ships | 2 | Seed-Pod Launchers *(exists)* | Cheap missiles | block |
+| Ships | 2 | Thorn Lances | Fires hardened wooden spikes: kinetic weapon, no power, cheap | block |
+| Ships | 3 | Sunlance | A leaf-mirror array focuses captured light into a beam: stronger the closer to a star | block |
+| Ships | 3 | Spore Clouds | Area weapon: slow damage to everything in a cloud, great vs. fighters | block |
+| Ships | 3 | Strangler Vines | Grappling vines: hold an enemy ship in place (no evasion, no retreat) for a while | block |
+| Ships | 4 | Heartwood Keels | Capital hulls grown around a living keel: +HP and fast regeneration | block |
+| Space | 3 | Orbital Groves | Leaf-sail stations in orbit: big energy from unfiltered starlight | bldg (orbital) |
+| Space | 3 | World-Tree Elevator | A tree grown up into orbit: cheap launches, a huge Great Tree aura | bldg |
+| Space | 4 | World Seed | Plant a seed on a dead world; over years it becomes a living Sylvan garden world | new |
+| Space | 4 | Dyson Canopy | A leaf-swarm around a star: the Sylvan mega-project, enormous energy | new |
+
+### 11.6 Shared rules for the catalogues
+
+- **Same shape, different content.** Every race has the same six lines and a similar count (20–35), so no race's tree is bigger. Each line's tier-1 tech is cheap and visible from the start.
+- **Hooks stay few.** Most entries reuse *boost*, *block* or *profile*. The *new* entries are the ones to cost carefully: they are where a race gets a system nobody else has. Each race should have 3–5 of them across the whole catalogue.
+- **Counters are built in:**
+  - Sylvan bark burns (energy and Magma Cannon hurt it).
+  - Pyrothian armour shrugs off energy but is slow.
+  - Cryithn armour melts near stars and in Heat Lances.
+  - Aquarii ink and torpedoes punish heavy armour.
+  - Terran point defence counters seed pods and torpedoes.
+
+  Races meeting each other should feel like different matchups, not mirror matches.
+- **Ship art follows the tech.** Chitin Carapace, Cast Hulls and Comet Hulls each give the hull mesher (ship design v3) a new skin. That's the natural home for P5 "paint" and the per-race module kits (P2).
