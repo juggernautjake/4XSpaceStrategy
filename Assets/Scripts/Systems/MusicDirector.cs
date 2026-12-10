@@ -12,79 +12,106 @@ using UnityEngine;
 // intensity per sixteenth note, which a pre-rendered section cannot.
 //
 // ---- THREADS ------------------------------------------------------------------------------------
-// MAIN thread (Update): decides WHICH song, WHEN (the silence gaps), how loud, and how intense the
-//   fighting is. It talks to the audio thread only through the volatile fields below.
-// AUDIO thread (OnAudioFilterRead): the sequencer, the voices and the effects. Rules there: no
-//   allocation, no Unity API (Mathf is plain maths and is fine), no locks, its own random generator.
-//   Every buffer it touches is allocated in Awake.
+// MAIN thread (Update): decides WHICH song, WHEN (silence gaps or a crossfade segue), how loud, and
+//   how intense the fighting is. It talks to the audio thread only through the volatile fields below.
+// AUDIO thread (OnAudioFilterRead): two BANDS (sequencer + voices + echo each) and a shared reverb.
+//   Two bands exist only so one song can crossfade into the next; normally one is idle and costs
+//   nothing. Rules there: no allocation, no Unity API (Mathf is plain maths and is fine), no locks,
+//   its own random generator per band. Every buffer it touches is allocated in Awake.
 //
-// ---- THE BAND (per sample, at most) ---------------------------------------------------------------
-//   pad   — 2 banks x 4 chord voices x 2 detuned oscillators. Chords CROSSFADE between the banks
-//           (slow attack in, long release out), so a chord change never bends or clicks.
-//   bass  — sine + 2nd harmonic, pattern per song.
+// ---- ONE BAND (per sample, at most) ---------------------------------------------------------------
+//   pad   — 3 banks x 4 chord voices x 2 detuned oscillators. Chords CROSSFADE between the banks.
+//           Waves: soft saw, hollow triangle, glass, CHOIR (saw through two moving vowel formants),
+//           warm (sine + a little saw), RHODES (FM electric piano that comps in rhythm). Chords are
+//           voice-led: each one is folded into a window centred on the last one, and any half-step
+//           inside a voicing is opened into a major seventh.
+//   bass  — round sine, warm sub, or plucked upright; patterns incl. a drone, a lazy groove, a jazz
+//           walk (chord tones on 1 and 3, approach notes into the next chord) and a ballad two-feel.
 //   pulse — the battle ostinato: filtered saw on eighths/sixteenths, faded in with intensity.
-//   arp   — plucked triangle over two octaves of the chord.
-//   lead  — seeded melodic phrases from the scale (flute / e-piano / soft square per song).
-//   bells — 3 FM "glass" voices, sparse.
-//   drums — synth kick / noise snare / noise hat; a soft lo-fi beat in some songs, a driving one in
-//           battle.
-//   fx    — ping-pong delay + a 4-line feedback-delay-network reverb, then a soft clipper.
-// Roughly 30 table-lookup oscillators per sample in the worst case: low single-digit % of one core.
+//   arp   — 2 round-robin voices: soft pluck, glass, kalimba, marimba or a Karplus-Strong string.
+//   lead  — seeded call-and-response phrases: flute, e-piano, soft square, plucked string, "ooh"
+//           voice or vibraphone.
+//   bells — 3 voices: FM glass bells or slow distant metallic swells.
+//   air   — breathy noise texture, two narrow band-passes tuned to the chord's root and fifth.
+//   drums — synth kick/snare/hat; lo-fi kick/brush/shaker; jazz ride/brush/feathered kick.
+//   echo  — a ping-pong delay per band; then one shared 4-line FDN reverb and a soft clipper.
+// Worst case (a crossfade, both bands busy) is ~70 cheap oscillators per sample: a few % of one core.
 //
 // ---- SONG SHAPE ---------------------------------------------------------------------------------
-// Each song gets a random section plan when it starts (intro, build, full, break, lift, outro...),
-// so the same song never plays the same way twice. Layer levels glide toward the section's mix over
-// several seconds ("vibe in and out"), phrases are regenerated every section, the intro fades in and
-// the outro fades out. Between songs: 20-60s of silence. Order: shuffled bag, no immediate repeat.
+// Each play gets a random length inside the song's lenMin..lenMax (2-5 min) and a random section plan
+// to fill it (intro, build, full, break, lift ... outro). Per section, seeded: the arp pattern, whether
+// the alternate progression is used (mostly in breaks), whether the last bar drops the drums out, and
+// fresh melody phrases (a 2-bar call, a 2-bar answer that echoes it a step or third away, played
+// A B A' B'). Layer levels glide toward the section's mix ("vibe in and out").
+// Between songs: 20-60 s of silence, or sometimes (always, for segueOut songs) a 12 s crossfade into
+// a song in a neighbouring key. Order: shuffled bag, never the same song or the same MOOD twice running.
 //
 // ---- BATTLE -------------------------------------------------------------------------------------
 // `Intensity` 0..1 comes from CombatManager.InCombat over the unit list, weighted by
-// SimpleAudio.Audibility (fights you are looking at count fully; your own fleets count from anywhere,
-// a little; other people's fights off screen do not count). It rises in ~2s and falls over ~25s after
-// the last shot. On the music it crossfades in the pulse bass, drums, a faster arp, a brighter
-// filter, a slightly faster tempo and (above ~0.5) the song's darker battle progression. During a
-// silence gap, a battle starts a battle-friendly song at once with a short fade.
+// SimpleAudio.Audibility. It rises in ~2s and falls over ~25s after the last shot. On the music it
+// crossfades in the pulse bass (on the current chord's root, so it is key-aware for every song), drums,
+// a faster arp, a brighter filter, a slightly faster tempo, straighter swing and (above ~0.5) the
+// song's darker battle progression. During a silence gap, a battle starts a battle-friendly song at once.
 //
 // ---- ADDING A SONG ------------------------------------------------------------------------------
-// Append a MusicSong to Songs below. Everything is data: key/mode, tempo, progression (scale
-// degrees, 0-based), battle progression, palette and densities. Keep chords off the scale's
-// diminished degree (e.g. degree 6 of Ionian, 3 of Lydian, 5 of Dorian) — it sounds wrong held
-// under a pad for bars at a time.
+// Append a MusicSong to Songs below. Everything is data. With `chords == null` the progressions are
+// scale degrees (0-based) and chords are stacked thirds in the scale: keep them off the mode's
+// diminished degree (6 of Ionian, 3 of Lydian, 5 of Dorian, 4 of Phrygian, 2 of Mixolydian). With
+// `chords` set, progressions index that table instead: each chord is { root semitones above the tonic,
+// then four voicing intervals above that root } — a rootless jazz voicing; the bass plays the root.
 //
 // Dev Mode: Ctrl+Shift+N skips to the next song, Ctrl+Shift+J forces battle intensity on/off.
 // ============================================================================================
+
+public enum MusicMood { Light, Dark, Slow, Groovy, Wonder, Jazz }
 
 /// One song's definition. Pure data — see the ADDING A SONG note in MusicDirector.
 public sealed class MusicSong
 {
     public string name;
-    public string mood;
+    public MusicMood mood;
+    public string desc;
     public int root;              // MIDI note of the tonic (only its pitch class matters)
-    public int[] scale;           // 7 semitone offsets
+    public int[] scale;           // 7 semitone offsets (the melody's scale)
     public float bpm;
-    public int[] prog;            // scale degrees, one chord per barsPerChord bars
+    public int[] prog;            // one chord per barsPerChord bars (scale degrees, or indices into chords)
+    public int[] altProg;         // an alternate progression some sections use (mostly breaks); may be null
     public int[] battleProg;      // the darker progression used while intensity is high
+    public int[][] chords;        // explicit chord table (jazz); null = diatonic stacked thirds
     public int barsPerChord = 1;
     public bool sevenths;         // 4th pad voice is the 7th (else the octave)
     public bool ninths;           // bells and arp get the 9th
-    public int padWave;           // 0 soft saw, 1 hollow triangle, 2 glass (sine + octave)
+    public int padWave;           // 0 soft saw, 1 hollow triangle, 2 glass, 3 choir, 4 warm, 5 Rhodes (comps)
     public float padBright = 1200f;   // pad low-pass cutoff, Hz
+    public float padSweep = 0.25f;    // depth of the slow (~32 s) filter sweep, 0..0.8
+    public float padAttack = 0.9f, padRelease = 1.4f;   // seconds (release is a time constant)
     public float padLevel = 1f;
-    public int bassPattern;       // index into MusicDirector.BassPatterns
+    public int bassWave;          // 0 round, 1 warm sub, 2 plucked upright
+    public int bassPattern;       // index into MusicDirector.BassPatterns (5 drone, 7 walk, 8 ballad are special)
     public float bassLevel = 1f;
+    public int arpWave;           // 0 soft pluck, 1 glass, 2 kalimba, 3 marimba, 4 plucked string
     public int arpPattern;        // 0 up, 1 down, 2 up-down, 3 random, 4 octave ping-pong
     public int arpRate = 2;       // sixteenths per arp note (1, 2 or 4)
     public float arpLevel = 1f;
-    public int leadWave;          // 0 flute, 1 e-piano (FM), 2 soft square
+    public int leadWave;          // 0 flute, 1 e-piano, 2 soft square, 3 plucked string, 4 "ooh", 5 vibraphone
     public float leadLevel = 1f;
     public float leadDensity = 0.5f;
+    public int bellWave;          // 0 FM glass bells, 1 distant metallic swells
     public float bellLevel = 1f;
     public float bellDensity = 0.5f;
+    public float airLevel;        // breathy pitched-wind texture, 0 = none
+    public int drumKit;           // 0 synth kick/snare/hat, 1 lo-fi kick/brush/shaker, 2 jazz ride/brush
     public float drumBase;        // 0 = no drums outside battle
     public float swing;           // 0..0.3 sixteenth swing
+    public float swing8;          // > 0.5: eighth-note jazz swing ratio (0.62 = a relaxed swing)
+    public bool jazz;             // melody rhythms on the eighth-note grid
+    public float wow;             // tape wobble on keys (0.002 is subtle)
     public float reverb = 0.5f;   // 0..1: size and wet
     public float delayMix = 0.3f;
+    public float lenMin = 140f, lenMax = 270f;   // seconds; each play picks a length in between
+    public bool segueOut;         // always try to crossfade into the next song instead of a silence
     public bool battleFriendly;   // eligible when a battle starts during silence
+    public string display;        // "Name (Mood)", built once in MusicDirector.Awake
 }
 
 public class MusicDirector : MonoBehaviour
@@ -96,70 +123,200 @@ public class MusicDirector : MonoBehaviour
     // ============================================================================================
     static readonly int[] Ionian     = { 0, 2, 4, 5, 7, 9, 11 };
     static readonly int[] Dorian     = { 0, 2, 3, 5, 7, 9, 10 };
+    static readonly int[] Phrygian   = { 0, 1, 3, 5, 7, 8, 10 };
     static readonly int[] Aeolian    = { 0, 2, 3, 5, 7, 8, 10 };
     static readonly int[] Lydian     = { 0, 2, 4, 6, 7, 9, 11 };
     static readonly int[] Mixolydian = { 0, 2, 4, 5, 7, 9, 10 };
 
+    // Jazz chord tables: { root above tonic, 4 voicing intervals above the root }.
+    static readonly int[][] SaturnChords =     // tonic C
+    {
+        new[] { 2, 3, 7, 10, 14 },    // 0 Dm9          F A C E
+        new[] { 7, 4, 10, 14, 21 },   // 1 G13          B F A E
+        new[] { 0, 4, 7, 11, 14 },    // 2 Cmaj9        E G B D
+        new[] { 9, 4, 10, 8, 14 },    // 3 A7(9,b13)    C# G F B
+        new[] { 1, 4, 10, 14, 18 },   // 4 Db7#11       F B Eb G   (tritone sub for G7)
+        new[] { 4, 3, 7, 10, 14 },    // 5 Em9          G B D F#
+        new[] { 3, 4, 7, 11, 14 },    // 6 Ebmaj9       G Bb D F
+    };
+    static readonly int[][] BalladChords =     // tonic Eb
+    {
+        new[] { 0, 4, 7, 11, 14 },    // 0 Ebmaj9       G Bb D F
+        new[] { 9, 3, 7, 10, 14 },    // 1 Cm9          Eb G Bb D
+        new[] { 2, 3, 7, 10, 14 },    // 2 Fm9          Ab C Eb G
+        new[] { 7, 4, 10, 14, 21 },   // 3 Bb13         D Ab C G
+        new[] { 4, 3, 7, 10, 17 },    // 4 Gm7(11)      Bb D F C
+        new[] { 3, 4, 10, 14, 18 },   // 5 Gb7#11       Bb Fb Ab C (tritone sub for C7, into Fm)
+        new[] { 1, 4, 10, 14, 18 },   // 6 E7#11        G# D F# A# (tritone sub for Bb7, home)
+    };
+
     public static readonly MusicSong[] Songs =
     {
+        // ---------------- the original seven (tagged, given alternate progressions) ----------------
         new MusicSong {
-            name = "Solar Drift", mood = "Warm, floating Lydian pads; a slow arp and a breathy flute.",
-            root = 53, scale = Lydian, bpm = 74f, prog = new[] { 0, 1, 5, 4 }, battleProg = new[] { 5, 2, 1, 4 },
-            barsPerChord = 2, sevenths = true, padWave = 0, padBright = 1500f, padLevel = 1f,
+            name = "Solar Drift", mood = MusicMood.Wonder, desc = "Warm, floating Lydian pads; a slow arp and a breathy flute.",
+            root = 53, scale = Lydian, bpm = 74f, prog = new[] { 0, 1, 5, 4 }, altProg = new[] { 5, 4, 1, 0 }, battleProg = new[] { 5, 2, 1, 4 },
+            barsPerChord = 2, sevenths = true, padWave = 0, padBright = 1500f, padSweep = 0.35f, padLevel = 1f,
             bassPattern = 0, bassLevel = 0.9f, arpPattern = 0, arpRate = 2, arpLevel = 0.8f,
-            leadWave = 0, leadLevel = 0.9f, leadDensity = 0.45f, bellLevel = 0.7f, bellDensity = 0.4f,
+            leadWave = 0, leadLevel = 0.9f, leadDensity = 0.45f, bellLevel = 0.7f, bellDensity = 0.4f, airLevel = 0.25f,
             drumBase = 0f, reverb = 0.7f, delayMix = 0.35f },
 
         new MusicSong {
-            name = "Nebula Lounge", mood = "Lo-fi Dorian vamp: hollow keys, swung soft beat, e-piano licks.",
-            root = 57, scale = Dorian, bpm = 80f, prog = new[] { 0, 3, 6, 4 }, battleProg = new[] { 0, 6, 3, 4 },
+            name = "Nebula Lounge", mood = MusicMood.Groovy, desc = "Lo-fi Dorian vamp: hollow keys, a brushed swung beat, e-piano licks.",
+            root = 57, scale = Dorian, bpm = 80f, prog = new[] { 0, 3, 6, 4 }, altProg = new[] { 2, 6, 3, 3 }, battleProg = new[] { 0, 6, 3, 4 },
             barsPerChord = 1, sevenths = true, ninths = true, padWave = 1, padBright = 1000f, padLevel = 0.9f,
             bassPattern = 2, bassLevel = 1f, arpPattern = 3, arpRate = 4, arpLevel = 0.6f,
             leadWave = 1, leadLevel = 1f, leadDensity = 0.55f, bellLevel = 0.4f, bellDensity = 0.3f,
-            drumBase = 0.45f, swing = 0.18f, reverb = 0.45f, delayMix = 0.3f },
+            drumKit = 1, drumBase = 0.5f, swing = 0.18f, wow = 0.002f, reverb = 0.45f, delayMix = 0.3f },
 
         new MusicSong {
-            name = "Cold Orbit", mood = "Dark, slow Aeolian; deep pad, sparse glass bells, long echoes.",
-            root = 49, scale = Aeolian, bpm = 62f, prog = new[] { 0, 3, 5, 4 }, battleProg = new[] { 0, 5, 6, 0 },
-            barsPerChord = 2, sevenths = true, padWave = 0, padBright = 800f, padLevel = 1.05f,
-            bassPattern = 0, bassLevel = 1f, arpPattern = 2, arpRate = 4, arpLevel = 0.4f,
-            leadWave = 0, leadLevel = 0.6f, leadDensity = 0.3f, bellLevel = 1f, bellDensity = 0.6f,
+            name = "Cold Orbit", mood = MusicMood.Dark, desc = "Dark, slow Aeolian; deep pad, sparse glass bells, cold wind, long echoes.",
+            root = 49, scale = Aeolian, bpm = 62f, prog = new[] { 0, 3, 5, 4 }, altProg = new[] { 5, 6, 0, 0 }, battleProg = new[] { 0, 5, 6, 0 },
+            barsPerChord = 2, sevenths = true, padWave = 0, padBright = 800f, padSweep = 0.4f, padAttack = 1.4f, padRelease = 1.8f, padLevel = 1.05f,
+            bassWave = 1, bassPattern = 0, bassLevel = 1f, arpPattern = 2, arpRate = 4, arpLevel = 0.4f,
+            leadWave = 0, leadLevel = 0.6f, leadDensity = 0.3f, bellLevel = 1f, bellDensity = 0.6f, airLevel = 0.35f,
             drumBase = 0f, reverb = 0.85f, delayMix = 0.5f, battleFriendly = true },
 
         new MusicSong {
-            name = "Starlit Highway", mood = "Synthwave drive: octave bass, sixteenth arp, a square lead.",
-            root = 52, scale = Aeolian, bpm = 96f, prog = new[] { 0, 5, 2, 6 }, battleProg = new[] { 0, 6, 5, 4 },
+            name = "Starlit Highway", mood = MusicMood.Dark, desc = "Night-drive synthwave: octave bass, sixteenth arp, a square lead.",
+            root = 52, scale = Aeolian, bpm = 96f, prog = new[] { 0, 5, 2, 6 }, altProg = new[] { 3, 5, 6, 6 }, battleProg = new[] { 0, 6, 5, 4 },
             barsPerChord = 1, sevenths = false, padWave = 0, padBright = 1800f, padLevel = 0.85f,
             bassPattern = 3, bassLevel = 0.8f, arpPattern = 2, arpRate = 1, arpLevel = 0.75f,
             leadWave = 2, leadLevel = 0.8f, leadDensity = 0.5f, bellLevel = 0.3f, bellDensity = 0.25f,
-            drumBase = 0.3f, reverb = 0.55f, delayMix = 0.4f, battleFriendly = true },
+            drumBase = 0.3f, reverb = 0.55f, delayMix = 0.4f, lenMin = 130f, lenMax = 230f, battleFriendly = true },
 
         new MusicSong {
-            name = "Tidewater Moons", mood = "Gentle Mixolydian sway; root-fifth bass and a singing flute.",
-            root = 55, scale = Mixolydian, bpm = 70f, prog = new[] { 0, 6, 3, 0 }, battleProg = new[] { 4, 3, 6, 4 },
+            name = "Tidewater Moons", mood = MusicMood.Light, desc = "Gentle Mixolydian sway; root-fifth bass, a shaker and a singing flute.",
+            root = 55, scale = Mixolydian, bpm = 70f, prog = new[] { 0, 6, 3, 0 }, altProg = new[] { 3, 4, 0, 0 }, battleProg = new[] { 4, 3, 6, 4 },
             barsPerChord = 1, padWave = 1, padBright = 1300f, padLevel = 0.95f,
             bassPattern = 1, bassLevel = 0.9f, arpPattern = 1, arpRate = 2, arpLevel = 0.6f,
             leadWave = 0, leadLevel = 1.1f, leadDensity = 0.6f, bellLevel = 0.6f, bellDensity = 0.35f,
-            drumBase = 0.15f, swing = 0.1f, reverb = 0.6f, delayMix = 0.35f },
+            drumKit = 1, drumBase = 0.2f, swing = 0.1f, reverb = 0.6f, delayMix = 0.35f },
 
         new MusicSong {
-            name = "Aurora Glass", mood = "Very slow and open; glassy pad, add-9 shimmer, mostly bells.",
-            root = 51, scale = Ionian, bpm = 58f, prog = new[] { 0, 4, 5, 3 }, battleProg = new[] { 5, 3, 4, 5 },
-            barsPerChord = 2, ninths = true, padWave = 2, padBright = 2200f, padLevel = 1f,
-            bassPattern = 0, bassLevel = 0.7f, arpPattern = 3, arpRate = 4, arpLevel = 0.5f,
-            leadWave = 0, leadLevel = 0.5f, leadDensity = 0.25f, bellLevel = 1.2f, bellDensity = 0.9f,
-            drumBase = 0f, reverb = 0.9f, delayMix = 0.45f },
+            name = "Aurora Glass", mood = MusicMood.Slow, desc = "Very slow and open; glassy pad blooming chord into chord, add-9 shimmer.",
+            root = 51, scale = Ionian, bpm = 58f, prog = new[] { 0, 4, 5, 3 }, altProg = new[] { 3, 0, 4, 0 }, battleProg = new[] { 5, 3, 4, 5 },
+            barsPerChord = 2, ninths = true, padWave = 2, padBright = 2200f, padSweep = 0.4f, padAttack = 2.5f, padRelease = 2.5f, padLevel = 1f,
+            bassWave = 1, bassPattern = 0, bassLevel = 0.7f, arpPattern = 3, arpRate = 4, arpLevel = 0.5f,
+            leadWave = 0, leadLevel = 0.5f, leadDensity = 0.25f, bellLevel = 1.2f, bellDensity = 0.9f, airLevel = 0.3f,
+            drumBase = 0f, reverb = 0.9f, delayMix = 0.45f, lenMin = 170f, lenMax = 290f },
 
         new MusicSong {
-            name = "Deep Field", mood = "Dorian groove; walking bass, octave arp, e-piano, light beat.",
-            root = 59, scale = Dorian, bpm = 86f, prog = new[] { 0, 3, 0, 6 }, battleProg = new[] { 0, 2, 6, 0 },
+            name = "Deep Field", mood = MusicMood.Groovy, desc = "Dorian groove; walking bass, octave arp, e-piano, light beat.",
+            root = 59, scale = Dorian, bpm = 86f, prog = new[] { 0, 3, 0, 6 }, altProg = new[] { 6, 3, 2, 0 }, battleProg = new[] { 0, 2, 6, 0 },
             barsPerChord = 1, sevenths = true, padWave = 0, padBright = 1100f, padLevel = 0.9f,
             bassPattern = 4, bassLevel = 0.9f, arpPattern = 4, arpRate = 2, arpLevel = 0.75f,
             leadWave = 1, leadLevel = 0.9f, leadDensity = 0.45f, bellLevel = 0.5f, bellDensity = 0.3f,
             drumBase = 0.35f, swing = 0.08f, reverb = 0.5f, delayMix = 0.35f, battleFriendly = true },
+
+        // ---------------- LIGHT ----------------
+        new MusicSong {
+            name = "Kalimba Sunrise", mood = MusicMood.Light, desc = "Bright D major; kalimba up-and-down, soft shaker, a flute that comes and goes.",
+            root = 50, scale = Ionian, bpm = 92f, prog = new[] { 0, 3, 5, 4 }, altProg = new[] { 3, 4, 2, 5 }, battleProg = new[] { 5, 3, 0, 4 },
+            barsPerChord = 1, ninths = true, padWave = 1, padBright = 1400f, padLevel = 0.75f,
+            bassPattern = 1, bassLevel = 0.8f, arpWave = 2, arpPattern = 2, arpRate = 2, arpLevel = 1f,
+            leadWave = 0, leadLevel = 0.7f, leadDensity = 0.35f, bellLevel = 0.5f, bellDensity = 0.3f,
+            drumKit = 1, drumBase = 0.25f, swing = 0.06f, reverb = 0.5f, delayMix = 0.3f, lenMin = 140f, lenMax = 230f },
+
+        new MusicSong {
+            name = "Comet Tails", mood = MusicMood.Light, desc = "Playful A major; glass sixteenth arps, a plucked-string tune, quick and sparkly.",
+            root = 57, scale = Ionian, bpm = 104f, prog = new[] { 3, 0, 4, 5 }, altProg = new[] { 1, 4, 0, 0 }, battleProg = new[] { 5, 3, 4, 4 },
+            barsPerChord = 1, padWave = 2, padBright = 2400f, padLevel = 0.7f,
+            bassPattern = 2, bassLevel = 0.8f, arpWave = 1, arpPattern = 0, arpRate = 1, arpLevel = 0.55f,
+            leadWave = 3, leadLevel = 0.9f, leadDensity = 0.5f, bellLevel = 0.6f, bellDensity = 0.35f,
+            drumKit = 1, drumBase = 0.35f, reverb = 0.5f, delayMix = 0.35f, lenMin = 130f, lenMax = 210f },
+
+        // ---------------- GROOVY ----------------
+        new MusicSong {
+            name = "Marimba Bazaar", mood = MusicMood.Groovy, desc = "C Mixolydian market groove; marimba, lazy bass, swung shaker, string plucks.",
+            root = 48, scale = Mixolydian, bpm = 100f, prog = new[] { 0, 3, 6, 3 }, altProg = new[] { 4, 3, 0, 6 }, battleProg = new[] { 0, 6, 4, 0 },
+            barsPerChord = 1, sevenths = true, padWave = 1, padBright = 1100f, padLevel = 0.7f,
+            bassPattern = 6, bassLevel = 1f, arpWave = 3, arpPattern = 3, arpRate = 2, arpLevel = 1f,
+            leadWave = 3, leadLevel = 0.8f, leadDensity = 0.4f, bellLevel = 0.3f, bellDensity = 0.2f,
+            drumKit = 1, drumBase = 0.55f, swing = 0.14f, reverb = 0.4f, delayMix = 0.25f, lenMin = 140f, lenMax = 230f },
+
+        new MusicSong {
+            name = "Ember Lofi", mood = MusicMood.Groovy, desc = "F Dorian lo-fi beat; warm sub, tape-wobbly e-piano, plucked strings.",
+            root = 53, scale = Dorian, bpm = 76f, prog = new[] { 0, 2, 3, 6 }, altProg = new[] { 3, 2, 1, 0 }, battleProg = new[] { 0, 6, 3, 4 },
+            barsPerChord = 1, sevenths = true, ninths = true, padWave = 0, padBright = 900f, padSweep = 0.4f, padLevel = 0.85f,
+            bassWave = 1, bassPattern = 2, bassLevel = 1f, arpWave = 4, arpPattern = 3, arpRate = 4, arpLevel = 0.6f,
+            leadWave = 1, leadLevel = 0.95f, leadDensity = 0.5f, bellLevel = 0.35f, bellDensity = 0.2f,
+            drumKit = 1, drumBase = 0.65f, swing = 0.2f, wow = 0.003f, reverb = 0.45f, delayMix = 0.3f,
+            lenMin = 150f, lenMax = 240f, battleFriendly = true },
+
+        // ---------------- DARK ----------------
+        new MusicSong {
+            name = "Abyssal Choir", mood = MusicMood.Dark, desc = "D Phrygian; a slow breathing choir, sub drone, distant metal swells.",
+            root = 50, scale = Phrygian, bpm = 56f, prog = new[] { 0, 1, 0, 6 }, altProg = new[] { 5, 1, 3, 0 }, battleProg = new[] { 0, 1, 5, 6 },
+            barsPerChord = 2, padWave = 3, padBright = 1600f, padSweep = 0.3f, padAttack = 2f, padRelease = 2.2f, padLevel = 1f,
+            bassWave = 1, bassPattern = 5, bassLevel = 0.9f, arpPattern = 2, arpRate = 4, arpLevel = 0.25f,
+            leadWave = 4, leadLevel = 0.5f, leadDensity = 0.25f, bellWave = 1, bellLevel = 0.9f, bellDensity = 0.5f, airLevel = 0.5f,
+            drumBase = 0f, reverb = 0.85f, delayMix = 0.4f, lenMin = 170f, lenMax = 280f, battleFriendly = true },
+
+        new MusicSong {
+            name = "Rust Moon", mood = MusicMood.Dark, desc = "G minor, slow-sweeping dark pad, falling string plucks, a soft brushed pulse.",
+            root = 55, scale = Aeolian, bpm = 68f, prog = new[] { 0, 5, 3, 4 }, altProg = new[] { 0, 6, 5, 6 }, battleProg = new[] { 0, 5, 6, 4 },
+            barsPerChord = 2, sevenths = true, padWave = 0, padBright = 700f, padSweep = 0.6f, padLevel = 1f,
+            bassWave = 1, bassPattern = 1, bassLevel = 0.95f, arpWave = 4, arpPattern = 1, arpRate = 2, arpLevel = 0.8f,
+            leadWave = 0, leadLevel = 0.6f, leadDensity = 0.3f, bellWave = 1, bellLevel = 0.7f, bellDensity = 0.35f, airLevel = 0.25f,
+            drumKit = 1, drumBase = 0.25f, swing = 0.1f, reverb = 0.7f, delayMix = 0.45f, lenMin = 150f, lenMax = 260f, battleFriendly = true },
+
+        // ---------------- SLOW / BLENDING ----------------
+        new MusicSong {
+            name = "Glacier Breath", mood = MusicMood.Slow, desc = "E Lydian; glass chords that take seconds to bloom and melt into each other.",
+            root = 52, scale = Lydian, bpm = 52f, prog = new[] { 0, 1, 4, 5 }, altProg = new[] { 0, 1, 0, 1 }, battleProg = new[] { 5, 1, 4, 5 },
+            barsPerChord = 4, ninths = true, padWave = 2, padBright = 2000f, padSweep = 0.5f, padAttack = 3.5f, padRelease = 3f, padLevel = 1f,
+            bassWave = 1, bassPattern = 5, bassLevel = 0.7f, arpWave = 1, arpPattern = 3, arpRate = 4, arpLevel = 0.3f,
+            leadWave = 4, leadLevel = 0.45f, leadDensity = 0.18f, bellLevel = 0.8f, bellDensity = 0.45f, airLevel = 0.6f,
+            drumBase = 0f, reverb = 0.95f, delayMix = 0.5f, lenMin = 200f, lenMax = 300f, segueOut = true },
+
+        new MusicSong {
+            name = "Drifting Continents", mood = MusicMood.Slow, desc = "A-flat major choir pads on long tides; a far kalimba, slow metal swells.",
+            root = 56, scale = Ionian, bpm = 50f, prog = new[] { 0, 3, 5, 3 }, altProg = new[] { 5, 4, 3, 0 }, battleProg = new[] { 5, 3, 4, 5 },
+            barsPerChord = 4, sevenths = true, padWave = 3, padBright = 1300f, padSweep = 0.5f, padAttack = 4f, padRelease = 3.5f, padLevel = 1f,
+            bassWave = 1, bassPattern = 5, bassLevel = 0.75f, arpWave = 2, arpPattern = 3, arpRate = 4, arpLevel = 0.35f,
+            leadWave = 0, leadLevel = 0.4f, leadDensity = 0.15f, bellWave = 1, bellLevel = 0.6f, bellDensity = 0.35f, airLevel = 0.45f,
+            drumBase = 0f, reverb = 0.9f, delayMix = 0.45f, lenMin = 200f, lenMax = 300f, segueOut = true },
+
+        // ---------------- WONDER ----------------
+        new MusicSong {
+            name = "First Light", mood = MusicMood.Wonder, desc = "C Lydian discovery: wide swelling pad, glass arps, bells everywhere.",
+            root = 48, scale = Lydian, bpm = 66f, prog = new[] { 0, 2, 1, 4 }, altProg = new[] { 5, 1, 0, 4 }, battleProg = new[] { 5, 2, 1, 4 },
+            barsPerChord = 2, sevenths = true, ninths = true, padWave = 0, padBright = 2000f, padSweep = 0.45f, padAttack = 1.6f, padRelease = 2f, padLevel = 0.95f,
+            bassPattern = 0, bassLevel = 0.85f, arpWave = 1, arpPattern = 2, arpRate = 1, arpLevel = 0.45f,
+            leadWave = 0, leadLevel = 0.85f, leadDensity = 0.4f, bellLevel = 1f, bellDensity = 0.6f, airLevel = 0.4f,
+            drumBase = 0f, reverb = 0.85f, delayMix = 0.45f, lenMin = 160f, lenMax = 270f },
+
+        new MusicSong {
+            name = "Vast Horizon", mood = MusicMood.Wonder, desc = "B-flat major; choir swells rising IV-V-I, plucked strings, a heartbeat drum.",
+            root = 58, scale = Ionian, bpm = 60f, prog = new[] { 3, 4, 0, 0 }, altProg = new[] { 5, 3, 0, 4 }, battleProg = new[] { 5, 3, 4, 4 },
+            barsPerChord = 2, sevenths = true, padWave = 3, padBright = 1800f, padSweep = 0.35f, padAttack = 2f, padRelease = 2.4f, padLevel = 0.9f,
+            bassWave = 1, bassPattern = 1, bassLevel = 0.9f, arpWave = 4, arpPattern = 0, arpRate = 2, arpLevel = 0.55f,
+            leadWave = 4, leadLevel = 0.6f, leadDensity = 0.3f, bellWave = 1, bellLevel = 0.7f, bellDensity = 0.4f, airLevel = 0.35f,
+            drumKit = 1, drumBase = 0.12f, reverb = 0.9f, delayMix = 0.4f, lenMin = 170f, lenMax = 280f },
+
+        // ---------------- JAZZ ----------------
+        new MusicSong {
+            name = "Saturn Lounge", mood = MusicMood.Jazz, desc = "Space jazz in C: ii-V-I with a tritone sub, Rhodes comping, walking upright, brushes, vibes.",
+            root = 48, scale = Ionian, bpm = 104f, chords = SaturnChords,
+            prog = new[] { 0, 1, 2, 3, 0, 4, 2, 3 }, altProg = new[] { 0, 5, 0, 6 }, battleProg = new[] { 0, 4, 0, 4 },
+            barsPerChord = 1, padWave = 5, padBright = 2600f, padSweep = 0.15f, padLevel = 0.9f,
+            bassWave = 2, bassPattern = 7, bassLevel = 1f, arpLevel = 0f,
+            leadWave = 5, leadLevel = 0.9f, leadDensity = 0.45f, bellLevel = 0.35f, bellDensity = 0.2f, airLevel = 0.3f,
+            drumKit = 2, drumBase = 0.6f, swing8 = 0.62f, jazz = true, reverb = 0.6f, delayMix = 0.18f, lenMin = 150f, lenMax = 250f },
+
+        new MusicSong {
+            name = "Nebula Ballad", mood = MusicMood.Jazz, desc = "Slow jazz ballad in E-flat: lush ninths and tritone subs, sparse Rhodes, vibes, a starry wash.",
+            root = 51, scale = Ionian, bpm = 64f, chords = BalladChords,
+            prog = new[] { 0, 1, 2, 3, 4, 5, 2, 6 }, altProg = new[] { 2, 6, 0, 0 }, battleProg = new[] { 2, 6, 2, 6 },
+            barsPerChord = 1, padWave = 5, padBright = 2000f, padSweep = 0.15f, padLevel = 0.85f,
+            bassWave = 2, bassPattern = 8, bassLevel = 0.95f, arpLevel = 0f,
+            leadWave = 5, leadLevel = 0.8f, leadDensity = 0.35f, bellLevel = 0.5f, bellDensity = 0.3f, airLevel = 0.45f,
+            drumKit = 2, drumBase = 0.35f, swing8 = 0.6f, jazz = true, reverb = 0.8f, delayMix = 0.25f, lenMin = 170f, lenMax = 280f },
     };
 
     /// Bass patterns: 16 sixteenth steps. -1 rest, 0 root, 1 fifth, 2 octave, 3 third.
+    /// 5 (drone), 7 (walk) and 8 (ballad) are played by code in Band.BassStep; their rows are unused.
     public static readonly int[][] BassPatterns =
     {
         new[] { 0,-1,-1,-1, -1,-1,-1,-1, -1,-1,-1,-1, -1,-1,-1,-1 },   // 0 whole notes
@@ -167,8 +324,30 @@ public class MusicDirector : MonoBehaviour
         new[] { 0,-1,-1,-1, -1,-1, 0,-1, -1,-1, 1,-1, -1,-1, 2,-1 },   // 2 lo-fi syncopation
         new[] { 0,-1, 2,-1,  0,-1, 2,-1,  0,-1, 2,-1,  0,-1, 2,-1 },   // 3 octave eighths
         new[] { 0,-1,-1,-1,  3,-1,-1,-1,  1,-1,-1,-1,  2,-1,-1,-1 },   // 4 walking quarters
+        new[] { 0,-1,-1,-1, -1,-1,-1,-1, -1,-1,-1,-1, -1,-1,-1,-1 },   // 5 drone (once per chord)
+        new[] { 0,-1,-1,-1, -1,-1,-1, 0, -1,-1, 1,-1, -1,-1,-1,-1 },   // 6 lazy groove
+        new[] { 0,-1,-1,-1,  0,-1,-1,-1,  0,-1,-1,-1,  0,-1,-1,-1 },   // 7 jazz walk
+        new[] { 0,-1,-1,-1, -1,-1,-1,-1,  1,-1,-1,-1, -1,-1,-1,-1 },   // 8 ballad two-feel
     };
-    static readonly float[] BassGate = { 14f, 7f, 3f, 1.5f, 3.4f };   // sustain length, in sixteenths
+    static readonly float[] BassGate = { 14f, 7f, 3f, 1.5f, 3.4f, 14f, 2.5f, 3.4f, 7f };   // sustain, in sixteenths
+
+    // Rhodes comping rhythms: bit n = strike on sixteenth n (6 and 14 are the swung "and" of 2 and 4).
+    static readonly int[] CompSwing = { (1 << 6), (1 << 6) | (1 << 14), (1 << 10), (1 << 4) | (1 << 12), (1 << 0) | (1 << 6), (1 << 14), (1 << 0) | (1 << 10) };
+    static readonly int[] CompBallad = { 0, (1 << 0), (1 << 8), (1 << 14), (1 << 10) };
+
+    static string MoodName(MusicMood m)
+    {
+        switch (m)
+        {
+            case MusicMood.Light: return "Light";
+            case MusicMood.Dark: return "Dark";
+            case MusicMood.Slow: return "Slow";
+            case MusicMood.Groovy: return "Groovy";
+            case MusicMood.Wonder: return "Wonder";
+            case MusicMood.Jazz: return "Jazz";
+        }
+        return "";
+    }
 
     // ============================================================================================
     // SETTINGS (persisted)
@@ -214,10 +393,14 @@ public class MusicDirector : MonoBehaviour
     Phase phase = Phase.Starting;
     float phaseTimer;
     int lastSong = -1;
+    MusicMood lastMood;
+    bool haveLastMood;
     readonly List<int> bag = new List<int>();
     bool shortGapNext;
+    bool segueArmed;          // this song should crossfade into the next one when its outro starts
+    int[] keyMask;            // per song: the 12-bit pitch-class set of its scale
 
-    /// What is playing now, for the Settings window. Constant strings, so reading it never allocates.
+    /// What is playing now ("Name (Mood)"), for the Settings window. Constant strings: never allocates.
     public static string NowPlaying
     {
         get
@@ -225,7 +408,8 @@ public class MusicDirector : MonoBehaviour
             var d = Instance;
             if (d == null) return "-";
             if (d.phase != Phase.Playing || d.lastSong < 0) return "(silence between tracks)";
-            return Songs[d.lastSong].name;
+            var s = Songs[d.lastSong];
+            return s.display != null ? s.display : s.name;
         }
     }
 
@@ -241,11 +425,12 @@ public class MusicDirector : MonoBehaviour
     volatile float outTarget;
     volatile float intensityTarget;
     volatile int reqSong, reqSeed;
-    volatile bool reqFast;
+    volatile bool reqFast, reqSegue;
     volatile int reqSerial;
     volatile int stopSerial = -1;
     // ---- audio -> main ----
     volatile int finishedSerial;
+    volatile int outroSerial = -1;
 
     public static void Create()
     {
@@ -262,6 +447,7 @@ public class MusicDirector : MonoBehaviour
         if (d == null) return;
         if (d.phase == Phase.Playing)
         {
+            d.segueArmed = false;
             d.stopSerial = d.reqSerial;
             d.shortGapNext = true;
         }
@@ -283,6 +469,7 @@ public class MusicDirector : MonoBehaviour
         sr = AudioSettings.outputSampleRate;
         if (sr < 8000f) sr = 48000f;
         BuildTables();
+        BuildSongInfo();
         AllocateDsp();
 
         var src = gameObject.AddComponent<AudioSource>();
@@ -295,12 +482,24 @@ public class MusicDirector : MonoBehaviour
         src.clip = AudioClip.Create("musicCarrier", 1024, 2, (int)sr, false);
         src.Play();
 
-        rng = (uint)Random.Range(1, int.MaxValue);
         ready = true;
 
         // Let the game settle before the first song.
         phase = Phase.Starting;
         phaseTimer = Random.Range(6f, 12f);
+    }
+
+    void BuildSongInfo()
+    {
+        keyMask = new int[Songs.Length];
+        for (int i = 0; i < Songs.Length; i++)
+        {
+            var s = Songs[i];
+            if (s.display == null) s.display = s.name + " (" + MoodName(s.mood) + ")";
+            int m = 0;
+            for (int k = 0; k < s.scale.Length; k++) m |= 1 << (((s.root + s.scale[k]) % 12 + 12) % 12);
+            keyMask[i] = m;
+        }
     }
 
     void OnApplicationQuit() { try { PlayerPrefs.Save(); } catch { } }
@@ -335,6 +534,13 @@ public class MusicDirector : MonoBehaviour
                     phaseTimer = shortGapNext ? Random.Range(1.5f, 3f) : Random.Range(20f, 60f);
                     shortGapNext = false;
                 }
+                else if (segueArmed && outroSerial == reqSerial)
+                {
+                    // The outro has begun: crossfade into a song in a neighbouring key, if there is one.
+                    segueArmed = false;
+                    int nx = PickSegue();
+                    if (nx >= 0) StartSong(nx, false, true);
+                }
                 break;
             case Phase.Gap:
                 phaseTimer -= dt;
@@ -346,12 +552,28 @@ public class MusicDirector : MonoBehaviour
     void StartNext(bool battle)
     {
         int next = battle ? PickBattleSong() : PickFromBag();
+        StartSong(next, battle, false);
+    }
+
+    void StartSong(int next, bool fast, bool segue)
+    {
+        var s = Songs[next];
         lastSong = next;
+        lastMood = s.mood;
+        haveLastMood = true;
+        float segueChance = s.mood == MusicMood.Slow || s.mood == MusicMood.Wonder ? 0.35f : 0.15f;
+        segueArmed = !fast && (s.segueOut || Random.value < segueChance);
         reqSong = next;
         reqSeed = Random.Range(1, int.MaxValue);
-        reqFast = battle;
+        reqFast = fast;
+        reqSegue = segue;
         reqSerial = reqSerial + 1;   // last: the audio thread acts on the serial
         phase = Phase.Playing;
+    }
+
+    bool MoodOk(int i)
+    {
+        return i != lastSong && (!haveLastMood || Songs[i].mood != lastMood);
     }
 
     int PickFromBag()
@@ -364,12 +586,59 @@ public class MusicDirector : MonoBehaviour
                 int j = Random.Range(0, i + 1);
                 int t = bag[i]; bag[i] = bag[j]; bag[j] = t;
             }
-            // No immediate repeat across a reshuffle.
-            if (bag.Count > 1 && bag[0] == lastSong) { int t0 = bag[0]; bag[0] = bag[1]; bag[1] = t0; }
+        }
+        // First song in the shuffled bag that is neither the last song nor the last mood.
+        for (int i = 0; i < bag.Count; i++)
+        {
+            int c = bag[i];
+            if (!MoodOk(c)) continue;
+            bag.RemoveAt(i);
+            return c;
+        }
+        // The bag's leftovers all share the last mood: borrow any other song (the bag keeps its own).
+        int count = 0;
+        for (int i = 0; i < Songs.Length; i++) if (MoodOk(i)) count++;
+        if (count > 0)
+        {
+            int k = Random.Range(0, count);
+            for (int i = 0; i < Songs.Length; i++)
+            {
+                if (!MoodOk(i)) continue;
+                if (k == 0) return i;
+                k--;
+            }
         }
         int pick = bag[0];
         bag.RemoveAt(0);
         return pick;
+    }
+
+    static int Bits(int m) { int n = 0; while (m != 0) { n += m & 1; m >>= 1; } return n; }
+
+    /// A song that can crossfade over the current one: another mood, and a key sharing at least 6 of 7
+    /// notes (the same or a neighbouring key signature), so the overlap never clashes. -1 if none.
+    int PickSegue()
+    {
+        if (lastSong < 0) return -1;
+        int km = keyMask[lastSong];
+        for (int i = 0; i < bag.Count; i++)
+        {
+            int c = bag[i];
+            if (!MoodOk(c) || Bits(keyMask[c] & km) < 6) continue;
+            bag.RemoveAt(i);
+            return c;
+        }
+        int count = 0;
+        for (int i = 0; i < Songs.Length; i++) if (MoodOk(i) && Bits(keyMask[i] & km) >= 6) count++;
+        if (count == 0) return -1;
+        int k = Random.Range(0, count);
+        for (int i = 0; i < Songs.Length; i++)
+        {
+            if (!MoodOk(i) || Bits(keyMask[i] & km) < 6) continue;
+            if (k == 0) { bag.Remove(i); return i; }
+            k--;
+        }
+        return -1;
     }
 
     int PickBattleSong()
@@ -461,7 +730,6 @@ public class MusicDirector : MonoBehaviour
     // ============================================================================================
     float sr = 48000f;
     volatile bool ready;
-    uint rng = 12345u;
 
     const int TableSize = 4096;
     static float[] sineTab;
@@ -517,18 +785,28 @@ public class MusicDirector : MonoBehaviour
         return x * (27f + x2) / (27f + 9f * x2);
     }
 
+    /// Flush values too small to hear to zero, so decaying feedback never reaches denormals.
+    static float Dn(float x) { return (x < 1e-15f && x > -1e-15f) ? 0f : x; }
+
     static float Hz(int midi) { return midiHz[midi < 0 ? 0 : (midi > 127 ? 127 : midi)]; }
 
-    uint NextU() { uint x = rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; rng = x; return x; }
-    float Rand() { return (NextU() >> 8) * (1f / 16777216f); }
-    int RandInt(int n) { return n <= 1 ? 0 : (int)(Rand() * n) % n; }
-    float Noise() { return Rand() * 2f - 1f; }
+    static int Mod(int a, int m) { int r = a % m; return r < 0 ? r + m : r; }
+
+    static int Fold(int n, int lo)
+    {
+        while (n < lo) n += 12;
+        while (n >= lo + 12) n -= 12;
+        return n;
+    }
 
     static float Smooth(float a, float b, float x)
     {
         float t = Mathf.Clamp01((x - a) / (b - a));
         return t * t * (3f - 2f * t);
     }
+
+    static float Decay(float seconds, float rate) { return Mathf.Exp(-1f / Mathf.Max(1f, seconds * rate)); }
+    static float Glide(float seconds, float rate) { return 1f - Mathf.Exp(-1f / Mathf.Max(1f, seconds * rate)); }
 
     // ---- Envelope: linear attack, exponential decay/release. Retriggering starts from the current
     // level, never from zero, so a re-struck note can't click. ----
@@ -597,93 +875,40 @@ public class MusicDirector : MonoBehaviour
         }
     }
 
-    // ---- song state ----
-    MusicSong song;
-    int curSerial;
-    bool playing, stopping, fastStart;
-    float songGain, songGainTarget, songGainRate;
-    float stepLeft, baseStepSamples;
-    int stepInBar, barInSection, barInSong, secIdx, secCount;
-    readonly int[] secType = new int[16];
-    readonly int[] secBars = new int[16];
+    // Section kinds and their layer mix: pad, bass, arp, lead, bell, drums, air.
     const int SecIntro = 0, SecBuild = 1, SecFull = 2, SecBreak = 3, SecLift = 4, SecOutro = 5;
-    // pad, bass, arp, lead, bell, drums
     static readonly float[,] SecMix =
     {
-        { 0.8f, 0.0f,  0.3f, 0.0f, 0.6f, 0.0f },   // intro
-        { 1.0f, 0.8f,  0.6f, 0.35f, 0.5f, 0.5f },  // build
-        { 1.0f, 1.0f,  1.0f, 1.0f, 0.6f, 1.0f },   // full
-        { 0.9f, 0.25f, 0.2f, 0.7f, 1.0f, 0.0f },   // break
-        { 1.0f, 1.0f,  1.0f, 0.8f, 1.0f, 1.0f },   // lift
-        { 0.9f, 0.4f,  0.3f, 0.0f, 0.7f, 0.0f },   // outro
+        { 0.8f, 0.0f,  0.3f, 0.0f,  0.6f, 0.0f, 1.0f },   // intro
+        { 1.0f, 0.8f,  0.6f, 0.35f, 0.5f, 0.5f, 0.7f },   // build
+        { 1.0f, 1.0f,  1.0f, 1.0f,  0.6f, 1.0f, 0.5f },   // full
+        { 0.9f, 0.25f, 0.2f, 0.7f,  1.0f, 0.0f, 1.0f },   // break
+        { 1.0f, 1.0f,  1.0f, 0.8f,  1.0f, 1.0f, 0.8f },   // lift
+        { 0.9f, 0.4f,  0.3f, 0.0f,  0.7f, 0.0f, 1.0f },   // outro
     };
-    readonly float[] lvl = new float[7];      // current: pad bass arp lead bell drum pulse
-    readonly float[] lvlTgt = new float[7];
-    float layerCoef;
-
-    int tonic, padLo, bassLo, chordDeg = int.MinValue;
-    bool battleBar;
-    float intensity;
-    float tempoJitter = 1f;
-
-    // pad: 2 banks x 4 voices x 2 oscillators
-    readonly float[] padF = new float[8];
-    readonly float[] padP = new float[16];
-    readonly Env[] padEnv = { new Env(), new Env() };
-    int padBank;
-    float padLpL1, padLpL2, padLpR1, padLpR2;
-    float lfoA, lfoB, lfoC;
-
-    Voice bass, pulse, arp, lead;
-    readonly Voice[] bells = new Voice[3];
-    int bellNext;
-
-    readonly int[] arpNotes = new int[8];
-    int arpPos, arpDir = 1, arpCount;
-    readonly int[] bellNotes = new int[5];
-
-    // melody: two 2-bar phrases of sixteenths, as scale degrees above the melody tonic
     const int Rest = -1000;
-    readonly int[] phraseA = new int[32], lenA = new int[32];
-    readonly int[] phraseB = new int[32], lenB = new int[32];
-    int melTonic;
+    const int NumLayers = 8;   // pad bass arp lead bell drum pulse air
 
-    // drums
-    float kickAmp, kickPitch, kickPhase, kickDecay, kickPitchDecay;
-    float snAmp, snTone, snPhase, snDecay, snToneDecay, snLp1, snLp2;
-    float hatAmp, hatDecay, hatLp;
+    // ---- director-level audio state ----
+    Band[] bands;
+    int curSerial;
+    float intensity;
+    float outGain;
+    int silentSamples;
 
-    // fx
-    float[] delL, delR;
-    int delPos, delLen;
-    float delFbLpL, delFbLpR;
+    // shared reverb
     float[][] revLines;
     readonly int[] revPos = new int[4];
     readonly float[] revDamp = new float[4];
     float[] ap1, ap2;
     int ap1Pos, ap2Pos;
-    float revG, revWet;
-
-    float outGain;
-    int silentSamples;
+    float revG = 0.86f, revWet = 0.4f, revGTgt = 0.86f, revWetTgt = 0.4f;
 
     void AllocateDsp()
     {
-        bass = new Voice(); pulse = new Voice(); arp = new Voice(); lead = new Voice();
-        for (int i = 0; i < bells.Length; i++) bells[i] = new Voice();
-
-        bass.env.Set(0.01f, 0.35f, 0.7f, 0.25f, sr);
-        pulse.env.Set(0.004f, 0.12f, 0.35f, 0.07f, sr);
-        arp.env.Set(0.004f, 0.28f, 0f, 0.2f, sr);
-        lead.env.Set(0.06f, 0.5f, 0.6f, 0.35f, sr);
-        for (int i = 0; i < bells.Length; i++) bells[i].env.Set(0.002f, 2.4f, 0f, 1.2f, sr);
-        padEnv[0].Set(0.9f, 1f, 1f, 1.4f, sr);
-        padEnv[1].Set(0.9f, 1f, 1f, 1.4f, sr);
-
-        int dmax = (int)(sr * 2f) + 2;
-        delL = new float[dmax];
-        delR = new float[dmax];
-        delLen = (int)(sr * 0.5f);
+        bands = new Band[2];
+        bands[0] = new Band(sr);
+        bands[1] = new Band(sr);
 
         float k = sr / 44100f;
         int[] lens = { 2203, 2647, 3001, 3469 };
@@ -691,350 +916,25 @@ public class MusicDirector : MonoBehaviour
         for (int i = 0; i < 4; i++) revLines[i] = new float[Mathf.Max(16, (int)(lens[i] * k * 1.25f))];
         ap1 = new float[Mathf.Max(8, (int)(347 * k))];
         ap2 = new float[Mathf.Max(8, (int)(113 * k))];
-
-        layerCoef = 1f - Mathf.Exp(-1f / (sr * 2.5f));
-        kickDecay = Mathf.Exp(-1f / (sr * 0.16f));
-        kickPitchDecay = Mathf.Exp(-1f / (sr * 0.03f));
-        snDecay = Mathf.Exp(-1f / (sr * 0.09f));
-        snToneDecay = Mathf.Exp(-1f / (sr * 0.05f));
-        hatDecay = Mathf.Exp(-1f / (sr * 0.03f));
-        revG = 0.86f; revWet = 0.4f;
     }
 
-    // Called on the audio thread when a new serial arrives. Everything here writes preallocated state.
-    void BeginSong(int index, int seed, bool fast)
+    // Audio thread: a new serial arrived. Put the song on an idle band (or the older one).
+    void StartBand(int index, int seed, bool fast, bool segue, int serial)
     {
         if (index < 0 || index >= Songs.Length) index = 0;
-        song = Songs[index];
-        rng = (uint)(seed == 0 ? 1 : seed);
-        fastStart = fast;
-
-        tonic = song.root;
-        padLo = 50 + (((song.root - 50) % 12) + 12) % 12;
-        bassLo = 33 + (((song.root - 33) % 12) + 12) % 12;
-        melTonic = padLo + 12;
-
-        tempoJitter = 0.97f + Rand() * 0.06f;
-        baseStepSamples = sr * 60f / (song.bpm * tempoJitter * 4f);
-
-        // Delay: a dotted eighth, fixed for the whole song (moving it would bend the echoes).
-        delLen = Mathf.Clamp((int)(baseStepSamples * 3f), 64, delL.Length - 2);
-        revG = Mathf.Lerp(0.82f, 0.915f, song.reverb);
-        revWet = Mathf.Lerp(0.25f, 0.6f, song.reverb);
-
-        // Lead character.
-        switch (song.leadWave)
-        {
-            case 1: lead.env.Set(0.005f, 0.9f, 0.25f, 0.4f, sr); lead.glide = 1f; break;
-            case 2: lead.env.Set(0.02f, 0.4f, 0.55f, 0.3f, sr); lead.glide = 1f - Mathf.Exp(-1f / (sr * 0.03f)); break;
-            default: lead.env.Set(0.08f, 0.6f, 0.65f, 0.45f, sr); lead.glide = 1f - Mathf.Exp(-1f / (sr * 0.05f)); break;
-        }
-
-        PlanSections();
-        secIdx = 0; barInSection = 0; barInSong = 0; stepInBar = 0;
-        stepLeft = 0f;
-        chordDeg = int.MinValue;
-        arpPos = 0; arpDir = 1; arpCount = 0;
-        battleBar = false;
-
-        playing = true;
-        stopping = false;
-        songGain = 0f;
-        songGainTarget = 1f;
-        songGainRate = 1f / (sr * (fast ? 2.5f : 9f));
-        GeneratePhrases();
-    }
-
-    void PlanSections()
-    {
-        int n = 0;
-        if (!fastStart) { secType[n] = SecIntro; secBars[n] = Rand() < 0.5f ? 4 : 8; n++; }
-        secType[n] = SecBuild; secBars[n] = fastStart ? 4 : 8; n++;
-        secType[n] = SecFull; secBars[n] = Rand() < 0.5f ? 8 : 16; n++;
-        secType[n] = SecBreak; secBars[n] = 8; n++;
-        secType[n] = Rand() < 0.5f ? SecLift : SecFull; secBars[n] = Rand() < 0.5f ? 8 : 16; n++;
-        if (Rand() < 0.65f)
-        {
-            secType[n] = SecBreak; secBars[n] = Rand() < 0.5f ? 4 : 8; n++;
-            secType[n] = SecFull; secBars[n] = 8; n++;
-        }
-        if (Rand() < 0.4f) { secType[n] = SecLift; secBars[n] = 8; n++; }
-        secType[n] = SecOutro; secBars[n] = 8; n++;
-        secCount = n;
-    }
-
-    // Two seeded 2-bar phrases. A random walk in the scale with a rhythm vocabulary; strong beats are
-    // pulled onto chord tones at play time, so they always fit whatever chord is under them.
-    void GeneratePhrases()
-    {
-        MakePhrase(phraseA, lenA);
-        MakePhrase(phraseB, lenB);
-    }
-
-    void MakePhrase(int[] notes, int[] lens)
-    {
-        for (int i = 0; i < 32; i++) { notes[i] = Rest; lens[i] = 0; }
-        float dens = song != null ? song.leadDensity : 0.5f;
-        int d = 2 + RandInt(5);
-        int st = 0;
-        while (st < 32)
-        {
-            if (Rand() > dens) { st += 4 - (st % 4); continue; }   // rest to the next beat
-
-            float r = Rand();
-            int len = r < 0.32f ? 4 : r < 0.58f ? 2 : r < 0.78f ? 8 : r < 0.9f ? 6 : 3;
-            if (len > 32 - st) len = 32 - st;
-
-            float m = Rand();
-            int move = m < 0.24f ? -1 : m < 0.48f ? 1 : m < 0.6f ? -2 : m < 0.72f ? 2 : m < 0.8f ? 0 : m < 0.9f ? 3 : -3;
-            d += move;
-            if (d < -2) d = -2 + (-2 - d);
-            if (d > 10) d = 10 - (d - 10);
-
-            notes[st] = d;
-            lens[st] = len;
-            st += len;
-        }
-    }
-
-    int NoteOfDegree(int deg)
-    {
-        int oct = deg >= 0 ? deg / 7 : -((6 - deg) / 7);
-        int idx = deg - oct * 7;
-        return tonic + 12 * oct + song.scale[idx];
-    }
-
-    static int Fold(int n, int lo)
-    {
-        while (n < lo) n += 12;
-        while (n >= lo + 12) n -= 12;
-        return n;
-    }
-
-    int MelNote(int deg)
-    {
-        int oct = deg >= 0 ? deg / 7 : -((6 - deg) / 7);
-        int idx = deg - oct * 7;
-        return Fold(tonic, melTonic) + 12 * oct + song.scale[idx];
-    }
-
-    void SetChord(int deg)
-    {
-        chordDeg = deg;
-        int top = song.sevenths ? deg + 6 : deg + 7;
-
-        // New chord on the other pad bank; the old one releases underneath it.
-        int nb = 1 - padBank;
-        padEnv[padBank].Off();
-        padBank = nb;
-        padF[nb * 4 + 0] = Hz(Fold(NoteOfDegree(deg), padLo));
-        padF[nb * 4 + 1] = Hz(Fold(NoteOfDegree(deg + 2), padLo));
-        padF[nb * 4 + 2] = Hz(Fold(NoteOfDegree(deg + 4), padLo));
-        padF[nb * 4 + 3] = Hz(Fold(NoteOfDegree(top), padLo) + (song.sevenths ? 0 : 12));
-        padEnv[nb].On();
-
-        // Arp: four chord tones over two octaves, sorted.
-        int t0 = Fold(NoteOfDegree(deg), padLo + 12);
-        int t1 = Fold(NoteOfDegree(deg + 2), padLo + 12);
-        int t2 = Fold(NoteOfDegree(deg + 4), padLo + 12);
-        int t3 = Fold(NoteOfDegree(song.ninths ? deg + 8 : top), padLo + 12);
-        arpNotes[0] = t0; arpNotes[1] = t1; arpNotes[2] = t2; arpNotes[3] = t3;
-        for (int i = 1; i < 4; i++)
-        {
-            int v = arpNotes[i], j = i - 1;
-            while (j >= 0 && arpNotes[j] > v) { arpNotes[j + 1] = arpNotes[j]; j--; }
-            arpNotes[j + 1] = v;
-        }
-        for (int i = 0; i < 4; i++) arpNotes[i + 4] = arpNotes[i] + 12;
-
-        bellNotes[0] = Fold(NoteOfDegree(deg), padLo + 24);
-        bellNotes[1] = Fold(NoteOfDegree(deg + 2), padLo + 24);
-        bellNotes[2] = Fold(NoteOfDegree(deg + 4), padLo + 24);
-        bellNotes[3] = Fold(NoteOfDegree(deg + 8), padLo + 24);
-        bellNotes[4] = Fold(NoteOfDegree(deg), padLo + 24) + 12;
-    }
-
-    float StepLen(int stepIndex)
-    {
-        float tempo = 1f + 0.07f * intensity;
-        float sw = song.swing * (1f - intensity);
-        float k = (stepIndex & 1) == 0 ? 1f + sw : 1f - sw;
-        return baseStepSamples * k / tempo;
-    }
-
-    // One sixteenth note. Returns false if the song just ended.
-    bool Step()
-    {
-        if (stepInBar == 0 && !BarStart()) return false;
-        int s = stepInBar;
-        float I = intensity;
-        int stepSamples = (int)baseStepSamples;
-
-        // Outro fade follows the position in the outro.
-        if (secType[secIdx] == SecOutro && !stopping)
-        {
-            float total = secBars[secIdx] * 16f;
-            float done = barInSection * 16f + s;
-            songGainTarget = Mathf.Clamp01(1f - done / total);
-            songGainRate = 1f / (sr * 3f);
-        }
-
-        // ---- bass ----
-        int code = BassPatterns[song.bassPattern][s];
-        if (code >= 0 && lvl[1] > 0.01f)
-        {
-            int deg = code == 1 ? chordDeg + 4 : code == 3 ? chordDeg + 2 : chordDeg;
-            int note = Fold(NoteOfDegree(deg), bassLo) + (code == 2 ? 12 : 0);
-            bass.Trigger(Hz(note), (int)(BassGate[song.bassPattern] * stepSamples));
-        }
-
-        // ---- battle pulse ----
-        if (lvl[6] > 0.01f || lvlTgt[6] > 0.01f)
-        {
-            bool sixteenths = I > 0.8f;
-            if (sixteenths || (s & 1) == 0)
-            {
-                int note = Fold(NoteOfDegree(chordDeg), bassLo) + ((s & 3) == 2 ? 12 : 0);
-                pulse.Trigger(Hz(note), (int)(stepSamples * 1.1f));
-                pulse.mod = (s & 3) == 0 ? 1f : 0.6f;
-            }
-        }
-
-        // ---- arp ----
-        int rate = song.arpRate;
-        if (battleBar && rate > 1) rate /= 2;
-        if (rate < 1) rate = 1;
-        if (s % rate == 0 && lvl[2] > 0.01f && (battleBar || Rand() > 0.12f))
-        {
-            int idx;
-            switch (song.arpPattern)
-            {
-                case 1: arpPos = (arpPos + 7) % 8; idx = arpPos; break;
-                case 2:
-                    arpPos += arpDir;
-                    if (arpPos >= 7) { arpPos = 7; arpDir = -1; }
-                    else if (arpPos <= 0) { arpPos = 0; arpDir = 1; }
-                    idx = arpPos; break;
-                case 3: idx = RandInt(8); break;
-                case 4: arpCount++; idx = ((arpCount >> 1) & 3) + ((arpCount & 1) * 4); break;
-                default: arpPos = (arpPos + 1) % 8; idx = arpPos; break;
-            }
-            arp.Trigger(Hz(arpNotes[idx]), (int)(rate * stepSamples * 0.6f));
-            arp.pan = 0.5f + 0.35f * Sin01(Wrap(lfoB * 3f));
-        }
-
-        // ---- lead ----
-        if (lvlTgt[3] > 0.02f || lvl[3] > 0.02f)
-        {
-            int which = (barInSection >> 1) & 3;
-            int[] ph = which == 2 ? phraseB : phraseA;
-            int[] ln = which == 2 ? lenB : lenA;
-            int pi = ((barInSection & 1) * 16) + s;
-            int deg = ph[pi];
-            if (deg != Rest)
-            {
-                if ((which == 1 || which == 3) && Rand() < 0.2f) deg += Rand() < 0.5f ? -1 : 1;
-                if ((s & 7) == 0)
-                {
-                    int rel = (((deg - chordDeg) % 7) + 7) % 7;
-                    if (rel == 1 || rel == 3 || rel == 5) deg -= 1;
-                    else if (rel == 6 && !song.sevenths) deg += 1;
-                }
-                lead.Trigger(Hz(MelNote(deg)), (int)(ln[pi] * stepSamples * 0.92f));
-            }
-        }
-
-        // ---- bells ----
-        if ((s & 1) == 0 && lvl[4] > 0.02f)
-        {
-            float p = song.bellDensity * 0.07f * lvlTgt[4] * (1f - 0.5f * I);
-            if (Rand() < p)
-            {
-                var b = bells[bellNext];
-                bellNext = (bellNext + 1) % bells.Length;
-                b.pan = 0.2f + Rand() * 0.6f;
-                b.Trigger(Hz(bellNotes[RandInt(song.ninths ? 5 : 4)]), (int)(stepSamples * 2));
-            }
-        }
-
-        // ---- drums ----
-        if (lvl[5] > 0.01f || lvlTgt[5] > 0.01f)
-        {
-            bool kick, snare, hat;
-            float hatVel;
-            if (battleBar)
-            {
-                kick = I > 0.75f ? (s & 3) == 0 || s == 14 : s == 0 || s == 8 || s == 10;
-                snare = s == 4 || s == 12 || (I > 0.7f && barInSection % 4 == 3 && s >= 13);
-                hat = true;
-                hatVel = (s & 1) == 0 ? 1f : 0.55f;
-            }
-            else
-            {
-                kick = s == 0 || s == 10 || (s == 8 && Rand() < 0.3f);
-                snare = s == 4 || s == 12;
-                hat = (s & 1) == 0;
-                hatVel = (s & 3) == 0 ? 0.8f : 0.55f;
-            }
-            if (kick) { kickAmp = 1f; kickPitch = 1f; kickPhase = 0f; }
-            if (snare) { snAmp = battleBar ? 0.9f : 0.45f; snTone = snAmp; }
-            if (hat) hatAmp = hatVel * (0.8f + 0.2f * Rand());
-        }
-
-        stepInBar++;
-        if (stepInBar >= 16) { stepInBar = 0; barInSection++; barInSong++; }
-        return true;
-    }
-
-    bool BarStart()
-    {
-        if (barInSection >= secBars[secIdx])
-        {
-            secIdx++;
-            barInSection = 0;
-            if (secIdx >= secCount) { EndSong(); return false; }
-
-            // A battle is still going as the song reaches its outro: keep playing instead.
-            if (secType[secIdx] == SecOutro && intensity > 0.3f && !stopping)
-            {
-                secIdx--;
-                secType[secIdx] = SecFull;
-                secBars[secIdx] = 8;
-            }
-            GeneratePhrases();
-        }
-
-        // Battle latch, with hysteresis so it doesn't flap at the threshold.
-        if (!battleBar && intensity > 0.5f) battleBar = true;
-        else if (battleBar && intensity < 0.3f) battleBar = false;
-
-        // Section mix + battle overlay.
-        int t = secType[secIdx];
-        float I = intensity;
-        float bt = Smooth(0.2f, 0.65f, I);
-        lvlTgt[0] = SecMix[t, 0] * song.padLevel;
-        lvlTgt[1] = Mathf.Max(SecMix[t, 1] * song.bassLevel, 0.7f * bt);
-        lvlTgt[2] = Mathf.Max(SecMix[t, 2] * song.arpLevel, 0.75f * bt);
-        lvlTgt[3] = SecMix[t, 3] * song.leadLevel * (1f - 0.5f * Smooth(0.5f, 1f, I));
-        lvlTgt[4] = SecMix[t, 4] * song.bellLevel * (1f - 0.4f * bt);
-        lvlTgt[5] = Mathf.Max(SecMix[t, 5] * song.drumBase, Smooth(0.15f, 0.6f, I));
-        lvlTgt[6] = Smooth(0.25f, 0.7f, I);
-
-        // Chord.
-        int[] prog = battleBar && song.battleProg != null && song.battleProg.Length > 0 ? song.battleProg : song.prog;
-        int ci = (barInSong / Mathf.Max(1, song.barsPerChord)) % prog.Length;
-        if (prog[ci] != chordDeg) SetChord(prog[ci]);
-        return true;
-    }
-
-    void EndSong()
-    {
-        playing = false;
-        stopping = false;
-        songGain = 0f;
-        finishedSerial = curSerial;
-        padEnv[0].Off(); padEnv[1].Off();
-        bass.env.Off(); pulse.env.Off(); arp.env.Off(); lead.env.Off();
+        bool p0 = bands[0].playing, p1 = bands[1].playing;
+        int a;
+        // Both busy (a skip mid-crossfade): reuse the quieter one, so the cut is least audible.
+        if (p0 && p1) a = bands[0].Gain <= bands[1].Gain ? 0 : 1;
+        else if (p0) a = 1;
+        else if (p1) a = 0;
+        else a = bands[0].quiet >= bands[1].quiet ? 0 : 1;
+        var use = bands[a];
+        var other = bands[1 - a];
+        if (other.playing && !other.stopping) other.Stop(segue ? 12f : 2f);
+        use.Begin(Songs[index], seed, fast, segue, serial);
+        revGTgt = Mathf.Lerp(0.82f, 0.915f, Songs[index].reverb);
+        revWetTgt = Mathf.Lerp(0.25f, 0.6f, Songs[index].reverb);
     }
 
     void OnAudioFilterRead(float[] data, int channels)
@@ -1048,17 +948,18 @@ public class MusicDirector : MonoBehaviour
         if (rs != curSerial)
         {
             curSerial = rs;
-            BeginSong(reqSong, reqSeed, reqFast);
+            StartBand(reqSong, reqSeed, reqFast, reqSegue, rs);
         }
-        if (playing && !stopping && stopSerial == curSerial)
+        int ss = stopSerial;
+        for (int b = 0; b < 2; b++)
         {
-            stopping = true;
-            songGainTarget = 0f;
-            songGainRate = 1f / (sr * 3f);
+            var bd = bands[b];
+            if (bd.playing && !bd.stopping && bd.serial <= ss) bd.Stop(3f);
         }
 
+        bool anyPlaying = bands[0].playing || bands[1].playing;
         // Idle and the tails have died: nothing to do.
-        if (!playing && silentSamples > (int)(sr * 10f)) { outGain = target; return; }
+        if (!anyPlaying && silentSamples > (int)(sr * 10f)) { outGain = target; return; }
 
         int frames = data.Length / channels;
         float invSr = 1f / sr;
@@ -1066,29 +967,16 @@ public class MusicDirector : MonoBehaviour
         float intenCoef = 1f - Mathf.Exp(-1f / (sr * 0.6f));
         float gainCoef = 1f - Mathf.Exp(-1f / (sr * 0.25f));
 
-        // ---- block-rate parameters ----
-        float lfoInc = frames * invSr;
-        lfoA = Wrap(lfoA + lfoInc * 0.031f);
-        lfoB = Wrap(lfoB + lfoInc * 0.11f);
-        lfoC = Wrap(lfoC + lfoInc * 0.047f);
-        float sA = Sin01(lfoA), sC = Sin01(lfoC);
+        bands[0].Block(frames, intensity);
+        bands[1].Block(frames, intensity);
+        bool live0 = bands[0].Live, live1 = bands[1].Live;
+        var band0 = bands[0];
+        var band1 = bands[1];
 
-        MusicSong sg = song;
-        int padWave = sg != null ? sg.padWave : 0;
-        float padCut = (sg != null ? sg.padBright : 1000f) * (1f + 0.25f * sA) * (1f + 1.3f * intensity);
-        float padA = Mathf.Min(0.95f, 6.2831853f * padCut * invSr);
-        float detune = 0.0022f + 0.0012f * (sC * 0.5f + 0.5f);
-        float breath = 0.88f + 0.12f * Sin01(Wrap(lfoB * 0.5f));
-        float arpA = Mathf.Min(0.95f, 6.2831853f * 2200f * (1f + intensity) * invSr);
-        float leadA = Mathf.Min(0.95f, 6.2831853f * 2600f * invSr);
-        float dlyMix = sg != null ? sg.delayMix : 0.3f;
-        float delFb = 0.42f;
-        float delDampA = Mathf.Min(0.95f, 6.2831853f * 2500f * invSr);
+        revG += (revGTgt - revG) * 0.01f;
+        revWet += (revWetTgt - revWet) * 0.01f;
         float revDampA = Mathf.Min(0.95f, 6.2831853f * 4200f * invSr);
         float rg = revG, rw = revWet;
-        float bellModDecay = Mathf.Exp(-1f / (sr * 0.5f));
-        float epModDecay = Mathf.Exp(-1f / (sr * 0.25f));
-        float kickRange = 95f;
         bool anySound = false;
 
         for (int i = 0; i < frames; i++)
@@ -1096,183 +984,14 @@ public class MusicDirector : MonoBehaviour
             outGain += (target - outGain) * gainCoef;
             intensity += (intenTgt - intensity) * intenCoef;
 
-            // ---- sequencer ----
-            if (playing && sg != null)
-            {
-                stepLeft -= 1f;
-                if (stepLeft <= 0f)
-                {
-                    int stepNow = stepInBar;
-                    if (Step()) stepLeft += StepLen(stepNow);
-                }
-                songGain = Mathf.MoveTowards(songGain, songGainTarget, songGainRate);
-                if (stopping && songGain <= 0.0001f) EndSong();
-            }
-            for (int k = 0; k < 7; k++) lvl[k] += (lvlTgt[k] - lvl[k]) * layerCoef;
-
-            float g = songGain;
-            float mixL = 0f, mixR = 0f, rev = 0f, dly = 0f;
-
-            // ---- pad ----
-            for (int b = 0; b < 2; b++)
-            {
-                var env = padEnv[b];
-                if (!env.Active) continue;
-                float e = env.Next() * lvl[0] * g * breath * 0.16f;
-                for (int v = 0; v < 4; v++)
-                {
-                    int vi = b * 4 + v;
-                    float f = padF[vi];
-                    float dt1 = f * (1f + detune) * invSr, dt2 = f * (1f - detune) * invSr;
-                    float pa = padP[vi * 2] + dt1; if (pa >= 1f) pa -= 1f; padP[vi * 2] = pa;
-                    float pb = padP[vi * 2 + 1] + dt2; if (pb >= 1f) pb -= 1f; padP[vi * 2 + 1] = pb;
-                    float o;
-                    if (padWave == 1) o = (Tri(pa) + Tri(pb)) * 0.8f;
-                    else if (padWave == 2) o = Sin01(pa) + Sin01(pb) + 0.35f * (Sin01(Wrap(pa * 2f)) + Sin01(Wrap(pb * 2f)));
-                    else o = (Saw(pa, dt1) + Saw(pb, dt2)) * 0.6f;
-                    o *= e;
-                    float pan = (v & 1) == 0 ? 0.3f + v * 0.05f : 0.7f - v * 0.05f;
-                    mixL += o * (1f - pan);
-                    mixR += o * pan;
-                }
-            }
-            padLpL1 += (mixL - padLpL1) * padA; padLpL2 += (padLpL1 - padLpL2) * padA;
-            padLpR1 += (mixR - padLpR1) * padA; padLpR2 += (padLpR1 - padLpR2) * padA;
-            mixL = padLpL2; mixR = padLpR2;
-            rev += (mixL + mixR) * 0.55f;
-            dly += (mixL + mixR) * 0.12f;
-
-            // ---- bass ----
-            if (bass.env.Active)
-            {
-                float e = bass.Tick();
-                float d1 = bass.freq * invSr;
-                bass.p1 += d1; if (bass.p1 >= 1f) bass.p1 -= 1f;
-                float o = Sin01(bass.p1) + 0.28f * Sin01(Wrap(bass.p1 * 2f));
-                o = SoftClip(o * 1.2f) * e * lvl[1] * g * 0.3f;
-                mixL += o; mixR += o;
-                rev += o * 0.05f;
-            }
-
-            // ---- battle pulse ----
-            if (pulse.env.Active)
-            {
-                float e = pulse.Tick();
-                float d1 = pulse.freq * invSr;
-                pulse.p1 += d1; if (pulse.p1 >= 1f) pulse.p1 -= 1f;
-                float o = Saw(pulse.p1, d1);
-                float cut = 180f + 1600f * e * pulse.mod * (0.4f + 0.6f * intensity);
-                float a = Mathf.Min(0.95f, 6.2831853f * cut * invSr);
-                pulse.lp1 += (o - pulse.lp1) * a; pulse.lp2 += (pulse.lp1 - pulse.lp2) * a;
-                o = pulse.lp2 * e * lvl[6] * g * 0.22f;
-                mixL += o; mixR += o;
-                rev += o * 0.1f; dly += o * 0.08f;
-            }
-
-            // ---- arp ----
-            if (arp.env.Active)
-            {
-                float e = arp.Tick();
-                arp.p1 += arp.freq * invSr; if (arp.p1 >= 1f) arp.p1 -= 1f;
-                float o = Tri(arp.p1) * 0.6f + Sin01(arp.p1) * 0.4f;
-                arp.lp1 += (o - arp.lp1) * arpA;
-                o = arp.lp1 * e * lvl[2] * g * 0.11f;
-                mixL += o * (1f - arp.pan); mixR += o * arp.pan;
-                rev += o * 0.3f; dly += o * 0.6f;
-            }
-
-            // ---- lead ----
-            if (lead.env.Active)
-            {
-                float e = lead.Tick();
-                lead.p2 += 5.2f * invSr; if (lead.p2 >= 1f) lead.p2 -= 1f;   // vibrato, fading in after the onset
-                float vib = 1f + 0.004f * Sin01(lead.p2) * (1f - lead.mod);
-                float f = lead.freq * vib;
-                float d1 = f * invSr;
-                lead.p1 += d1; if (lead.p1 >= 1f) lead.p1 -= 1f;
-                float o;
-                switch (sg != null ? sg.leadWave : 0)
-                {
-                    case 1:
-                        lead.mod *= epModDecay;
-                        o = Sin01(Wrap(lead.p1 + 0.18f * (0.3f + lead.mod) * Sin01(lead.p1)));
-                        break;
-                    case 2:
-                        lead.mod *= epModDecay;
-                        o = Square(lead.p1, d1) * 0.45f;
-                        lead.lp1 += (o - lead.lp1) * leadA;
-                        o = lead.lp1;
-                        break;
-                    default:
-                        lead.mod *= bellModDecay;
-                        o = Sin01(lead.p1) + 0.12f * Sin01(Wrap(lead.p1 * 2f)) + 0.015f * Noise();
-                        break;
-                }
-                o *= e * lvl[3] * g * 0.12f;
-                mixL += o * 0.55f; mixR += o * 0.45f;
-                rev += o * 0.45f; dly += o * 0.35f;
-            }
-
-            // ---- bells ----
-            for (int b = 0; b < bells.Length; b++)
-            {
-                var bv = bells[b];
-                if (!bv.env.Active) continue;
-                float e = bv.Tick();
-                bv.mod *= bellModDecay;
-                bv.p1 += bv.freq * invSr; if (bv.p1 >= 1f) bv.p1 -= 1f;
-                bv.p2 += bv.freq * 3.5f * invSr; if (bv.p2 >= 1f) bv.p2 -= 1f;
-                float o = Sin01(Wrap(bv.p1 + 0.3f * bv.mod * Sin01(bv.p2))) * e * lvl[4] * g * 0.06f;
-                mixL += o * (1f - bv.pan); mixR += o * bv.pan;
-                rev += o * 0.7f; dly += o * 0.5f;
-            }
-
-            // ---- drums ----
-            float dl = lvl[5] * g;
-            if (kickAmp > 0.0001f)
-            {
-                kickAmp *= kickDecay;
-                kickPitch *= kickPitchDecay;
-                float f = 45f + kickRange * kickPitch;
-                kickPhase += f * invSr; if (kickPhase >= 1f) kickPhase -= 1f;
-                float o = Sin01(kickPhase) * kickAmp * dl * 0.32f;
-                mixL += o; mixR += o; rev += o * 0.05f;
-            }
-            if (snAmp > 0.0001f || snTone > 0.0001f)
-            {
-                snAmp *= snDecay;
-                snTone *= snToneDecay;
-                float n = Noise();
-                snLp1 += (n - snLp1) * 0.45f;
-                snLp2 += (n - snLp2) * 0.08f;
-                snPhase += 185f * invSr; if (snPhase >= 1f) snPhase -= 1f;
-                float o = ((snLp1 - snLp2) * snAmp + Sin01(snPhase) * snTone * 0.5f) * dl * 0.14f;
-                mixL += o * 0.48f; mixR += o * 0.52f; rev += o * 0.25f;
-            }
-            if (hatAmp > 0.0001f)
-            {
-                hatAmp *= hatDecay;
-                float n = Noise();
-                hatLp += (n - hatLp) * 0.3f;
-                float o = (n - hatLp) * hatAmp * dl * 0.05f;
-                mixL += o * 0.4f; mixR += o * 0.6f; rev += o * 0.1f;
-            }
-
-            // ---- ping-pong delay ----
-            int rd = delPos - delLen; if (rd < 0) rd += delL.Length;
-            float yl = delL[rd], yr = delR[rd];
-            delFbLpL += (yr - delFbLpL) * delDampA;
-            delFbLpR += (yl - delFbLpR) * delDampA;
-            delL[delPos] = dly + delFbLpL * delFb;
-            delR[delPos] = delFbLpR * delFb;
-            delPos++; if (delPos >= delL.Length) delPos = 0;
-            mixL += yl * dlyMix; mixR += yr * dlyMix;
-            rev += (yl + yr) * 0.15f;
+            float mixL = 0f, mixR = 0f, rev = 0f;
+            if (live0) band0.Render(intensity, ref mixL, ref mixR, ref rev);
+            if (live1) band1.Render(intensity, ref mixL, ref mixR, ref rev);
 
             // ---- reverb: two allpass diffusers into a 4-line FDN ----
             float x = rev * 0.5f;
-            float apo = ap1[ap1Pos]; float apy = apo - 0.6f * x; ap1[ap1Pos] = x + 0.6f * apy; ap1Pos++; if (ap1Pos >= ap1.Length) ap1Pos = 0; x = apy;
-            apo = ap2[ap2Pos]; apy = apo - 0.6f * x; ap2[ap2Pos] = x + 0.6f * apy; ap2Pos++; if (ap2Pos >= ap2.Length) ap2Pos = 0; x = apy;
+            float apo = ap1[ap1Pos]; float apy = apo - 0.6f * x; ap1[ap1Pos] = Dn(x + 0.6f * apy); ap1Pos++; if (ap1Pos >= ap1.Length) ap1Pos = 0; x = apy;
+            apo = ap2[ap2Pos]; apy = apo - 0.6f * x; ap2[ap2Pos] = Dn(x + 0.6f * apy); ap2Pos++; if (ap2Pos >= ap2.Length) ap2Pos = 0; x = apy;
 
             float y0 = revLines[0][revPos[0]], y1 = revLines[1][revPos[1]];
             float y2 = revLines[2][revPos[2]], y3 = revLines[3][revPos[3]];
@@ -1282,10 +1001,10 @@ public class MusicDirector : MonoBehaviour
             revDamp[3] += (y3 - revDamp[3]) * revDampA;
             float ha = revDamp[0] + revDamp[1], hb = revDamp[0] - revDamp[1];
             float hc = revDamp[2] + revDamp[3], hd = revDamp[2] - revDamp[3];
-            revLines[0][revPos[0]] = x + rg * 0.5f * (ha + hc);
-            revLines[1][revPos[1]] = x + rg * 0.5f * (hb + hd);
-            revLines[2][revPos[2]] = -x + rg * 0.5f * (ha - hc);
-            revLines[3][revPos[3]] = -x + rg * 0.5f * (hb - hd);
+            revLines[0][revPos[0]] = Dn(x + rg * 0.5f * (ha + hc));
+            revLines[1][revPos[1]] = Dn(x + rg * 0.5f * (hb + hd));
+            revLines[2][revPos[2]] = Dn(-x + rg * 0.5f * (ha - hc));
+            revLines[3][revPos[3]] = Dn(-x + rg * 0.5f * (hb - hd));
             for (int k = 0; k < 4; k++) { revPos[k]++; if (revPos[k] >= revLines[k].Length) revPos[k] = 0; }
             mixL += (y0 + 0.6f * y2) * rw;
             mixR += (y1 + 0.6f * y3) * rw;
@@ -1299,8 +1018,1205 @@ public class MusicDirector : MonoBehaviour
             if (channels == 1) data[o0] += (L + R) * 0.5f;
             else { data[o0] += L; data[o0 + 1] += R; }
         }
+        for (int k = 0; k < 4; k++) revDamp[k] = Dn(revDamp[k]);
 
-        if (anySound || playing) silentSamples = 0;
+        // ---- audio -> main: outro reached / song finished (newest serial wins) ----
+        for (int b = 0; b < 2; b++)
+        {
+            var bd = bands[b];
+            if (bd.outroFlag) { bd.outroFlag = false; if (bd.serial > outroSerial) outroSerial = bd.serial; }
+            if (bd.finishFlag) { bd.finishFlag = false; if (bd.serial > finishedSerial) finishedSerial = bd.serial; }
+        }
+
+        if (anySound || anyPlaying) silentSamples = 0;
         else silentSamples += frames;
+    }
+
+    // ============================================================================================
+    // ONE BAND — a song's sequencer, voices and echo. Audio thread only (Begin/Stop included).
+    // ============================================================================================
+    sealed class Band
+    {
+        readonly float sr, invSr;
+        uint rng = 12345u;
+
+        public int serial;
+        public bool playing, stopping;
+        public bool outroFlag, finishFlag;
+        public int quiet = int.MaxValue / 2;     // samples since the band last made any sound
+        bool voicesActive;
+        readonly int quietLimit;
+
+        public bool Live => playing || voicesActive || quiet < quietLimit;
+        public float Gain => songGain;
+
+        // ---- song state ----
+        MusicSong song;
+        bool fastStart;
+        float songGain, songGainTarget, songGainRate;
+        float stepLeft, baseStepSamples, tempoJitter = 1f;
+        int stepInBar, barInSection, barInSong, secIdx, secCount, planBars;
+        readonly int[] secType = new int[16];
+        readonly int[] secBars = new int[16];
+        readonly bool[] secAlt = new bool[16];
+        readonly bool[] secDrop = new bool[16];
+        readonly int[] secArp = new int[16];
+        readonly float[] lvl = new float[NumLayers];
+        readonly float[] lvlTgt = new float[NumLayers];
+        readonly float layerCoef;
+        float inten;
+        bool battleBar;
+
+        int tonic, padLo, bassLo, melTonic;
+        int chordCode = int.MinValue;
+        bool chordFresh;
+        int chRoot, chThirdI = 4, chFifthI = 7, nextRoot;
+        readonly int[] chTones = new int[5];     // root + four voicing tones, any octave
+        readonly int[] voicing = new int[4];
+        float padCenter;
+        bool kickVarA, kickVarB;
+        int compMask;
+
+        // ---- pad: 3 banks x 4 voices x 2 oscillators ----
+        readonly float[] padF = new float[12];
+        readonly float[] padP = new float[24];
+        readonly Env[] padEnv = { new Env(), new Env(), new Env() };
+        readonly float[] padMod = new float[3];
+        readonly float[] padVel = { 1f, 1f, 1f };
+        readonly float[] padVelT = { 1f, 1f, 1f };
+        int padBank;
+        float padLpL1, padLpL2, padLpR1, padLpR2;
+        float fL1lo, fL1bp, fL2lo, fL2bp, fR1lo, fR1bp, fR2lo, fR2bp;   // choir formants
+
+        // ---- voices ----
+        readonly Voice bass = new Voice(), pulse = new Voice(), lead = new Voice();
+        readonly Voice[] arps = { new Voice(), new Voice() };
+        readonly Voice[] bells = { new Voice(), new Voice(), new Voice() };
+        int arpNext, bellNext;
+        readonly int[] arpNotes = new int[8];
+        int arpPos, arpDir = 1, arpCount;
+        readonly int[] bellNotes = new int[5];
+
+        // Karplus-Strong strings: 0, 1 = the two arp voices, 2 = the lead.
+        readonly float[][] ksBuf = new float[3][];
+        readonly int[] ksW = new int[3];
+        readonly float[] ksD = new float[3];
+        readonly float[] ksG = new float[3];
+        readonly float[] ksPrev = new float[3];
+
+        // ---- melody: a 2-bar call (A) and a 2-bar answer (B), sixteenths, scale degrees ----
+        readonly int[] phraseA = new int[32], lenA = new int[32];
+        readonly int[] phraseB = new int[32], lenB = new int[32];
+
+        // ---- drums ----
+        float kickTgt, kickLvl, kickPitch, kickPhase, kickBase = 45f, kickRange = 95f, kickDecC;
+        float snAmp, snTone, snPhase, snLp1, snLp2;
+        float hatAmp, hatLp;
+        float brTgt, brLvl, brLp1, brLp2;
+        float shTgt, shLvl, shLp;
+        float rdTgt, rdLvl, rdLp, rdP1, rdP2;
+        readonly float kickDecHard, kickDecSoft, kickPitchDec, snDecay, snToneDecay, hatDecay, brDecay, shDecay, rdDecay;
+        readonly float atkFast, atkSoft, atkShaker;
+        readonly float bellModDecay, epModDecay, glassDecay, kalimbaDecay, marimbaDecay, vibeDecay, uprightDecay, rhodesDecay;
+
+        // ---- air ----
+        float airHz1 = 200f, airHz2 = 300f, airT1 = 200f, airT2 = 300f;
+        float aF1, aF2, a1lo, a1bp, a2lo, a2bp, brthA, brthB, airSwell, airPan = 0.5f;
+
+        // ---- echo ----
+        readonly float[] delL, delR;
+        int delPos, delLen;
+        float delFbLpL, delFbLpR;
+
+        // ---- block-rate values ----
+        float lfoA, lfoB, lfoC, lfoW;
+        float padA, detune, breath, arpA, leadA, wowMul = 1f, fF1, fF2, delDampA;
+
+        public Band(float rate)
+        {
+            sr = rate;
+            invSr = 1f / rate;
+            quietLimit = (int)(rate * 4f);
+            int ksLen = (int)(rate / 25f) + 8;
+            for (int i = 0; i < 3; i++) ksBuf[i] = new float[ksLen];
+            int dmax = (int)(rate * 2f) + 2;
+            delL = new float[dmax];
+            delR = new float[dmax];
+            delLen = (int)(rate * 0.5f);
+
+            layerCoef = Glide(2.5f, rate);
+            kickDecHard = Decay(0.16f, rate);
+            kickDecSoft = Decay(0.2f, rate);
+            kickDecC = kickDecHard;
+            kickPitchDec = Decay(0.03f, rate);
+            snDecay = Decay(0.09f, rate);
+            snToneDecay = Decay(0.05f, rate);
+            hatDecay = Decay(0.03f, rate);
+            brDecay = Decay(0.13f, rate);
+            shDecay = Decay(0.045f, rate);
+            rdDecay = Decay(0.45f, rate);
+            atkFast = Glide(0.0012f, rate);
+            atkSoft = Glide(0.004f, rate);
+            atkShaker = Glide(0.012f, rate);
+            bellModDecay = Decay(0.5f, rate);
+            epModDecay = Decay(0.25f, rate);
+            glassDecay = Decay(0.12f, rate);
+            kalimbaDecay = Decay(0.05f, rate);
+            marimbaDecay = Decay(0.03f, rate);
+            vibeDecay = Decay(0.15f, rate);
+            uprightDecay = Decay(0.07f, rate);
+            rhodesDecay = Decay(0.3f, rate);
+
+            pulse.env.Set(0.004f, 0.12f, 0.35f, 0.07f, rate);
+        }
+
+        uint NextU() { uint x = rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; rng = x; return x; }
+        float Rand() { return (NextU() >> 8) * (1f / 16777216f); }
+        int RandInt(int n) { return n <= 1 ? 0 : (int)(Rand() * n) % n; }
+        float Noise() { return Rand() * 2f - 1f; }
+
+        // ---------------------------------------------------------------------------------------
+        public void Begin(MusicSong s, int seed, bool fast, bool segue, int ser)
+        {
+            song = s;
+            serial = ser;
+            rng = (uint)(seed == 0 ? 1 : seed);
+            fastStart = fast;
+            outroFlag = false;
+            finishFlag = false;
+
+            tonic = s.root;
+            padLo = 50 + Mod(s.root - 50, 12);
+            bassLo = 33 + Mod(s.root - 33, 12);
+            melTonic = padLo + 12;
+            padCenter = padLo + 6;
+
+            tempoJitter = 0.97f + Rand() * 0.06f;
+            baseStepSamples = sr * 60f / (s.bpm * tempoJitter * 4f);
+
+            // Delay: a dotted eighth, fixed for the whole song (moving it would bend the echoes).
+            delLen = Mathf.Clamp((int)(baseStepSamples * 3f), 64, delL.Length - 2);
+
+            // Instrument characters.
+            if (s.padWave == 5)
+            {
+                for (int b = 0; b < 3; b++) padEnv[b].Set(0.004f, 1.4f, 0.18f, 0.35f, sr);
+            }
+            else
+            {
+                for (int b = 0; b < 3; b++) padEnv[b].Set(s.padAttack, 1f, 1f, s.padRelease, sr);
+            }
+            switch (s.bassWave)
+            {
+                case 1: bass.env.Set(0.05f, 0.6f, 0.8f, 0.35f, sr); break;
+                case 2: bass.env.Set(0.006f, 0.28f, 0.4f, 0.1f, sr); break;
+                default: bass.env.Set(0.01f, 0.35f, 0.7f, 0.25f, sr); break;
+            }
+            for (int a = 0; a < 2; a++)
+            {
+                var av = arps[a];
+                switch (s.arpWave)
+                {
+                    case 1: av.env.Set(0.003f, 0.35f, 0f, 0.25f, sr); break;
+                    case 2: av.env.Set(0.002f, 1.2f, 0f, 0.5f, sr); break;
+                    case 3: av.env.Set(0.002f, 0.5f, 0f, 0.3f, sr); break;
+                    case 4: av.env.Set(0.001f, 4f, 0f, 0.3f, sr); break;
+                    default: av.env.Set(0.004f, 0.28f, 0f, 0.2f, sr); break;
+                }
+            }
+            switch (s.leadWave)
+            {
+                case 1: lead.env.Set(0.005f, 0.9f, 0.25f, 0.4f, sr); lead.glide = 1f; break;
+                case 2: lead.env.Set(0.02f, 0.4f, 0.55f, 0.3f, sr); lead.glide = Glide(0.03f, sr); break;
+                case 3: lead.env.Set(0.001f, 4f, 0f, 0.3f, sr); lead.glide = 1f; break;
+                case 4: lead.env.Set(0.15f, 0.8f, 0.7f, 0.6f, sr); lead.glide = Glide(0.08f, sr); break;
+                case 5: lead.env.Set(0.003f, 1.6f, 0f, 0.6f, sr); lead.glide = 1f; break;
+                default: lead.env.Set(0.08f, 0.6f, 0.65f, 0.45f, sr); lead.glide = Glide(0.05f, sr); break;
+            }
+            for (int b = 0; b < 3; b++)
+            {
+                if (s.bellWave == 1) bells[b].env.Set(1.6f, 3.5f, 0f, 2.5f, sr);
+                else bells[b].env.Set(0.002f, 2.4f, 0f, 1.2f, sr);
+            }
+
+            PlanSections();
+            secIdx = 0; barInSection = 0; barInSong = 0; stepInBar = 0;
+            stepLeft = 0f;
+            chordCode = int.MinValue;
+            arpPos = 0; arpDir = 1; arpCount = 0;
+            battleBar = false;
+            for (int k = 0; k < NumLayers; k++) { lvl[k] = 0f; lvlTgt[k] = 0f; }
+
+            playing = true;
+            stopping = false;
+            songGain = 0f;
+            songGainTarget = 1f;
+            songGainRate = 1f / (sr * (fast ? 2.5f : segue ? 10f : 9f));
+            GeneratePhrases();
+        }
+
+        public void Stop(float seconds)
+        {
+            if (!playing) return;
+            stopping = true;
+            songGainTarget = 0f;
+            songGainRate = 1f / (sr * Mathf.Max(0.5f, seconds));
+        }
+
+        void EndSong()
+        {
+            playing = false;
+            stopping = false;
+            songGain = 0f;
+            finishFlag = true;
+            for (int b = 0; b < 3; b++) padEnv[b].Off();
+            bass.env.Off(); pulse.env.Off(); lead.env.Off(); arps[0].env.Off(); arps[1].env.Off();
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // A random plan that fills a random length inside the song's lenMin..lenMax.
+        void PlanSections()
+        {
+            float barSec = 240f / (song.bpm * tempoJitter);
+            float tgt = song.lenMin + Rand() * Mathf.Max(0f, song.lenMax - song.lenMin);
+            int tgtBars = (int)(tgt / barSec);
+            bool longBars = barSec > 3.8f;
+            int outroBars = longBars ? 4 : 8;
+
+            secCount = 0;
+            planBars = 0;
+            if (!fastStart) AddSection(SecIntro, longBars ? 4 : (Rand() < 0.5f ? 4 : 8));
+            AddSection(SecBuild, fastStart || longBars ? 4 : 8);
+            int prev = SecBuild, run = 0;
+            bool hasFull = false;
+            while (secCount < 14)
+            {
+                int type;
+                if (prev == SecBuild || prev == SecBreak) type = prev == SecBreak && Rand() < 0.45f ? SecLift : SecFull;
+                else if (run >= 2 || Rand() < 0.6f) type = SecBreak;
+                else type = Rand() < 0.3f ? SecLift : SecFull;
+                int bars = type == SecBreak ? (Rand() < 0.5f ? 4 : 8) : type == SecLift ? 8 : (Rand() < 0.5f ? 8 : 16);
+                if (longBars && bars > 8) bars = 8;
+                if (hasFull && planBars + bars + outroBars > tgtBars) break;
+                AddSection(type, bars);
+                if (type != SecBreak) hasFull = true;
+                run = type == SecBreak ? 0 : run + 1;
+                prev = type;
+            }
+            AddSection(SecOutro, outroBars);
+        }
+
+        void AddSection(int type, int bars)
+        {
+            int n = secCount;
+            secType[n] = type;
+            secBars[n] = bars;
+            bool hasAlt = song.altProg != null && song.altProg.Length > 0;
+            secAlt[n] = hasAlt && (type == SecBreak ? Rand() < 0.7f : type == SecFull && Rand() < 0.2f);
+            secDrop[n] = type != SecIntro && type != SecOutro && Rand() < 0.5f;
+            secArp[n] = Rand() < 0.3f ? RandInt(5) : song.arpPattern;
+            planBars += bars;
+            secCount = n + 1;
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // Melody: A = a call (busy first bar, a breath in the second); B = an answer whose first bar
+        // echoes the call a step or a third away and whose second bar resolves on a long note.
+        static readonly int[] AnswerShift = { 0, 2, -2, 1, -1, 4 };
+
+        void GeneratePhrases()
+        {
+            float dens = song.leadDensity;
+            int endA = MakePhrase(phraseA, lenA, 0, 16, dens, 2 + RandInt(5));
+            MakePhrase(phraseA, lenA, 16, 32, dens * 0.55f, endA);
+
+            int shift = AnswerShift[RandInt(AnswerShift.Length)];
+            int lastDeg = 2;
+            for (int i = 0; i < 16; i++)
+            {
+                lenB[i] = lenA[i];
+                if (phraseA[i] == Rest) { phraseB[i] = Rest; continue; }
+                int dv = phraseA[i] + shift;
+                if (dv < -3) dv = -3; else if (dv > 11) dv = 11;
+                phraseB[i] = dv;
+                lastDeg = dv;
+            }
+            MakePhrase(phraseB, lenB, 16, 32, dens * 0.7f, lastDeg);
+            for (int i = 31; i >= 16; i--)
+            {
+                if (phraseB[i] == Rest) continue;
+                lenB[i] = 32 - i;   // the answer lands and holds
+                break;
+            }
+        }
+
+        int MakePhrase(int[] notes, int[] lens, int from, int to, float dens, int startDeg)
+        {
+            for (int i = from; i < to; i++) { notes[i] = Rest; lens[i] = 0; }
+            int d = startDeg;
+            int st = from;
+            while (st < to)
+            {
+                if (Rand() > dens) { st += 4 - (st % 4); continue; }   // rest to the next beat
+
+                float r = Rand();
+                int len;
+                if (song.jazz) len = r < 0.45f ? 2 : r < 0.7f ? 4 : r < 0.85f ? 6 : 8;   // eighths: they swing
+                else len = r < 0.32f ? 4 : r < 0.58f ? 2 : r < 0.78f ? 8 : r < 0.9f ? 6 : 3;
+                if (len > to - st) len = to - st;
+
+                float m = Rand();
+                int move = m < 0.24f ? -1 : m < 0.48f ? 1 : m < 0.6f ? -2 : m < 0.72f ? 2 : m < 0.8f ? 0 : m < 0.9f ? 3 : -3;
+                d += move;
+                if (d < -2) d = -2 + (-2 - d);
+                if (d > 10) d = 10 - (d - 10);
+
+                notes[st] = d;
+                lens[st] = len;
+                st += len;
+            }
+            return d;
+        }
+
+        int NoteOfDegree(int deg)
+        {
+            int oct = deg >= 0 ? deg / 7 : -((6 - deg) / 7);
+            int idx = deg - oct * 7;
+            return tonic + 12 * oct + song.scale[idx];
+        }
+
+        int MelNote(int deg)
+        {
+            int oct = deg >= 0 ? deg / 7 : -((6 - deg) / 7);
+            int idx = deg - oct * 7;
+            return Fold(tonic, melTonic) + 12 * oct + song.scale[idx];
+        }
+
+        int RootOf(int code)
+        {
+            if (song.chords != null) return tonic + song.chords[Mod(code, song.chords.Length)][0];
+            return NoteOfDegree(code);
+        }
+
+        /// The nearest chord tone to a melody note (explicit-chord songs, on strong beats).
+        int SnapToChord(int note)
+        {
+            int best = note, bd = 99;
+            for (int k = 0; k < 5; k++)
+            {
+                int up = Mod(chTones[k] - note, 12);
+                if (up < bd) { bd = up; best = note + up; }
+                if (12 - up < bd) { bd = 12 - up; best = note + up - 12; }
+            }
+            return best;
+        }
+
+        void SetChord(int code)
+        {
+            chordCode = code;
+            int t0, t1, t2, t3, colour;
+            bool octaveTop = false;
+            if (song.chords != null)
+            {
+                int[] c = song.chords[Mod(code, song.chords.Length)];
+                chRoot = tonic + c[0];
+                t0 = chRoot + c[1]; t1 = chRoot + c[2]; t2 = chRoot + c[3]; t3 = chRoot + c[4];
+                chThirdI = 4; chFifthI = 7;
+                for (int k = 1; k < c.Length; k++)
+                {
+                    int iv = c[k] % 12;
+                    if (iv == 3 || iv == 4) { chThirdI = iv; break; }
+                }
+                colour = t3;
+            }
+            else
+            {
+                chRoot = NoteOfDegree(code);
+                t0 = chRoot;
+                t1 = NoteOfDegree(code + 2);
+                t2 = NoteOfDegree(code + 4);
+                t3 = song.sevenths ? NoteOfDegree(code + 6) : chRoot;
+                octaveTop = !song.sevenths;
+                chThirdI = Mod(t1 - chRoot, 12);
+                chFifthI = Mod(t2 - chRoot, 12);
+                colour = NoteOfDegree(code + 8);
+            }
+            chTones[0] = chRoot; chTones[1] = t0; chTones[2] = t1; chTones[3] = t2; chTones[4] = t3;
+
+            // ---- pad voicing: fold into a window centred on the last chord (smooth voice-leading),
+            // then open any half-step inside the voicing into a major seventh ----
+            int lo = (int)padCenter - 6;
+            voicing[0] = Fold(t0, lo); voicing[1] = Fold(t1, lo); voicing[2] = Fold(t2, lo);
+            voicing[3] = octaveTop ? Fold(t0, lo) + 12 : Fold(t3, lo);
+            for (int pass = 0; pass < 2; pass++)
+                for (int k = 0; k < 4; k++)
+                    for (int m = 0; m < 4; m++)
+                        if (voicing[m] - voicing[k] == 1) voicing[k] += 12;
+            float mean = (voicing[0] + voicing[1] + voicing[2] + voicing[3]) * 0.25f;
+            padCenter = Mathf.Clamp(mean, padLo + 3f, padLo + 10f);
+
+            // New chord on the next pad bank; the old one releases underneath it.
+            int nb = (padBank + 1) % 3;
+            padEnv[padBank].Off();
+            padBank = nb;
+            for (int k = 0; k < 4; k++) padF[nb * 4 + k] = Hz(voicing[k]);
+            padVelT[nb] = 0.85f + 0.15f * Rand();
+            padMod[nb] = 1f;
+            padEnv[nb].On();
+
+            // Arp: four chord tones over two octaves, sorted.
+            int a3 = song.chords != null ? t2 : (song.ninths ? colour : t3);
+            arpNotes[0] = Fold(chRoot, padLo + 12);
+            arpNotes[1] = Fold(song.chords != null ? t0 : t1, padLo + 12);
+            arpNotes[2] = Fold(song.chords != null ? t1 : t2, padLo + 12);
+            arpNotes[3] = Fold(a3, padLo + 12);
+            for (int i = 1; i < 4; i++)
+            {
+                int v = arpNotes[i], j = i - 1;
+                while (j >= 0 && arpNotes[j] > v) { arpNotes[j + 1] = arpNotes[j]; j--; }
+                arpNotes[j + 1] = v;
+            }
+            for (int i = 0; i < 4; i++) arpNotes[i + 4] = arpNotes[i] + 12;
+
+            bellNotes[0] = Fold(chRoot, padLo + 24);
+            bellNotes[1] = Fold(song.chords != null ? t0 : t1, padLo + 24);
+            bellNotes[2] = Fold(song.chords != null ? t1 : t2, padLo + 24);
+            bellNotes[3] = (song.ninths || song.chords != null) ? Fold(colour, padLo + 24) : Fold(t2, padLo + 24) + 12;
+            bellNotes[4] = Fold(chRoot, padLo + 24) + 12;
+
+            airT1 = Hz(Fold(chRoot, padLo + 12));
+            airT2 = Hz(Fold(chRoot + 7, padLo + 12));
+        }
+
+        float StepLen(int stepIndex)
+        {
+            float tempo = 1f + 0.07f * inten;
+            float k;
+            if (song.swing8 > 0.5f)
+            {
+                // Eighth-note swing: the first eighth of each beat gets `ratio` of the beat.
+                float ratio = 0.5f + (song.swing8 - 0.5f) * (1f - inten);
+                k = (stepIndex & 2) == 0 ? 2f * ratio : 2f * (1f - ratio);
+            }
+            else
+            {
+                float sw = song.swing * (1f - inten);
+                k = (stepIndex & 1) == 0 ? 1f + sw : 1f - sw;
+            }
+            return baseStepSamples * k / tempo;
+        }
+
+        int[] ProgNow()
+        {
+            if (battleBar && song.battleProg != null && song.battleProg.Length > 0) return song.battleProg;
+            if (secAlt[secIdx] && song.altProg != null && song.altProg.Length > 0) return song.altProg;
+            return song.prog;
+        }
+
+        int CodeAt(int barSong, int barSec)
+        {
+            int[] pr = ProgNow();
+            bool alt = pr == song.altProg;
+            int bpc = Mathf.Max(1, song.barsPerChord);
+            return pr[((alt ? barSec : barSong) / bpc) % pr.Length];
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // One sixteenth note. Returns false if the song just ended.
+        bool Step()
+        {
+            if (stepInBar == 0 && !BarStart()) return false;
+            int s = stepInBar;
+            float I = inten;
+            int stepSamples = (int)baseStepSamples;
+
+            // Outro fade follows the position in the outro, reaching zero on its last step.
+            if (secType[secIdx] == SecOutro && !stopping)
+            {
+                float total = secBars[secIdx] * 16f;
+                float done = barInSection * 16f + s + 1f;
+                songGainTarget = Mathf.Clamp01(1f - done / total);
+                songGainRate = 1f / (sr * 3f);
+            }
+
+            BassStep(s, stepSamples);
+
+            // ---- battle pulse (on the chord root: key-aware) ----
+            if (lvl[6] > 0.01f || lvlTgt[6] > 0.01f)
+            {
+                bool sixteenths = I > 0.8f;
+                if (sixteenths || (s & 1) == 0)
+                {
+                    int pn = Fold(chRoot, bassLo) + ((s & 3) == 2 ? 12 : 0);
+                    pulse.Trigger(Hz(pn), (int)(stepSamples * 1.1f));
+                    pulse.mod = (s & 3) == 0 ? 1f : 0.6f;
+                }
+            }
+
+            // ---- Rhodes comping ----
+            if (song.padWave == 5 && ((compMask >> s) & 1) != 0 && !(s == 0 && chordFresh) && lvl[0] > 0.01f)
+            {
+                padEnv[padBank].On();
+                padMod[padBank] = 0.6f + 0.4f * Rand();
+                padVelT[padBank] = 0.6f + 0.35f * Rand();
+            }
+
+            // ---- arp ----
+            int rate = song.arpRate;
+            if (battleBar && rate > 1) rate /= 2;
+            if (rate < 1) rate = 1;
+            if (s % rate == 0 && lvl[2] > 0.01f && (battleBar || Rand() > 0.12f))
+            {
+                int idx;
+                switch (secArp[secIdx])
+                {
+                    case 1: arpPos = (arpPos + 7) % 8; idx = arpPos; break;
+                    case 2:
+                        arpPos += arpDir;
+                        if (arpPos >= 7) { arpPos = 7; arpDir = -1; }
+                        else if (arpPos <= 0) { arpPos = 0; arpDir = 1; }
+                        idx = arpPos; break;
+                    case 3: idx = RandInt(8); break;
+                    case 4: arpCount++; idx = ((arpCount >> 1) & 3) + ((arpCount & 1) * 4); break;
+                    default: arpPos = (arpPos + 1) % 8; idx = arpPos; break;
+                }
+                int ai = arpNext;
+                arpNext = 1 - arpNext;
+                var av = arps[ai];
+                float ahz = Hz(arpNotes[idx]);
+                int aw = song.arpWave;
+                if (aw == 4) KsPluck(ai, ahz, 0.5f, 1.6f);
+                float gateSteps = aw >= 2 ? rate * 3f : rate * 0.6f;
+                av.Trigger(ahz, (int)(gateSteps * stepSamples));
+                av.pan = 0.5f + 0.35f * Sin01(Wrap(lfoB * 3f));
+            }
+
+            // ---- lead: A B A' B' ----
+            if (lvlTgt[3] > 0.02f || lvl[3] > 0.02f)
+            {
+                int which = (barInSection >> 1) & 3;
+                bool useB = which == 1 || which == 3;
+                int[] ph = useB ? phraseB : phraseA;
+                int[] ln = useB ? lenB : lenA;
+                int pi = ((barInSection & 1) * 16) + s;
+                int deg = ph[pi];
+                if (deg != Rest)
+                {
+                    if (which >= 2 && Rand() < 0.2f) deg += Rand() < 0.5f ? -1 : 1;   // second time round: small variations
+                    int note;
+                    if (song.chords == null)
+                    {
+                        if ((s & 7) == 0)
+                        {
+                            int rel = Mod(deg - chordCode, 7);
+                            if (rel == 1 || rel == 3 || rel == 5) deg -= 1;
+                            else if (rel == 6 && !song.sevenths) deg += 1;
+                        }
+                        note = MelNote(deg);
+                    }
+                    else
+                    {
+                        note = MelNote(deg);
+                        if ((s & 7) == 0 || ((s & 3) == 0 && Rand() < 0.5f)) note = SnapToChord(note);
+                    }
+                    int lw = song.leadWave;
+                    int lsteps = ln[pi];
+                    if ((lw == 3 || lw == 5) && lsteps < 6) lsteps = 6;   // plucked / struck: let it ring
+                    if (lw == 3) KsPluck(2, Hz(note), 0.35f, 2.2f);
+                    lead.Trigger(Hz(note), (int)(lsteps * stepSamples * 0.92f));
+                }
+            }
+
+            // ---- bells ----
+            if ((s & 1) == 0 && lvl[4] > 0.02f)
+            {
+                float p = song.bellDensity * 0.07f * lvlTgt[4] * (1f - 0.5f * I);
+                if (song.bellWave == 1) p *= 0.35f;   // swells are long: fewer of them
+                if (Rand() < p)
+                {
+                    var b = bells[bellNext];
+                    bellNext = (bellNext + 1) % bells.Length;
+                    b.pan = 0.2f + Rand() * 0.6f;
+                    int bn = bellNotes[RandInt(5)];
+                    if (song.bellWave == 1) bn -= 12;
+                    b.Trigger(Hz(bn), song.bellWave == 1 ? stepSamples * 16 : stepSamples * 2);
+                }
+            }
+
+            // ---- drums ----
+            if (lvl[5] > 0.01f || lvlTgt[5] > 0.01f) DrumStep(s, I);
+
+            stepInBar++;
+            if (stepInBar >= 16) { stepInBar = 0; barInSection++; barInSong++; }
+            return true;
+        }
+
+        int Approach()
+        {
+            int target = Fold(nextRoot, bassLo);
+            float r = Rand();
+            if (r < 0.4f) return target - 1;       // chromatic from below
+            if (r < 0.75f) return target + 1;      // chromatic from above
+            return Fold(target + 7, bassLo);       // its fifth
+        }
+
+        void BassStep(int s, int stepSamples)
+        {
+            if (lvl[1] <= 0.01f) return;
+            int pat = song.bassPattern;
+            if (pat < 0 || pat >= BassPatterns.Length) pat = 0;
+            int bl = Fold(chRoot, bassLo);
+            switch (pat)
+            {
+                case 5:   // drone: once per chord, held to the next
+                    if (s == 0 && (chordFresh || !bass.env.Active))
+                        bass.Trigger(Hz(bl), (Mathf.Max(1, song.barsPerChord) * 16 - 1) * stepSamples);
+                    break;
+                case 7:   // jazz walk: chord tones on 1 and 3, passing notes on 2, an approach on 4
+                    if ((s & 3) == 0)
+                    {
+                        int wn;
+                        float wr = Rand();
+                        if (s == 0) wn = bl;
+                        else if (s == 4) wn = wr < 0.45f ? Fold(bl + chThirdI, bassLo) : wr < 0.75f ? bl + 2 : Fold(bl + chFifthI, bassLo);
+                        else if (s == 8) wn = wr < 0.6f ? Fold(bl + chFifthI, bassLo) : wr < 0.85f ? bl + 12 : Fold(bl + chThirdI, bassLo);
+                        else wn = Approach();
+                        bass.Trigger(Hz(wn), (int)(BassGate[7] * stepSamples));
+                    }
+                    break;
+                case 8:   // ballad two-feel, with the odd approach note on the swung "and" of 4
+                    if (s == 0) bass.Trigger(Hz(bl), (int)(BassGate[8] * stepSamples));
+                    else if (s == 8) bass.Trigger(Hz(Rand() < 0.7f ? Fold(bl + chFifthI, bassLo) : Fold(bl + chThirdI, bassLo)), (int)(5.5f * stepSamples));
+                    else if (s == 14 && Rand() < 0.35f) bass.Trigger(Hz(Approach()), (int)(1.6f * stepSamples));
+                    break;
+                default:
+                    int code = BassPatterns[pat][s];
+                    if (code >= 0)
+                    {
+                        int bnote = code == 1 ? Fold(bl + chFifthI, bassLo) : code == 3 ? Fold(bl + chThirdI, bassLo) : bl;
+                        if (code == 2) bnote += 12;
+                        bass.Trigger(Hz(bnote), (int)(BassGate[pat] * stepSamples));
+                    }
+                    break;
+            }
+        }
+
+        void HitKick(float v, bool soft)
+        {
+            if (v > kickTgt) kickTgt = v;
+            kickPitch = 1f;
+            kickBase = soft ? 48f : 45f;
+            kickRange = soft ? 55f : 95f;
+            kickDecC = soft ? kickDecSoft : kickDecHard;
+        }
+
+        void DrumStep(int s, float I)
+        {
+            bool drop = secDrop[secIdx] && barInSection == secBars[secIdx] - 1;   // a drop-out bar
+            if (battleBar)
+            {
+                bool bk = I > 0.75f ? (s & 3) == 0 || s == 14 : s == 0 || s == 8 || s == 10;
+                bool bs = s == 4 || s == 12 || (I > 0.7f && barInSection % 4 == 3 && s >= 13);
+                if (bk) HitKick(1f, false);
+                if (bs) { snAmp = 0.9f; snTone = 0.9f; }
+                hatAmp = ((s & 1) == 0 ? 1f : 0.55f) * (0.8f + 0.2f * Rand());
+                return;
+            }
+            switch (song.drumKit)
+            {
+                case 1:   // lo-fi: soft kick, brush, shaker
+                    if (!drop)
+                    {
+                        if (s == 0 || s == 10 || (s == 7 && kickVarA) || (s == 14 && kickVarB)) HitKick(s == 0 ? 0.9f : 0.7f, true);
+                        if (s == 4 || s == 12) brTgt = 0.55f + 0.1f * Rand();
+                        else if ((s == 9 || s == 15) && Rand() < 0.25f) brTgt = 0.18f;
+                    }
+                    if ((s & 1) == 0) shTgt = ((s & 3) == 2 ? 0.7f : 0.4f) * (0.85f + 0.15f * Rand());
+                    else if (Rand() < 0.15f) shTgt = 0.22f;
+                    break;
+                case 2:   // jazz: ride "ding, ding-da", brush on 2 and 4, feathered kick
+                    if ((s & 3) == 0) rdTgt = (s == 4 || s == 12 ? 0.8f : 0.62f) * (0.9f + 0.1f * Rand());
+                    else if ((s == 6 || s == 14) && (song.bpm >= 80f || Rand() < 0.5f)) rdTgt = 0.5f;
+                    if (!drop)
+                    {
+                        if (s == 4 || s == 12) brTgt = 0.35f + 0.08f * Rand();
+                        else if ((s == 10 && Rand() < 0.2f) || (s == 2 && Rand() < 0.1f)) brTgt = 0.14f;
+                        if (s == 0) HitKick(0.4f, true);
+                        else if (s == 8 && Rand() < 0.6f) HitKick(0.25f, true);
+                    }
+                    break;
+                default:  // synth
+                    if (!drop)
+                    {
+                        if (s == 0 || s == 10 || (s == 8 && Rand() < 0.3f)) HitKick(1f, false);
+                        if (s == 4 || s == 12) { snAmp = 0.45f; snTone = 0.45f; }
+                    }
+                    if ((s & 1) == 0) hatAmp = ((s & 3) == 0 ? 0.8f : 0.55f) * (0.8f + 0.2f * Rand());
+                    break;
+            }
+        }
+
+        bool BarStart()
+        {
+            if (barInSection >= secBars[secIdx])
+            {
+                secIdx++;
+                barInSection = 0;
+                if (secIdx >= secCount) { EndSong(); return false; }
+
+                // A battle is still going as the song reaches its outro: keep playing instead.
+                if (secType[secIdx] == SecOutro && inten > 0.3f && !stopping)
+                {
+                    secIdx--;
+                    secType[secIdx] = SecFull;
+                    secBars[secIdx] = 8;
+                    secDrop[secIdx] = false;
+                }
+                GeneratePhrases();
+                if (secType[secIdx] == SecOutro) outroFlag = true;
+            }
+
+            // Battle latch, with hysteresis so it doesn't flap at the threshold.
+            if (!battleBar && inten > 0.5f) battleBar = true;
+            else if (battleBar && inten < 0.3f) battleBar = false;
+
+            // Section mix + battle overlay.
+            int t = secType[secIdx];
+            float I = inten;
+            float bt = Smooth(0.2f, 0.65f, I);
+            lvlTgt[0] = SecMix[t, 0] * song.padLevel;
+            lvlTgt[1] = Mathf.Max(SecMix[t, 1] * song.bassLevel, 0.7f * bt);
+            lvlTgt[2] = Mathf.Max(SecMix[t, 2] * song.arpLevel, 0.75f * bt);
+            lvlTgt[3] = SecMix[t, 3] * song.leadLevel * (1f - 0.5f * Smooth(0.5f, 1f, I));
+            lvlTgt[4] = SecMix[t, 4] * song.bellLevel * (1f - 0.4f * bt);
+            lvlTgt[5] = Mathf.Max(SecMix[t, 5] * song.drumBase, Smooth(0.15f, 0.6f, I));
+            lvlTgt[6] = Smooth(0.25f, 0.7f, I);
+            lvlTgt[7] = SecMix[t, 6] * (1f - 0.6f * bt);
+
+            // Chord.
+            int code = CodeAt(barInSong, barInSection);
+            chordFresh = false;
+            if (code != chordCode) { SetChord(code); chordFresh = true; }
+            nextRoot = RootOf(CodeAt(barInSong + 1, barInSection + 1));
+
+            // Per-bar choices.
+            kickVarA = Rand() < 0.35f;
+            kickVarB = Rand() < 0.2f;
+            if (song.padWave == 5)
+                compMask = song.bpm < 80f ? CompBallad[RandInt(CompBallad.Length)] : CompSwing[RandInt(CompSwing.Length)];
+            return true;
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // Karplus-Strong: a noise burst circulating in a tuned, gently damped delay line.
+        void KsPluck(int k, float hz, float bright, float t60)
+        {
+            var buf = ksBuf[k];
+            int n = buf.Length;
+            float f = Mathf.Max(30f, hz);
+            float d = sr / f - 0.5f;               // the averaging filter adds half a sample
+            if (d > n - 4) d = n - 4;
+            if (d < 2f) d = 2f;
+            ksD[k] = d;
+            ksG[k] = Mathf.Pow(10f, -3f / (f * t60));   // per-trip loss for a T60 of t60 seconds
+            int len = (int)d + 2;
+            int w = ksW[k];
+            float lp = 0f, sum = 0f;
+            for (int j = 0; j < len; j++)
+            {
+                lp += (Noise() - lp) * bright;
+                int ix = w - len + j; if (ix < 0) ix += n;
+                buf[ix] = buf[ix] * 0.2f + lp;
+                sum += lp;
+            }
+            float mean = sum / len;                  // no DC in the excitation
+            for (int j = 0; j < len; j++)
+            {
+                int ix = w - len + j; if (ix < 0) ix += n;
+                buf[ix] -= mean;
+            }
+        }
+
+        float KsTick(int k)
+        {
+            var buf = ksBuf[k];
+            int n = buf.Length;
+            int w = ksW[k];
+            float rp = w - ksD[k];
+            if (rp < 0f) rp += n;
+            int i0 = (int)rp;
+            if (i0 >= n) i0 -= n;
+            float fr = rp - (int)rp;
+            int i1 = i0 + 1; if (i1 >= n) i1 = 0;
+            float y = buf[i0] + (buf[i1] - buf[i0]) * fr;
+            float outv = Dn(0.5f * (y + ksPrev[k]) * ksG[k]);
+            ksPrev[k] = y;
+            buf[w] = outv;
+            w++; if (w >= n) w = 0;
+            ksW[k] = w;
+            return outv;
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // Block-rate parameters, and whether this band still makes any sound.
+        public void Block(int frames, float I)
+        {
+            if (song == null) return;
+            float inc = frames * invSr;
+            lfoA = Wrap(lfoA + inc * 0.031f);
+            lfoB = Wrap(lfoB + inc * 0.11f);
+            lfoC = Wrap(lfoC + inc * 0.047f);
+            lfoW = Wrap(lfoW + inc * 0.55f);
+            float sA = Sin01(lfoA), sC = Sin01(lfoC);
+
+            float padCut = song.padBright * (1f + Mathf.Clamp(song.padSweep, 0f, 0.8f) * sA) * (1f + 1.3f * I);
+            padA = Mathf.Min(0.95f, 6.2831853f * padCut * invSr);
+            detune = (0.0022f + 0.0012f * (sC * 0.5f + 0.5f)) * (song.padWave == 3 ? 1.8f : song.padWave == 5 ? 0.4f : 1f);
+            breath = 0.88f + 0.12f * Sin01(Wrap(lfoB * 0.5f));
+            arpA = Mathf.Min(0.95f, 6.2831853f * 2200f * (1f + I) * invSr);
+            leadA = Mathf.Min(0.95f, 6.2831853f * (song.leadWave == 4 ? 1800f : 2600f) * invSr);
+            delDampA = Mathf.Min(0.95f, 6.2831853f * 2500f * invSr);
+            wowMul = 1f + song.wow * Sin01(lfoW);
+
+            // Choir vowels drift between "oo" and "ah".
+            float vowel = 0.5f + 0.5f * Sin01(Wrap(lfoA * 1.7f + 0.2f));
+            fF1 = 2f * Mathf.Sin(Mathf.PI * Mathf.Lerp(380f, 720f, vowel) * invSr);
+            fF2 = 2f * Mathf.Sin(Mathf.PI * Mathf.Lerp(820f, 1180f, vowel) * invSr);
+
+            // Air: band-passes glide to the chord's root and fifth; a slow swell, a slow drift in space.
+            airHz1 += (airT1 - airHz1) * 0.05f;
+            airHz2 += (airT2 - airHz2) * 0.05f;
+            aF1 = 2f * Mathf.Sin(Mathf.PI * airHz1 * invSr);
+            aF2 = 2f * Mathf.Sin(Mathf.PI * airHz2 * invSr);
+            airSwell = 0.55f + 0.45f * sC;
+            airPan = 0.5f + 0.3f * Sin01(Wrap(lfoB * 0.37f + 0.6f));
+
+            bool any = padEnv[0].Active || padEnv[1].Active || padEnv[2].Active || bass.env.Active || pulse.env.Active
+                || arps[0].env.Active || arps[1].env.Active || lead.env.Active
+                || bells[0].env.Active || bells[1].env.Active || bells[2].env.Active
+                || kickTgt > 0.0001f || kickLvl > 0.0001f || snAmp > 0.0001f || hatAmp > 0.0001f
+                || brLvl > 0.0001f || shLvl > 0.0001f || rdLvl > 0.0001f || lvl[7] * songGain > 0.0001f;
+            voicesActive = any;
+            if (playing || any) quiet = 0;
+            else if (quiet < int.MaxValue / 2) quiet += frames;
+
+            // Keep decaying filter states out of the denormal range.
+            padLpL1 = Dn(padLpL1); padLpL2 = Dn(padLpL2); padLpR1 = Dn(padLpR1); padLpR2 = Dn(padLpR2);
+            fL1lo = Dn(fL1lo); fL1bp = Dn(fL1bp); fL2lo = Dn(fL2lo); fL2bp = Dn(fL2bp);
+            fR1lo = Dn(fR1lo); fR1bp = Dn(fR1bp); fR2lo = Dn(fR2lo); fR2bp = Dn(fR2bp);
+            delFbLpL = Dn(delFbLpL); delFbLpR = Dn(delFbLpR);
+            for (int k = 0; k < 3; k++) ksPrev[k] = Dn(ksPrev[k]);
+            for (int a = 0; a < 2; a++) { arps[a].lp1 = Dn(arps[a].lp1); arps[a].mod = Dn(arps[a].mod); }
+            for (int b = 0; b < 3; b++) { bells[b].mod = Dn(bells[b].mod); padMod[b] = Dn(padMod[b]); }
+            lead.lp1 = Dn(lead.lp1); lead.mod = Dn(lead.mod); bass.mod = Dn(bass.mod);
+            pulse.lp1 = Dn(pulse.lp1); pulse.lp2 = Dn(pulse.lp2);
+        }
+
+        // ---------------------------------------------------------------------------------------
+        // One sample: sequencer, voices, echo. Adds into the director's mix and reverb send.
+        public void Render(float I, ref float outL, ref float outR, ref float outRev)
+        {
+            if (song == null) return;
+            inten = I;
+
+            // ---- sequencer ----
+            if (playing)
+            {
+                stepLeft -= 1f;
+                if (stepLeft <= 0f)
+                {
+                    int stepNow = stepInBar;
+                    if (Step()) stepLeft += StepLen(stepNow);
+                }
+                if (playing)
+                {
+                    songGain = Mathf.MoveTowards(songGain, songGainTarget, songGainRate);
+                    if (stopping && songGain <= 0.0001f) EndSong();
+                }
+            }
+            for (int k = 0; k < NumLayers; k++) lvl[k] += (lvlTgt[k] - lvl[k]) * layerCoef;
+
+            float g = songGain;
+            int pw = song.padWave;
+
+            // ---- pad ----
+            float pL = 0f, pR = 0f;
+            for (int b = 0; b < 3; b++)
+            {
+                var env = padEnv[b];
+                if (!env.Active) continue;
+                padVel[b] += (padVelT[b] - padVel[b]) * atkSoft;
+                float pe = env.Next() * lvl[0] * g * breath * 0.16f * padVel[b];
+                float pm = 0f;
+                if (pw == 5) { padMod[b] *= rhodesDecay; pm = 0.25f + 0.9f * padMod[b]; }
+                for (int v = 0; v < 4; v++)
+                {
+                    int vi = b * 4 + v;
+                    float f = padF[vi] * wowMul;
+                    float dt1 = f * (1f + detune) * invSr, dt2 = f * (1f - detune) * invSr;
+                    float pa = padP[vi * 2] + dt1; if (pa >= 1f) pa -= 1f; padP[vi * 2] = pa;
+                    float pb = padP[vi * 2 + 1] + dt2; if (pb >= 1f) pb -= 1f; padP[vi * 2 + 1] = pb;
+                    float o;
+                    switch (pw)
+                    {
+                        case 1: o = (Tri(pa) + Tri(pb)) * 0.8f; break;
+                        case 2: o = Sin01(pa) + Sin01(pb) + 0.35f * (Sin01(Wrap(pa * 2f)) + Sin01(Wrap(pb * 2f))); break;
+                        case 4: o = (Sin01(pa) + Sin01(pb)) * 0.85f + (Saw(pa, dt1) + Saw(pb, dt2)) * 0.22f; break;
+                        case 5:
+                            o = (Sin01(Wrap(pa + pm * 0.16f * Sin01(pa))) + Sin01(Wrap(pb + pm * 0.16f * Sin01(pb)))) * 0.6f
+                                + 0.08f * padMod[b] * Sin01(Wrap(pa * 7f));
+                            break;
+                        default: o = (Saw(pa, dt1) + Saw(pb, dt2)) * 0.6f; break;   // 0 and the choir's source
+                    }
+                    o *= pe;
+                    float pan = (v & 1) == 0 ? 0.3f + v * 0.05f : 0.7f - v * 0.05f;
+                    pL += o * (1f - pan);
+                    pR += o * pan;
+                }
+            }
+            if (pw == 3)
+            {
+                // Choir: two vowel formants per side (Chamberlin state-variable band-passes).
+                const float fq = 0.18f;
+                fL1lo += fF1 * fL1bp; float hL1 = pL - fL1lo - fq * fL1bp; fL1bp += fF1 * hL1;
+                fL2lo += fF2 * fL2bp; float hL2 = pL - fL2lo - fq * fL2bp; fL2bp += fF2 * hL2;
+                fR1lo += fF1 * fR1bp; float hR1 = pR - fR1lo - fq * fR1bp; fR1bp += fF1 * hR1;
+                fR2lo += fF2 * fR2bp; float hR2 = pR - fR2lo - fq * fR2bp; fR2bp += fF2 * hR2;
+                pL = (fL1bp + 0.7f * fL2bp) * fq * 2.5f + pL * 0.15f;
+                pR = (fR1bp + 0.7f * fR2bp) * fq * 2.5f + pR * 0.15f;
+            }
+            padLpL1 += (pL - padLpL1) * padA; padLpL2 += (padLpL1 - padLpL2) * padA;
+            padLpR1 += (pR - padLpR1) * padA; padLpR2 += (padLpR1 - padLpR2) * padA;
+            float mL = padLpL2, mR = padLpR2;
+            float rv = (mL + mR) * (pw == 5 ? 0.35f : 0.55f);
+            float dl = (mL + mR) * 0.12f;
+
+            // ---- bass ----
+            if (bass.env.Active)
+            {
+                float be = bass.Tick();
+                bass.p1 += bass.freq * invSr; if (bass.p1 >= 1f) bass.p1 -= 1f;
+                float bo;
+                if (song.bassWave == 2)
+                {
+                    bass.mod *= uprightDecay;   // the pluck: a brief brightness at the onset
+                    bo = Sin01(Wrap(bass.p1 + (0.06f + 0.22f * bass.mod) * Sin01(bass.p1))) + 0.2f * Sin01(Wrap(bass.p1 * 2f));
+                }
+                else if (song.bassWave == 1) bo = Sin01(bass.p1) + 0.08f * Sin01(Wrap(bass.p1 * 2f));
+                else bo = Sin01(bass.p1) + 0.28f * Sin01(Wrap(bass.p1 * 2f));
+                bo = SoftClip(bo * 1.2f) * be * lvl[1] * g * 0.3f;
+                mL += bo; mR += bo;
+                rv += bo * 0.05f;
+            }
+
+            // ---- battle pulse ----
+            if (pulse.env.Active)
+            {
+                float ue = pulse.Tick();
+                float ud = pulse.freq * invSr;
+                pulse.p1 += ud; if (pulse.p1 >= 1f) pulse.p1 -= 1f;
+                float uo = Saw(pulse.p1, ud);
+                float cut = 180f + 1600f * ue * pulse.mod * (0.4f + 0.6f * I);
+                float ua = Mathf.Min(0.95f, 6.2831853f * cut * invSr);
+                pulse.lp1 += (uo - pulse.lp1) * ua; pulse.lp2 += (pulse.lp1 - pulse.lp2) * ua;
+                uo = pulse.lp2 * ue * lvl[6] * g * 0.22f;
+                mL += uo; mR += uo;
+                rv += uo * 0.1f; dl += uo * 0.08f;
+            }
+
+            // ---- arp (2 voices) ----
+            int aw = song.arpWave;
+            for (int a = 0; a < 2; a++)
+            {
+                var av = arps[a];
+                if (!av.env.Active) continue;
+                float ae = av.Tick();
+                float af = av.freq * wowMul;
+                av.p1 += af * invSr; if (av.p1 >= 1f) av.p1 -= 1f;
+                float ao;
+                switch (aw)
+                {
+                    case 1:   // glass: a sine with a quick shimmer of 4th-harmonic FM
+                        av.mod *= glassDecay;
+                        ao = Sin01(Wrap(av.p1 + 0.12f * av.mod * Sin01(Wrap(av.p1 * 4f))));
+                        break;
+                    case 2:   // kalimba: sine + a fast-fading inharmonic tine partial
+                        av.mod *= kalimbaDecay;
+                        av.p2 += af * 5.4f * invSr; if (av.p2 >= 1f) av.p2 -= 1f;
+                        ao = Sin01(av.p1) + 0.22f * av.mod * Sin01(av.p2);
+                        break;
+                    case 3:   // marimba: sine + a very short 4th-harmonic knock
+                        av.mod *= marimbaDecay;
+                        ao = Sin01(av.p1) + 0.3f * av.mod * Sin01(Wrap(av.p1 * 4f));
+                        break;
+                    case 4:   // plucked string
+                        ao = KsTick(a) * 2.2f;
+                        break;
+                    default:
+                        ao = Tri(av.p1) * 0.6f + Sin01(av.p1) * 0.4f;
+                        av.lp1 += (ao - av.lp1) * arpA;
+                        ao = av.lp1;
+                        break;
+                }
+                ao *= ae * lvl[2] * g * 0.11f;
+                mL += ao * (1f - av.pan); mR += ao * av.pan;
+                rv += ao * 0.3f; dl += ao * 0.6f;
+            }
+
+            // ---- lead ----
+            if (lead.env.Active)
+            {
+                float le = lead.Tick();
+                int lw = song.leadWave;
+                lead.p2 += 5.2f * invSr; if (lead.p2 >= 1f) lead.p2 -= 1f;   // vibrato / tremolo phase
+                float vibDepth = lw == 4 ? 0.006f : (lw == 5 || lw == 3) ? 0f : 0.004f;
+                float vib = 1f + vibDepth * Sin01(lead.p2) * (1f - lead.mod);
+                float lf = lead.freq * vib * wowMul;
+                float ld = lf * invSr;
+                lead.p1 += ld; if (lead.p1 >= 1f) lead.p1 -= 1f;
+                float lo;
+                switch (lw)
+                {
+                    case 1:
+                        lead.mod *= epModDecay;
+                        lo = Sin01(Wrap(lead.p1 + 0.18f * (0.3f + lead.mod) * Sin01(lead.p1)));
+                        break;
+                    case 2:
+                        lead.mod *= epModDecay;
+                        lo = Square(lead.p1, ld) * 0.45f;
+                        lead.lp1 += (lo - lead.lp1) * leadA;
+                        lo = lead.lp1;
+                        break;
+                    case 3:
+                        lead.mod *= epModDecay;
+                        lo = KsTick(2) * 2.2f;
+                        break;
+                    case 4:   // "ooh": soft harmonics, breath, slower vibrato onset
+                        lead.mod *= bellModDecay;
+                        lo = Sin01(lead.p1) + 0.3f * Sin01(Wrap(lead.p1 * 2f)) + 0.1f * Sin01(Wrap(lead.p1 * 3f)) + 0.02f * Noise();
+                        lead.lp1 += (lo - lead.lp1) * leadA;
+                        lo = lead.lp1 * 0.85f;
+                        break;
+                    case 5:   // vibraphone: bar + a quick 4th partial, motor tremolo
+                        lead.mod *= vibeDecay;
+                        lo = (Sin01(lead.p1) + 0.25f * lead.mod * Sin01(Wrap(lead.p1 * 4f))) * (0.89f - 0.11f * Sin01(lead.p2));
+                        break;
+                    default:
+                        lead.mod *= bellModDecay;
+                        lo = Sin01(lead.p1) + 0.12f * Sin01(Wrap(lead.p1 * 2f)) + 0.015f * Noise();
+                        break;
+                }
+                lo *= le * lvl[3] * g * 0.12f;
+                mL += lo * 0.55f; mR += lo * 0.45f;
+                rv += lo * 0.45f; dl += lo * 0.35f;
+            }
+
+            // ---- bells / swells ----
+            bool swell = song.bellWave == 1;
+            for (int b = 0; b < 3; b++)
+            {
+                var bv = bells[b];
+                if (!bv.env.Active) continue;
+                float ee = bv.Tick();
+                bv.mod *= bellModDecay;
+                bv.p1 += bv.freq * invSr; if (bv.p1 >= 1f) bv.p1 -= 1f;
+                bv.p2 += bv.freq * (swell ? 1.41f : 3.5f) * invSr; if (bv.p2 >= 1f) bv.p2 -= 1f;
+                float index = swell ? 0.35f * (0.4f + 0.6f * ee) : 0.3f * bv.mod;
+                float eo = Sin01(Wrap(bv.p1 + index * Sin01(bv.p2))) * ee * lvl[4] * g * (swell ? 0.075f : 0.06f);
+                mL += eo * (1f - bv.pan); mR += eo * bv.pan;
+                rv += eo * 0.7f; dl += eo * 0.5f;
+            }
+
+            // ---- air ----
+            float airAmt = lvl[7] * g * song.airLevel;
+            if (airAmt > 0.00002f)
+            {
+                float an = Noise();
+                const float aq = 0.06f;
+                a1lo += aF1 * a1bp; float ah1 = an - a1lo - aq * a1bp; a1bp += aF1 * ah1;
+                a2lo += aF2 * a2bp; float ah2 = an - a2lo - aq * a2bp; a2bp += aF2 * ah2;
+                brthA += (an - brthA) * 0.2f; brthB += (an - brthB) * 0.03f;
+                float xo = ((a1bp + 0.7f * a2bp) * 0.5f + (brthA - brthB) * 0.5f) * airAmt * airSwell * 0.12f;
+                mL += xo * (1f - airPan); mR += xo * airPan;
+                rv += xo * 0.8f;
+            }
+
+            // ---- drums ----
+            float dlv = lvl[5] * g;
+            if (kickTgt > 0.00005f || kickLvl > 0.00005f)
+            {
+                kickTgt *= kickDecC;
+                kickLvl += (kickTgt - kickLvl) * atkFast;
+                kickPitch *= kickPitchDec;
+                float kf = kickBase + kickRange * kickPitch;
+                kickPhase += kf * invSr; if (kickPhase >= 1f) kickPhase -= 1f;
+                float ko = Sin01(kickPhase) * kickLvl * dlv * 0.32f;
+                mL += ko; mR += ko; rv += ko * 0.05f;
+            }
+            if (snAmp > 0.0001f || snTone > 0.0001f)
+            {
+                snAmp *= snDecay;
+                snTone *= snToneDecay;
+                float sn = Noise();
+                snLp1 += (sn - snLp1) * 0.45f;
+                snLp2 += (sn - snLp2) * 0.08f;
+                snPhase += 185f * invSr; if (snPhase >= 1f) snPhase -= 1f;
+                float so = ((snLp1 - snLp2) * snAmp + Sin01(snPhase) * snTone * 0.5f) * dlv * 0.14f;
+                mL += so * 0.48f; mR += so * 0.52f; rv += so * 0.25f;
+            }
+            if (hatAmp > 0.0001f)
+            {
+                hatAmp *= hatDecay;
+                float hn = Noise();
+                hatLp += (hn - hatLp) * 0.3f;
+                float ho = (hn - hatLp) * hatAmp * dlv * 0.05f;
+                mL += ho * 0.4f; mR += ho * 0.6f; rv += ho * 0.1f;
+            }
+            if (brTgt > 0.00005f || brLvl > 0.00005f)
+            {
+                brTgt *= brDecay;
+                brLvl += (brTgt - brLvl) * atkSoft;
+                float rn = Noise();
+                brLp1 += (rn - brLp1) * 0.35f;
+                brLp2 += (rn - brLp2) * 0.04f;
+                float ro = (brLp1 - brLp2) * brLvl * dlv * 0.12f;
+                mL += ro * 0.45f; mR += ro * 0.55f; rv += ro * 0.3f;
+            }
+            if (shTgt > 0.00005f || shLvl > 0.00005f)
+            {
+                shTgt *= shDecay;
+                shLvl += (shTgt - shLvl) * atkShaker;
+                float qn = Noise();
+                shLp += (qn - shLp) * 0.55f;
+                float qo = (qn - shLp) * shLvl * dlv * 0.05f;
+                mL += qo * 0.6f; mR += qo * 0.4f; rv += qo * 0.1f;
+            }
+            if (rdTgt > 0.00005f || rdLvl > 0.00005f)
+            {
+                rdTgt *= rdDecay;
+                rdLvl += (rdTgt - rdLvl) * atkFast;
+                float cn = Noise();
+                rdLp += (cn - rdLp) * 0.6f;
+                rdP1 += 3170f * invSr; if (rdP1 >= 1f) rdP1 -= 1f;
+                rdP2 += 4660f * invSr; if (rdP2 >= 1f) rdP2 -= 1f;
+                float ring = Sin01(Wrap(rdP1 + 0.9f * Sin01(rdP2)));
+                float co = ((cn - rdLp) * 0.7f + ring * 0.18f) * rdLvl * dlv * 0.045f;
+                mL += co * 0.35f; mR += co * 0.65f; rv += co * 0.2f;
+            }
+
+            // ---- ping-pong delay ----
+            int rd = delPos - delLen; if (rd < 0) rd += delL.Length;
+            float yl = delL[rd], yr = delR[rd];
+            delFbLpL += (yr - delFbLpL) * delDampA;
+            delFbLpR += (yl - delFbLpR) * delDampA;
+            delL[delPos] = Dn(dl + delFbLpL * 0.42f);
+            delR[delPos] = Dn(delFbLpR * 0.42f);
+            delPos++; if (delPos >= delL.Length) delPos = 0;
+            float dm = song.delayMix;
+            mL += yl * dm; mR += yr * dm;
+            rv += (yl + yr) * 0.15f;
+
+            outL += mL; outR += mR; outRev += rv;
+        }
     }
 }
