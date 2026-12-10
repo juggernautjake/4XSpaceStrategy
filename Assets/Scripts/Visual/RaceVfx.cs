@@ -88,6 +88,43 @@ public class RaceVfxProfile
     /// The ShieldBubble round every shielded hull, and the splash a round makes on it.
     public Color shieldColour = new Color(0.45f, 0.7f, 1f);
 
+    // ---- COMBAT FLAVOUR (2026-12-10) — the race × effect table ------------------------------------
+    // One place for every per-race combat look and sound, read by ProjectileRenderer (beams, bolts,
+    // tracers), ShipCombatFx (turret idle motion, damage, breaches, fires), ShipWrecks (how a hull dies)
+    // and CombatAudio (timbre). docs/ship-design-v3.md's race × family matrix extends THIS table; the
+    // optional race-vfx.json can override any field like the ones above.
+
+    /// How its beams and bolts are drawn (ProjectileRenderer).
+    public RaceBeam beamStyle = RaceBeam.Clean;
+    /// The second colour a style uses: the prism's far edge, the molten ember, the spore glow, the ripple crest.
+    public Color beamAlt = new Color(1f, 1f, 1f);
+    /// Kinetic tracers (autocannon, point defence) and their muzzle flash.
+    public Color tracerColour = new Color(1f, 0.86f, 0.45f);
+    /// What its turrets do between shots (ShipCombatFx).
+    public RaceTurretIdle turretIdle = RaceTurretIdle.Scan;
+    /// Multiplier on turret traverse speed.
+    public float turretSlew = 1f;
+    /// How its hull takes damage and dies (ShipCombatFx, ShipWrecks).
+    public RaceDamage damageStyle = RaceDamage.Burn;
+    /// The damage medium's colour: flame, vapour, magma, crystal shard or sap.
+    public Color damageColour = new Color(1f, 0.5f, 0.15f);
+    /// The smoke (or mist) that goes with it. Alpha-blended, so dark is dark.
+    public Color damageSmoke = new Color(0.22f, 0.21f, 0.2f);
+    /// Scorch tint at full damage (multiplied into the hull colour).
+    public Color scorchTint = new Color(0.32f, 0.28f, 0.25f);
+
+    // ---- sound timbre: variations of the SAME procedural generators (CombatAudio.Colourise) ----
+    /// Playback pitch multiplier on every combat cue this race makes.
+    public float soundPitch = 1f;
+    /// 0..1 watery wobble (amplitude + chorus).
+    public float soundWobble = 0f;
+    /// 0..1 crackle / grit mixed into the envelope.
+    public float soundGrit = 0f;
+    /// 0..1 glassy ring-modulated shimmer.
+    public float soundGlass = 0f;
+    /// 0..1 softness: a slower attack, low-passed, a breath of noise.
+    public float soundSoft = 0f;
+
     /// Does the hull's emissive need touching at all? False for a race that leaves the art exactly as
     /// imported, which lets ShipLights skip the property block entirely — and a renderer with no block
     /// stays eligible for the SRP batcher.
@@ -98,6 +135,13 @@ public class RaceVfxProfile
     /// written once at build time and left alone.
     public bool HullGlowIsStatic => emissivePulseDepth <= 0.001f && emissiveThrottleBoost <= 0.001f && emissiveFlicker <= 0.001f;
 }
+
+/// Beam and bolt looks (RaceVfxProfile.beamStyle).
+public enum RaceBeam { Clean, Ripple, Molten, Prism, Spore }
+/// Turret behaviour between shots (RaceVfxProfile.turretIdle).
+public enum RaceTurretIdle { Scan, Ripple, Vent, LensPulse, Unfurl }
+/// How a hull takes damage (RaceVfxProfile.damageStyle).
+public enum RaceDamage { Burn, Vapour, Magma, Shatter, Sap }
 
 public static class RaceVfx
 {
@@ -218,6 +262,12 @@ public static class RaceVfx
             weaponTint = new Color(0.78f, 0.90f, 1f),      // crisp blue-white bolts
             weaponTintAmount = 0.40f,
             shieldColour = new Color(0.45f, 0.70f, 1f),
+            // Clean white-blue lasers, yellow tracers; turrets sweep; hulls burn; a clean electronic timbre.
+            beamStyle = RaceBeam.Clean, beamAlt = new Color(0.85f, 0.95f, 1f), tracerColour = new Color(1f, 0.86f, 0.40f),
+            turretIdle = RaceTurretIdle.Scan, turretSlew = 1f,
+            damageStyle = RaceDamage.Burn, damageColour = new Color(1f, 0.50f, 0.15f), damageSmoke = new Color(0.22f, 0.21f, 0.20f),
+            scorchTint = new Color(0.30f, 0.27f, 0.25f),
+            soundPitch = 1f,
         },
 
         // Living hulls: a teal drive, and a slow bioluminescent breath. No lamps — a shrimp with a
@@ -233,6 +283,12 @@ public static class RaceVfx
             weaponTint = new Color(0.20f, 0.95f, 0.80f),    // teal pulse
             weaponTintAmount = 0.40f,
             shieldColour = new Color(0.25f, 0.90f, 0.85f),
+            // Water-blue rippling beams; turrets sway like fronds; a breached hull sprays vapour; watery wobble.
+            beamStyle = RaceBeam.Ripple, beamAlt = new Color(0.55f, 0.95f, 1f), tracerColour = new Color(0.55f, 1f, 0.90f),
+            turretIdle = RaceTurretIdle.Ripple, turretSlew = 1.1f,
+            damageStyle = RaceDamage.Vapour, damageColour = new Color(0.70f, 0.95f, 1f), damageSmoke = new Color(0.62f, 0.72f, 0.74f),
+            scorchTint = new Color(0.30f, 0.40f, 0.42f),
+            soundPitch = 0.96f, soundWobble = 0.55f, soundSoft = 0.2f,
         },
 
         // Lava: an orange, ragged drive and a hull that throbs slowly and burns hotter under power.
@@ -247,6 +303,12 @@ public static class RaceVfx
             weaponTint = new Color(1f, 0.50f, 0.12f),       // orange plasma
             weaponTintAmount = 0.40f,
             shieldColour = new Color(1f, 0.45f, 0.15f),
+            // Molten orange plasma shedding embers; turret vents exhale heat; a breach weeps magma; gritty, low.
+            beamStyle = RaceBeam.Molten, beamAlt = new Color(1f, 0.30f, 0.05f), tracerColour = new Color(1f, 0.55f, 0.15f),
+            turretIdle = RaceTurretIdle.Vent, turretSlew = 0.8f,
+            damageStyle = RaceDamage.Magma, damageColour = new Color(1f, 0.38f, 0.06f), damageSmoke = new Color(0.16f, 0.12f, 0.10f),
+            scorchTint = new Color(0.22f, 0.14f, 0.10f),
+            soundPitch = 0.86f, soundGrit = 0.6f,
         },
 
         // Crystal: a pale violet-blue drive, a faint shimmer, and lamps tinted to match the hull.
@@ -264,6 +326,12 @@ public static class RaceVfx
             weaponTint = new Color(0.72f, 0.70f, 1f),       // pale violet-blue
             weaponTintAmount = 0.40f,
             shieldColour = new Color(0.70f, 0.65f, 1f),
+            // Refracted prismatic beams; lenses pulse; a hull cracks and SHATTERS into shards instead of burning; glassy.
+            beamStyle = RaceBeam.Prism, beamAlt = new Color(1f, 0.55f, 0.95f), tracerColour = new Color(0.80f, 0.85f, 1f),
+            turretIdle = RaceTurretIdle.LensPulse, turretSlew = 1.2f,
+            damageStyle = RaceDamage.Shatter, damageColour = new Color(0.75f, 0.70f, 1f), damageSmoke = new Color(0.55f, 0.55f, 0.70f),
+            scorchTint = new Color(0.45f, 0.42f, 0.55f),
+            soundPitch = 1.14f, soundGlass = 0.65f,
         },
 
         // Grown: a green drive and a gentle glow, breathing like leaves in light. No lamps.
@@ -277,6 +345,12 @@ public static class RaceVfx
             weaponTint = new Color(0.40f, 1f, 0.35f),       // green
             weaponTintAmount = 0.40f,
             shieldColour = new Color(0.45f, 1f, 0.50f),
+            // Green bioluminescent bolts trailing spores; turrets unfurl for a fight; a wound bleeds sap and smoulders; soft, woody.
+            beamStyle = RaceBeam.Spore, beamAlt = new Color(0.85f, 1f, 0.35f), tracerColour = new Color(0.70f, 1f, 0.40f),
+            turretIdle = RaceTurretIdle.Unfurl, turretSlew = 0.9f,
+            damageStyle = RaceDamage.Sap, damageColour = new Color(0.95f, 0.70f, 0.15f), damageSmoke = new Color(0.20f, 0.22f, 0.16f),
+            scorchTint = new Color(0.25f, 0.24f, 0.14f),
+            soundPitch = 0.93f, soundSoft = 0.6f, soundGrit = 0.15f,
         },
     };
 }

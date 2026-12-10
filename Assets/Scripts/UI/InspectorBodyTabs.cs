@@ -618,7 +618,8 @@ public partial class InspectorWindow
             sb.AppendLine(stall != null
                 ? $"\n<color=#FF6659>Not growing — {stall}.</color>"
                 : $"\n<color=#9FB4C8>Birth rate ×{mult:0.00} from satisfaction · " +
-                  $"{Population.Format(Mathf.RoundToInt(Population.BirthRate(b, InfrastructureGrowth(b)) * 60f))} per minute</color>");
+                  $"{Population.Format(Mathf.RoundToInt(Population.BirthRate(b, InfrastructureGrowth(b)) * 60f))} per minute" +
+                  $"{Population.Forecast(b, InfrastructureGrowth(b))}</color>");
             return sb.ToString();
         });
 

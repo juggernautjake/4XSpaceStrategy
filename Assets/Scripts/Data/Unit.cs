@@ -226,7 +226,7 @@ public class Unit
             int ver = string.IsNullOrEmpty(designLayout) ? ShipDesignLibrary.Version : 0;
             if (!ReferenceEquals(d, statsFor) || ver != statsVersion)
             {
-                builtStats = ShipDesignStats.Of(d);
+                builtStats = ShipDesignStats.Of(d, owner);   // the OWNER's in-place upgrades (TechHooks)
                 statsFor = d; statsVersion = ver;
             }
             return builtStats;

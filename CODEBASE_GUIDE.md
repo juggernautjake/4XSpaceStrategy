@@ -989,6 +989,66 @@ PIXELS, so a fight stays readable at system zoom. `SystemView` (= `GalaxyLOD.Sys
   (`UnitInfoPanel`: hull and shield bars side by side) and the Inspector ship Overview (CONDITION) and Stats.
   `Shields.BarColour`. There are no world-space health bars in the game.
 
+### Combat animation, weapon VFX, damage states and combat sound  *(2026-12-10)*
+Drawing and sound only: nothing here feeds the simulation. **Race flavour lives in ONE table**: the
+`RaceVfxProfile` fields in `RaceVfx.cs`. `beamStyle` (`RaceBeam` Clean/Ripple/Molten/Prism/Spore), `beamAlt`,
+`tracerColour`, `turretIdle` (`RaceTurretIdle` Scan/Ripple/Vent/LensPulse/Unfurl), `turretSlew`, `damageStyle`
+(`RaceDamage` Burn/Vapour/Magma/Shatter/Sap), `damageColour`, `damageSmoke`, `scorchTint`, and the sound timbre
+`soundPitch/Wobble/Grit/Glass/Soft`. Extend the docs/ship-design-v3.md race × family matrix there.
+- **Budgets**: `Visual/CombatFx.cs` holds the "Combat effects: High/Medium/Low" setting (PlayerPrefs
+  `Graphics.CombatFxQuality`; it is a button in Settings → SHIPS). It sets MaxBeams, Extras (embers/spores/glints),
+  TurretPx (the minimum on-screen hull length for animated turrets), MaxFires, MaxDebris (flung parts), MaxWrecks,
+  WreckPieces, VoiceCap, FireLoops, EngineLoops and BreachRate.
+- **Moving parts**: `ShipModelGen/ShipParts.cs`. At HI LOD only, the module kit (`ShipGenOut.BeginPart`) emits
+  the turret heads (`TurretYaw`), barrels (`TurretPitch`, with a `Muzzle`), sensor dishes (`Dish`) and hangar
+  doors (`Door`) as separate meshes with pivots. The caps are 10 turrets, 2 dishes and 4 doors. `ShipGenResult.hi`
+  stays fully merged for the designer and thumbnails. The cache instantiates `hiBody` and the parts
+  (`ShipParts.Attach` → `ShipPartRig` on the model root, parts added to LOD0). Mid and lo LODs stay merged and
+  static. A generated gun knows its turret part (`ShipHardpoints.Gun.turret`), so rounds leave the real moving
+  barrel tip (`ShipLights.TryMuzzle`). The turret API is kept apart from the hull mesher.
+- **`ShipCombatFx.cs`** is added by `ShipLights.Init` and ticked from its LateUpdate (it has no Update of its own).
+  - Turrets track `CombatManager.TargetOf(u)` at the part's slew speed × the race's `turretSlew`, and return to
+    rest. Kinetic barrels recoil (`Kick`, via `ShipLights.Recoil`).
+  - Race idles: Terran turrets scan, Aquarii ripple, Pyrothian ones vent heat after firing, Cryithn lenses
+    pulse, and Sylvan turrets unfurl for a fight and fold after it.
+  - Dishes spin. Hangar doors open and launch lamps strobe when craft launch (`WeaponInfo.hangar` →
+    `ProjectileRenderer.Fire` → `ShipLights.HangarLaunch`).
+  - Reactor glows breathe with the throttle and stutter when Ionized or dying. Shield emitters flare on a hit
+    (`ShieldStruck`) and go dark while the shield is down.
+- **Damage by hull %** (both generated hulls and class art; class art uses its bounds-based damage points):
+  - Below 75%: **scorch**. A per-renderer, per-slot MPB darkens toward `scorchTint` in 8 steps, changing only
+    when a step changes. Generated hulls also swap in `ShipModelGen.ScorchedPanel(civ, level)`, a cached burnt
+    copy of the civ's panel texture. `ShipLights.ApplyGlow` now reads and modifies the block instead of
+    clearing it, so the two coexist.
+  - Below 50%: **breaches** vent in the race's medium, with sparks or shards and flickering running lights
+    (`ShipLights.LightFlicker`). An exterior part tears off (`ShipWrecks.Fling`; class art throws a hull
+    plate via `FlingPlate`), again at 25% and 12%. A torn-off turret no longer fires.
+  - Below 25%: **fires** (up to `MaxFires`), heavy smoke, the fire loop, and a drifting roll
+    (`ShipLights.DamageRoll`, applied to the hull's parts about the bow).
+  - Repairs walk all of it back: scorch steps down, parts reattach, fires go out.
+- **Death** (`CombatManager.Destroy`): a large hull in view (HullScale ≥ 1.3, not a station) breaks into 2–4
+  pieces (`ShipWrecks.BreakApart`). The readable LOD0 mesh is cut along a slanted bow axis. The pieces drift
+  with the ship's momentum, burn at the cut, set off secondary blasts and fade out over 10–14 s, and the turrets
+  fly off too. The main explosion is smaller when a hull breaks up. Cryithn hulls burst into shards. Salvage is
+  still `DebrisManager`'s. `ShipWrecks.ClearAll` runs from `CombatManager.ResetAll`.
+- **Weapon VFX** (`ProjectileRenderer`): race beam looks (`RaceBeamLook`). Aquarii beams ripple in width with
+  a rolling crest; Pyrothian beams are molten, ragged and shed embers; Cryithn beams are prismatic, with a colour
+  gradient and glints; Sylvan beams are a spore halo. Ion beams have a crackling jagged core (`IonCore`, 9
+  points). Bolts and plasma get race extras (`BoltExtra`). Autocannon tracers and PD tracers lean to the race's
+  `tracerColour`. PD kills leave a little flak puff. Beams over `MaxBeams` still hit but aren't drawn.
+- **Drive**: `ShipLights` adds an ignition pop and a shutdown sputter, drops to a dim pilot after 4 s idle, and
+  keeps at least a 0.3 manoeuvring burn while in combat.
+- **Sound** (`Systems/CombatAudio.cs`, created by `SimpleAudio.Awake`): procedural 32 kHz cues.
+  - The cues are Laser, Beam, Ion, Plasma, Cannon, Rail, Missile, Torpedo, Pd, Hangar, ShieldHit, Clang, Breach
+    and Groan. Each race gets a `Colourise` variation (pitch, wobble/chorus, grit crackle, glass ring-mod, or
+    soft lowpass and breath), cached per profile.
+  - Fire loops come one per damage style, plus three engine-hum loops. Ships report to them 4×/s and the most
+    audible win the few loop sources.
+  - Playback is positional (`SimpleAudio.Audibility`) and panned by screen position, with a per-cue cooldown.
+    `SimpleAudio.PlayCombat` uses the voice ring (16 voices), capped by `CombatFx.VoiceCap`.
+  - Volume is the new Settings slider "Combat sounds" (`SimpleAudio.CombatVolume`, PlayerPrefs `audio.combat`).
+    Weapons, hits, shields and booms use it; clicks, alerts and ship voices stay on Effects.
+
 ### ShipPixelation.cs  *(the hulls, slightly pixelated — 2026-10-11)*
 The ship meshes (and only they) are drawn at HALF resolution with point filtering and composited back over the
 scene, depth-tested, so planets, effects and UI stay sharp. **Runtime-injected, no renderer-feature asset**:
@@ -1066,7 +1126,7 @@ it spawns a matching player squadron as well. Ordinary units (saved, selectable)
 
 ### Settings → SHIPS
 "Pixelated ships" (`ShipPixelation.Set`), "Show shield bubbles" (`ShieldBubble.Enabled`), "Battle damage smoke &
-fire" (`ShipLights.DamageEffects`) — all persisted (`ShipFxPrefs`, PlayerPrefs `Graphics.*`). "Designed ship looks:
+fire" (`ShipLights.DamageEffects`), the "Combat effects: High/Medium/Low" cycle button (`CombatFx`) — all persisted (`ShipFxPrefs`, PlayerPrefs `Graphics.*`). "Designed ship looks:
 generated (off = class art)" — `ShipModelGen.SetGenerated` (PlayerPrefs `Graphics.DesignedShipLooks`, default on;
 the Sandbox "Ship looks" row toggles the same setting through the `ProceduralShips` shim).
 
@@ -1393,28 +1453,53 @@ Hover is POLLED (`ScreenToCell`), not `IPointerMoveHandler`, whose dispatch depe
   Planet View refreshed. A research hull with nothing queued carries on from level 1 into level 2.
   **`UnitManager.DevCompleteSurvey(b)`** (Dev Mode only): Planet View Survey card button, Inspector
   overview button, hotkey **Ctrl+Shift+U** (Planet View world, else the selected world).
-- `BandRank` is the COMPACT order (= index in `BandOrder`); the old formula left a gap on even band
-  counts, so the level-2 pass never reached one latitude until it completed. `RowBlocks` uses `BandY`.
-- Front geometry for effects: `FrontOf(b, u, out row01, out along01)`, `DeepFrontBlocks(b, into)`,
-  `SweepRevealOf` (the sweep without the owned/Dev visibility shortcut).
+- **BAND SURVEYS (2026-12-10)** — both levels sweep the world in bands of **H grid rows**: the middle H
+  rows (equator) first, then the band above (+y; row 0 = south pole), the band below, alternating out to
+  the poles (pole bands may be shorter). Each band is swept **left → right across the full width**; a tile
+  is revealed when the sweep line passes its column. **H from sensor tech** (`BandRowsTech`:
+  `DesignBalance.surveyBandRowsByTier` {2,2,3,4,6} by `TechEffects.SensorTier`; Phased Sensor Arrays ≥
+  `surveyBandRowsArray` 6). **Scan rate from sensor SIZE** (`ScanRate`): a designed ship = `surveyScanBase` 0.6
+  + `surveyScanPerTile` 0.2 × sensor/scope tiles + `surveyScanPerSurvey` 2 × their survey stat, × (1 + role
+  sensors bonus), capped `surveyScanMax`; catalogue research hulls `surveyScanScience` 2.2, others 1 (the
+  standard Science design = 2.2 before role, Scout = 1.0). Level 1: `WorldSurveySeconds` = 200 s ×
+  (cells/20 000)^0.55 → `TileSeconds` (÷ cells × hostility ÷ `ScanSpeed` = scan × (0.6 + 0.4 × hull surveyRate) ×
+  `TechSpeedMultiplier`) → `BandSeconds(b,u,rows)` = rows × width × tile, floored at
+  `surveyMinBandSeconds` 1 s per full band; `SurveySeconds` sums the bands (exponent 0.55 > 0.5 so a band on a wider world takes longer,
+  per the owner; small/mid worlds come out faster than before, the biggest ~1.5x; `node tools/survey-check.mjs`). Level 2: `DeepSeconds` = the old
+  tuned figure (`SweepSeconds` × 1.75 × indexes, scan rate relative to the class default) floored at bands × 1 s.
+- **State unchanged**: level 1 = per-row fills `surveyRows` (share of the row swept from the left; a band's
+  fill = its least-swept row; rows only rise, so a mid-survey H change just regroups rows); level 2 =
+  `deepProgress` = share of the world's tiles in band order (`Reached` closed form per tile, `DeepFrontAt`).
+  Band index / sweep position are derived, so saves need nothing new; a pre-band save's rows load as the same
+  per-row progress (columns now count from the left). Level 1 ships **split** bands (`BandForShip`: the Nth
+  unfinished band by id order); level 2 is **one sweep reading every index at once**, ships **combine** on it.
+  `RevealOf` in progress reports `pass = Bands-1` (a reached cell is fully resolved, an unreached one empty);
+  `CurrentIndex` is the index whose colour the front wears (cycles per band). The per-index "X index
+  charted" notifications are gone (one completion report).
+- Readouts: `BandStatus` / `BandLine` ("Band 3 of 9 — rows 12–13 — 42%"), `PacingTip` (band height + scan
+  rate tooltip). Geometry for effects: `ActiveBlocks` (one full-width `Block` per band being swept, `frac` =
+  sweep line), `DeepFrontBlocks`, `FrontBandOf` / `FrontOf`, `FadeColumns`. `tools/survey-check.mjs` ports
+  the model and prints the duration table.
 - Save format 3: `deepProgress` is authoritative; the "surveyed shows the Mineral index" inference runs
   only for format < 3 saves (it used to re-grant part of the Mineral index on every load).
 
 ### Survey rendering  *(UI/SurveyProgressUI.cs, UI/SurveyMapScan.cs, UI/SurveyShipBars.cs, Visual/SurveyScanFx.cs)*
 - **`SurveyProgressUI.BuildSection`** — the SURVEY card at the top of the Planet View's Survey tab (world +
-  moons with a survey running/part-done; live bar, ETA, ship; Dev button). `StatusLine(b)` is shared
-  with the Inspector overview.
-- **`SurveyPaneStrip`** — compact bar top-left of every map pane (host + each moon), visible from any tab,
-  "complete" note for 5 s.
-- **`SurveyMapScan`** — on each map content rect (map-normalised anchors): a scan line + shimmer trail at
-  the level-1 front (moon panes get the block frame too), and the deep-survey front framed in the colour
-  of the index being read (it had no marker unless that overlay was on).
+  moons with a survey running/part-done; live bar, ETA, ship, band line; pacing tooltip; Dev button).
+  `StatusLine(b)` is shared with the Inspector overview.
+- **`SurveyPaneStrip`** — two-line bar top-left of every map pane (job %, ETA, ship / band line), visible
+  from any tab, "complete" note for 5 s.
+- **Planet View** — `RefreshSurveyMarkers` draws a translucent full-width band per ship; `BuildFogTexture`
+  clears tiles as the line passes and fades the last `FadeColumns` behind it (repaint ~15/s, 8/s on grids
+  over 60k cells).
+- **`SurveyMapScan`** — per band (host + moon panes): bright vertical sweep line + glow, a translucent wake
+  behind it with a drifting scanline (scaled time: stops when paused), band frame on moon panes and for the
+  level-2 front (index colour). Pooled, no per-frame allocation.
 - **`SurveyShipBars`** — pooled screen-space bars over surveying ships (10 pixel cells, cyan Survey / green
   Deep), hidden at galaxy zoom, during the intro, and when the hull is concealed.
-- **`SurveyScanFx`** — pooled LineRenderers per surveying ship: a sweep ring at the working latitude
-  (coarse 24-gon for level 1, fine 64-gon pair in the index colour for level 2) and a scan fan from the
-  hull; per type (gas giants probe above the cloud tops with two rings, runaway greenhouses scan through
-  haze, ice/ocean/volcanic tints). Brightness steps on `FleetClock`.
+- **`SurveyScanFx`** — pooled LineRenderers per surveying ship: two latitude rings bounding the band
+  being swept (`FrontBandOf`; coarse 24-gon level 1, fine 64-gon in the index colour level 2) and a scan fan
+  from the hull that travels round with the sweep line; per world type tint/lift.
 
 ### SurfaceIndex.cs
 Per-tile survey overlays, **derived not stored** — a stable hash of the terrain seed + position means
@@ -1768,20 +1853,28 @@ Every tech's 64x64 icon is DERIVED from its data, so new techs get icons with no
   thruster, warp/jump/wormhole/fling/lane, reactor, pylon, flame, sensor arcs, drone, atom, flask, chip, collider,
   burst, pickaxe, ingots, gear, dock, station, wrench, reach squares, chevrons, network, road, crate, trade, civic,
   city, planet, droplet, leaf, thermometer, sun, magnet, rotation, moon, strata, comet, shell, mirror, desert,
-  helix, banner, rune, cloak, crystal), each with ONE colour (`Hex`, enum order).
+  helix, banner, rune, cloak, crystal; v2: Ftl field bubble, species Sol/Wave/Magma/Snowflake/Tree, Question,
+  Sigil), each with ONE colour (`Hex`, enum order). `Tech.icon` (a Glyph name) overrides the rules; node-data
+  helper `.WithIcon("Magma"[, "Rune"])`. FTL / precursor rules sit BEFORE `" drive"`; rules for the planned civ
+  (A4) and secret (A5) tech names are already in (2026-12-10, phase A6).
 - **Frame** = pool colour (plate + rim lit from the upper left) and TIER shape: circle / hexagon / octagon; depth
   >= 4 / >= 7 (`DepthOf`) adds one / two inner frame rings.
-- **Chain level** (`LevelOf`: a Roman suffix, else 1 + deepest same-glyph prerequisite): a rim diamond per level
+- **Chain level** (`LevelOf`: `Tech.level` (FTL II..V use `.AtLevel`), else a Roman suffix, else 1 + deepest same-glyph prerequisite): a rim diamond per level
   past 1 (max 6), halo at L>=2, rays at L>=3 (longer at L>=5), glyph grows slightly (hull line Corvette->Titan
   also lengthens and gains nacelles at L>=4).
-- **Echo badge** (`BadgeOf`): top-right mini glyph of the first differently-themed prerequisite, else a keyword
-  `Modifiers` hit (antimatter, fusion, xeno…).
+- **Badge** (`BadgeOf`), first that applies: `Tech.badge` ("None" = no badge); a named `BadgeRules` keyword (makes
+  twins differ: railgun/gauss = magnet, ion = bolt…; doctrines War = shells, Science = flask, Exploration = sensor,
+  Expansion = planet, Prosperity = trade; Vael/precursor secrets = Sigil); the species emblem of a civ tech
+  (`SpeciesGlyph(t.species)`); the first differently-themed prerequisite (echo); a keyword `Modifiers` hit. A
+  doctrine (Banner) paints its badge as an engraved EMBLEM on the flag instead of the corner badge.
 - Rendering: SDF ops (circle, capsule, rounded box, polygon, arc, ellipse ring; stroke via `sw`) with add / cut /
   clip CSG, analytic AA; dark outline, vertical gradient + bevel, pale accent layer. API: `Get(t)` (cached or null +
   queued), `GetNow(t)`, `Pump(ms)`, `HasPending`, `GlyphOf/ColorOf/LevelOf/DepthOf/BadgeOf`; UI art: `Disc`, `Ring`
   (progress), `HexRing`, `Glow`, `Spinner`, `FlowTexture` (repeat streak), `StarTexture` (tileable).
 - **Preview without Unity:** `node tools/tech-icons-preview.mjs out.png [ID,ID]` — a line-for-line JS mirror (it
-  parses Tech.cs/TechContent.cs; numbered loops are expanded by hand there). Keep rules/glyphs/colours in step.
+  parses Tech.cs/TechContent.cs (+ TechContentSpecies/Secrets.cs once they exist), incl. `.Deprecate` (skipped),
+  `.AtLevel`, `.WithIcon`; numbered loops are expanded by hand there). `--planned` draws the doc's planned civ and
+  secret techs instead. Ids are printed under each icon. Keep rules/glyphs/colours in step.
 
 ### ShipyardWindow.cs  *(catalogue + live stocks)*
 - Top: stockpile, pooled **build power** (free/total) and the selected yard's own contribution.
@@ -1889,7 +1982,7 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   `popGrowth`, `affinity` (`(CelestialBodyType type, float add)[]`, an ARRAY: several civ techs boost two world types),
   `waterNeedCut`, `satisfaction` (SO_MEDIA's channel). `TechEffects` gained `PopGrowthMult`, `WaterNeedCut` (≤ 0.9),
   `SatisfactionBonus`, `BuildingTechMult(type)` and `AffinityBonus(type)` (per type, capped at `AffinityCap` 0.2) — folded
-  in `Recompute`, **not read anywhere yet (phase A3)**. Node helpers (`TechExtensions`, set one thing each, unlike
+  in `Recompute` — **read since A3** (see "Tech effect hooks" below). Node helpers (`TechExtensions`, set one thing each, unlike
   `With`): `Deprecate(survivor)`, `Exclusive(group)`, `InConstellation(c)`, `AtLevel(n)`.
   - **Merges** (`deprecated`): never drawn, planned or queued (`IsVisible` false even in Dev Mode), rivals skip them,
     `Recompute` skips them (the survivor carries the effect). Ids are kept forever. `TechDatabase.FinishBuild` (end of
@@ -1945,7 +2038,38 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   ShipComponents' v2 blocks name them): EN_GAUSS, EN_KINETIC3, PH_LASER3, PH_PLASMA, EN_SWARM, EN_HANGAR2,
   EN_ARMOR_HARD1/2, EN_ARMOR5, PH_SHIELD3, PH_PD2, PH_PWR_CONTAIN, PH_SENS_ARRAY, SO_CENSUS (popGrowth 0.03), SO_MEDIA
   (satisfaction 0.05). The in-place upgrades (KINETIC3, LASER3, ARMOR_HARD, CONTAIN, W5) and SO_CENSUS/SO_MEDIA are text
-  + data until B5/A3 wire them.
+  + data until B5/A3 wire them — **wired 2026-12-10 (A3/B5)**, see below.
+- **Tech effect hooks (2026-12-10, tech tree v2 A3 + B5; `Systems/TechHooks.cs`).** Every effect is one multiply/add
+  in one place. Empire fields (player only): `PopGrowthMult` → `Population.BirthRate` (player worlds); `WaterNeedCut`
+  → `WaterSupply.Demand`; `SatisfactionBonus` → `Satisfaction.Breakdown` (a "Public life" line, ×100 points);
+  `BuildingTechMult(type)` → `PlacedBuilding.OutputMult` (so every output: metal, energy, research, water, food,
+  growth, industry) and `SurfaceOutput.Storage`; `AffinityBonus(type)` → `Habitability.Rate` (the kind term, player
+  species) AND `Colony.TerraformCeiling` (+100 × bonus, so already-rated worlds gain too). New `Tech.ftlChargeCut` /
+  `quakeDamageCut` → `TechEffects.FtlChargeCut` (≤0.75, `FtlRules.ChargeDays`, player ships) / `QuakeDamageCut` (≤0.9,
+  `EarthquakeManager.Strike`, player worlds) — no node carries them yet (A5 SEC_THRESHOLD / SEC_QUAKE).
+  Population: `Population.Forecast(b, infra)` (" · census: full in …", needs SO_CENSUS) on the Inspector body tab and
+  the planet panel's satisfaction card.
+  **Ships, PER OWNER** (`TechHooks`: player = TechContent.Has, rival = FactionResearch via `ShipComponents.OwnerHas`,
+  ownerless = none; cached per owner, re-read on `TechHooks.MarkDirty` — called by `TechManager.Recompute` and every
+  FactionResearch change): weapons kinetic EN_KINETIC2/3 ×1.15 each, energy PH_LASER2/3 ×1.15 + HID_LUMEN ×1.10,
+  explosive EN_WARHEAD2 ×1.15 + W5 ×1.20 (multiplied); plating EN_ARMOR_HARD1/2 +10% each (added); reactor
+  PH_PWR_CONTAIN +10%; W6 field repair; PH_PD (carrying W4) = a ship with point defence takes ×0.8 from strike craft
+  (Fighter/II/III, Bomber). `ShipDesignStats.Of(d, owner)` (Of(d) = player) bakes weapons (`FamilyTechMult(f, owner)`,
+  no longer the player's set for everyone), plating (Armor-kind tiles) and reactors (generators' output) into a DESIGN —
+  a snapshot like every design stat, so ships already flying get them by refit (`Outdated` notices). `Unit.BuiltStats`
+  uses the ship's owner. CATALOGUE ships (all rivals') get them live in combat: `CombatManager.ResolveHit` ×
+  `TechHooks.HitMult(shooter, target, w)` (shooter's family mult by `KindOf(w.cls)` if not a design; PD vs strike craft)
+  and armour × `TechHooks.ArmourMult(target)`. Ion Cannon: `Shields.VsShield` × the "ion" component's vsShields (2)
+  for `w.ionizes` mounts; other designed guns' vsShields (Resonance 1.5) ride `ShipDesignStats.vsShields` (damage-
+  weighted) via `Shields.Absorb(..., shooter)`. Phase Cloak: `TechHooks.DetectMult(u)` = 1 − 0.5·clamp01(stealth) on
+  the reach a hostile picks the ship out at (`CombatManager.PickTarget`, `SquadronAI.NearestHostile`). Fleet
+  Coordination Net: `ShipDesignStats.fleetTracking` (Command-kind tiles' tracking) adds to the commander's fleet aura
+  (`FleetLogistics`). v2 block flags: `massMult` → `ShipDesign.TileMass`; `repairMult` (best aboard) and `selfRepair`
+  (summed, ≤0.05/day) → `ShipRepair.RatePerDay`; `squadronRegrow` (best) → `Magazines.Tick` hangar mounts' re-arm;
+  `energyAccuracy` → energy clusters' accuracy in `ShipDesignStats.Of`. The designer's "Role extras" lists them.
+  Audit: the scratchpad `techaudit/audit.mjs` "A3 EFFECT AUDIT" section greps every TechEffects field and ComponentDef
+  stat for readers and writes where-applied.tsv. HID_CRYSTAL reveals on Xenocryst while ores are on (`OreGateActive`),
+  else once EN_ARMOR3 Ablative Armor + PH_SHIELD2 Shield Harmonics are both researched.
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
   Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
   unrevealed hidden techs, has focus buttons in its side panel.
@@ -2101,9 +2225,10 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   (SO_TRADE), `command_nexus` (EN_FLEET3); species: Terran `arm_tr_modular`, `rail_tr_coil`, `command_tr_cic`; Aquarii
   `arm_aq_hydraulic`, `sensor_aq_sonar`, `shield_aq_film`, `hangar_aq_brood`; Pyrothian `arm_py_slag`, `pwr_py_magma`,
   `py_resonance`, `arm_py_carapace`; Cryithn `sensor_cr_lens`, `laser_cr_ice`, `pwr_cr_supercool`; Sylvan `arm_sy_bark`,
-  `thr_sy_sail`, `sy_seedpod`. Ids are permanent. **Not read yet (B5)**: `massMult` (slag 1.3 → ShipDesign.TileMass),
-  `repairMult` (modular 1.5), `selfRepair` (hydraulic 0.01, bark 0.02 per day), `squadronRegrow` (brood 2),
-  `energyAccuracy` (crystal lens 0.02); also the per-owner FamilyTechMult and SpeciesBlockFlavour.
+  `thr_sy_sail`, `sy_seedpod`. Ids are permanent. **Read since 2026-12-10 (B5, TechHooks)**: `massMult` (slag 1.3 →
+  ShipDesign.TileMass), `repairMult` (modular 1.5) and `selfRepair` (hydraulic 0.01, bark 0.02 per day) → ShipRepair,
+  `squadronRegrow` (brood 2) → Magazines hangar re-arm, `energyAccuracy` (crystal lens 0.02) → ShipDesignStats; the
+  per-owner FamilyTechMult is done. Still not built: SpeciesBlockFlavour.
 - **Block style tier + civ** (`Data/ShipBlockStyle.cs`, B2): `level` stays DECK HEIGHT. New `mark`, `upgrades`, `tier`
   (1..5 = mark + upgrades, clamped) and `civ` (-1 = no owner known → neutral/current look, else species 0..4).
   `For(def)` / `For(id)` unchanged: the BASE style (tier = mark, civ = the block's own species or -1).

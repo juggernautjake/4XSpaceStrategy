@@ -383,7 +383,7 @@ public class SquadronAI : MonoBehaviour
             if (!CombatManager.AreHostile(probe, o)) continue;
 
             float d = Vector3.Distance(centre, um.UnitPos(o));
-            if (d > SensorRange || d >= range) continue;
+            if (d > SensorRange * TechHooks.DetectMult(o) || d >= range) continue;   // Phase Cloak: half the reach
             range = d; best = o;
         }
         return best;

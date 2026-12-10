@@ -1,0 +1,170 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// ============================================================================================
+// TECH HOOKS (2026-12-10, tech tree v2 phases A3 + B5: "make sure the techs actually affect things")
+//
+// The in-place ship upgrades, read PER OWNER: the player's from TechManager (TechContent.Has, twins count),
+// a rival's from FactionResearch (ShipComponents.OwnerHas). Rivals never get the player's upgrades, and get
+// their own. Ownerless hulls (derelicts, ancient platforms) get none.
+//
+//   Kinetic    EN_KINETIC2 Hardened Penetrators x1.15, EN_KINETIC3 Depleted-Core Rounds x1.15
+//   Energy     PH_LASER2 Focused Lasers x1.15, PH_LASER3 X-Ray Lasers x1.15, HID_LUMEN Lumen Hulls x1.10
+//   Explosive  EN_WARHEAD2 Shaped Warheads x1.15, W5 Antimatter Warheads x1.20
+//   Plating    EN_ARMOR_HARD1 / EN_ARMOR_HARD2 Hardened Plating +10% armour each (additive: +20% with both)
+//   Reactor    PH_PWR_CONTAIN Containment Fields +10% reactor output
+//   Repair     W6 Adaptive Damage Control: +2%/day field repair (ShipRepair)
+//   PD         PH_PD Tracking Point Defense (carries W4 Point-Defence Grids): a ship with point defence takes
+//              1/1.25 of the damage strike craft (fighters, bombers) deal it — "+25% PD vs squadrons"
+// (These mirror the families of ShipComponents.UpgradeTechs, which only decide the drawn tier.)
+//
+// WHERE THEY APPLY. A DESIGNED ship's stats are a snapshot from the day it was laid down (UnitManager's
+// refit comment): ShipDesignStats.Of(d, owner) bakes weapons, plating, reactors in, and Outdated() offers a
+// refit when research improves them. A CATALOGUE ship has no snapshot, so its upgrades apply live in combat:
+// CombatManager.ResolveHit x HitMult (weapons, PD vs strike craft) and x ArmourMult (plating).
+//
+// Cached per owner and re-read only when research changes (Version: TechManager.Recompute and every
+// FactionResearch change call MarkDirty), so the per-hit reads are a dictionary lookup and a few floats.
+// Main thread only.
+// ============================================================================================
+public static class TechHooks
+{
+    public const float WeaponStep = 0.15f, LumenStep = 0.10f, AntimatterStep = 0.20f;
+    public const float PlatingStep = 0.10f, ReactorStep = 0.10f;
+    /// Damage a point-defence-carrying ship takes from strike craft, once PH_PD is researched (1 / 1.25).
+    public const float PdVsCraftTaken = 0.8f;
+    /// Sensor / targeting reach against a cloaked hull: x(1 - StealthCut x stealth), stealth clamped 0..1.
+    public const float StealthCut = 0.5f;
+
+    struct Ups
+    {
+        public int ver;
+        public float kinetic, energy, explosive, plating, reactor;
+        public bool fieldRepair, pdVsCraft;
+    }
+
+    static int version;
+    static Ups player = new Ups { ver = -1 };
+    static readonly Dictionary<int, Ups> rivals = new Dictionary<int, Ups>();
+    static readonly Ups Neutral = new Ups { ver = -1, kinetic = 1f, energy = 1f, explosive = 1f, plating = 1f, reactor = 1f };
+
+    /// Research changed somewhere (the player's or a rival's): every owner's upgrades are re-read on next use.
+    public static void MarkDirty() { version++; }
+
+    static bool Has(bool isPlayer, Faction f, string id)
+        => isPlayer ? TechContent.Has(id) : ShipComponents.OwnerHas(f, id);
+
+    static Ups Compute(bool isPlayer, Faction f)
+    {
+        var u = new Ups { ver = version };
+        u.kinetic = (Has(isPlayer, f, "EN_KINETIC2") ? 1f + WeaponStep : 1f) * (Has(isPlayer, f, "EN_KINETIC3") ? 1f + WeaponStep : 1f);
+        u.energy = (Has(isPlayer, f, "PH_LASER2") ? 1f + WeaponStep : 1f) * (Has(isPlayer, f, "PH_LASER3") ? 1f + WeaponStep : 1f)
+                 * (Has(isPlayer, f, "HID_LUMEN") ? 1f + LumenStep : 1f);
+        u.explosive = (Has(isPlayer, f, "EN_WARHEAD2") ? 1f + WeaponStep : 1f) * (Has(isPlayer, f, "W5") ? 1f + AntimatterStep : 1f);
+        u.plating = 1f + (Has(isPlayer, f, "EN_ARMOR_HARD1") ? PlatingStep : 0f) + (Has(isPlayer, f, "EN_ARMOR_HARD2") ? PlatingStep : 0f);
+        u.reactor = Has(isPlayer, f, "PH_PWR_CONTAIN") ? 1f + ReactorStep : 1f;
+        u.fieldRepair = Has(isPlayer, f, "W6");
+        u.pdVsCraft = Has(isPlayer, f, "PH_PD");
+        return u;
+    }
+
+    /// nullIsPlayer: the designer's convention (a design with no owner is the player's). Combat passes false,
+    /// so an ownerless hull gets nobody's research.
+    static Ups For(Faction f, bool nullIsPlayer)
+    {
+        bool isPlayer = f == null ? nullIsPlayer : f.relation == FactionRelation.Player;
+        if (isPlayer)
+        {
+            if (player.ver != version) player = Compute(true, f);
+            return player;
+        }
+        if (f == null) return Neutral;
+        if (!rivals.TryGetValue(f.id, out var u) || u.ver != version) { u = Compute(false, f); rivals[f.id] = u; }
+        return u;
+    }
+
+    static float ByFamily(Ups u, WeaponFamily fam)
+    {
+        switch (fam)
+        {
+            case WeaponFamily.Kinetic: return u.kinetic;
+            case WeaponFamily.Energy: return u.energy;
+            case WeaponFamily.Explosive: return u.explosive;
+            default: return 1f;
+        }
+    }
+
+    static float ByKind(Ups u, DamageKind k)
+        => k == DamageKind.Energy ? u.energy : k == DamageKind.Explosive ? u.explosive : u.kinetic;
+
+    // ---- design stats (ShipDesignStats.Of; owner null = the player) ----
+    public static float WeaponMult(Faction owner, WeaponFamily fam) => ByFamily(For(owner, true), fam);
+    public static float PlatingMult(Faction owner) => For(owner, true).plating;
+    public static float ReactorMult(Faction owner) => For(owner, true).reactor;
+
+    // ---- live, per ship ----
+    /// W6 Adaptive Damage Control, for this ship's owner (ShipRepair.RatePerDay).
+    public static bool FieldRepair(Unit u) => u != null && For(u.owner, false).fieldRepair;
+
+    /// x on a hit's raw damage (CombatManager.ResolveHit): a catalogue shooter's weapon upgrades (a designed
+    /// one has them in its snapshot), and the target's point defence against strike craft (PH_PD).
+    public static float HitMult(Unit shooter, Unit target, WeaponInfo w)
+    {
+        float m = 1f;
+        if (shooter != null && w != null && !shooter.FromDesign)
+            m *= ByKind(For(shooter.owner, false), CombatManager.KindOf(w.cls));
+        if (shooter != null && target != null && IsStrikeCraft(shooter.type)
+            && For(target.owner, false).pdVsCraft && CarriesPd(target))
+            m *= PdVsCraftTaken;
+        return m;
+    }
+
+    /// x on a catalogue target's armour (Hardened Plating; a designed hull has it in its snapshot).
+    public static float ArmourMult(Unit target)
+        => target == null || target.FromDesign ? 1f : For(target.owner, false).plating;
+
+    /// x on the reach at which a hostile can pick this ship out (CombatManager.PickTarget, SquadronAI): a
+    /// design carrying a Phase Cloak (HID_STEALTH) is only acquired at half range. 1 for everything else.
+    public static float DetectMult(Unit target)
+    {
+        if (target == null || !target.FromDesign) return 1f;
+        var st = target.BuiltStats;
+        if (st == null || st.stealth <= 0f) return 1f;
+        return 1f - StealthCut * Mathf.Clamp01(st.stealth);
+    }
+
+    public static bool IsStrikeCraft(UnitType t)
+        => t == UnitType.Fighter || t == UnitType.FighterII || t == UnitType.FighterIII || t == UnitType.Bomber;
+
+    static bool[] typeHasPd;
+
+    /// Does this ship carry point defence? A design: its screening PD value; a catalogue class: its loadout
+    /// (cached once per class — LoadoutFor builds a fresh array each call).
+    public static bool CarriesPd(Unit u)
+    {
+        if (u == null) return false;
+        if (u.FromDesign)
+        {
+            var st = u.BuiltStats;
+            return st != null && st.pdTracking + st.pdFlak + st.pdPdc > 0f;
+        }
+        if (typeHasPd == null)
+        {
+            var types = (UnitType[])System.Enum.GetValues(typeof(UnitType));
+            int max = 0;
+            foreach (var t in types) max = Mathf.Max(max, (int)t);
+            typeHasPd = new bool[max + 1];
+            foreach (var t in types)
+            {
+                var lo = Weaponry.LoadoutFor(t);
+                if (lo == null) continue;
+                foreach (var w in lo) if (w != null && w.cls == WeaponClass.PointDefence) { typeHasPd[(int)t] = true; break; }
+            }
+        }
+        int i = (int)u.type;
+        return i >= 0 && i < typeHasPd.Length && typeHasPd[i];
+    }
+
+    /// A new game: forget every owner (faction ids are reused).
+    public static void Reset() { rivals.Clear(); MarkDirty(); }
+}

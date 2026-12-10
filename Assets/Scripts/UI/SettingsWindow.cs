@@ -9,7 +9,8 @@ public class SettingsWindow : MonoBehaviour
 
     GameObject root;
     Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT;
-    Slider volS, effS, humS, ambS, musicS, rS, gS, bS;
+    Slider volS, effS, humS, ambS, musicS, rS, gS, bS, combatS;
+    Button combatFxB;
     TMPro.TMP_Text nowPlayingT;
     int shownMusicSerial = int.MinValue;
     bool shownMusicOff, shownMusicPaused;
@@ -42,6 +43,7 @@ public class SettingsWindow : MonoBehaviour
         muteT = UIFactory.Toggle(col, "Mute all sound", false, on => { if (!suppress) SimpleAudio.Instance?.SetMuted(on); });
         volS = UIFactory.LabeledSlider(col, "Master Volume", 0f, 1f, 0.8f, v => { if (!suppress) SimpleAudio.Instance?.SetVolume(v); }, "F2");
         effS = UIFactory.LabeledSlider(col, "Effects (clicks & alerts)", 0f, 1f, 0.9f, v => { if (!suppress) SimpleAudio.Instance?.SetEffectsVolume(v); }, "F2");
+        combatS = UIFactory.LabeledSlider(col, "Combat sounds (weapons, hits, fires)", 0f, 1f, 0.9f, v => { if (!suppress) SimpleAudio.Instance?.SetCombatVolume(v); }, "F2");
         humS = UIFactory.LabeledSlider(col, "Deep Hum (constant drone)", 0f, 1f, 1.0f, v => { if (!suppress) SimpleAudio.Instance?.SetHumVolume(v); }, "F2");
         BuildDroneStyleButtons(col);
         ambS = UIFactory.LabeledSlider(col, "Ambient Chirps & Space Noises", 0f, 1f, 0.6f, v => { if (!suppress) SimpleAudio.Instance?.SetAmbientVolume(v); }, "F2");
@@ -75,6 +77,8 @@ public class SettingsWindow : MonoBehaviour
                              "effects and the interface stay sharp.</color></size>", UITheme.SmallSize, UITheme.SubText, 30);
         shieldT = UIFactory.Toggle(col, "Show shield bubbles", ShieldBubble.Enabled, on => { if (!suppress) ShipFxPrefs.SetShields(on); });
         damageT = UIFactory.Toggle(col, "Battle damage smoke & fire", ShipLights.DamageEffects, on => { if (!suppress) ShipFxPrefs.SetDamage(on); });
+        // Combat effects High / Medium / Low (CombatFx: beams, debris, wrecks, fires, voices).
+        combatFxB = UIFactory.Button(col, CombatFx.Label, () => { if (suppress) return; CombatFx.Cycle(); SyncCombatFx(); }, 26);
         // Designed ship looks: Generated (from the design's own layout, ShipModelGen) / Class art (off).
         genLooksT = UIFactory.Toggle(col, "Designed ship looks: generated (off = class art)", ShipModelGen.Generated, on => { if (!suppress) ShipModelGen.SetGenerated(on); });
 
@@ -247,6 +251,13 @@ public class SettingsWindow : MonoBehaviour
         if (chrome != null) chrome.Focus();
     }
 
+    void SyncCombatFx()
+    {
+        if (combatFxB == null) return;
+        var label = combatFxB.GetComponentInChildren<TMPro.TMP_Text>();
+        if (label != null) label.text = CombatFx.Label;
+    }
+
     void Sync()
     {
         suppress = true;
@@ -261,6 +272,8 @@ public class SettingsWindow : MonoBehaviour
         if (pixelT != null) pixelT.isOn = ShipPixelation.On;
         if (shieldT != null) shieldT.isOn = ShieldBubble.Enabled;
         if (damageT != null) damageT.isOn = ShipLights.DamageEffects;
+        if (combatS != null && a != null) combatS.value = a.CombatVolume;
+        SyncCombatFx();
         if (genLooksT != null) genLooksT.isOn = ShipModelGen.Generated;
         var bg = SpaceBackground.Instance;
         if (bg != null)

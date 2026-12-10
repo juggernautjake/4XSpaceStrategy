@@ -175,6 +175,15 @@ public static class Satisfaction
                 detail = "Rebuilding the sky is loud, dusty work to live beneath"
             });
 
+        // ---- Technology (Public Broadcasts and later techs: TechEffects.SatisfactionBonus, 0.05 = +5 points) ----
+        if (b.owner == FactionManager.Player && TechEffects.SatisfactionBonus > 0.0001f)
+            list.Add(new SatisfactionFactor
+            {
+                label = "Public life",
+                delta = TechEffects.SatisfactionBonus * 100f,
+                detail = "News, music and civic broadcasts reach every settlement (research)"
+            });
+
         // ---- Being properly established ----
         if (Colony.IsFullyEstablished(b))
             list.Add(new SatisfactionFactor

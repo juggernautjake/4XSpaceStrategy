@@ -298,12 +298,14 @@ public static class FtlRules
         var b = DesignBalance.Current;
         float e = Mathf.Max(MinEfficiency, eff);
         int lvl = u != null ? LevelOf(u.owner) : 1;
-        if (m == FtlMethod.Jump) return Mathf.Max(0.5f, b.jumpChargeDays * ChargeMult(lvl) / e);
+        // x (1 - the player's charge-time research: TechEffects.FtlChargeCut, at most 0.75; tech tree v2 A3).
+        float techCut = u != null && u.owner == FactionManager.Player ? 1f - TechEffects.FtlChargeCut : 1f;
+        if (m == FtlMethod.Jump) return Mathf.Max(0.5f, b.jumpChargeDays * ChargeMult(lvl) * techCut / e);
         if (m == FtlMethod.Warp)
         {
             int tiles = Mathf.Clamp(WarpCoreTiles(u), 1, 12);
             float size = 1f / (1f + Mathf.Max(0f, b.warpChargePerTile) * (tiles - 1));
-            return Mathf.Max(0.5f, b.warpChargeDays * ChargeMult(lvl) * size / e);
+            return Mathf.Max(0.5f, b.warpChargeDays * ChargeMult(lvl) * size * techCut / e);
         }
         return 0f;
     }

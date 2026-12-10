@@ -92,7 +92,7 @@ public static class SurfaceOutput
         float size = 1f;
         if (p.HasDrawnShape && info.shape != null && info.shape.Length > 0)
             size = Mathf.Max(1f, p.TileCount / (float)info.shape.Length);
-        return baseCap * p.LevelMult * size;
+        return baseCap * p.LevelMult * size * TechEffects.BuildingTechMult(info.type);   // tech boost (e.g. Deep Cold Storage)
     }
 }
 

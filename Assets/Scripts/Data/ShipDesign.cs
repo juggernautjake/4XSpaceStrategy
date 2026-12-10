@@ -775,7 +775,8 @@ public class ShipDesign
         var b = DesignBalance.Current;
         if (c == null) return 0f;
         if (c.id == FrameId) return b.frameTileMass;
-        return IsArmour(c) ? b.armourTileMass : b.componentTileMass;
+        // x the block's own mass multiplier (2026-12-10, B5: Slag Plating 1.3; 1 for everything else).
+        return (IsArmour(c) ? b.armourTileMass : b.componentTileMass) * Mathf.Max(0.1f, c.massMult);
     }
 
     // ---- Placement ----
@@ -995,13 +996,37 @@ public class ShipDesignStats
     public int controlRooms;
     public float controlCap, controlUsed, controlPenalty;
     public float vsKinetic = 1f, vsEnergy = 1f, vsExplosive = 1f;
+    // ---- v2 block flags (2026-12-10, tech tree v2 B5) ----
+    /// Repair speed x (the best block aboard: Modular Plating 1.5; ShipRepair). 1 = none.
+    public float repairMult = 1f;
+    /// Hull fraction healed per day anywhere out of combat (Bio-Hydraulic 0.01, Grown Hull 0.02 per tile, at
+    /// most 0.05; ShipRepair).
+    public float selfRepair;
+    /// Hangar re-arm x (strike craft re-grown: Leviathan Brood Bay 2; Magazines.Tick). 1 = none.
+    public float squadronRegrow = 1f;
+    /// Accuracy added to every ENERGY weapon (Crystal Lens Array 0.02 per tile).
+    public float energyAccuracy;
+    /// Fleet aura from non-weapon command blocks' tracking (Fleet Coordination Net +0.05): a flagship's adds
+    /// to its whole fleet's attack (FleetLogistics).
+    public float fleetTracking;
+    /// Shield damage x of the non-ion guns, weighted by damage per day (Resonance Projector 1.5; 1 = none).
+    /// The Ion Cannon's own vsShields rides on its mount (Shields.VsShield).
+    public float vsShields = 1f;
+    /// In-place upgrades folded in from the owner's research (TechHooks), for the readout.
+    public float platingMult = 1f, reactorMult = 1f;
     public int metal, energy;
     public float damagePerDay;
     public List<WeaponClusterStats> weapons = new List<WeaponClusterStats>();
     public List<PdSystemStats> pdSystems = new List<PdSystemStats>();
     public List<string> roleBonuses = new List<string>();
 
-    public static ShipDesignStats Of(ShipDesign d)
+    /// The player's view (the designer, the shipyard, build orders).
+    public static ShipDesignStats Of(ShipDesign d) => Of(d, null);
+
+    /// 2026-12-10 (tech tree v2 B5): `owner`'s research decides the in-place upgrades — weapon damage
+    /// (FamilyTechMult), Hardened Plating, Containment Fields — so a rival's design never gets the player's.
+    /// null = the player.
+    public static ShipDesignStats Of(ShipDesign d, Faction owner)
     {
         var s = new ShipDesignStats();
         var h = d.Hull; if (h == null) return s;
@@ -1013,6 +1038,8 @@ public class ShipDesignStats
         s.sensor = 25f + 2f * size;
         s.mass = size * DesignBalance.Current.hullMassPerSize;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
+        s.platingMult = TechHooks.PlatingMult(owner);
+        s.reactorMult = TechHooks.ReactorMult(owner);
 
         // Per TILE, as always: a system's size scales its effect linearly. The only system-level rule
         // here is facing: a drive or point-defence system with no tile on the outer edge pushes / screens
@@ -1035,9 +1062,13 @@ public class ShipDesignStats
                 var c = ShipComponents.Get(p.id); if (c == null) continue;
                 s.metal += c.metal; s.energy += c.energy;
                 s.mass += ShipDesign.TileMass(c);
-                if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power;
+                if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power * s.reactorMult;   // Containment Fields
                 s.supply += c.supply;
-                s.hp += c.hp; s.armor += c.armor; s.shield += c.shield; s.shieldRegen += c.shieldRegen;
+                s.hp += c.hp; s.armor += c.kind == ComponentKind.Armor ? c.armor * s.platingMult : c.armor;   // Hardened Plating
+                s.shield += c.shield; s.shieldRegen += c.shieldRegen;
+                s.repairMult = Mathf.Max(s.repairMult, c.repairMult); s.selfRepair += c.selfRepair;
+                s.squadronRegrow = Mathf.Max(s.squadronRegrow, c.squadronRegrow); s.energyAccuracy += c.energyAccuracy;
+                if (c.kind == ComponentKind.Command) s.fleetTracking += c.tracking;
                 if (c.kind != ComponentKind.Thruster || facing) { thrust += c.thrust; evasionAdd += c.evasion; }
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
@@ -1059,6 +1090,7 @@ public class ShipDesignStats
                 if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
             }
         }
+        s.selfRepair = Mathf.Min(0.05f, s.selfRepair);
         if (armorWeight > 0f) { s.vsKinetic = vsK / armorWeight; s.vsEnergy = vsE / armorWeight; s.vsExplosive = vsX / armorWeight; }
 
         // An underpowered ship runs its weapons, shields and drives at the share it can feed.
@@ -1095,6 +1127,7 @@ public class ShipDesignStats
         s.pdTracking *= pdMult; s.pdFlak *= pdMult; s.pdPdc *= pdMult;
         foreach (var pds in s.pdSystems) pds.value *= pdMult;
 
+        float vsShW = 0f, vsShSum = 0f;
         foreach (var cl in systems)
         {
             var c = ShipComponents.Get(cl[0].id);
@@ -1102,10 +1135,11 @@ public class ShipDesignStats
             int n = cl.Count;
             float clusterDmg = Mathf.Min(0.5f, 0.10f * (n - 1));
             float clusterAcc = Mathf.Min(0.15f, 0.03f * (n - 1));
-            float dmg = c.damage * (1f + clusterDmg) * (1f + r.damage) * FamilyTechMult(c.family);
+            float dmg = c.damage * (1f + clusterDmg) * (1f + r.damage) * FamilyTechMult(c.family, owner);
             if (c.spinal) dmg *= 0.5f + size / 12f;   // big hulls, big spinal mounts
             float rate = c.fireRate * (1f + r.fireRate) * s.powerFactor * controlMult;
-            float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy)) * controlMult;
+            float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy)
+                + (c.family == WeaponFamily.Energy ? s.energyAccuracy : 0f)) * controlMult;   // Crystal Lens Array
             if (c.family == WeaponFamily.Energy) acc = Mathf.Min(acc, 0.98f);   // very high, never perfect
             bool exposed = d.SystemExposed(cl);
             var w = new WeaponClusterStats
@@ -1121,7 +1155,9 @@ public class ShipDesignStats
             w.perDay = exposed && shipGun ? dmg * rate * n * acc : 0f;
             s.weapons.Add(w);
             s.damagePerDay += w.perDay;
+            if (!c.ionizes && w.perDay > 0f) { vsShW += w.perDay; vsShSum += w.perDay * c.vsShields; }
         }
+        if (vsShW > 0f) s.vsShields = vsShSum / vsShW;
 
         AddBonus(s, "damage", r.damage); AddBonus(s, "accuracy", r.accuracy); AddBonus(s, "evasion", r.evasion);
         AddBonus(s, "speed", r.speed); AddBonus(s, "sensors", r.sensors); AddBonus(s, "hull", r.hp);
@@ -1136,17 +1172,13 @@ public class ShipDesignStats
     static void AddBonus(ShipDesignStats s, string what, float v)
     { if (Mathf.Abs(v) > 0.0001f) s.roleBonuses.Add($"{(v > 0 ? "+" : "")}{v * 100f:0}% {what}"); }
 
-    /// Upgrade techs that keep a starting weapon family viable (+15% each).
-    public static float FamilyTechMult(WeaponFamily f)
-    {
-        switch (f)
-        {
-            case WeaponFamily.Kinetic: return TechManager.IsResearched("EN_KINETIC2") ? 1.15f : 1f;
-            case WeaponFamily.Energy: return (TechManager.IsResearched("PH_LASER2") ? 1.15f : 1f) * (TechManager.IsResearched("HID_LUMEN") ? 1.10f : 1f);
-            case WeaponFamily.Explosive: return TechManager.IsResearched("EN_WARHEAD2") ? 1.15f : 1f;
-            default: return 1f;
-        }
-    }
+    /// The player's in-place weapon upgrades (FamilyTechMult(f, null)).
+    public static float FamilyTechMult(WeaponFamily f) => FamilyTechMult(f, null);
+
+    /// In-place weapon upgrades from OWNER's research (null = the player), 2026-12-10: kinetic EN_KINETIC2/3,
+    /// energy PH_LASER2/3 + HID_LUMEN, explosive EN_WARHEAD2 + W5 (TechHooks has the numbers). It read the
+    /// player's research for every design before, so a rival's would have got the player's upgrades.
+    public static float FamilyTechMult(WeaponFamily f, Faction owner) => TechHooks.WeaponMult(owner, f);
 
     /// The outline's accuracy rule: energy barely cares about evasion, kinetic takes all of it, and
     /// explosives' tracking cancels part of it.

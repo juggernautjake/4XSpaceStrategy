@@ -262,6 +262,10 @@ public class WeaponInfo
     /// mounts (ParseDesignLoadout); no catalogue mount has it.
     public bool ionizes = false;
 
+    /// 2026-12-10: a designed ship's Hangar Bay mount (it flies the missile's mount — strike craft). Drawing
+    /// and sound only: the door opens and the launch lamps strobe (ShipCombatFx), the launch is heard.
+    public bool hangar = false;
+
     // ---- Appearance. The renderer reads these and holds no table of its own. ----
     public Color colour = new Color(1.00f, 0.35f, 0.30f);
     public float width = 0.14f;          // world units
@@ -558,6 +562,7 @@ public static class Weaponry
     {
         if (designLoadouts.TryGetValue(snap, out var cached)) return cached;
         var guns = new System.Collections.Generic.List<(WeaponInfo w, float weight, bool ion)>();
+        var hangarIdx = new System.Collections.Generic.List<int>();
         int pd = 0;
         float total = 0f;
         foreach (var entry in snap.Split(';'))
@@ -571,12 +576,14 @@ public static class Weaponry
             if (v <= 0f) continue;
             var comp = ShipComponents.Get(id);
             guns.Add((TemplateFor(id), v, comp != null && comp.ionizes));
+            if (id == "hangar") hangarIdx.Add(guns.Count - 1);
             total += v;
         }
         var list = new System.Collections.Generic.List<WeaponInfo>();
         foreach (var (w, weight, ion) in guns)
         {
             var mount = Clone(w, total > 0f ? weight / total : 0f);
+            if (hangarIdx.Contains(list.Count)) mount.hangar = true;
             // An Ion Cannon flies the beam's mount, but its hits ionize (Ionization.cs) and it is drawn
             // in its own pale electric blue (2026-12-09).
             if (ion) { mount.ionizes = true; mount.name = "Ion Cannon"; mount.colour = Ionization.IonColour; }
@@ -671,7 +678,7 @@ public static class Weaponry
         ammo = src.ammo, energyPerShot = src.energyPerShot, magazine = src.magazine,
         salvo = src.salvo, salvoSpacing = src.salvoSpacing,
 
-        ionizes = src.ionizes,
+        ionizes = src.ionizes, hangar = src.hangar,
 
         colour = src.colour, width = src.width, length = src.length, glow = src.glow
     };

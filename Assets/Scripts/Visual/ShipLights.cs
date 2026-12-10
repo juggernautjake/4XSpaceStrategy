@@ -79,8 +79,10 @@ public static class FleetClock
 //                  MaterialPropertyBlock: Pyrothian lava throbs and gutters, Aquarii and Sylvan breathe.
 //   GUNS           the baked gun hardpoints, so a round leaves a real point on the hull facing its
 //                  target (TryMuzzle), with a muzzle flash that rides the hull and a recoil kick.
-//   DAMAGE         smoke, sparks and a guttering fire from points on the hull as its health drops.
+//   DAMAGE         handed to ShipCombatFx (2026-12-10): scorch, breaches, fires, torn-off parts, a roll.
 //   SHIELD         the ShieldBubble round the hull, and the point on it a round strikes.
+//   PARTS          ShipCombatFx also animates a generated hull's turrets, dishes and hangar doors and
+//                  draws its reactor / shield-emitter glows; muzzles ride the turret barrels.
 //
 // ---- WHERE THINGS GO, WITHOUT PER-SHIP AUTHORING -------------------------------------------------
 //
@@ -113,7 +115,7 @@ public class ShipLights : MonoBehaviour
     /// (NavSizeFactor, capped by NavWidthCap) — at 8.5% of hull length they read as fairy lights.
     public static bool ShowNavLights = true;
 
-    /// Smoke, sparks and fire off a damaged hull.
+    /// Battle damage on hulls: scorch, breaches, fires, torn-off parts (ShipCombatFx).
     public static bool DamageEffects = true;
 
     // ---- tuning ------------------------------------------------------------------------------
@@ -177,6 +179,23 @@ public class ShipLights : MonoBehaviour
 
     // ---- drive ----
     float throttle, throttleTarget, flare;
+    // Ignition / shutdown (2026-12-10): a white pop as the drive lights, a sputter as it dies, and a dim
+    // pilot glow once it has been idle a while ("stopped"). In a fight the drive never drops below a
+    // manoeuvring burn.
+    bool engineLit;
+    float ignition, shutdown, idleFor;
+    bool inCombat;
+
+    /// The drive's current output, 0..1 (ShipCombatFx: reactor glow, engine hum).
+    public float Throttle => throttle;
+
+    // ---- written by ShipCombatFx ----
+    /// Degrees of drifting roll about the bow (a crippled hull), applied to the hull's own parts.
+    [System.NonSerialized] public float DamageRoll;
+    /// 0..1: running lights stutter as the hull fails.
+    [System.NonSerialized] public float LightFlicker;
+    ShipCombatFx combat;
+    public ShipCombatFx Combat => combat;
 
     // ---- guns ----
     Vector3[] gunLocal = new Vector3[0];
@@ -185,19 +204,21 @@ public class ShipLights : MonoBehaviour
     // gun mount fires from, so a mount's muzzle flash leaves its own battery. Null otherwise.
     int[] gunGroup;
     int[] mountGroups;
+    // Generated hulls: 1 + the ShipPartRig part a gun's muzzle rides on (0 = fixed), and the rig.
+    int[] gunTurret;
+    ShipPartRig partRig;
+    int lastTurretPart = -1;
     int gunCursor;
     static readonly int[] goodGuns = new int[16];
 
     // ---- recoil (moves the hull's own parts, never the root the renderer positions) ----
     Transform[] hullParts = new Transform[0];
     Vector3[] hullPartRest = new Vector3[0];
+    Quaternion[] hullPartRot = new Quaternion[0];
     Vector3 recoilWorld;
 
-    // ---- damage ----
+    // ---- damage (drawn by ShipCombatFx) ----
     Vector3[] damagePoints = new Vector3[0];
-    float smokeT, sparkT;
-    Fx fire;
-    int firePoint;
 
     // ---- shield ----
     ShieldBubble bubble;
@@ -242,11 +263,14 @@ public class ShipLights : MonoBehaviour
         int childCount = transform.childCount;
         hullParts = new Transform[childCount];
         hullPartRest = new Vector3[childCount];
+        hullPartRot = new Quaternion[childCount];
         for (int i = 0; i < childCount; i++)
         {
             hullParts[i] = transform.GetChild(i);
             hullPartRest[i] = hullParts[i].localPosition;
+            hullPartRot[i] = hullParts[i].localRotation;
         }
+        partRig = GetComponent<ShipPartRig>();
 
         Quaternion inv = Quaternion.Inverse(modelRotation);
         bow   = inv * Vector3.forward;
@@ -267,7 +291,7 @@ public class ShipLights : MonoBehaviour
         mountGroups = generatedHp ? ShipModelGen.MountGroups(u) : null;
 
         BuildGuns(hp);
-        if (!generatedHp) gunGroup = null;
+        if (!generatedHp) { gunGroup = null; gunTurret = null; }
         BuildDamagePoints(hp);
 
         // The shield goes on whether or not the rig is enabled: it is the mechanic's only picture.
@@ -288,6 +312,10 @@ public class ShipLights : MonoBehaviour
             BuildNavLights(ownerColour);
             BuildThrusters(hp);
         }
+
+        // Turrets, dishes, doors, reactor/shield glows and battle damage (ShipCombatFx).
+        combat = gameObject.AddComponent<ShipCombatFx>();
+        combat.Init(this, u, vfx, damagePoints, hullBounds, up, hullLength, isStation);
     }
 
     /// Bounds of every renderer under this object, in THIS transform's local space.
@@ -320,9 +348,11 @@ public class ShipLights : MonoBehaviour
             gunLocal = new Vector3[n];
             gunDir = new Vector3[n];
             gunGroup = new int[n];
+            gunTurret = new int[n];
             for (int i = 0; i < n; i++)
             {
                 gunGroup[i] = hp.guns[i].group;
+                gunTurret[i] = hp.guns[i].turret;
                 gunLocal[i] = ShipHardpoints.V(hp.guns[i].p);
                 Vector3 d = ShipHardpoints.V(hp.guns[i].d);
                 gunDir[i] = d.sqrMagnitude > 1e-6f ? d.normalized : bow;
@@ -336,6 +366,7 @@ public class ShipLights : MonoBehaviour
         gunLocal = new[] { c + bow * hl, c + right * hw, c - right * hw, c + up * hh };
         gunDir   = new[] { bow, right, -right, up };
         gunGroup = null;
+        gunTurret = null;
     }
 
     void BuildDamagePoints(ShipHardpoints.Entry hp)
@@ -357,7 +388,6 @@ public class ShipLights : MonoBehaviour
                 ((float)rng.NextDouble() * 2f - 1f) * e.z));
         }
         damagePoints = pts.ToArray();
-        firePoint = damagePoints.Length > 0 ? rng.Next(damagePoints.Length) : 0;
     }
 
     // ---- hull glow -----------------------------------------------------------------------------
@@ -432,7 +462,8 @@ public class ShipLights : MonoBehaviour
             var g = glows[i];
             if (g.renderer == null) continue;
             var e = g.authored;
-            glowBlock.Clear();
+            // Read-modify-write (not Clear): the scorch (ShipCombatFx) shares this slot's block.
+            g.renderer.GetPropertyBlock(glowBlock, g.slot);
             glowBlock.SetVector(g.property, new Vector4(e.x * factor, e.y * factor, e.z * factor, e.w));
             g.renderer.SetPropertyBlock(glowBlock, g.slot);
         }
@@ -612,16 +643,28 @@ public class ShipLights : MonoBehaviour
         for (int i = 0; i < n; i++)
         {
             if (want >= 0 && gunGroup[i] != want) continue;
+            // A turret torn off its hull is dark: it never fires again (until repairs put it back).
+            int tp = gunTurret != null && i < gunTurret.Length ? gunTurret[i] - 1 : -1;
+            if (tp >= 0 && combat != null && partRig != null && tp < partRig.Count &&
+                (combat.Detached(tp) || combat.Detached(partRig.parent[tp]))) continue;
             Vector3 p = transform.TransformPoint(gunLocal[i]);
             Vector3 d = transform.TransformDirection(gunDir[i]);
             Vector3 to = targetWorld - p;
             float score = to.sqrMagnitude > 1e-8f && d.sqrMagnitude > 1e-8f ? Vector3.Dot(d.normalized, to.normalized) : 0f;
+            if (tp >= 0) score = Mathf.Max(score, 0.3f);   // a turret slews onto its target
             if (score > bestScore) { bestScore = score; best = i; }
             if (score > 0.25f && good < goodGuns.Length) goodGuns[good++] = i;
         }
         int pick = good > 0 ? goodGuns[(Mathf.Abs(mount) + gunCursor++) % good] : best;
         if (gunCursor > 1 << 20) gunCursor = 0;
         muzzleWorld = transform.TransformPoint(gunLocal[pick]);
+        // The round leaves the turret's real (moving) barrel tip.
+        lastTurretPart = gunTurret != null && pick < gunTurret.Length ? gunTurret[pick] - 1 : -1;
+        if (lastTurretPart >= 0 && partRig != null)
+        {
+            var mz = partRig.MuzzleOf(lastTurretPart);
+            if (mz != null) muzzleWorld = mz.position;
+        }
         return true;
     }
 
@@ -678,9 +721,17 @@ public class ShipLights : MonoBehaviour
         free.streak.colour = colour;
     }
 
+    /// Strike craft left a hangar near `worldAt` (ProjectileRenderer.Fire, hangar mounts).
+    public void HangarLaunch(Vector3 worldAt)
+    {
+        if (combat != null) combat.HangarLaunch(worldAt);
+    }
+
     /// A round leaving shoves the hull back along the shot. `fraction` is of the hull's length.
     public void Recoil(Vector3 shotDirWorld, float fraction)
     {
+        // The barrel that fired (TryMuzzle's last pick) kicks back on its own (ShipCombatFx).
+        if (combat != null && lastTurretPart >= 0) combat.Kick(lastTurretPart, fraction);
         if (fraction <= 0f || shotDirWorld.sqrMagnitude < 1e-8f || isStation) return;
         Vector3 kick = -shotDirWorld.normalized * (fraction * WorldLength);
         recoilWorld += kick;
@@ -692,6 +743,7 @@ public class ShipLights : MonoBehaviour
     /// the shell it struck, for the splash. `inbound` is the round's direction of travel.
     public Vector3 ShieldStruck(Vector3 inbound, float strength, bool collapsed)
     {
+        if (combat != null) combat.ShieldFlash(strength);
         if (bubble != null) return bubble.Hit(inbound, strength, collapsed);
         Vector3 back = inbound.sqrMagnitude > 1e-8f ? -inbound.normalized : Vector3.up;
         return CentreWorld + back * WorldLength * 0.65f;
@@ -725,10 +777,19 @@ public class ShipLights : MonoBehaviour
     {
         float dt = Time.deltaTime;
 
+        // In a fight a ship is always manoeuvring (never at station-keeping idle).
+        float wantThrottle = inCombat && !isStation ? Mathf.Max(throttleTarget, 0.3f) : throttleTarget;
+        // Ignition / shutdown / stopped.
+        if (!engineLit && wantThrottle > 0.2f) { engineLit = true; ignition = 1f; shutdown = 0f; }
+        else if (engineLit && wantThrottle < 0.1f) { engineLit = false; shutdown = 1f; }
+        ignition = Mathf.MoveTowards(ignition, 0f, Time.unscaledDeltaTime * 3.5f);
+        shutdown = Mathf.MoveTowards(shutdown, 0f, Time.unscaledDeltaTime * 1.6f);
+        idleFor = wantThrottle <= 0.07f ? idleFor + Time.unscaledDeltaTime : 0f;
+
         // Spool. Engines light quickly and die away slowly — anything with mass does.
-        float rate = throttleTarget > throttle ? 3.5f : 1.4f;
-        float gap = throttleTarget - throttle;
-        throttle = Mathf.MoveTowards(throttle, throttleTarget, rate * dt);
+        float rate = wantThrottle > throttle ? 3.5f : 1.4f;
+        float gap = wantThrottle - throttle;
+        throttle = Mathf.MoveTowards(throttle, wantThrottle, rate * dt);
         // FLARE: while the drive is still climbing toward what it was asked for, it burns hot and long.
         flare = Mathf.MoveTowards(flare, Mathf.Clamp01(gap * 3f), (gap > 0f ? 6f : 2f) * dt);
 
@@ -737,7 +798,12 @@ public class ShipLights : MonoBehaviour
         if (!built) return;
 
         shownCheck -= Time.unscaledDeltaTime;
-        if (shownCheck <= 0f) { shownCheck = 0.25f; shown = unit == null || VisibilityService.ShownToPlayer(unit); }
+        if (shownCheck <= 0f)
+        {
+            shownCheck = 0.25f;
+            shown = unit == null || VisibilityService.ShownToPlayer(unit);
+            inCombat = unit != null && CombatManager.InCombat(unit);
+        }
 
         if (!shown || !FxKit.SystemView) { HideAll(); return; }
 
@@ -773,6 +839,8 @@ public class ShipLights : MonoBehaviour
                 : FleetClock.Strobe(l.period, l.phase);
             // Never fully black: a dark lamp on a dark hull in dark space loses the outline it was for.
             float a = Mathf.Lerp(0.12f, 1f, k);
+            // ...unless the hull is failing (ShipCombatFx): then they stutter.
+            if (LightFlicker > 0.01f && Mathf.PerlinNoise(Time.unscaledTime * 6f + i * 1.3f, 0.7f) < LightFlicker * 0.6f) a *= 0.08f;
             Draw(l, l.tr.localPosition, l.colour * (1f + k * 0.8f), a, 1f + k * 0.35f, camRot, lossy, wpp);
         }
 
@@ -791,9 +859,12 @@ public class ShipLights : MonoBehaviour
             float r = nz.radius;
 
             // Core: always a little alive (station-keeping), white-hot under power and more so in a flare.
-            float coreA = Mathf.Clamp01(0.25f + bright);
-            Color coreCol = Color.Lerp(coreC, Color.white, flare * 0.6f) * (1.2f + bright * 1.6f + flare * 1.2f);
-            Draw(nz.core, nz.local + aft * r * 0.25f, coreCol, coreA, 0.55f + bright * 0.7f + flare * 0.4f, camRot, lossy, wpp);
+            // A long-idle drive drops to a dim pilot; lighting it pops white; shutting it down sputters.
+            float pilot = idleFor > 4f ? 0.12f : 0.25f;
+            float sputter = shutdown > 0f && Mathf.PerlinNoise(Time.unscaledTime * 22f, i * 0.7f) < 0.45f ? 0.15f : 1f;
+            float coreA = Mathf.Clamp01((pilot + bright + ignition * 0.8f) * sputter);
+            Color coreCol = Color.Lerp(coreC, Color.white, Mathf.Max(flare * 0.6f, ignition)) * (1.2f + bright * 1.6f + flare * 1.2f + ignition * 2.5f);
+            Draw(nz.core, nz.local + aft * r * 0.25f, coreCol, coreA, 0.55f + bright * 0.7f + flare * 0.4f + ignition * 1.1f, camRot, lossy, wpp);
 
             // Length: grows out of the bell as the drive spools, longest in a flare.
             float len = r * (1.5f + 8f * throttle + 5f * flare);
@@ -853,7 +924,7 @@ public class ShipLights : MonoBehaviour
             }
         }
 
-        TickDamage(dt, detail, camRot, lossy, wpp);
+        if (combat != null) combat.Tick(dt, px, detail, camRot, lossy, wpp);
     }
 
     /// Billboard one sprite at `local`, with its pixel floor.
@@ -888,7 +959,7 @@ public class ShipLights : MonoBehaviour
             for (int s = 0; s < nz.dots.Length; s++) Show(nz.dots[s], false);
         }
         for (int i = 0; i < muzzles.Count; i++) { Show(muzzles[i].glow, false); Show(muzzles[i].streak, false); }
-        Show(fire, false);
+        if (combat != null) combat.HideSprites();
     }
 
     // ---- recoil ------------------------------------------------------------------------------------
@@ -898,77 +969,33 @@ public class ShipLights : MonoBehaviour
     void TickRecoil(float dt)
     {
         if (hullParts.Length == 0) return;
-        if (recoilWorld.sqrMagnitude < 1e-10f)
+        bool rolling = Mathf.Abs(DamageRoll) > 0.01f;
+        if (recoilWorld.sqrMagnitude < 1e-10f && !rolling)
         {
-            if (recoilApplied) { SetParts(Vector3.zero); recoilApplied = false; }
+            if (recoilApplied) { SetParts(Vector3.zero, 0f); recoilApplied = false; }
             return;
         }
         // A stiff spring back to rest: most of the kick is gone in a tenth of a second.
         recoilWorld *= Mathf.Exp(-14f * Mathf.Max(dt, 0f));
         if (recoilWorld.sqrMagnitude < 1e-10f) recoilWorld = Vector3.zero;
-        SetParts(transform.InverseTransformVector(recoilWorld));
+        SetParts(transform.InverseTransformVector(recoilWorld), DamageRoll);
         recoilApplied = true;
     }
 
     bool recoilApplied;
 
-    void SetParts(Vector3 localOffset)
+    /// Offset (recoil) and roll (a crippled hull, about the bow through the hull's centre) on the hull's
+    /// own parts; the root stays the renderer's.
+    void SetParts(Vector3 localOffset, float rollDeg)
     {
+        bool roll = Mathf.Abs(rollDeg) > 0.001f && bow.sqrMagnitude > 1e-6f;
+        Quaternion q = roll ? Quaternion.AngleAxis(rollDeg, bow) : Quaternion.identity;
+        Vector3 c = hullBounds.center;
         for (int i = 0; i < hullParts.Length; i++)
-            if (hullParts[i] != null) hullParts[i].localPosition = hullPartRest[i] + localOffset;
-    }
-
-    // ---- damage ------------------------------------------------------------------------------------
-    //
-    // Under 70% hull a ship starts to trail smoke from points on its hull; under 45% it throws sparks;
-    // under 30% one of those points is on fire, a guttering orange glow. All of it is rate-limited and
-    // handed to ExplosionRenderer's pooled puffs, so a burning fleet is a bounded number of quads.
-    void TickDamage(float dt, bool detail, Quaternion camRot, float lossy, float wpp)
-    {
-        if (!DamageEffects || unit == null || damagePoints.Length == 0)
         {
-            if (fire != null) Show(fire, false);
-            return;
+            if (hullParts[i] == null) continue;
+            hullParts[i].localPosition = roll ? c + q * (hullPartRest[i] - c) + localOffset : hullPartRest[i] + localOffset;
+            hullParts[i].localRotation = roll ? q * hullPartRot[i] : hullPartRot[i];
         }
-        float hf = unit.HealthFraction;
-        if (hf > 0.70f || !detail) { if (fire != null) Show(fire, false); return; }
-
-        var er = ExplosionRenderer.Instance;
-        float sev = Mathf.Clamp01(1f - hf / 0.70f);
-        float len = WorldLength;
-
-        smokeT -= dt;
-        if (dt > 0f && smokeT <= 0f && er != null)
-        {
-            smokeT = Mathf.Lerp(0.6f, 0.12f, sev) * Random.Range(0.7f, 1.3f);
-            Vector3 p = transform.TransformPoint(damagePoints[Random.Range(0, damagePoints.Length)]);
-            float grey = Mathf.Lerp(0.30f, 0.16f, sev);
-            er.Smoke(p, len * Mathf.Lerp(0.25f, 0.45f, sev), new Color(grey, grey * 0.96f, grey * 0.94f), Mathf.Lerp(0.35f, 0.6f, sev), Mathf.Lerp(0.9f, 1.6f, sev));
-        }
-
-        if (hf < 0.45f)
-        {
-            sparkT -= dt;
-            if (dt > 0f && sparkT <= 0f && er != null)
-            {
-                sparkT = Mathf.Lerp(0.5f, 0.15f, sev) * Random.Range(0.6f, 1.4f);
-                Vector3 p = transform.TransformPoint(damagePoints[Random.Range(0, damagePoints.Length)]);
-                int n = Random.Range(2, 5);
-                for (int i = 0; i < n; i++)
-                    er.Spark(p, Random.onUnitSphere * Random.Range(0.6f, 1.6f), new Color(1f, 0.7f, 0.3f), Random.Range(0.2f, 0.4f), len * 0.05f);
-            }
-        }
-
-        if (hf < 0.30f)
-        {
-            if (fire == null)
-            {
-                fire = MakeFx("HullFire", FxKit.Dot(), damagePoints[firePoint], hullWidth * 0.35f, new Color(1f, 0.45f, 0.1f));
-                fire.minPx = 3f;
-            }
-            float flick = 0.55f + 0.45f * Mathf.PerlinNoise(Time.time * 7f, unit.id * 0.13f);
-            Draw(fire, damagePoints[firePoint], new Color(1.9f, 0.7f, 0.15f) * flick, flick, 0.7f + 0.5f * flick, camRot, lossy, wpp);
-        }
-        else if (fire != null) Show(fire, false);
     }
 }

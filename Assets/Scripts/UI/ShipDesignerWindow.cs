@@ -1536,7 +1536,16 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (s.mining > 0) extras.Append($"Mining {s.mining:0.#}\n");
         if (s.cargo > 0) extras.Append($"Cargo bays {s.cargo:0} (supply route x{Mathf.Clamp(s.cargo / ShipBays.CargoBaysForFull, 0f, ShipBays.CargoFactorCap):0.##})\n");
         if (s.hangar > 0) extras.Append($"Hangar output {s.hangar:0.##} squadrons\n");
-        if (s.stealth > 0) extras.Append("Cloaked\n");
+        if (s.stealth > 0) extras.Append($"Cloaked: hostiles pick it out at {(1f - TechHooks.StealthCut * Mathf.Clamp01(s.stealth)) * 100f:0}% of their reach\n");
+        // In-place upgrades and v2 block flags (tech tree v2 A3/B5), so research shows up here.
+        if (s.platingMult > 1.001f) extras.Append($"Hardened Plating: armour plates +{(s.platingMult - 1f) * 100f:0}%\n");
+        if (s.reactorMult > 1.001f) extras.Append($"Containment Fields: reactors +{(s.reactorMult - 1f) * 100f:0}%\n");
+        if (s.fleetTracking > 0f) extras.Append($"Fleet aura +{s.fleetTracking * 100f:0}% attack (as a fleet's commander)\n");
+        if (s.repairMult > 1.001f) extras.Append($"Repairs x{s.repairMult:0.#}\n");
+        if (s.selfRepair > 0f) extras.Append($"Self-repair {s.selfRepair * 100f:0.#}% hull a day\n");
+        if (s.squadronRegrow > 1.001f) extras.Append($"Strike craft re-grown x{s.squadronRegrow:0.#} faster\n");
+        if (s.energyAccuracy > 0f) extras.Append($"Energy weapons +{s.energyAccuracy * 100f:0}% accuracy\n");
+        if (s.vsShields > 1.001f) extras.Append($"Guns x{s.vsShields:0.##} against shields\n");
         if (extras.Length > 0) sb.Append("\n<b>Role extras</b>\n").Append(extras.ToString());
         // What the built ship can DO comes from the class it flies as (2026-12-09: civilian hulls).
         if (UnitManager.DesignModelType(working, out UnitType flies))

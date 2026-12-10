@@ -24,7 +24,9 @@ public static class ShipHardpoints
     [System.Serializable] public class Nozzle { public float[] p; public float r; public float glow; }
     /// `group`: the design system the gun belongs to (generated hulls only; baked entries leave it 0 and
     /// ShipLights ignores it for them).
-    [System.Serializable] public class Gun { public float[] p; public float[] d; public int group; }
+    /// `turret`: generated hulls only — 1 + the ShipPartRig part index of the moving barrel this gun's
+    /// muzzle rides on (ShipParts.cs), 0 for a fixed mount (and for every baked entry).
+    [System.Serializable] public class Gun { public float[] p; public float[] d; public int group; public int turret; }
 
     [System.Serializable]
     public class Entry
@@ -82,7 +84,11 @@ public static class ShipHardpoints
         }
         e.guns = new Gun[pick.Count];
         for (int i = 0; i < pick.Count; i++)
-            e.guns[i] = new Gun { p = A(o.gunP[pick[i]]), d = A(o.gunD[pick[i]]), group = o.gunGroup[pick[i]] };
+            e.guns[i] = new Gun
+            {
+                p = A(o.gunP[pick[i]]), d = A(o.gunD[pick[i]]), group = o.gunGroup[pick[i]],
+                turret = pick[i] < o.gunPart.Count && o.gunPart[pick[i]] >= 0 ? o.gunPart[pick[i]] + 1 : 0,
+            };
         generated[key] = e;
     }
 

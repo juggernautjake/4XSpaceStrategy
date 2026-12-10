@@ -244,7 +244,7 @@ public static class TechContent
             "Shields that recover between hits: harmonic emitters retune the field as it is struck.", "Designer: Shield Capacitor (faster regeneration).").InPool(ResearchPool.Physics));
         // Point-Defence Grids (W4) MERGED here 2026-12-10, bringing its -6% build cost.
         all.Add(N("PH_PD", "Tracking Point Defense", TechBranch.Defense, 1, 90, new[] { "PH_SENS1" },
-            "Fire-control that follows anything fast enough to matter, and computers that make every hull cheaper to fit out.", "Designer: Tracking PD.").InPool(ResearchPool.Physics).CostCut(0.06f));
+            "Fire-control that follows anything fast enough to matter, and computers that make every hull cheaper to fit out.", "Designer: Tracking PD. Ships carrying point defence take x0.8 damage from fighters and bombers.").InPool(ResearchPool.Physics).CostCut(0.06f));
 
         all.Add(N("PH_THR_CHEM", "Chemical Thrusters", TechBranch.Propulsion, 1, 30, null,
             "Chemical rockets: good speed and evasion, but thirsty. Every navy's first engine.", "Designer: Chemical Thruster.").Start());
@@ -332,8 +332,8 @@ public static class TechContent
         // ================= TECH TREE v2: NEW GENERAL TECHS (2026-12-10, docs/tech-tree-v2.md §2.5) =================
         // Ids are fixed by the doc: ShipComponents' v2 blocks (and the in-place upgrade lists) name them, so a block
         // gated on one of these ids unlocks the moment it is researched. The in-place upgrades (Depleted-Core
-        // Rounds, X-Ray Lasers, Hardened Plating, Containment Fields, Antimatter Warheads) are wired into the stats
-        // by phase B5 (ShipDesign.FamilyTechMult and the reactor / armour sums); the blocks work already.
+        // Rounds, X-Ray Lasers, Hardened Plating, Containment Fields, Antimatter Warheads) are read PER OWNER by
+        // TechHooks (2026-12-10): designs bake them in (ShipDesignStats.Of(d, owner)), catalogue ships get them in combat.
         all.Add(N("EN_GAUSS", "Gauss Accelerators", TechBranch.Weapons, 3, 320, new[] { "EN_RAILGUN", "PH_PWR_FUSION" },
             "Coil after coil, each firing a microsecond after the last: a slug leaves the barrel faster than any rail can throw it.",
             "Designer: Gauss Cannon (the heaviest kinetic gun: hard-hitting, accurate, fast-tracking)."));
@@ -388,8 +388,12 @@ public static class TechContent
         // ================= HIDDEN RARE TECHNOLOGIES =================
         Hidden(all, "HID_CRYSTAL", "Crystalline Armor", ResearchPool.Engineering,
             "Lattice armour grown, not forged. Shrugs off energy weapons.",
-            "Designer: Crystalline Armor.", "Found in Xenocryst samples.",
-            () => ResearchManager.IsDiscovered(OreType.Xenocryst));
+            "Designer: Crystalline Armor.", "Found in Xenocryst samples, or (ores off) once Ablative Armor and Shield Harmonics are both researched.",
+            // Ores on: the Xenocryst find. Ores off (OreGenerator.Enabled false, so no ore is ever discovered):
+            // Ablative Armor + Shield Harmonics together, so the tech is not dead in an ore-less game (tech tree v2 A3).
+            () => TechManager.OreGateActive
+                ? ResearchManager.IsDiscovered(OreType.Xenocryst)
+                : TechManager.IsResearched("EN_ARMOR3") && TechManager.IsResearched("PH_SHIELD2"));
         Hidden(all, "HID_LIVING", "Living Armor", ResearchPool.Society,
             "A hull skin that heals itself: engineered tissue that grows back over every breach.", "Designer: Living Armor (regenerates).",
             "Your ecologists and armourers compared notes.",

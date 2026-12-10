@@ -300,9 +300,11 @@ public static class ShipBays
 // Out of combat, a damaged ship mends a share of its maximum hull per day:
 //   docked at one of its owner's worlds with a shipyard ....... 15%
 //   docked at any other world its owner holds .................. 4%
-//   anywhere, once Adaptive Damage Control (W6) is researched .. +2% (the player's ships; the tech's
-//                                                                  "repair themselves in the field")
+//   anywhere, once Adaptive Damage Control (W6) is researched .. +2% (the OWNER's research, 2026-12-10:
+//                                                                  rivals' ships too; TechHooks.FieldRepair)
 //   anywhere, for a design carrying Living Armor ............... +1% per plate (max +5%)
+//   anywhere, for a design carrying Bio-Hydraulic / Grown Hull .. its selfRepair (ShipDesignStats, max +5%)
+//   and the whole rate x the design's repairMult (Modular Plating 1.5)
 // Rival garrisons mend at their own worlds by the same docked rule.
 // ============================================================================================
 public static class ShipRepair
@@ -316,13 +318,15 @@ public static class ShipRepair
         var at = u.location;
         if (at != null && u.owner != null && at.owner == u.owner)
             rate += at.shipyardLevel > 0 ? YardPerDay : WorldPerDay;
-        if (u.owner == FactionManager.Player && TechManager.IsResearched("W6")) rate += FieldPerDay;
+        if (TechHooks.FieldRepair(u)) rate += FieldPerDay;
         var d = u.FromDesign ? u.BuiltDesign : null;
         if (d != null)
         {
             int living = 0;
             foreach (var p in d.parts) if (p.id == "arm_living") living++;
             rate += Mathf.Min(0.05f, 0.01f * living);
+            var st = u.BuiltStats;
+            if (st != null) { rate += st.selfRepair; rate *= Mathf.Max(0.1f, st.repairMult); }
         }
         return rate;
     }

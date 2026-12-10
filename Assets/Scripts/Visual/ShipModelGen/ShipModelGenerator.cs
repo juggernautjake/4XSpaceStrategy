@@ -74,6 +74,10 @@ public sealed class GenMeshData
 public sealed class ShipGenResult
 {
     public GenMeshData hi, mid, lo;
+    /// The hi hull WITHOUT the moving parts, and the parts themselves (ShipParts.cs). `hi` stays the
+    /// fully merged hull for anything that wants one mesh (designer View 3D). Empty parts = use `hi`.
+    public GenMeshData hiBody;
+    public List<GenPartOut> parts;
     public ShipGenOut hardpoints;
     public int tiles;
     public string hull;
@@ -150,20 +154,29 @@ public static class ShipModelGen
         var hull = new GenMesh();
         ShipHullMesher.MeshHull(bp, F2, st, hull);
 
-        GenMesh hi = null;
+        GenMesh hi = null, hiBody = null;
         ShipGenOut outHp = null;
         for (int detail = 0; detail < 4; detail++)
         {
             var m = new GenMesh();
             m.Append(hull);
-            var o = new ShipGenOut();
+            // wantParts: turret heads/barrels, dishes and hangar doors go into meshes of their own
+            // (ShipParts.cs); `merged` puts them back for the one-mesh hi and the budget check.
+            var o = new ShipGenOut { wantParts = true };
             var th = new float[bp.systems.Count];
             ShipModuleKit.EmitModules(bp, F2, st, m, o, 0, detail, th);
             ShipModuleKit.PowerLinks(bp, F2, m, th, 0);
             ShipModuleKit.Struts(bp, F2, m, 0);
             if (detail == 0) ShipModuleKit.Decorate(bp, F2, st, m);
-            hi = m; outHp = o;
-            if (m.TriCount <= bh) break;
+            var merged = m;
+            if (o.parts.Count > 0)
+            {
+                merged = new GenMesh();
+                merged.Append(m);
+                for (int pi = 0; pi < o.parts.Count; pi++) merged.Append(o.parts[pi].mesh);
+            }
+            hi = merged; hiBody = m; outHp = o;
+            if (merged.TriCount <= bh) break;
         }
 
         var F1 = ShipSilhouette.Build(bp, st, 1);
@@ -192,10 +205,22 @@ public static class ShipModelGen
         Vector3 centre = hi.v.Count > 0 ? (mn + mx) * 0.5f : Vector3.zero;
         for (int i = 0; i < outHp.nozzleP.Count; i++) outHp.nozzleP[i] -= centre;
         for (int i = 0; i < outHp.gunP.Count; i++) outHp.gunP[i] -= centre;
+        for (int i = 0; i < outHp.reactorP.Count; i++) outHp.reactorP[i] -= centre;
+        for (int i = 0; i < outHp.shieldP.Count; i++) outHp.shieldP[i] -= centre;
+        for (int i = 0; i < outHp.hangarP.Count; i++) outHp.hangarP[i] -= centre;
+        // Parts: packed about their own pivot (ship space), then the pivot itself re-centred.
+        var partList = new List<GenPartOut>(outHp.parts);
+        foreach (var gp in partList)
+        {
+            gp.data = Pack(gp.mesh, gp.pivot);
+            gp.pivot -= centre;
+            gp.mesh = null;
+        }
 
         return new ShipGenResult
         {
             hi = Pack(hi, centre), mid = Pack(mid, centre), lo = Pack(lo, centre),
+            hiBody = partList.Count > 0 ? Pack(hiBody, centre) : null, parts = partList,
             hardpoints = outHp, tiles = bp.tiles, hull = bp.hull,
         };
     }
@@ -344,54 +369,34 @@ public static class ShipModelGen
 
     /// A 256² panel pattern per civ (values 0.72–1, multiplied into the hull colour): 0 Terran plating,
     /// 1 Aquarii scales, 2 Pyrothian cracked slag, 3 Cryithn diamond facets, 4 Sylvan grain.
-    static Texture2D PanelTexture(int pattern, string civName)
+    static Texture2D PanelTexture(int pattern, string civName) => PanelTexture(pattern, civName, 0);
+
+    /// The panel pattern, optionally BURNT (level 1..3: ShipCombatFx's scorch, via a MaterialPropertyBlock
+    /// texture swap — no new materials). Burns are low-frequency tileable noise patches darkened toward
+    /// soot with a charred rim; scratches are thin bright gouges. Same 256² layout and tiling as level 0.
+    static Texture2D PanelTexture(int pattern, string civName, int burn)
     {
         const int N = 256;
         var t = new Texture2D(N, N, TextureFormat.RGBA32, true)
-        { name = "GenPanel_" + civName, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4, hideFlags = HideFlags.DontSave };
+        { name = (burn > 0 ? "GenPanelBurnt" + burn + "_" : "GenPanel_") + civName, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4, hideFlags = HideFlags.DontSave };
         var px = new Color32[N * N];
+        float thr = burn >= 3 ? 0.30f : burn == 2 ? 0.42f : 0.55f;
         for (int y = 0; y < N; y++)
             for (int x = 0; x < N; x++)
             {
                 float u = x / (float)N, v = y / (float)N;
-                float n1 = ShipGenHash.ValueNoise(0x51u, u * 16f, v * 16f) * 0.5f + 0.5f;
-                float val;
-                switch (pattern)
+                float val = PanelValue(pattern, u, v);
+                if (burn > 0)
                 {
-                    case 1:
-                    {
-                        float cu = u * 8f, cv = v * 8f + ((int)(u * 8f) % 2) * 0.5f;
-                        float fu = cu - Mathf.Floor(cu) - 0.5f, fv = cv - Mathf.Floor(cv) - 0.5f;
-                        float r = Mathf.Sqrt(fu * fu + fv * fv);
-                        val = 0.84f + 0.14f * Mathf.Clamp01(1f - r * 1.6f) + n1 * 0.04f;
-                        break;
-                    }
-                    case 2:
-                    {
-                        float c1 = Mathf.Abs(ShipGenHash.ValueNoise(0x77u, u * 10f, v * 10f));
-                        val = c1 < 0.05f ? 0.72f : 0.88f + n1 * 0.1f;
-                        break;
-                    }
-                    case 3:
-                    {
-                        float a1 = (u + v) * 8f, a2 = (u - v) * 8f;
-                        float d1 = Mathf.Abs(a1 - Mathf.Round(a1)), d2 = Mathf.Abs(a2 - Mathf.Round(a2));
-                        val = Mathf.Min(d1, d2) < 0.03f ? 0.8f : 0.94f + n1 * 0.05f;
-                        break;
-                    }
-                    case 4:
-                    {
-                        float g = Mathf.Sin((v * 40f + ShipGenHash.ValueNoise(0x99u, u * 4f, v * 2f) * 3f) * Mathf.PI);
-                        val = 0.86f + g * 0.06f + n1 * 0.05f;
-                        break;
-                    }
-                    default:
-                    {
-                        float pu = u * 4f, pv = v * 8f + ((int)(u * 4f) % 2) * 0.5f;
-                        float eu = Mathf.Abs(pu - Mathf.Round(pu)), ev = Mathf.Abs(pv - Mathf.Round(pv));
-                        val = Mathf.Min(eu, ev * 0.5f) < 0.012f ? 0.74f : 0.9f + n1 * 0.08f;
-                        break;
-                    }
+                    float n = TileNoise(u, v) * 0.5f + 0.5f;
+                    float k = Mathf.Clamp01((n - thr) / 0.14f);
+                    float rim = Mathf.Clamp01(1f - Mathf.Abs(n - thr - 0.02f) / 0.03f);
+                    val *= 1f - 0.8f * k * k * (3f - 2f * k);
+                    val *= 1f - 0.25f * rim;
+                    // Scratches: a few thin diagonal gouges, gated by a second noise.
+                    float g = Mathf.Abs(Mathf.Sin((u * 5f + v * 13f) * Mathf.PI * 2f));
+                    float gate = ShipGenHash.ValueNoise(0x3Bu, u * 6f, v * 6f);
+                    if (g < 0.018f * burn && gate > 0.35f) val = Mathf.Min(1f, val * 1.25f + 0.08f);
                 }
                 byte b = (byte)Mathf.Clamp(Mathf.RoundToInt(val * 255f), 0, 255);
                 px[y * N + x] = new Color32(b, b, b, 255);
@@ -399,6 +404,84 @@ public static class ShipModelGen
         t.SetPixels32(px);
         t.Apply(true, true);
         return t;
+    }
+
+    /// Tileable value noise over the unit square (blends four shifted copies), fractal (2 octaves).
+    static float TileNoise(float u, float v)
+    {
+        float Oct(float freq, uint sdv, float uu, float vv) => ShipGenHash.ValueNoise(sdv, uu * freq, vv * freq);
+        float s = 0f;
+        for (int o = 0; o < 2; o++)
+        {
+            float f = o == 0 ? 3f : 7f;
+            uint sd = o == 0 ? 0x5Cu : 0x6Du;
+            float a00 = Oct(f, sd, u, v), a10 = Oct(f, sd, u - 1f, v), a01 = Oct(f, sd, u, v - 1f), a11 = Oct(f, sd, u - 1f, v - 1f);
+            float top = Mathf.Lerp(a00, a10, u), bot = Mathf.Lerp(a01, a11, u);
+            s += Mathf.Lerp(top, bot, v) * (o == 0 ? 0.7f : 0.3f);
+        }
+        return s;
+    }
+
+    static Texture2D[,] burntPanels;
+
+    /// The civ's panel texture burnt to `level` (1..3), made once on first use. Null for level 0.
+    public static Texture2D ScorchedPanel(int civ, int level)
+    {
+        if (level <= 0) return null;
+        civ = Mathf.Clamp(civ, 0, 4); level = Mathf.Clamp(level, 1, 3);
+        if (burntPanels == null) burntPanels = new Texture2D[5, 4];
+        var have = burntPanels[civ, level];
+        if (have != null) return have;
+        var st = CivShipStyle.For(civ);
+        var made = PanelTexture(st.panel, st.name, level);
+        burntPanels[civ, level] = made;
+        return made;
+    }
+
+    /// One texel of the civ panel pattern (0.72–1): 0 Terran plating, 1 Aquarii scales, 2 Pyrothian
+    /// cracked slag, 3 Cryithn diamond facets, 4 Sylvan grain.
+    static float PanelValue(int pattern, float u, float v)
+    {
+        float n1 = ShipGenHash.ValueNoise(0x51u, u * 16f, v * 16f) * 0.5f + 0.5f;
+        float val;
+        switch (pattern)
+        {
+            case 1:
+            {
+                float cu = u * 8f, cv = v * 8f + ((int)(u * 8f) % 2) * 0.5f;
+                float fu = cu - Mathf.Floor(cu) - 0.5f, fv = cv - Mathf.Floor(cv) - 0.5f;
+                float r = Mathf.Sqrt(fu * fu + fv * fv);
+                val = 0.84f + 0.14f * Mathf.Clamp01(1f - r * 1.6f) + n1 * 0.04f;
+                break;
+            }
+            case 2:
+            {
+                float c1 = Mathf.Abs(ShipGenHash.ValueNoise(0x77u, u * 10f, v * 10f));
+                val = c1 < 0.05f ? 0.72f : 0.88f + n1 * 0.1f;
+                break;
+            }
+            case 3:
+            {
+                float a1 = (u + v) * 8f, a2 = (u - v) * 8f;
+                float d1 = Mathf.Abs(a1 - Mathf.Round(a1)), d2 = Mathf.Abs(a2 - Mathf.Round(a2));
+                val = Mathf.Min(d1, d2) < 0.03f ? 0.8f : 0.94f + n1 * 0.05f;
+                break;
+            }
+            case 4:
+            {
+                float g = Mathf.Sin((v * 40f + ShipGenHash.ValueNoise(0x99u, u * 4f, v * 2f) * 3f) * Mathf.PI);
+                val = 0.86f + g * 0.06f + n1 * 0.05f;
+                break;
+            }
+            default:
+            {
+                float pu = u * 4f, pv = v * 8f + ((int)(u * 4f) % 2) * 0.5f;
+                float eu = Mathf.Abs(pu - Mathf.Round(pu)), ev = Mathf.Abs(pv - Mathf.Round(pv));
+                val = Mathf.Min(eu, ev * 0.5f) < 0.012f ? 0.74f : 0.9f + n1 * 0.08f;
+                break;
+            }
+        }
+        return val;
     }
 
     // ---- placement --------------------------------------------------------------------------------

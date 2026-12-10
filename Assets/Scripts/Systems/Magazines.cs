@@ -322,12 +322,17 @@ public static class Magazines
             if (!InSupply(u)) { WarnIfDry(u, l); continue; }
 
             bool tookAny = false;
+            // Strike craft re-grown faster by a Leviathan Brood Bay (ShipDesignStats.squadronRegrow, tech tree v2 B5):
+            // x on the HANGAR mounts' re-arm only.
+            var regrowStats = u.FromDesign ? u.BuiltStats : null;
+            float regrow = regrowStats != null ? Mathf.Max(0.1f, regrowStats.squadronRegrow) : 1f;
             for (int k = 0; k < l.loadout.Length; k++)
             {
                 if (l.capacity[k] <= 0.001f) continue;
                 if (l.rounds[k] >= l.capacity[k]) continue;
+                float rearm = l.loadout[k] != null && l.loadout[k].hangar ? regrow : 1f;
                 l.rounds[k] = Mathf.Min(l.capacity[k],
-                                        l.rounds[k] + l.capacity[k] * RearmFractionPerSecond * dt);
+                                        l.rounds[k] + l.capacity[k] * RearmFractionPerSecond * rearm * dt);
                 tookAny = true;
             }
             if (tookAny)

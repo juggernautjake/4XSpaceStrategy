@@ -84,6 +84,8 @@ public class ProjectileRenderer : MonoBehaviour
         public bool hasLock;                 // a guided round that has lost its target never gets it back
         public float phaseOffset;            // so a volley pulses and weaves out of step
         public Color colour;                 // RaceVfx.WeaponColour, fixed at Fire
+        public RaceVfxProfile race;          // the shooter's race look (beam style, extras); null = plain
+        public float extraT;                 // countdown to the next ember / spore / glint
         public bool hidden;                  // fired by a ship the player is not shown
 
         // ---- instant shots ----
@@ -114,6 +116,8 @@ public class ProjectileRenderer : MonoBehaviour
     /// Point-defence tracer dashes.
     class Tracer { public LineRenderer line; public Vector3 a, b; public float life, maxLife; public Color colour; }
     readonly List<Tracer> tracers = new List<Tracer>();
+    int liveBeams;                       // shots holding beam lines (CombatFx.MaxBeams)
+    const int IonPoints = 9;             // an ion beam's core is a jagged polyline
     readonly Stack<Tracer> tracerPool = new Stack<Tracer>();
     int pdCursor;
 
@@ -182,6 +186,10 @@ public class ProjectileRenderer : MonoBehaviour
         s.hasLock = target != null && !target.IsDestroyed;
         s.phaseOffset = Random.Range(0f, Mathf.PI * 2f);
         s.colour = RaceVfx.WeaponColour(shooter, w.colour);
+        s.race = shooter != null && shooter.owner != null ? RaceVfx.For(shooter) : null;
+        // Kinetic tracers wear the race's tracer colour (Terran yellow, Pyrothian orange, ...).
+        if (s.race != null && w.cls == WeaponClass.Autocannon) { var tc = Color.Lerp(s.colour, s.race.tracerColour, 0.6f); tc.a = s.colour.a; s.colour = tc; }
+        s.extraT = Random.Range(0f, 0.05f);
         s.hidden = !VisibilityService.ShownToPlayer(shooter);
         s.charge = 0f; s.willHit = false; s.discharged = false; s.dischargedAt = 0f; s.showFor = 0f;
         s.end = aimPoint;
@@ -207,8 +215,15 @@ public class ProjectileRenderer : MonoBehaviour
         shots.Add(s);
         if (s.hidden) return;   // nothing below is anything but appearance
 
-        var audio = SimpleAudio.Instance;
-        if (audio != null) audio.PlayWeapon(w.cls, from);
+        // Per weapon and per race (CombatAudio; falls back to SimpleAudio's class cue).
+        CombatAudio.Weapon(w, from, shooter);
+        // A hangar mount: the door opens and the launch lamps strobe (ShipCombatFx).
+        if (w.hangar)
+        {
+            var umr = UnitModelRenderer.Instance;
+            var hrig = umr != null ? umr.LightsOf(shooter) : null;
+            if (hrig != null) hrig.HangarLaunch(from);
+        }
 
         var er = ExplosionRenderer.Instance;
         if (s.instant)
@@ -348,7 +363,8 @@ public class ProjectileRenderer : MonoBehaviour
             Vector3 mid = (s.pos + s.end) * 0.5f;
             float wpp = FxKit.WorldPerPixel(mid);
             s.glowLine.SetPosition(0, s.pos); s.glowLine.SetPosition(1, s.end);
-            s.coreLine.SetPosition(0, s.pos); s.coreLine.SetPosition(1, s.end);
+            if (s.coreLine.positionCount == IonPoints) IonCore(s, wpp);
+            else { s.coreLine.SetPosition(0, s.pos); s.coreLine.SetPosition(1, s.end); }
 
             if (s.style == Style.Rail)
             {
@@ -367,11 +383,14 @@ public class ProjectileRenderer : MonoBehaviour
                 float flick = 0.72f + 0.28f * Mathf.PerlinNoise(s.age * 38f, s.phaseOffset);
                 float fadeIn = Mathf.Clamp01((s.age - s.dischargedAt) / 0.03f);
                 float a = fadeIn * Mathf.Clamp01(k * 1.6f);
-                s.glowLine.widthMultiplier = Mathf.Max(w.width * 2.8f * flick, 3f * wpp);
-                Color g = s.colour * (w.glow * 1.15f); g.a = a * 0.85f;
+                float glowW = 2.8f, coreW = 0.7f;
+                Color g = s.colour * (w.glow * 1.15f);
+                Color c = Color.Lerp(s.colour, Color.white, 0.7f) * 2.6f;
+                RaceBeamLook(s, ref g, ref c, ref glowW, ref coreW, wpp);
+                g.a = a * 0.85f; c.a = a;
+                s.glowLine.widthMultiplier = Mathf.Max(w.width * glowW * flick, 3f * wpp);
                 FxKit.SetColour(s.glowLine, g);
-                s.coreLine.widthMultiplier = Mathf.Max(w.width * 0.7f * flick, 1.2f * wpp);
-                Color c = Color.Lerp(s.colour, Color.white, 0.7f) * 2.6f; c.a = a;
+                s.coreLine.widthMultiplier = Mathf.Max(w.width * coreW * flick, 1.2f * wpp);
                 FxKit.SetColour(s.coreLine, c);
             }
         }
@@ -407,9 +426,16 @@ public class ProjectileRenderer : MonoBehaviour
 
         if (s.hidden || !FxKit.SystemView) return;
 
-        s.glowLine = RentLine();
-        s.coreLine = RentLine();
         MuzzleFlash(s.shooter, s.pos, s.colour, s.end - s.pos, MuzzleSize(s.style));
+        // Budget: past CombatFx.MaxBeams the hit still lands, the beam is simply not drawn.
+        if (liveBeams < CombatFx.MaxBeams)
+        {
+            s.glowLine = RentLine();
+            s.coreLine = RentLine();
+            liveBeams++;
+            // An ion beam's core crackles: a jagged polyline re-rolled every frame (TickInstant).
+            if (s.weapon.ionizes && s.style == Style.Beam) s.coreLine.positionCount = IonPoints;
+        }
 
         // The scorch: a hot spark spray and a glint where the beam bites.
         var er = ExplosionRenderer.Instance;
@@ -587,6 +613,102 @@ public class ProjectileRenderer : MonoBehaviour
             s.light.transform.position = p;
             s.light.intensity = Mathf.Clamp(w.glow * 2.2f, 0.6f, 7f) * pulse * boost * fade;
         }
+
+        // ---- race extras on bolts and plasma: embers, spores, prism glints (CombatFx.Extras) ----
+        if (s.race != null && (s.style == Style.Bolt || s.style == Style.Plasma) && CombatFx.Extras > 0f)
+        {
+            s.extraT -= Time.deltaTime;
+            if (s.extraT <= 0f)
+            {
+                s.extraT = 0.05f / CombatFx.Extras;
+                var er = ExplosionRenderer.Instance;
+                if (er != null) BoltExtra(er, s, p, dir, wpp);
+            }
+        }
+    }
+
+    /// The race's touch on a travelling bolt. Plain for Terran (and for the ownerless).
+    static void BoltExtra(ExplosionRenderer er, Shot s, Vector3 p, Vector3 dir, float wpp)
+    {
+        float sz = Mathf.Max(s.weapon.width * 0.6f, 2f * wpp);
+        switch (s.race.beamStyle)
+        {
+            case RaceBeam.Molten:
+                er.Ember(p - dir * s.weapon.length * 0.3f, Random.insideUnitSphere * sz * 4f, s.race.beamAlt, sz, 0.45f);
+                break;
+            case RaceBeam.Spore:
+                er.Ember(p - dir * s.weapon.length * 0.4f, Random.insideUnitSphere * sz * 2f, s.race.beamAlt, sz * 0.7f, 0.9f);
+                break;
+            case RaceBeam.Prism:
+                if (Random.value < 0.4f) er.Glint(p, Color.Lerp(s.colour, s.race.beamAlt, Random.value), sz * 2f, 0.12f);
+                break;
+            case RaceBeam.Ripple:
+                if (Random.value < 0.3f) er.Ember(p - dir * s.weapon.length * 0.5f, Random.insideUnitSphere * sz, s.race.beamAlt, sz * 0.6f, 0.4f);
+                break;
+        }
+    }
+
+    /// A held beam, by race: Terran clean; Aquarii ripples (width and a crest colour rolling along);
+    /// Pyrothian molten (wide ragged glow, embers shed along it); Cryithn prismatic (the glow refracts
+    /// from its own colour to the prism's far edge along the line, glints where it splits); Sylvan
+    /// bioluminescent (a soft green-gold halo shedding spores).
+    void RaceBeamLook(Shot s, ref Color glow, ref Color core, ref float glowW, ref float coreW, float wpp)
+    {
+        var lr = s.glowLine;
+        lr.startColor = Color.white; lr.endColor = Color.white;
+        if (s.race == null || s.weapon.ionizes) return;
+        var r = s.race;
+        float t = s.age - s.dischargedAt;
+        var er = ExplosionRenderer.Instance;
+        float extras = CombatFx.Extras;
+        bool shed = er != null && extras > 0f && Random.value < Time.deltaTime * 30f * extras;
+        Vector3 along = Vector3.Lerp(s.pos, s.end, Random.value);
+        float sz = Mathf.Max(s.weapon.width * 0.5f, 2f * wpp);
+        switch (r.beamStyle)
+        {
+            case RaceBeam.Ripple:
+                glowW *= 1f + 0.35f * Mathf.Sin(t * 55f + s.phaseOffset);
+                lr.startColor = Color.white; lr.endColor = Color.Lerp(Color.white, r.beamAlt, 0.5f + 0.5f * Mathf.Sin(t * 30f));
+                break;
+            case RaceBeam.Molten:
+                glowW *= 1.35f + 0.25f * Mathf.PerlinNoise(t * 60f, s.phaseOffset);
+                core = Color.Lerp(core, r.beamAlt * 2.6f, 0.25f);
+                if (shed) er.Ember(along, Random.insideUnitSphere * sz * 3f, r.beamAlt, sz, 0.5f);
+                break;
+            case RaceBeam.Prism:
+                glow = Color.white * s.weapon.glow * 1.3f;
+                lr.startColor = s.colour; lr.endColor = r.beamAlt;
+                coreW *= 0.8f;
+                if (shed) er.Glint(along, Color.Lerp(s.colour, r.beamAlt, Random.value), sz * 2.5f, 0.1f);
+                break;
+            case RaceBeam.Spore:
+                glowW *= 1.2f;
+                lr.endColor = Color.Lerp(Color.white, r.beamAlt, 0.6f);
+                if (shed) er.Ember(along, Random.insideUnitSphere * sz * 1.5f, r.beamAlt, sz * 0.7f, 0.8f);
+                break;
+        }
+    }
+
+    /// The ion beam's core: a jagged line between muzzle and contact, re-rolled every frame (crackle),
+    /// pinned at both ends, the kinks largest mid-span.
+    void IonCore(Shot s, float wpp)
+    {
+        var lr = s.coreLine;
+        Vector3 a = s.pos, b = s.end;
+        Vector3 d = b - a;
+        float len = d.magnitude;
+        Vector3 side = Vector3.Cross(d, Vector3.up);
+        if (side.sqrMagnitude < 1e-8f) side = Vector3.right;
+        side.Normalize();
+        Vector3 up2 = Vector3.Cross(side, d.sqrMagnitude > 1e-8f ? d.normalized : Vector3.forward);
+        float amp = Mathf.Max(len * 0.025f, 2f * wpp);
+        for (int i = 0; i < IonPoints; i++)
+        {
+            float k = i / (float)(IonPoints - 1);
+            float env = Mathf.Sin(k * Mathf.PI);
+            Vector3 p = Vector3.Lerp(a, b, k) + (side * Random.Range(-1f, 1f) + up2 * Random.Range(-1f, 1f)) * amp * env;
+            lr.SetPosition(i, p);
+        }
     }
 
     /// Distance from a point to the segment ab. The whole reason hits are reliable at any frame rate.
@@ -668,7 +790,12 @@ public class ProjectileRenderer : MonoBehaviour
         if (er == null) return;
         bool heavy = s.weapon != null && (s.weapon.cls == WeaponClass.PlasmaCannon || s.weapon.cls == WeaponClass.Torpedo);
         if (heavy) er.Flak(s.pos, Color.Lerp(s.colour, new Color(1f, 0.85f, 0.6f), 0.4f));
-        else er.Burst(s.pos, 0.35f, s.colour);
+        else
+        {
+            er.Burst(s.pos, 0.35f, s.colour);
+            // A little flak puff left hanging where the screen caught it.
+            if (Random.value < CombatFx.Extras) er.Smoke(s.pos, 0.16f, new Color(0.38f, 0.36f, 0.34f), 0.35f, 0.6f);
+        }
     }
 
     /// A short burst of rapid tracers from the point-defence mount to the round it caught.
@@ -679,6 +806,7 @@ public class ProjectileRenderer : MonoBehaviour
         Vector3 from;
         if (rig == null || !rig.TryMuzzle(at, pdCursor++, out from)) from = CombatManager.PosOf(owner);
         Color c = RaceVfx.WeaponColour(owner, Weaponry.PointDefence.colour);
+        if (owner != null && owner.owner != null) c = Color.Lerp(c, RaceVfx.For(owner).tracerColour, 0.5f);
         float spread = Mathf.Max(0.05f, Vector3.Distance(from, at) * 0.03f);
         for (int i = 0; i < 3; i++)
         {
@@ -744,6 +872,7 @@ public class ProjectileRenderer : MonoBehaviour
     {
         for (int i = shots.Count - 1; i >= 0; i--) Retire(shots[i]);
         shots.Clear();
+        liveBeams = 0;
         for (int i = 0; i < tracers.Count; i++) { if (tracers[i].line != null) tracers[i].line.enabled = false; tracerPool.Push(tracers[i]); }
         tracers.Clear();
         for (int i = 0; i < fadingTrails.Count; i++)
@@ -759,8 +888,9 @@ public class ProjectileRenderer : MonoBehaviour
         Release(streakPool, s.body); s.body = null;
         Release(streakPool, s.ghost); s.ghost = null;
         Release(dotPool, s.halo); s.halo = null;
-        if (s.glowLine != null) { s.glowLine.enabled = false; linePool.Push(s.glowLine); s.glowLine = null; }
-        if (s.coreLine != null) { s.coreLine.enabled = false; linePool.Push(s.coreLine); s.coreLine = null; }
+        if (s.glowLine != null) { s.glowLine.enabled = false; linePool.Push(s.glowLine); s.glowLine = null; liveBeams = Mathf.Max(0, liveBeams - 1); }
+        if (s.coreLine != null) { s.coreLine.enabled = false; s.coreLine.positionCount = 2; linePool.Push(s.coreLine); s.coreLine = null; }
+        s.race = null;
         if (s.trail != null)
         {
             // The exhaust trail is left to fade out where it is rather than vanishing with the round.

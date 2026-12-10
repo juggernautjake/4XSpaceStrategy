@@ -56,10 +56,27 @@ public static class Shields
         return Mathf.RoundToInt(u.EffectiveHealth * share);
     }
 
-    /// How well a weapon class drains a shield, as a multiplier on its damage.
+    /// How well a weapon class drains a shield, as a multiplier on its damage. An Ion Cannon's mount (it flies
+    /// the beam's) also carries the component's vsShields (x2, tech tree v2 A3: it was never read).
     public static float VsShield(WeaponInfo w)
     {
         if (w == null) return 1f;
+        return ClassVsShield(w) * (w.ionizes ? IonVsShields : 1f);
+    }
+
+    static float ionVs = -1f;
+    /// ShipComponents "ion".vsShields, read once.
+    static float IonVsShields
+    {
+        get
+        {
+            if (ionVs < 0f) { var ion = ShipComponents.Get("ion"); ionVs = ion != null ? Mathf.Max(0.1f, ion.vsShields) : 1f; }
+            return ionVs;
+        }
+    }
+
+    static float ClassVsShield(WeaponInfo w)
+    {
         switch (w.cls)
         {
             case WeaponClass.BeamLaser: return 1.2f;
@@ -74,7 +91,10 @@ public static class Shields
     /// Put `damage` (the round's raw damage, before armour) against this unit's shield. Returns what is
     /// left over for the hull, in raw damage. `absorbed` is shield points taken; `collapsed` is true if
     /// this hit took the shield from up to down.
-    public static float Absorb(Unit t, WeaponInfo w, float damage, out float absorbed, out bool collapsed)
+    ///
+    /// `shooter` (optional): a designed ship's non-ion guns bring their components' vsShields (the
+    /// Resonance Projector x1.5, ShipDesignStats.vsShields); the Ion Cannon's is on its mount (VsShield).
+    public static float Absorb(Unit t, WeaponInfo w, float damage, out float absorbed, out bool collapsed, Unit shooter = null)
     {
         absorbed = 0f; collapsed = false;
         if (t == null || damage <= 0f) return damage;
@@ -83,6 +103,11 @@ public static class Shields
         if (have <= 0.01f) return damage;
 
         float k = VsShield(w);
+        if (shooter != null && shooter.FromDesign && w != null && !w.ionizes)
+        {
+            var sst = shooter.BuiltStats;
+            if (sst != null) k *= Mathf.Max(0.1f, sst.vsShields);
+        }
         float eff = damage * k;
         absorbed = Mathf.Min(have, eff);
         t.Shield = have - absorbed;

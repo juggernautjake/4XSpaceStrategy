@@ -159,6 +159,14 @@ public class CombatManager : MonoBehaviour
         if (Instance != null && u != null) Instance.mounts.Remove(u);
     }
 
+    /// The ship this unit's guns are on right now, or null. Drawing only (turrets track it: ShipCombatFx).
+    public static Unit TargetOf(Unit u)
+    {
+        var cm = Instance;
+        if (cm == null || u == null) return null;
+        return cm.mounts.TryGetValue(u, out var m) ? m.target : null;
+    }
+
     /// Forget every ship's firing state. Called when a galaxy is replaced — the keys are Units that
     /// are about to stop existing, and this dictionary would otherwise hold them alive forever, the
     /// same hazard GameManager clears the other per-object caches for.
@@ -173,6 +181,7 @@ public class CombatManager : MonoBehaviour
         CombatOrders.ResetAll();
         ProjectileRenderer.Instance?.ClearAll();
         ExplosionRenderer.Instance?.ClearAll();
+        ShipWrecks.ClearAll();
     }
 
     // ============================================================================================
@@ -439,7 +448,7 @@ public class CombatManager : MonoBehaviour
             if (!AreHostile(self, o)) continue;
 
             float d = Vector3.Distance(p, PosOf(o));
-            if (d > reach) continue;
+            if (d > reach * TechHooks.DetectMult(o)) continue;   // a Phase Cloak is picked out at half range
 
             // Threat is what it can do to me, tempered by how hard it is to kill. An unarmed hull still
             // scores above zero so a transport alone in space is not ignored forever.
@@ -632,8 +641,10 @@ public class CombatManager : MonoBehaviour
             {
                 m.cooldown[k] = w.cooldown * Ionization.CooldownMult(u, w);   // point defence is power-fed too
                 Magazines.Consume(u, k, w);
-                // Deliberately no sound. There can be dozens of these a second in a real engagement,
-                // and a battle that clicks like a Geiger counter is a battle nobody can hear.
+                // There can be dozens of these a second in a real engagement, and a battle that clicks like
+                // a Geiger counter is a battle nobody can hear — so the PD chatter (2026-12-10) is one short
+                // burst at a time, mixed low, on its own cooldown (CombatAudio).
+                if (VisibilityService.ShownToPlayer(u)) CombatAudio.Pd(PosOf(u), u);
             }
         }
     }
@@ -679,12 +690,14 @@ public class CombatManager : MonoBehaviour
     public void ResolveHit(Unit shooter, Unit target, WeaponInfo w, float damage, Vector3 at, Vector3 from)
     {
         if (target == null || target.IsDestroyed || w == null) return;
+        // In-place research upgrades of a catalogue shooter, and point defence against strike craft (TechHooks).
+        damage *= TechHooks.HitMult(shooter, target, w);
 
         // ---- THE SHIELD TAKES IT FIRST (Shields.cs has the rules) ----
         //
         // Whatever the screen holds never reaches the hull. Whatever it cannot hold carries on, as raw
         // damage, into the armour sum below.
-        float raw = Shields.Absorb(target, w, damage, out float absorbed, out bool collapsed);
+        float raw = Shields.Absorb(target, w, damage, out float absorbed, out bool collapsed, shooter);
 
         // Armour subtracts, penetration divides what it subtracts. So a heavy round shrugs off armour
         // that stops a light one entirely — which is why a swarm of pulse fighters cannot chew through
@@ -696,7 +709,7 @@ public class CombatManager : MonoBehaviour
             // its EVASION turns some hits into grazes, and its ARMOUR TYPE is stronger against one family.
             DesignDefence(target, w.cls, out float evadeMult, out float armourMult);
             raw *= evadeMult;
-            float armour = target.Armor * armourMult / Mathf.Max(0.05f, w.penetration);
+            float armour = target.Armor * armourMult * TechHooks.ArmourMult(target) / Mathf.Max(0.05f, w.penetration);
             dealt = Mathf.Max(raw * 0.1f, raw - armour);   // never fully absorbed; a hit is a hit
             target.Health -= dealt;
         }
@@ -734,7 +747,8 @@ public class CombatManager : MonoBehaviour
                 if (fx != null) fx.Impact(onHull, shot, dealt / Mathf.Max(1f, target.EffectiveHealth), hull, inbound);
                 // Scaled by what actually got through the armour, not by what was fired — a round that
                 // barely scratches a dreadnought should not land with the same weight as one that hurts it.
-                if (audio != null) audio.PlayImpact(at, dealt);
+                // Struck metal in the target race's timbre (CombatAudio; SimpleAudio's boom for explosives).
+                CombatAudio.Impact(onHull, dealt, target, w);
             }
         }
 
@@ -768,7 +782,19 @@ public class CombatManager : MonoBehaviour
         if (VisibilityService.ShownToPlayer(victim))
         {
             var fx = ExplosionRenderer.Instance;
-            if (fx != null) fx.Death(at, size, victim.Info != null && victim.Info.isStation);
+            bool station = victim.Info != null && victim.Info.isStation;
+            // 2026-12-10: a LARGE hull in view breaks apart (ShipWrecks: 2–4 drifting, burning pieces with
+            // secondary blasts) under a smaller blast; a small one simply explodes. Cryithn hulls shatter.
+            var umr = UnitModelRenderer.Instance;
+            ShipLights hullRig = umr != null ? umr.LightsOf(victim) : null;
+            bool broke = !station && size >= 1.3f && ShipWrecks.BreakApart(victim, hullRig, size);
+            if (fx != null)
+            {
+                fx.Death(at, broke ? size * 0.55f : size, station);
+                var race = RaceVfx.For(victim);
+                if (race.damageStyle == RaceDamage.Shatter)
+                    fx.Shards(at, Vector3.up, race.damageColour, broke ? 12 : 22, size * 0.12f, size * 3f);
+            }
             SimpleAudio.Instance?.PlayShipDestroyed(size, at);
         }
 
@@ -836,7 +862,7 @@ public class CombatManager : MonoBehaviour
     }
 
     /// Roughly how big this hull is drawn, so its explosion is proportional to it.
-    static float HullScale(Unit u)
+    public static float HullScale(Unit u)
     {
         if (u == null) return 0.6f;
         var info = u.Info;

@@ -19,6 +19,10 @@ public sealed class GeneratedShip
 {
     public string Key;
     public Mesh hi, mid, lo;
+    /// The moving parts (turret heads/barrels, dishes, hangar doors — ShipParts.cs); `hi` is then the
+    /// hull without them. Null when the layout has none.
+    public Mesh[] parts;
+    public List<GenPartOut> partData;
     public ShipGenOut hardpoints;
     public int civ, tiles, refs;
     public string hull;
@@ -58,7 +62,9 @@ public static class ShipModelCache
         var g = new GeneratedShip
         {
             Key = key, civ = civ, tiles = res.tiles, hull = res.hull, hardpoints = res.hardpoints, lastUse = ++clock,
-            hi = ShipModelGen.ToMesh(res.hi, key + "_hi"),
+            hi = ShipModelGen.ToMesh(res.hiBody ?? res.hi, key + "_hi"),
+            partData = res.hiBody != null ? res.parts : null,
+            parts = res.hiBody != null ? ShipParts.ToMeshes(res.parts, key) : null,
             mid = ShipModelGen.ToMesh(res.mid, key),
             lo = ShipModelGen.ToMesh(res.lo, key + "_lo"),
         };
@@ -75,6 +81,8 @@ public static class ShipModelCache
         var root = new GameObject(name);
         root.transform.SetParent(parent, false);
         ShipLOD.AttachMeshes(root, g.hi, g.mid, g.lo, ShipModelGen.BaseMaterials(g.civ));
+        // Moving parts under LOD0 (ShipParts.Attach; ShipCombatFx animates them).
+        if (g.parts != null) ShipParts.Attach(root, g.partData, g.parts, ShipModelGen.BaseMaterials(g.civ));
         root.AddComponent<GeneratedShipRef>().Hold(g);
         return root;
     }
@@ -107,7 +115,10 @@ public static class ShipModelCache
         if (g.hi != null) Object.Destroy(g.hi);
         if (g.mid != null) Object.Destroy(g.mid);
         if (g.lo != null) Object.Destroy(g.lo);
+        if (g.parts != null)
+            for (int i = 0; i < g.parts.Length; i++) if (g.parts[i] != null) Object.Destroy(g.parts[i]);
         g.hi = g.mid = g.lo = null;
+        g.parts = null; g.partData = null;
     }
 
     /// Drop every unreferenced entry (e.g. after the rules or styles change).

@@ -201,6 +201,45 @@ public class ExplosionRenderer : MonoBehaviour
         Spawn(Look.Streak, at, Vector3.zero, life, size * 0.12f, size * 0.1f, 2f, Hot(colour, 2f), colour * 0.4f, 1f, false, 0f, 9f, false);
     }
 
+    // ---- damage media (2026-12-10: ShipCombatFx / ShipWrecks, per race — RaceVfxProfile.damageStyle) ----
+
+    /// A jet puff thrown along `vel` — atmosphere venting from a breach, vapour spraying, smoke pushed
+    /// out of a wound. Alpha-blended (it darkens or whitens what is behind it), drags to a stop.
+    public void Vent(Vector3 at, Vector3 vel, Color colour, float size, float alpha = 0.5f, float life = 0.7f)
+    {
+        if (!FxKit.SystemView || live.Count >= SoftCap) return;
+        Spawn(Look.Smoke, at, vel, life * Random.Range(0.8f, 1.2f), size * 0.35f, size * 1.5f, 2f,
+              colour, colour * 0.8f, alpha, false, 3f, 0f, false);
+    }
+
+    /// A glowing blob drifting along `vel`: an ember, a magma drop, a spore, a sap droplet.
+    public void Ember(Vector3 at, Vector3 vel, Color colour, float size, float life)
+    {
+        if (!FxKit.SystemView || live.Count >= SoftCap) return;
+        Glow(at, vel, life, size, size * 0.35f, 1.5f, Hot(colour, 1.6f), colour * 0.15f, 0.9f);
+    }
+
+    /// Crystal shards flung off along `dir` (a Cryithn hull cracking instead of burning).
+    public void Shards(Vector3 at, Vector3 dir, Color colour, int count, float size, float speed = 2f)
+    {
+        if (!FxKit.SystemView) return;
+        for (int i = 0; i < count && live.Count < SoftCap; i++)
+        {
+            Vector3 d = (dir.sqrMagnitude > 1e-6f ? dir.normalized : Vector3.up) + Random.insideUnitSphere * 0.7f;
+            Spawn(Look.Shard, at, d.normalized * speed * Random.Range(0.5f, 1.4f), Random.Range(0.5f, 1.1f),
+                  size * Random.Range(0.6f, 1.2f), size * 0.1f, 2.5f, Hot(colour, 1.5f), colour * 0.2f, 1f, false, 1.2f, 0f, false);
+        }
+    }
+
+    /// A secondary blast on a dying hull or a wreck: flash, fireball and sparks, no debris or ring.
+    public void Secondary(Vector3 at, float size)
+    {
+        if (!FxKit.SystemView) return;
+        Detonate(at, Mathf.Clamp(size, 0.2f, 4f), false);
+        for (int k = 0; k < 4; k++)
+            Spark(at, Random.onUnitSphere * Random.Range(2.5f, 6f), new Color(1f, 0.7f, 0.3f), 0.35f, size * 0.08f);
+    }
+
     /// A ship coming apart. `size` is the hull's scale (CombatManager.HullScale, 0.4..5). A station
     /// goes up in a sequence: a run of secondary blasts round the structure, then the big one.
     public void Death(Vector3 at, float size, bool station = false)

@@ -41,6 +41,9 @@ public class SimpleAudio : MonoBehaviour
     public float EffectsVolume { get; private set; } = 0.9f;   // UI clicks/selection/notifications
     public float HumVolume { get; private set; } = 1.0f;       // the deep, constant space drone (its own knob)
     public float AmbientVolume { get; private set; } = 0.6f;   // occasional chirps / distant space chatter
+    /// Weapons, hits, explosions, fires and engines (every combat voice and loop; CombatAudio). Its own knob
+    /// (Settings "Combat sounds") since 2026-12-10; the Effects knob is clicks and alerts.
+    public float CombatVolume { get; private set; } = 0.9f;
     public bool Muted { get; private set; } = false;
 
     const float HumBase = 0.75f;   // hum's own mix level before the hum slider scales it (louder, comforting bed)
@@ -101,6 +104,8 @@ public class SimpleAudio : MonoBehaviour
         InitShipVoices();
         cDestroyed = Explosion(0.6f);
         BuildCombatClips();
+        // Per-weapon, per-race combat cues and the fire / engine loops (2026-12-10).
+        CombatAudio.Create(gameObject);
 
         // The old fixed-partial hum loop is retired: AmbientDrone replaces it with a live synth whose
         // voices glide between chords. Keeping both would just muddy the bed with a second, static
@@ -268,6 +273,7 @@ public class SimpleAudio : MonoBehaviour
     public void SetEffectsVolume(float v) { EffectsVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
     public void SetHumVolume(float v) { HumVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
     public void SetAmbientVolume(float v) { AmbientVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
+    public void SetCombatVolume(float v) { CombatVolume = Mathf.Clamp01(v); SaveVolumes(); }
     public void ToggleMute() { Muted = !Muted; ApplyVolume(); SaveVolumes(); FlushPrefs(); }
     public void SetMuted(bool m) { Muted = m; ApplyVolume(); SaveVolumes(); FlushPrefs(); }
 
@@ -275,7 +281,7 @@ public class SimpleAudio : MonoBehaviour
     // Sliders call these every drag frame, so they only SET the keys; the disk write happens on a
     // mute change and on quit (Unity also flushes PlayerPrefs itself when the app exits).
     const string MasterKey = "audio.master", EffectsKey = "audio.effects", HumKey = "audio.hum",
-                 AmbientKey = "audio.ambient", MutedKey = "audio.muted";
+                 AmbientKey = "audio.ambient", MutedKey = "audio.muted", CombatKey = "audio.combat";
 
     void LoadVolumes()
     {
@@ -285,6 +291,7 @@ public class SimpleAudio : MonoBehaviour
             EffectsVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(EffectsKey, EffectsVolume));
             HumVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(HumKey, HumVolume));
             AmbientVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(AmbientKey, AmbientVolume));
+            CombatVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(CombatKey, CombatVolume));
             Muted = PlayerPrefs.GetInt(MutedKey, Muted ? 1 : 0) != 0;
         }
         catch { }
@@ -298,6 +305,7 @@ public class SimpleAudio : MonoBehaviour
             PlayerPrefs.SetFloat(EffectsKey, EffectsVolume);
             PlayerPrefs.SetFloat(HumKey, HumVolume);
             PlayerPrefs.SetFloat(AmbientKey, AmbientVolume);
+            PlayerPrefs.SetFloat(CombatKey, CombatVolume);
             PlayerPrefs.SetInt(MutedKey, Muted ? 1 : 0);
         }
         catch { }
@@ -730,7 +738,7 @@ public class SimpleAudio : MonoBehaviour
     // now play on a small ring of their own sources, each keeping the pitch it was started with. When
     // all are busy the quietest-to-lose (the next in the ring) is stolen.
     // ============================================================================================
-    const int VoiceCount = 12;
+    const int VoiceCount = 16;   // the ring; CombatFx.VoiceCap (8/12/16 by quality) is how many may sound at once
     AudioSource[] voices;
     int voiceNext;
 
@@ -749,8 +757,14 @@ public class SimpleAudio : MonoBehaviour
         }
     }
 
+    /// A combat one-shot from CombatAudio: positional volume already applied, `pan` −1..1 from the
+    /// point's place on screen.
+    public void PlayCombat(AudioClip clip, float volume, float pitch, float pan) => PlayVoice(clip, volume, pitch, pan);
+
     /// One pitched one-shot on a voice of its own. Falls back to the shared source before the ring exists.
-    void PlayVoice(AudioClip clip, float volume, float pitch)
+    /// Only the first CombatFx.VoiceCap voices of the ring are used (quality setting); the combat-sounds
+    /// knob scales it.
+    void PlayVoice(AudioClip clip, float volume, float pitch, float pan = 0f, bool combat = true)
     {
         if (clip == null) return;
         if (voices == null || voices.Length == 0)
@@ -758,22 +772,25 @@ public class SimpleAudio : MonoBehaviour
             if (sfx != null) sfx.PlayOneShot(clip, volume);
             return;
         }
+        int cap = Mathf.Clamp(CombatFx.VoiceCap, 1, voices.Length);
         AudioSource pick = null;
-        for (int n = 0; n < voices.Length; n++)
+        for (int n = 0; n < cap; n++)
         {
-            var cand = voices[(voiceNext + n) % voices.Length];
-            if (cand != null && !cand.isPlaying) { pick = cand; voiceNext = (voiceNext + n + 1) % voices.Length; break; }
+            int idx = (voiceNext + n) % cap;
+            var cand = voices[idx];
+            if (cand != null && !cand.isPlaying) { pick = cand; voiceNext = (idx + 1) % cap; break; }
         }
         if (pick == null)
         {
-            pick = voices[voiceNext % voices.Length];
-            voiceNext = (voiceNext + 1) % voices.Length;
+            pick = voices[voiceNext % cap];
+            voiceNext = (voiceNext + 1) % cap;
             if (pick == null) return;
             pick.Stop();
         }
         pick.clip = clip;
         pick.pitch = pitch;
-        pick.volume = Mathf.Clamp01(volume * EffectsVolume);
+        pick.panStereo = Mathf.Clamp(pan, -1f, 1f);
+        pick.volume = Mathf.Clamp01(volume * (combat ? CombatVolume : EffectsVolume));
         pick.Play();
     }
 
@@ -1141,7 +1158,7 @@ public class SimpleAudio : MonoBehaviour
     void PlayOnShipSource(AudioClip clip, float volume, float pitch)
     {
         if (clip == null) return;
-        if (shipVoiceSrc == null) { PlayVoice(clip, volume, pitch); return; }
+        if (shipVoiceSrc == null) { PlayVoice(clip, volume, pitch, 0f, false); return; }
         shipVoiceSrc.Stop();
         shipVoiceSrc.clip = clip;
         shipVoiceSrc.pitch = pitch;
@@ -1181,8 +1198,8 @@ public class SimpleAudio : MonoBehaviour
     void FlushLaunches(float now)
     {
         var clip = VoiceClip(launchVoice, false);
-        if (launchGain > 0.05f) PlayVoice(clip, LaunchVoiceVolume * launchGain, launchPitch * Random.Range(0.98f, 1.02f));
-        else PlayVoice(clip, LaunchSoftVolume, launchPitch * 0.98f);
+        if (launchGain > 0.05f) PlayVoice(clip, LaunchVoiceVolume * launchGain, launchPitch * Random.Range(0.98f, 1.02f), 0f, false);
+        else PlayVoice(clip, LaunchSoftVolume, launchPitch * 0.98f, 0f, false);
         launchCount = 0;
         launchScore = 0;
         launchNextAt = now + LaunchVoiceGap;

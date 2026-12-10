@@ -127,14 +127,27 @@ public static class Population
         float room = cap > 0 ? Mathf.Clamp01(1f - (float)b.population / cap) : 0f;
         room = Mathf.Pow(room, 0.65f);                   // stays healthy until genuinely near the top
 
+        // x the player's population-growth research (Colonial Census, civ/secret techs: TechEffects.PopGrowthMult).
+        float techGrowth = b.owner == FactionManager.Player ? TechEffects.PopGrowthMult : 1f;
         return infrastructure * happy * habFactor * foodFactor * room
-               * FertilityFactor(SpeciesManager.Current) * GrowthScale;
+               * FertilityFactor(SpeciesManager.Current) * GrowthScale * techGrowth;
     }
 
     // Tuning knob for the whole curve. At 0.02, a content, habitable colony with a couple of farms
     // (infrastructure ~2.5) grows roughly 0.05 units/sec — about 5,000 people a second, so a million
     // people is a few minutes of a well-run world rather than an instant.
     public const float GrowthScale = 0.02f;
+
+    /// Colonial Census (SO_CENSUS, tech tree v2 A3): " · full in 3 months" — how long this world takes to
+    /// reach its ceiling at today's birth rate. "" without the tech, for a world not growing, or a full one.
+    public static string Forecast(CelestialBody b, float infrastructure)
+    {
+        if (b == null || b.owner != FactionManager.Player || !TechManager.IsResearched("SO_CENSUS")) return "";
+        int cap = Capacity(b);
+        float rate = BirthRate(b, infrastructure);
+        if (rate <= 0f || b.population >= cap) return "";
+        return $" · census: full ({Format(cap)}) in {GameCalendar.Duration((cap - b.population) / rate)}";
+    }
 
     /// Plain-language reason a colony isn't growing, or null if it is.
     public static string StallReason(CelestialBody b, float infrastructure)

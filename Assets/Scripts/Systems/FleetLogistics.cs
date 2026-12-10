@@ -16,7 +16,8 @@ using UnityEngine;
 //   - A second flagship hull in the same fleet serves as SUPPORT if its hull may (Fleet Logistics II lets
 //     Cruisers, III Battleships — ShipDesignLibrary.CanSupport). If not, it is a redundant commander with
 //     no place in the chain and fights at 75%.
-//   - A Titan's Siege/Command role adds its fleet aura (+5%) to every ship in the fleet.
+//   - A Titan's Siege/Command role adds its fleet aura (+5%) to every ship in the fleet, and so does the
+//     commander's Fleet Coordination Net (+5% per tile: its tracking, ShipDesignStats.fleetTracking).
 // Ships in no fleet are unaffected. Recomputed once a second; Unit.EffectiveAttack reads the factor.
 // Flagship status and command components come from the design the ship was BUILT to (Unit.BuiltDesign).
 // ============================================================================================
@@ -76,6 +77,10 @@ public static class FleetLogistics
                 c.commander = lead.name;
                 var r = leadDesign?.Role;
                 if (r != null) c.aura = r.fleetAura;
+                // Fleet Coordination Net (EN_FLEET2's command_net, tracking +0.05): the commander's non-weapon
+                // command blocks add their tracking to the fleet aura (2026-12-10; it was summed by nothing).
+                var leadStats = lead.BuiltStats;
+                if (leadStats != null) c.aura += leadStats.fleetTracking;
             }
             // 2. Everyone else: support, or a flagship that can't serve as one yet.
             var redundant = new List<Unit>();

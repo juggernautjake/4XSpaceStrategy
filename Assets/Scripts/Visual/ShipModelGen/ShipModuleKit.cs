@@ -34,7 +34,46 @@ public sealed class ShipGenOut
     public readonly List<int> gunGroup = new List<int>();
 
     public void Nozzle(Vector3 p, float r, float glow) { nozzleP.Add(p); nozzleR.Add(r); nozzleGlow.Add(glow); }
-    public void Gun(Vector3 p, Vector3 d, int group) { gunP.Add(p); gunD.Add(d); gunGroup.Add(group); }
+    public void Gun(Vector3 p, Vector3 d, int group) => Gun(p, d, group, -1);
+
+    // ---- moving parts (ShipParts.cs, 2026-12-10) -------------------------------------------------
+    // Only the hi build asks for them (`wantParts`); everything else is merged as before.
+    public bool wantParts;
+    public readonly List<GenPartOut> parts = new List<GenPartOut>();
+    /// Per gun: the part index its muzzle rides on, or -1 (fixed mount).
+    public readonly List<int> gunPart = new List<int>();
+    /// Effect anchors for ShipCombatFx: reactor cores, shield emitters, hangar doors (+ their facing).
+    public readonly List<Vector3> reactorP = new List<Vector3>(), shieldP = new List<Vector3>();
+    public readonly List<Vector3> hangarP = new List<Vector3>(), hangarD = new List<Vector3>();
+    public readonly List<int> hangarGroup = new List<int>();
+
+    const int MaxTurretParts = 10, MaxDishParts = 2, MaxDoorParts = 4;
+    int turrets, dishes, doors;
+
+    public void Gun(Vector3 p, Vector3 d, int group, int part)
+    {
+        gunP.Add(p); gunD.Add(d); gunGroup.Add(group); gunPart.Add(part);
+        if (part >= 0 && part < parts.Count) { parts[part].gun = gunP.Count - 1; parts[part].muzzleLocal = p - parts[part].pivot; }
+    }
+
+    /// Start a moving part; returns its index, or -1 when parts are off or that kind's budget is spent
+    /// (the caller then emits into the merged mesh as before). A TurretPitch must name its TurretYaw.
+    public int BeginPart(ShipPartKind kind, int parent, Vector3 pivot, Vector3 rest, int group)
+    {
+        if (!wantParts) return -1;
+        switch (kind)
+        {
+            case ShipPartKind.TurretYaw: if (turrets >= MaxTurretParts) return -1; turrets++; break;
+            case ShipPartKind.Dish: if (dishes >= MaxDishParts) return -1; dishes++; break;
+            case ShipPartKind.Door: if (doors >= MaxDoorParts) return -1; doors++; break;
+            default: if (parent < 0) return -1; break;
+        }
+        parts.Add(new GenPartOut { kind = kind, parent = parent, pivot = pivot, rest = rest, group = group });
+        return parts.Count - 1;
+    }
+
+    /// The mesh to emit a part's geometry into: its own, or the merged one when it is not a part.
+    public GenMesh MeshOf(int part, GenMesh merged) => part >= 0 && part < parts.Count ? parts[part].mesh : merged;
 }
 
 public static class ShipModuleKit
@@ -337,6 +376,23 @@ public static class ShipModuleKit
         if (c.filler) GenPrim.Box(c.m, XR(X, T + 0.006f, Z, 0f, fdeg, 0f), 0.06f, 0.012f, 0.7f, P(MARK, pal));
     }
 
+    /// Opens a turret's two moving parts (head = yaw about +Y at the plinth top, barrel = pitch at the
+    /// trunnion height `yb`). Without parts (mid/lo, or the budget spent) both meshes are the merged one,
+    /// so the code below emits exactly what it always did. See ShipParts.cs.
+    static void TurretParts(Ctx c, BlueprintSystem s, float X, float T, float Z, float yb, Vector3 dv, bool kinetic, float slew,
+                            out GenMesh head, out GenMesh barrel, out int barrelPart)
+    {
+        head = c.m; barrel = c.m; barrelPart = -1;
+        if (c.lod != 0) return;
+        int hp = c.o.BeginPart(ShipPartKind.TurretYaw, -1, V(X, T, Z), dv, s.group);
+        if (hp < 0) return;
+        int bpi = c.o.BeginPart(ShipPartKind.TurretPitch, hp, V(X, yb, Z), dv, s.group);
+        c.o.parts[hp].slew = slew; c.o.parts[hp].kinetic = kinetic;
+        head = c.o.MeshOf(hp, c.m);
+        if (bpi >= 0) { c.o.parts[bpi].slew = slew; c.o.parts[bpi].kinetic = kinetic; barrel = c.o.MeshOf(bpi, c.m); barrelPart = bpi; }
+        else barrel = head;
+    }
+
     static void Turret(Ctx c, BlueprintSystem s, bool pd, int k, float X, float T, float Z, float fdeg, bool prim, int n, int pal)
     {
         var m = c.m; var bp = c.bp;
@@ -348,42 +404,44 @@ public static class ShipModuleKit
         if (pd)
         {
             GenPrim.Cyl(m, XR(X, T - 0.02f, Z, -90f, 0f, 0f), 0.17f, 0.15f, 0.08f, small, ACCENT, false, true);
-            GenPrim.Sphere(m, X0(X, T + 0.15f, Z), 0.16f, small + 2, 5, HULL);
-            if (c.filler) GenPrim.Torus(m, X0(X, T + 0.07f, Z), 0.15f, 0.025f, small + 2, 4, P(MARK, pal));
             float yp = T + 0.17f, lnp = Mathf.Min(room - 0.06f, 0.3f);
+            TurretParts(c, s, X, T, Z, yp, dv, true, 300f, out GenMesh hdP, out GenMesh brP, out int partP);
+            GenPrim.Sphere(hdP, X0(X, T + 0.15f, Z), 0.16f, small + 2, 5, HULL);
+            if (c.filler) GenPrim.Torus(hdP, X0(X, T + 0.07f, Z), 0.15f, 0.025f, small + 2, 4, P(MARK, pal));
             int nb = c.lod == 0 ? 2 : 1;
             for (int q = 0; q < nb; q++)
             {
                 float off = nb == 1 ? 0f : (q == 0 ? -0.045f : 0.045f);
-                GenPrim.Cyl(m, XR(X + side.x * off + dv.x * 0.08f, yp, Z + side.z * off + dv.z * 0.08f, 0f, fdeg, 0f), 0.024f, 0.02f, lnp, 4, HULL, false, true);
+                GenPrim.Cyl(brP, XR(X + side.x * off + dv.x * 0.08f, yp, Z + side.z * off + dv.z * 0.08f, 0f, fdeg, 0f), 0.024f, 0.02f, lnp, 4, HULL, false, true);
             }
-            c.o.Gun(V(X + dv.x * (lnp + 0.08f), yp, Z + dv.z * (lnp + 0.08f)), dv, s.group);
+            c.o.Gun(V(X + dv.x * (lnp + 0.08f), yp, Z + dv.z * (lnp + 0.08f)), dv, s.group, partP);
             return;
         }
         if (v == ModuleVariant.Railgun || v == ModuleVariant.Bombard)
         {
-            GenPrim.Box(m, XR(X, T + 0.08f, Z, 0f, fdeg, 0f), 0.52f * big, 0.16f, 0.6f * big, HULL);
             float yr = T + 0.2f, tipR;
+            TurretParts(c, s, X, T, Z, yr, dv, true, 40f, out GenMesh hdR, out GenMesh brR, out int partR);
+            GenPrim.Box(hdR, XR(X, T + 0.08f, Z, 0f, fdeg, 0f), 0.52f * big, 0.16f, 0.6f * big, HULL);
             if (v == ModuleVariant.Railgun)
             {
                 float lnr = room + 0.35f;
                 for (int q = 0; q < 2; q++)
                 {
                     float off = q == 0 ? -0.075f : 0.075f;
-                    GenPrim.Box(m, XR(X + side.x * off + dv.x * (lnr * 0.5f - 0.1f), yr, Z + side.z * off + dv.z * (lnr * 0.5f - 0.1f), 0f, fdeg, 0f), 0.055f, 0.09f, lnr, HULL);
+                    GenPrim.Box(brR, XR(X + side.x * off + dv.x * (lnr * 0.5f - 0.1f), yr, Z + side.z * off + dv.z * (lnr * 0.5f - 0.1f), 0f, fdeg, 0f), 0.055f, 0.09f, lnr, HULL);
                 }
-                GenPrim.Box(m, XR(X + dv.x * (lnr * 0.5f - 0.1f), yr - 0.015f, Z + dv.z * (lnr * 0.5f - 0.1f), 0f, fdeg, 0f), 0.05f, 0.03f, lnr - 0.1f, P(EMIS, pal));
-                if (c.filler) GenPrim.Box(m, XR(X, T + 0.165f, Z, 0f, fdeg, 0f), 0.3f, 0.02f, 0.12f, P(MARK, pal));
+                GenPrim.Box(brR, XR(X + dv.x * (lnr * 0.5f - 0.1f), yr - 0.015f, Z + dv.z * (lnr * 0.5f - 0.1f), 0f, fdeg, 0f), 0.05f, 0.03f, lnr - 0.1f, P(EMIS, pal));
+                if (c.filler) GenPrim.Box(hdR, XR(X, T + 0.165f, Z, 0f, fdeg, 0f), 0.3f, 0.02f, 0.12f, P(MARK, pal));
                 tipR = lnr - 0.1f;
             }
             else
             {
                 float lnb = Mathf.Min(room, 0.55f);
-                GenPrim.Cyl(m, XR(X, yr, Z, 0f, fdeg, 0f), 0.12f, 0.11f, lnb, seg, HULL);
-                if (c.filler) GenPrim.Torus(m, XR(X + dv.x * lnb * 0.6f, yr, Z + dv.z * lnb * 0.6f, 90f, fdeg, 0f), 0.125f, 0.025f, seg, 4, P(MARK, pal));
+                GenPrim.Cyl(brR, XR(X, yr, Z, 0f, fdeg, 0f), 0.12f, 0.11f, lnb, seg, HULL);
+                if (c.filler) GenPrim.Torus(brR, XR(X + dv.x * lnb * 0.6f, yr, Z + dv.z * lnb * 0.6f, 90f, fdeg, 0f), 0.125f, 0.025f, seg, 4, P(MARK, pal));
                 tipR = lnb;
             }
-            c.o.Gun(V(X + dv.x * tipR, yr, Z + dv.z * tipR), dv, s.group);
+            c.o.Gun(V(X + dv.x * tipR, yr, Z + dv.z * tipR), dv, s.group, partR);
             return;
         }
         if (v == ModuleVariant.Missile)
@@ -418,41 +476,43 @@ public static class ShipModuleKit
         GenPrim.Cyl(m, XR(X, T - 0.02f, Z, -90f, 0f, 0f), rb, rb * 0.92f, 0.1f, seg, HULL, false, true);
         if (c.filler) GenPrim.Torus(m, X0(X, T + 0.08f, Z), rb * 0.9f, 0.025f, seg, 4, P(MARK, pal));
         float y = T + 0.16f, tip;
+        bool energy = v == ModuleVariant.Laser || v == ModuleVariant.Xeno || v == ModuleVariant.Ion;
+        TurretParts(c, s, X, T, Z, y, dv, !energy, energy ? 120f : 85f, out GenMesh hd, out GenMesh br, out int partT);
         if (v == ModuleVariant.Laser || v == ModuleVariant.Xeno)
         {
-            GenPrim.Sphere(m, new Xf(V(X, T + 0.06f, Z), Vector3.zero, V(1f, 0.75f, 1f)), rb * 0.78f, seg, 6, ACCENT, true);
+            GenPrim.Sphere(hd, new Xf(V(X, T + 0.06f, Z), Vector3.zero, V(1f, 0.75f, 1f)), rb * 0.78f, seg, 6, ACCENT, true);
             float lnl = Mathf.Min(room - 0.08f, 0.42f);
-            GenPrim.Cyl(m, XR(X + dv.x * 0.05f, y, Z + dv.z * 0.05f, 0f, fdeg, 0f), 0.05f, 0.04f, lnl, small, HULL);
-            GenPrim.Sphere(m, X0(X + dv.x * (lnl + 0.06f), y, Z + dv.z * (lnl + 0.06f)), 0.06f, small, 4, P(EMIS, pal));
-            if (v == ModuleVariant.Xeno) GenPrim.Prism(m, X0(X, T + 0.2f, Z), 0.09f, 0.2f, 4, P(EMIS, pal));
+            GenPrim.Cyl(br, XR(X + dv.x * 0.05f, y, Z + dv.z * 0.05f, 0f, fdeg, 0f), 0.05f, 0.04f, lnl, small, HULL);
+            GenPrim.Sphere(br, X0(X + dv.x * (lnl + 0.06f), y, Z + dv.z * (lnl + 0.06f)), 0.06f, small, 4, P(EMIS, pal));
+            if (v == ModuleVariant.Xeno) GenPrim.Prism(hd, X0(X, T + 0.2f, Z), 0.09f, 0.2f, 4, P(EMIS, pal));
             tip = lnl + 0.1f;
         }
         else if (v == ModuleVariant.Ion)
         {
-            GenPrim.Box(m, XR(X, T + 0.09f, Z, 0f, fdeg, 0f), rb * 1.25f, 0.13f, rb * 1.35f, ACCENT);
+            GenPrim.Box(hd, XR(X, T + 0.09f, Z, 0f, fdeg, 0f), rb * 1.25f, 0.13f, rb * 1.35f, ACCENT);
             float lni = Mathf.Min(room - 0.04f, 0.5f);
-            GenPrim.Cyl(m, XR(X + dv.x * 0.05f, y, Z + dv.z * 0.05f, 0f, fdeg, 0f), 0.065f, 0.06f, lni, small, HULL);
+            GenPrim.Cyl(br, XR(X + dv.x * 0.05f, y, Z + dv.z * 0.05f, 0f, fdeg, 0f), 0.065f, 0.06f, lni, small, HULL);
             if (c.lod == 0)
                 for (int q = 0; q < 2; q++)
                 {
                     float f = q == 0 ? 0.45f : 0.8f;
-                    GenPrim.Torus(m, XR(X + dv.x * lni * f, y, Z + dv.z * lni * f, 90f, fdeg, 0f), 0.085f, 0.025f, small + 2, 4, P(EMIS, pal));
+                    GenPrim.Torus(br, XR(X + dv.x * lni * f, y, Z + dv.z * lni * f, 90f, fdeg, 0f), 0.085f, 0.025f, small + 2, 4, P(EMIS, pal));
                 }
             tip = lni + 0.05f;
         }
         else
         {
-            GenPrim.Box(m, XR(X, T + 0.09f, Z, 0f, fdeg, 0f), rb * 1.3f, 0.13f, rb * 1.4f, ACCENT);
+            GenPrim.Box(hd, XR(X, T + 0.09f, Z, 0f, fdeg, 0f), rb * 1.3f, 0.13f, rb * 1.4f, ACCENT);
             float lnk = Mathf.Min(room - 0.05f, 0.45f);
             int nb = c.lod == 0 ? 2 : 1;
             for (int q = 0; q < nb; q++)
             {
                 float off = nb == 1 ? 0f : (q == 0 ? -0.08f : 0.08f);
-                GenPrim.Cyl(m, XR(X + side.x * off + dv.x * 0.1f, y, Z + side.z * off + dv.z * 0.1f, 0f, fdeg, 0f), 0.04f, 0.035f, lnk, small, HULL);
+                GenPrim.Cyl(br, XR(X + side.x * off + dv.x * 0.1f, y, Z + side.z * off + dv.z * 0.1f, 0f, fdeg, 0f), 0.04f, 0.035f, lnk, small, HULL);
             }
             tip = lnk + 0.1f;
         }
-        c.o.Gun(V(X + dv.x * tip, y, Z + dv.z * tip), dv, s.group);
+        c.o.Gun(V(X + dv.x * tip, y, Z + dv.z * tip), dv, s.group, partT);
     }
 
     static void Spinal(Ctx c, BlueprintSystem s, int pal)
@@ -498,9 +558,13 @@ public static class ShipModuleKit
             Vector3 dv = FacDir(yaw);
             float yc = T * 0.35f, hh = Mathf.Max(T * 0.55f, 0.2f);
             GenPrim.Box(m, XR(X + dv.x * 0.47f, yc, Z + dv.z * 0.47f, 0f, yaw, 0f), 0.84f, hh + 0.08f, 0.1f, ACCENT);
-            GenPrim.Box(m, XR(X + dv.x * 0.525f, yc, Z + dv.z * 0.525f, 0f, yaw, 0f), 0.66f, hh, 0.02f, HULL);
+            // The door plate slides up when craft launch (ShipParts: Door), so it is its own part at hi.
+            int door = c.lod == 0 ? c.o.BeginPart(ShipPartKind.Door, -1, V(X + dv.x * 0.525f, yc, Z + dv.z * 0.525f), dv, s.group) : -1;
+            if (door >= 0) c.o.parts[door].travel = hh * 0.85f;
+            GenPrim.Box(c.o.MeshOf(door, m), XR(X + dv.x * 0.525f, yc, Z + dv.z * 0.525f, 0f, yaw, 0f), 0.66f, hh, 0.02f, HULL);
             GenPrim.Box(m, XR(X + dv.x * 0.535f, yc - hh * 0.3f, Z + dv.z * 0.535f, 0f, yaw, 0f), 0.6f, 0.06f, 0.02f, P(EMIS, pal));
             c.o.Gun(V(X + dv.x * 0.6f, yc, Z + dv.z * 0.6f), dv, s.group);
+            if (c.lod == 0) { c.o.hangarP.Add(V(X + dv.x * 0.6f, yc, Z + dv.z * 0.6f)); c.o.hangarD.Add(dv); c.o.hangarGroup.Add(s.group); }
         }
     }
 
@@ -529,6 +593,7 @@ public static class ShipModuleKit
             GenPrim.Sphere(m, new Xf(V(X, yb, Z), Vector3.zero, V(rx, hy, rz)), 1f, c.seg + 2, Mathf.Max(8, c.seg), sh, true);
             GenPrim.EllipseRing(m, V(X, yb + 0.02f, Z), rx * 1.03f, rz * 1.03f, 0.045f, c.seg + 6, 4, shg);
             if (c.lod == 0) GenPrim.Sphere(m, X0(X, yb + hy, Z), 0.06f, c.small, 4, shg);
+            if (c.lod == 0) c.o.shieldP.Add(V(X, yb + hy, Z));
             return;
         }
         foreach (int k in s.cells)
@@ -537,6 +602,7 @@ public static class ShipModuleKit
             float T = TopC(c, lx, ly) + th;
             GenPrim.Sphere(m, new Xf(V(X, T - 0.03f, Z), Vector3.zero, V(1f, 0.7f, 1f)), 0.34f, c.seg, 6, sh, true);
             GenPrim.Torus(m, X0(X, T - 0.01f, Z), 0.35f, 0.04f, c.seg + 2, 4, shg);
+            if (c.lod == 0 && c.o.shieldP.Count < 6) c.o.shieldP.Add(V(X, T + 0.2f, Z));
         }
     }
 
@@ -585,7 +651,11 @@ public static class ShipModuleKit
         {
             TilePos(bp, k, out int lx, out int ly, out float X, out float Z);
             float T = TopC(c, lx, ly) + th;
-            if (k == s.primary) ReactorCore(c, X, T, Z, s.variant, pw);
+            if (k == s.primary)
+            {
+                ReactorCore(c, X, T, Z, s.variant, pw);
+                if (c.lod == 0 && c.o.reactorP.Count < 6) c.o.reactorP.Add(V(X, T + 0.14f, Z));
+            }
             else
             {
                 GenPrim.Cyl(m, XR(X, T - 0.02f, Z, -90f, 0f, 0f), 0.2f, 0.18f, 0.08f, c.seg, ACCENT, false, true);
@@ -651,8 +721,10 @@ public static class ShipModuleKit
                 if (s.variant == ModuleVariant.DeepDish)
                 {
                     GenPrim.Cyl(m, XR(X, T, Z, -90f, 0f, 0f), 0.1f, 0.07f, 0.3f, c.small, HULL, false, true);
-                    GenPrim.Cyl(m, XR(X, T + 0.3f, Z, -60f, 30f, 0f), 0.04f, 0.42f, 0.14f, c.seg, ACCENT, true, true);
-                    GenPrim.Sphere(m, X0(X, T + 0.36f, Z), 0.06f, c.small, 4, P(EMIS, se));
+                    // The dish turns slowly (ShipParts: Dish) — its own part at hi.
+                    var dm = c.o.MeshOf(c.lod == 0 ? c.o.BeginPart(ShipPartKind.Dish, -1, V(X, T + 0.3f, Z), Vector3.forward, s.group) : -1, m);
+                    GenPrim.Cyl(dm, XR(X, T + 0.3f, Z, -60f, 30f, 0f), 0.04f, 0.42f, 0.14f, c.seg, ACCENT, true, true);
+                    GenPrim.Sphere(dm, X0(X, T + 0.36f, Z), 0.06f, c.small, 4, P(EMIS, se));
                 }
                 else if (s.variant == ModuleVariant.Targeting)
                 {
@@ -662,7 +734,8 @@ public static class ShipModuleKit
                 else
                 {
                     GenPrim.Cyl(m, XR(X, T, Z, -90f, 0f, 0f), 0.05f, 0.03f, 0.55f, c.small, HULL, false, true);
-                    GenPrim.Cyl(m, XR(X, T + 0.45f, Z, -45f, 0f, 0f), 0.02f, 0.22f, 0.08f, c.seg, ACCENT, true, true);
+                    var mm = c.o.MeshOf(c.lod == 0 ? c.o.BeginPart(ShipPartKind.Dish, -1, V(X, T + 0.45f, Z), Vector3.forward, s.group) : -1, m);
+                    GenPrim.Cyl(mm, XR(X, T + 0.45f, Z, -45f, 0f, 0f), 0.02f, 0.22f, 0.08f, c.seg, ACCENT, true, true);
                     GenPrim.Sphere(m, X0(X, T + 0.58f, Z), 0.04f, c.small, 4, P(EMIS, se));
                     GenPrim.Box(m, X0(X, T + 0.03f, Z), 0.34f, 0.06f, 0.34f, P(MARK, se));
                 }
@@ -685,10 +758,11 @@ public static class ShipModuleKit
         {
             GenPrim.Cyl(m, XR(X, T, Z, -90f, 0f, 0f), 0.1f, 0.07f, 0.2f, c.small, HULL, false, true);
             var dx = XR(X, T + 0.22f, Z - 0.04f, -50f, 0f, 0f);
-            GenPrim.Cyl(m, dx, 0.05f, 0.36f, 0.15f, c.seg + 2, ACCENT, true, false);
-            GenPrim.Torus(m, new Xf(dx.P(V(0f, 0f, 0.15f)), V(40f, 0f, 0f)), 0.36f, 0.02f, c.seg + 2, 3, P(MARK, se));
-            GenPrim.Cyl(m, dx, 0.016f, 0.016f, 0.34f, 4, HULL, false, false);
-            GenPrim.Sphere(m, new Xf(dx.P(V(0f, 0f, 0.36f))), 0.045f, c.small, 4, P(EMIS, se));
+            var sm = c.o.MeshOf(c.lod == 0 ? c.o.BeginPart(ShipPartKind.Dish, -1, V(X, T + 0.22f, Z), Vector3.forward, s.group) : -1, m);
+            GenPrim.Cyl(sm, dx, 0.05f, 0.36f, 0.15f, c.seg + 2, ACCENT, true, false);
+            GenPrim.Torus(sm, new Xf(dx.P(V(0f, 0f, 0.15f)), V(40f, 0f, 0f)), 0.36f, 0.02f, c.seg + 2, 3, P(MARK, se));
+            GenPrim.Cyl(sm, dx, 0.016f, 0.016f, 0.34f, 4, HULL, false, false);
+            GenPrim.Sphere(sm, new Xf(dx.P(V(0f, 0f, 0.36f))), 0.045f, c.small, 4, P(EMIS, se));
             return;
         }
         float yaw = ly % 2 == 0 ? 0f : 20f;

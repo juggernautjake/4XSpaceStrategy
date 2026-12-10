@@ -3342,7 +3342,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                     sb.AppendLine(stall != null
                         ? $"\n<color=#FF6659>Not growing — {stall}.</color>"
                         : $"\n<color=#9FB4C8>Birth rate ×{mult:0.00} from satisfaction · " +
-                          $"{Population.Format(Mathf.RoundToInt(Population.BirthRate(body, InfrastructureGrowth(body)) * 60f))} per minute</color>");
+                          $"{Population.Format(Mathf.RoundToInt(Population.BirthRate(body, InfrastructureGrowth(body)) * 60f))} per minute" +
+                          $"{Population.Forecast(body, InfrastructureGrowth(body))}</color>");
                     return sb.ToString();
                 });
             }

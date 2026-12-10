@@ -51,7 +51,7 @@ public static class FactionResearch
     static readonly Dictionary<int, FactionResearchState> states = new Dictionary<int, FactionResearchState>();
     static readonly string[] Roles = { "Screen", "Hunter", "Assault", "Carrier", "Saturation", "Firepower", "LineCombatant", "ScoutRaider" };
 
-    public static void Reset() => states.Clear();
+    public static void Reset() { states.Clear(); TechHooks.Reset(); }
 
     public static IEnumerable<FactionResearchState> All => states.Values;
 
@@ -69,6 +69,7 @@ public static class FactionResearch
         s.researched.Add(s.personality == AIPersonality.Energy ? "PH_LASER" : s.personality == AIPersonality.Kinetic ? "EN_AUTOCANNON" : "EN_MISSILE");
         TechDatabase.SyncMerged(s.researched);   // merged ids ride with their survivors, as for the player
         states[f.id] = s;
+        TechHooks.MarkDirty();   // its in-place ship upgrades (TechHooks) are re-read
         return s;
     }
 
@@ -94,6 +95,7 @@ public static class FactionResearch
                 s.researched.Add(t.id);
                 TechDatabase.SyncMerged(s.researched);
                 s.current = null;
+                TechHooks.MarkDirty();
             }
         }
     }
@@ -257,5 +259,6 @@ public static class FactionResearch
             }
             states[d.factionId] = s;
         }
+        TechHooks.MarkDirty();
     }
 }

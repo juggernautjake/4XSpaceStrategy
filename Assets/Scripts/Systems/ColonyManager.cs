@@ -120,6 +120,9 @@ public static class Colony
         => b == null ? 0f
          : Mathf.Min(100f, Mathf.Max(b.habitability, b.terraformability)
                          + TechEffects.TerraformCeilingBonus
+                         // + world-type affinity research (TechEffects.AffinityBonus, +0.1 = +10 points), so it
+                         // lifts worlds already rated, not only the ones rated after it (Habitability.Rate).
+                         + TechEffects.AffinityBonus(b.type) * 100f
                          + TerraformProjects.CeilingBonus(b));
 
     // Can terraforming ever make this world colonizable for us?

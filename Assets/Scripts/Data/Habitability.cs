@@ -258,7 +258,10 @@ public static class Habitability
         else if (b.mass > home * HeavyFraction)
             gravity = Mathf.Lerp(1f, 0.7f, Mathf.Clamp01((b.mass - home * HeavyFraction) / (home * 1.5f)));
 
-        float kind = Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(species.Affinity(b.type)));
+        // + the player's world-type research (Tech.affinity -> TechEffects.AffinityBonus, capped at +0.2 per type).
+        float affinity = species.Affinity(b.type);
+        if (ReferenceEquals(species, SpeciesManager.Current)) affinity += TechEffects.AffinityBonus(b.type);
+        float kind = Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(affinity));
 
         return Mathf.Clamp(100f * temp * air * water * life * gravity * kind, 0f, 100f);
     }

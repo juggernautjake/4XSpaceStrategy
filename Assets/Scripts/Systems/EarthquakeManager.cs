@@ -222,6 +222,7 @@ public class EarthquakeManager : MonoBehaviour
         if (worst < DangerousGround) return;
 
         DamageRange(severity, out float dmgLo, out float dmgHi);
+        float quakeTech = b.owner == FactionManager.Player ? 1f - TechEffects.QuakeDamageCut : 1f;
         float radius = Mathf.Clamp(RadiusFrac(severity) * w, MinQuakeRadius, MaxQuakeRadius);
 
         int destroyed = 0, damaged = 0;
@@ -246,7 +247,8 @@ public class EarthquakeManager : MonoBehaviour
             // Worse ground shakes harder: a structure sitting on a 100% margin takes the full roll, one
             // on the 70% edge of the band takes about two-thirds of it.
             float exposure = Mathf.Lerp(0.65f, 1f, Mathf.InverseLerp(DangerousGround, 1f, geo));
-            float dmg = Random.Range(dmgLo, dmgHi) * falloff * exposure;
+            // x (1 - the player's quake research on their own worlds: TechEffects.QuakeDamageCut, tech tree v2 A3).
+            float dmg = Random.Range(dmgLo, dmgHi) * falloff * exposure * quakeTech;
             if (dmg <= 0f) continue;
 
             float next = pb.health - dmg;

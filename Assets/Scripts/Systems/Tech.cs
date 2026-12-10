@@ -121,6 +121,11 @@ public class Tech
     public float waterNeedCut;
     /// +fraction satisfaction (TechEffects.SatisfactionBonus) — Public Broadcasts (§2.5, SO_MEDIA).
     public float satisfaction;
+    /// Fraction off jump / warp charge time (TechEffects.FtlChargeCut, read in FtlRules.ChargeDays) — §2.3 SEC_THRESHOLD.
+    public float ftlChargeCut;
+    /// Fraction off earthquake damage to the player's buildings (TechEffects.QuakeDamageCut, read in
+    /// EarthquakeManager.Strike) — §2.3 SEC_QUAKE.
+    public float quakeDamageCut;
 
     // Research capacity this project occupies while it is being studied — the research-side twin of a
     // hull's build power. Derived from its point cost, so a cheap node is something a single small lab
@@ -159,13 +164,20 @@ public static class TechEffects
     public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
     public static int FleetLogisticsLevel = 0;
 
-    // ---- Tech tree v2 hooks (2026-12-10, phase A1). Aggregated here; READ by phase A3 (one place each). ----
+    // ---- Tech tree v2 hooks (2026-12-10, phase A1; READ since A3, one place each): PopGrowthMult ->
+    // Population.BirthRate; WaterNeedCut -> WaterSupply.Demand; SatisfactionBonus -> Satisfaction.Breakdown;
+    // BuildingTechMult -> PlacedBuilding.OutputMult + SurfaceOutput.Storage; AffinityBonus -> Habitability.Rate
+    // + Colony.TerraformCeiling; FtlChargeCut -> FtlRules.ChargeDays; QuakeDamageCut -> EarthquakeManager.Strike. ----
     /// Population growth multiplier (Population / CityGrowth growth step).
     public static float PopGrowthMult = 1f;
     /// Fraction off the player species' water need (WaterSupply: waterNeed × (1 − cut)). 0..0.9.
     public static float WaterNeedCut = 0f;
-    /// +fraction satisfaction (Satisfaction, one add).
+    /// +fraction satisfaction (Satisfaction.Breakdown: one "Technology" line, x100 points, player worlds).
     public static float SatisfactionBonus = 0f;
+    /// Fraction off jump / warp charge time for the player's ships (FtlRules.ChargeDays). 0..0.75.
+    public static float FtlChargeCut = 0f;
+    /// Fraction off earthquake damage on the player's worlds (EarthquakeManager.Strike). 0..0.9.
+    public static float QuakeDamageCut = 0f;
     /// Per world type, at most this much habitability ceiling from techs (tech-tree-v2 A3 risk note).
     public const float AffinityCap = 0.2f;
 
@@ -207,7 +219,7 @@ public static class TechEffects
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
         CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
-        PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f;
+        PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f; FtlChargeCut = 0f; QuakeDamageCut = 0f;
         // Sized once (enum lengths never shrink: both enums are append-only), then refilled in place.
         if (buildingMult == null) buildingMult = new float[System.Enum.GetValues(typeof(SurfaceBuildingType)).Length];
         if (affinityAdd == null) affinityAdd = new float[System.Enum.GetValues(typeof(CelestialBodyType)).Length];
@@ -295,7 +307,7 @@ public static class TechDatabase
             .InConstellation(TechConstellation.Weapons));
         _all.Add(T("W6", "Adaptive Damage Control", TechBranch.Warfare, 3, 260, 3, new[] { "PH_PD", "I3" },
             "Self-sealing hulls and drone repair swarms — your fleet stops needing a drydock for every scratch.")
-            .With(buildTimeCut: 0.08f, unlock: "Warships repair themselves in the field."));
+            .With(buildTimeCut: 0.08f, unlock: "Warships repair themselves in the field: +2% hull a day anywhere out of combat, on top of any dock repair."));
 
         // ---- Science ----
         // S1 MERGED 2026-12-10 into Sensors II, which now carries its +5% research and +15% survey speed (§2.6).
@@ -1722,14 +1734,14 @@ public static class TechManager
         int sp = 0, rc = 0;
         int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
         float ftlBest = 0f;
-        float pg = 0f, wc = 0f, sat = 0f;
+        float pg = 0f, wc = 0f, sat = 0f, fcc = 0f, qdc = 0f;
         foreach (var id in researched)
         {
             var t = TechDatabase.Get(id); if (t == null) continue;
             // A merged id rides along with its survivor (SyncMerged), and the survivor carries its effects,
             // so counting it too would double them (tech tree v2 §2.6).
             if (t.deprecated) continue;
-            pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction;
+            pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction; fcc += t.ftlChargeCut; qdc += t.quakeDamageCut;
             if (t.buildingBoost.mult > 0f) TechEffects.MulBuilding(t.buildingBoost.type, t.buildingBoost.mult);
             if (t.affinity != null) foreach (var a in t.affinity) TechEffects.AddAffinity(a.type, a.add);
             rr += t.researchRate; bc += t.buildCostCut; bt += t.buildTimeCut;
@@ -1757,6 +1769,8 @@ public static class TechManager
         TechEffects.PopGrowthMult = 1f + pg;
         TechEffects.WaterNeedCut = Mathf.Clamp(wc, 0f, 0.9f);
         TechEffects.SatisfactionBonus = sat;
+        TechEffects.FtlChargeCut = Mathf.Clamp(fcc, 0f, 0.75f);
+        TechEffects.QuakeDamageCut = Mathf.Clamp(qdc, 0f, 0.9f);
         TechEffects.ResearchCapacityBonus = rc;
         TechEffects.ResearchRateMult = 1f + rr;
         TechEffects.BuildCostMult = Mathf.Clamp(1f - bc, 0.4f, 1f);
@@ -1771,6 +1785,7 @@ public static class TechManager
         TechEffects.SensorTier = st;
         TechEffects.FleetLogisticsLevel = fl;
         ShipUpgrades.TechRange = 1f + rm;   // multiplies the empire-level range bonus
+        TechHooks.MarkDirty();              // per-owner in-place upgrades (weapons, plating, reactors) re-read
     }
 
     public static void Reset()

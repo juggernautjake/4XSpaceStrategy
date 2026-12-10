@@ -357,7 +357,8 @@ public class PlacedBuilding
     /// TickOutput, ResearchPerSec, PopGrowthPerSec, PowerGrid's generation and draw, and storage — and
     /// one missed call site is a building that scales its cost but not its yield. Unchanged (x1) for
     /// anything that was not drawn.
-    public float OutputMult => Mathf.Clamp01(efficiency) * LevelMult * Mathf.Clamp01(health) * SizeMult;
+    /// x the building's tech boost (Tech.buildingBoost -> TechEffects.BuildingTechMult, tech tree v2 A3; 1 = none).
+    public float OutputMult => Mathf.Clamp01(efficiency) * LevelMult * Mathf.Clamp01(health) * SizeMult * TechEffects.BuildingTechMult(Type);
 
     /// Repair the record after a load. JsonUtility fills MISSING fields with 0, so a save written
     /// before levels/health existed comes back as level 0 / health 0 — a dead, non-existent tier.

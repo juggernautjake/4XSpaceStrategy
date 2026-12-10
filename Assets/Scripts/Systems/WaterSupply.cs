@@ -61,7 +61,8 @@ public static class WaterSupply
         if (b == null || !b.settled || b.population <= 0 || b.owner != FactionManager.Player) return 0f;
         var s = SpeciesManager.Current;
         if (!Needs(s)) return 0f;
-        return b.population * DesignBalance.Current.waterPerPop * s.waterNeed;
+        // x (1 - the player's water-need research: Water Reclamation etc., TechEffects.WaterNeedCut, at most 0.9).
+        return b.population * DesignBalance.Current.waterPerPop * s.waterNeed * (1f - TechEffects.WaterNeedCut);
     }
 
     /// Every player world's drinking, per day.
