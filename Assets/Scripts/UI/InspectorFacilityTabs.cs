@@ -66,7 +66,7 @@ public partial class InspectorWindow
         Bar(p, () =>
         {
             float s = Satisfaction.For(b);
-            return (s / 100f, $"{Satisfaction.Label(s)} — {s:F0}%", Satisfaction.Color(s));
+            return (s / 100f, $"{ResourceIcons.Tag(StatIcon.Satisfaction)}{Satisfaction.Label(s)} — {s:F0}%", Satisfaction.Color(s));
         });
 
         var card = Card(p);

@@ -682,7 +682,7 @@ public class ShipDesignerWindow : MonoBehaviour
                 if (c.kind == kind && ShipComponents.Unlocked(c) && ShipComponents.AllowedOn(c, hull, out _)) list.Add(c);
             if (list.Count == 0) continue;
             bool open = !collapsed.Contains(kind);
-            var head = UIFactory.Button(paletteHolder, $"{(open ? "-" : "+")}  {CatNames[k]}  <color=#9FB4C8>({list.Count})</color>",
+            var head = UIFactory.Button(paletteHolder, $"{(open ? "-" : "+")}  {ResourceIcons.CategoryTag(kind)}{CatNames[k]}  <color=#9FB4C8>({list.Count})</color>",
                 () => { if (!collapsed.Add(kind)) collapsed.Remove(kind); BuildPalette(); }, 24);
             var headText = head.GetComponentInChildren<TMP_Text>();
             headText.alignment = TextAlignmentOptions.Left; headText.margin = new Vector4(8, 0, 4, 0);
@@ -731,19 +731,19 @@ public class ShipDesignerWindow : MonoBehaviour
     static string ComponentTip(ComponentDef c)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append($"<b>{c.name}</b> — {c.blurb}\n<color=#9FB4C8>Per tile:</color> {ResourceIcons.Price(c.metal, c.energy)}");
+        sb.Append($"{ResourceIcons.Tag(ResourceIcons.For(c))}<b>{c.name}</b> — {c.blurb}\n<color=#9FB4C8>Per tile:</color> {ResourceIcons.Price(c.metal, c.energy)}");
         if (c.power > 0) sb.Append($" · draws {c.power:0.#} power"); else if (c.power < 0) sb.Append($" · makes {-c.power:0.#} power");
-        if (c.supply > 0) sb.Append($" · supply {c.supply:0.##}/day");
-        if (c.IsWeapon) sb.Append($"\n{c.family}: {c.damage:0.#} dmg × {c.fireRate:0.#}/day · accuracy {c.accuracy * 100f:0}% · tracking {c.tracking * 100f:0}% · range {c.range:0}");
-        if (c.pdValue > 0) sb.Append($"\nPoint defense {c.pdValue:0} ({c.pd})");
-        if (c.armor > 0) sb.Append($"\nArmour {c.armor:0}, hull {c.hp:0} · vs kinetic ×{c.vsKinetic:0.#} · energy ×{c.vsEnergy:0.#} · explosive ×{c.vsExplosive:0.#}");
-        if (c.shield > 0) sb.Append($"\nShields {c.shield:0} (+{c.shieldRegen:0.#}/day)");
-        if (c.thrust > 0) sb.Append($"\nThrust {c.thrust:0.#} · evasion +{c.evasion * 100f:0}%");
-        if (c.sensor > 0) sb.Append($"\nSensors +{c.sensor:0}");
-        if (c.labor > 0) sb.Append($"\nLabor +{c.labor:0.#}");
-        if (c.mining > 0) sb.Append($"\nMining {c.mining:0.#}");
-        if (c.survey > 0) sb.Append($"\nSurvey speed +{c.survey * 100f:0}%");
-        if (c.command > 0) sb.Append($"\nFleet command +{c.command:0}");
+        if (c.supply > 0) sb.Append($" · {ResourceIcons.Tag(StatIcon.Supply)}supply {c.supply:0.##}/day");
+        if (c.IsWeapon) sb.Append($"\n{c.family}: {ResourceIcons.Tag(StatIcon.Attack)}{c.damage:0.#} dmg × {c.fireRate:0.#}/day · {ResourceIcons.Tag(StatIcon.Accuracy)}accuracy {c.accuracy * 100f:0}% · tracking {c.tracking * 100f:0}% · {ResourceIcons.Tag(StatIcon.WeaponRange)}range {c.range:0}");
+        if (c.pdValue > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.PointDefense)}Point defense {c.pdValue:0} ({c.pd})");
+        if (c.armor > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Armor)}Armour {c.armor:0}, {ResourceIcons.Tag(StatIcon.Hull)}hull {c.hp:0} · vs kinetic ×{c.vsKinetic:0.#} · energy ×{c.vsEnergy:0.#} · explosive ×{c.vsExplosive:0.#}");
+        if (c.shield > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Shield)}Shields {c.shield:0} (+{c.shieldRegen:0.#}/day)");
+        if (c.thrust > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Speed)}Thrust {c.thrust:0.#} · {ResourceIcons.Tag(StatIcon.Evasion)}evasion +{c.evasion * 100f:0}%");
+        if (c.sensor > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Sensors)}Sensors +{c.sensor:0}");
+        if (c.labor > 0) sb.Append($"\n{ResourceIcons.Tag(ResourceKind.Labor)}Labor +{c.labor:0.#}");
+        if (c.mining > 0) sb.Append($"\n{ResourceIcons.Tag(ResourceKind.Metal)}Mining {c.mining:0.#}");
+        if (c.survey > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Survey)}Survey speed +{c.survey * 100f:0}%");
+        if (c.command > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Rank)}Fleet command +{c.command:0}");
         if (c.flagshipOnly) sb.Append("\nFlagship hulls only.");
         if (c.hangarOnly) sb.Append("\nCapital and carrier hulls only.");
         if (ShipDesign.HasArc(c))
@@ -1327,6 +1327,8 @@ public class ShipDesignerWindow : MonoBehaviour
 
     // ---- the right-hand panel ----
     static string L(string label) => $"<color=#9FB4C8>{label}</color><pos=48%>";
+    /// A stats-panel label with its symbol in front (ResourceIcons): "[icon]Label" then the tab stop.
+    static string L(string icon, string label) => $"{icon}<color=#9FB4C8>{label}</color><pos=48%>";
 
     void BuildStats()
     {
@@ -1341,7 +1343,7 @@ public class ShipDesignerWindow : MonoBehaviour
         var head = new System.Text.StringBuilder();
         head.Append($"<b>{working.name}</b>\n<color=#9FB4C8>{(h != null ? h.name : working.hull)} · {(r != null ? r.name : "no role")} · size {working.size}</color>\n");
         if (r != null && !string.IsNullOrEmpty(r.blurb)) head.Append($"<i>{r.blurb}</i>\n");
-        head.Append($"\n{L("Power")}<color=#{pc}>{s.powerUse:0.#} used / {s.powerGen:0.#} max</color>");
+        head.Append($"\n{L(ResourceIcons.Tag(ResourceKind.Energy), "Power")}<color=#{pc}>{s.powerUse:0.#} used / {s.powerGen:0.#} max</color>");
         if (s.powerFactor < 0.999f) head.Append($"\n<color=#FF6659>Underpowered: weapons, shields and drives run at {s.powerFactor * 100f:0}%</color>");
         powerText.text = head.ToString();
         float ratio = s.powerGen > 0.01f ? Mathf.Clamp01(s.powerUse / s.powerGen) : (s.powerUse > 0f ? 1f : 0f);
@@ -1349,19 +1351,19 @@ public class ShipDesignerWindow : MonoBehaviour
         powerFillImg.color = powered ? UITheme.Good : UITheme.Bad;
 
         var sb = new System.Text.StringBuilder();
-        sb.Append($"{L("Total Health")}<b>{s.hp:0}</b>\n");
-        sb.Append($"{L("Armour")}<b>{s.armor:0}</b>\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Hull), "Total Health")}<b>{s.hp:0}</b>\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Armor), "Armour")}<b>{s.armor:0}</b>\n");
         sb.Append($"<size=10><color=#9FB4C8>  vs kinetic ×{s.vsKinetic:0.##} · energy ×{s.vsEnergy:0.##} · explosive ×{s.vsExplosive:0.##}</color></size>\n");
-        sb.Append($"{L("Shields")}<b>{s.shield:0}</b> (+{s.shieldRegen:0.#}/day)\n");
-        sb.Append($"{L("Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
-        sb.Append($"{L("Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
-        sb.Append($"{L("Speed")}{s.speed:0.#}\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Shield), "Shields")}<b>{s.shield:0}</b> (+{s.shieldRegen:0.#}/day)\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Speed")}{s.speed:0.#}\n");
         sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.size * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
         sb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
         sb.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
-        sb.Append($"{L("Evasion")}{s.evasion * 100f:0}%\n");
-        sb.Append($"{L("Sensors")}{s.sensor:0}\n");
-        sb.Append($"{L("Supply Upkeep")}{s.supply:0.##}/day\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Evasion), "Evasion")}{s.evasion * 100f:0}%\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
+        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");
         string support = h == null ? "—"
                        : h.flagship ? $"leads {ShipDesignLibrary.SupportCapacity(working)} ships"
                        : ShipDesignLibrary.CanSupport(h) ? "can serve as support"
@@ -1369,7 +1371,7 @@ public class ShipDesignerWindow : MonoBehaviour
         sb.Append($"{L("Support Command")}{support}\n");
         sb.Append($"{L("Cost")}{ResourceIcons.Price(s.metal, s.energy)}\n");
         s.ToUnit(out int uHp, out int uArmor, out int uAttack, out int uSpeed, out _);
-        sb.Append($"<size=10><color=#9FB4C8>As a built ship: HP {uHp} · armour {uArmor} · attack {uAttack} · speed {uSpeed}</color></size>\n");
+        sb.Append($"<size=10><color=#9FB4C8>As a built ship: {ResourceIcons.Tag(StatIcon.Hull)}HP {uHp} · {ResourceIcons.Tag(StatIcon.Armor)}armour {uArmor} · {ResourceIcons.Tag(StatIcon.Attack)}attack {uAttack} · {ResourceIcons.Tag(StatIcon.Speed)}speed {uSpeed}</color></size>\n");
 
         sb.Append("\n<b>Weapon systems</b>\n");
         if (s.weapons.Count == 0) sb.Append("<color=#9FB4C8>none</color>\n");
@@ -1377,7 +1379,7 @@ public class ShipDesignerWindow : MonoBehaviour
         {
             var wc = ShipComponents.Get(w.id);
             string hex = wc != null ? ShipComponentArt.Hex(wc) : "FFFFFF";
-            sb.Append($"<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
+            sb.Append($"{ResourceIcons.Tag(ResourceIcons.For(wc))}<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
             if (!w.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
             sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(w.facing, w.arc)}</color></size>\n");
         }
@@ -1388,7 +1390,7 @@ public class ShipDesignerWindow : MonoBehaviour
             {
                 var pc0 = ShipComponents.Get(pd.id);
                 string hex = pc0 != null ? ShipComponentArt.Hex(pc0) : "FFFFFF";
-                sb.Append($"<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
+                sb.Append($"{ResourceIcons.Tag(StatIcon.PointDefense)}<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
                 if (!pd.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
                 sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(pd.facing, pd.arc)}</color></size>\n");
             }
@@ -1424,7 +1426,7 @@ public class ShipDesignerWindow : MonoBehaviour
         else problemsText.text = "<color=#4DFF6E>No problems — ready to save.</color>";
 
         // The top bar's cost, and the interior-space bar under the grid.
-        costText.text = $"<color=#9FB4C8>Cost</color> <b>{ResourceIcons.Price(s.metal, s.energy)}</b>   <color=#9FB4C8>Upkeep</color> {s.supply:0.##}/day";
+        costText.text = $"<color=#9FB4C8>Cost</color> <b>{ResourceIcons.Price(s.metal, s.energy)}</b>   <color=#9FB4C8>Upkeep</color> {ResourceIcons.Tag(StatIcon.Supply)}{s.supply:0.##}/day";
         int used = working.InteriorUsed, limit = working.InteriorBudget;
         spaceFill.anchorMax = new Vector2(limit > 0 ? Mathf.Clamp01(used / (float)limit) : 1f, 1f);
         spaceFillImg.color = used <= limit ? new Color(0.20f, 0.55f, 0.30f, 1f) : new Color(0.65f, 0.20f, 0.18f, 1f);
@@ -1482,23 +1484,23 @@ public class ShipDesignerWindow : MonoBehaviour
         if (prim == null) prim = part;
 
         sb.Append("<b>HOVERED SYSTEM</b>\n");
-        sb.Append($"<color=#{ShipComponentArt.Hex(c)}><b>{c.name}</b></color> · {n} tile{(n == 1 ? "" : "s")} · {ShipDesign.MountName(c)} at {prim.x + 1}, {prim.y + 1}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceIcons.For(c))}<color=#{ShipComponentArt.Hex(c)}><b>{c.name}</b></color> · {n} tile{(n == 1 ? "" : "s")} · {ShipDesign.MountName(c)} at {prim.x + 1}, {prim.y + 1}\n");
         sb.Append($"{L("Cost")}{ResourceIcons.Price(c.metal * n, c.energy * n)}\n");
-        if (c.power > 0f) sb.Append($"{L("Power")}draws {c.power * n:0.#}\n");
-        else if (c.power < 0f) sb.Append($"{L("Power")}makes {-c.power * n:0.#}\n");
-        if (c.supply > 0f) sb.Append($"{L("Supply Cost")}{c.supply * n:0.##}/day\n");
+        if (c.power > 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.PowerDraw), "Power")}draws {c.power * n:0.#}\n");
+        else if (c.power < 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.Energy), "Power")}makes {-c.power * n:0.#}\n");
+        if (c.supply > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Cost")}{c.supply * n:0.##}/day\n");
         if (c.IsWeapon)
         {
             WeaponClusterStats w = null;
             if (lastStats != null) foreach (var ws in lastStats.weapons) if (ws.group == part.group) { w = ws; break; }
             if (w != null)
             {
-                sb.Append($"{L("Damage/Day")}{w.perDay:0.#}{(w.exposed ? "" : " <color=#FF6659>(enclosed: won't fire)</color>")}\n");
-                sb.Append($"{L("Damage")}{w.damage:0.#} per shot × {w.count} guns\n");
+                sb.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}{w.perDay:0.#}{(w.exposed ? "" : " <color=#FF6659>(enclosed: won't fire)</color>")}\n");
+                sb.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage")}{w.damage:0.#} per shot × {w.count} guns\n");
                 float reload = w.fireRate > 0.001f ? 1f / w.fireRate : 0f;
-                sb.Append($"{L("Reload")}{reload:0.##} days ({w.fireRate:0.##}/day)\n");
-                sb.Append($"{L("Accuracy")}{w.accuracy * 100f:0}% · tracking {w.tracking * 100f:0}%\n");
-                sb.Append($"{L("Range")}{w.range:0}\n");
+                sb.Append($"{L(ResourceIcons.Tag(StatIcon.Time), "Reload")}{reload:0.##} days ({w.fireRate:0.##}/day)\n");
+                sb.Append($"{L(ResourceIcons.Tag(StatIcon.Accuracy), "Accuracy")}{w.accuracy * 100f:0}% · tracking {w.tracking * 100f:0}%\n");
+                sb.Append($"{L(ResourceIcons.Tag(StatIcon.WeaponRange), "Range")}{w.range:0}\n");
                 if (w.count > 1)
                     sb.Append($"<size=10><color=#9FB4C8>System size: +{Mathf.Min(50f, 10f * (w.count - 1)):0}% damage, +{Mathf.Min(15f, 3f * (w.count - 1)):0}% accuracy</color></size>\n");
                 if (w.family == WeaponFamily.PlanetBuster || w.family == WeaponFamily.Bombard)
@@ -1513,17 +1515,17 @@ public class ShipDesignerWindow : MonoBehaviour
             sb.Append($"{L("Facing")}{ShipDesign.FacingName(fdeg)} ({fdeg}°){(auto ? " <color=#9FB4C8>auto</color>" : "")}\n");
             sb.Append($"{L("Arc")}{ShipDesign.ArcOf(c):0}°{(c.spinal ? " along the keel" : " <color=#9FB4C8>· wheel turns it</color>")}\n");
         }
-        if (c.thrust > 0f) sb.Append($"{L("Thrust")}{c.thrust * n:0.#} · evasion +{c.evasion * n * 100f:0}%{(faces ? "" : " <color=#FF6659>(enclosed: no push)</color>")}\n");
-        if (c.armor > 0f) sb.Append($"{L("Armour")}{c.armor * n:0}\n");
-        if (c.hp > 0f) sb.Append($"{L("Health")}+{c.hp * n:0}\n");
-        if (c.shield > 0f) sb.Append($"{L("Shields")}{c.shield * n:0} (+{c.shieldRegen * n:0.#}/day)\n");
-        else if (c.shieldRegen > 0f) sb.Append($"{L("Self-repair")}+{c.shieldRegen * n:0.#}\n");
-        if (c.sensor > 0f) sb.Append($"{L("Sensors")}+{c.sensor * n:0}\n");
-        if (c.pdValue > 0f) sb.Append($"{L("Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(enclosed: screens nothing)</color>")}\n");
-        if (c.labor > 0f) sb.Append($"{L("Labor")}+{c.labor * n:0.#}\n");
-        if (c.mining > 0f) sb.Append($"{L("Mining")}{c.mining * n:0.#}\n");
-        if (c.survey > 0f) sb.Append($"{L("Survey")}+{c.survey * n * 100f:0}%\n");
-        if (c.command > 0f) sb.Append($"{L("Command")}+{c.command * n:0}\n");
+        if (c.thrust > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Thrust")}{c.thrust * n:0.#} · evasion +{c.evasion * n * 100f:0}%{(faces ? "" : " <color=#FF6659>(enclosed: no push)</color>")}\n");
+        if (c.armor > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Armor), "Armour")}{c.armor * n:0}\n");
+        if (c.hp > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Hull), "Health")}+{c.hp * n:0}\n");
+        if (c.shield > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Shield), "Shields")}{c.shield * n:0} (+{c.shieldRegen * n:0.#}/day)\n");
+        else if (c.shieldRegen > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Hull), "Self-repair")}+{c.shieldRegen * n:0.#}\n");
+        if (c.sensor > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}+{c.sensor * n:0}\n");
+        if (c.pdValue > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(enclosed: screens nothing)</color>")}\n");
+        if (c.labor > 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.Labor), "Labor")}+{c.labor * n:0.#}\n");
+        if (c.mining > 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.Metal), "Mining")}{c.mining * n:0.#}\n");
+        if (c.survey > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Survey), "Survey")}+{c.survey * n * 100f:0}%\n");
+        if (c.command > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Rank), "Command")}+{c.command * n:0}\n");
         if (c.spinal) sb.Append(working.OnBow(prim.x, prim.y) ? "<color=#4DFF6E>Clear ahead</color>\n" : "<color=#FF6659>Something of the ship is ahead of it in its row</color>\n");
         else if (ShipDesign.NeedsExterior(c))
             sb.Append(!faces ? "<color=#FF6659>Needs a tile touching open space (armour over it doesn't count)</color>\n"

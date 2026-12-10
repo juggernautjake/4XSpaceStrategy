@@ -365,7 +365,7 @@ public class ShipyardWindow : MonoBehaviour
         // Cost line: resources, build power and time — everything the click will actually spend.
         var cost = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.SubText);
 
-        UIFactory.WrapText(card.transform, $"HP {info.health}  Armor {info.armor}  Speed {info.speed}  Research {info.research}  Attack {info.attack}", UITheme.SmallSize, UITheme.SubText);
+        UIFactory.WrapText(card.transform, $"{ResourceIcons.Tag(StatIcon.Hull)}HP {info.health}  {ResourceIcons.Tag(StatIcon.Armor)}Armor {info.armor}  {ResourceIcons.Tag(StatIcon.Speed)}Speed {info.speed}  {ResourceIcons.Tag(ResourceKind.Research)}Research {info.research}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {info.attack}", UITheme.SmallSize, UITheme.SubText);
         string fx = EffectSummary(info);
         if (fx != "") UIFactory.WrapText(card.transform, fx, UITheme.SmallSize, UITheme.Good);
         UIFactory.WrapText(card.transform, info.description, UITheme.SmallSize, UITheme.Text);
@@ -406,7 +406,7 @@ public class ShipyardWindow : MonoBehaviour
         var cost = UIFactory.WrapText(card.transform, "", UITheme.SmallSize, UITheme.SubText);
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
-        UIFactory.WrapText(card.transform, $"HP {hpv}  Armor {armor}  Speed {spd}  Attack {attack}  Shields {Mathf.Max(0, s.ShieldToUnit())}  Sensors {sensor}",
+        UIFactory.WrapText(card.transform, $"{ResourceIcons.Tag(StatIcon.Hull)}HP {hpv}  {ResourceIcons.Tag(StatIcon.Armor)}Armor {armor}  {ResourceIcons.Tag(StatIcon.Speed)}Speed {spd}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {attack}  {ResourceIcons.Tag(StatIcon.Shield)}Shields {Mathf.Max(0, s.ShieldToUnit())}  {ResourceIcons.Tag(StatIcon.Sensors)}Sensors {sensor}",
             UITheme.SmallSize, UITheme.SubText);
 
         var dd = d;
@@ -433,7 +433,7 @@ public class ShipyardWindow : MonoBehaviour
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
             string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
                               $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
-                              $"<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
+                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
         }
     }
@@ -469,7 +469,7 @@ public class ShipyardWindow : MonoBehaviour
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
             string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
                               $"<color=#8FD0FF>{info.buildPower} build power</color>   " +
-                              $"<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
+                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText)
             {
                 c.lastCostText = costText;

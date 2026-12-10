@@ -599,7 +599,7 @@ public partial class InspectorWindow
         Bar(p, () =>
         {
             float s = Satisfaction.For(b);
-            return (s / 100f, $"{Satisfaction.Label(s)} — {s:F0}%", Satisfaction.Color(s));
+            return (s / 100f, $"{ResourceIcons.Tag(StatIcon.Satisfaction)}{Satisfaction.Label(s)} — {s:F0}%", Satisfaction.Color(s));
         });
 
         var breakdown = Card(p);
@@ -626,7 +626,7 @@ public partial class InspectorWindow
         Header(p, "CITIES");
         if (b.buildings.Contains((int)BuildingType.City))
             DrillRow(p, $"{b.name} City", InspectorTarget.CityOf(b),
-                () => $"pop {b.population} · {Satisfaction.Label(Satisfaction.For(b))}");
+                () => $"{ResourceIcons.Tag(ResourceKind.Population)}pop {b.population} · {ResourceIcons.Tag(StatIcon.Satisfaction)}{Satisfaction.Label(Satisfaction.For(b))}");
         else
             Note(p, "No city here yet. A colony ship founds one, or an owned world can establish one from the Production tab.");
 

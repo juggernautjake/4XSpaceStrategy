@@ -515,9 +515,9 @@ public class FleetCommandBar : MonoBehaviour
 
         string range = s.range >= float.MaxValue ? "unlimited" : $"{s.range:F0}";
         string line =
-            $"<b>{s.attack}</b> attack  ·  hull <b>{s.hull:F0}</b>/{s.hullMax:F0}  ·  " +
-            $"speed <b>{s.speed}</b> <color=#7F8FA3>(slowest)</color>  ·  " +
-            $"range <b>{range}</b> <color=#7F8FA3>(shortest)</color>";
+            $"{ResourceIcons.Tag(StatIcon.Attack)}<b>{s.attack}</b> attack  ·  {ResourceIcons.Tag(StatIcon.Hull)}hull <b>{s.hull:F0}</b>/{s.hullMax:F0}  ·  " +
+            $"{ResourceIcons.Tag(StatIcon.Speed)}speed <b>{s.speed}</b> <color=#7F8FA3>(slowest)</color>  ·  " +
+            $"{ResourceIcons.Tag(StatIcon.Reach)}range <b>{range}</b> <color=#7F8FA3>(shortest)</color>";
 
         // No warning glyph: the triangle-in-a-box is not in the UI font and renders as a hollow
         // rectangle (tools/check-ui-glyphs.mjs catches it). Amber and a plain sentence do the job.

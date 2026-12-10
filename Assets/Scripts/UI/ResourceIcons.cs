@@ -11,6 +11,22 @@ public enum ResourceKind
     Physics, Society, Engineering
 }
 
+/// Every STAT and ACTION the player reads a symbol for: ship combat numbers, weapon kinds, readouts that
+/// recur (time, rank, satisfaction) and the orders a ship can be given. Same sprite asset and same rules
+/// as ResourceKind (ResourceIcons.Tag(StatIcon) is `<sprite name="attack">`). Colour families: offense
+/// reds/oranges, defence blues/teals, mobility greens, actions pale cyan/white.
+public enum StatIcon
+{
+    // ship stats
+    Attack, Hull, Armor, Shield, Speed, Evasion, Reach, WeaponRange, Accuracy, Sensors,
+    // weapon kinds
+    PointDefense, Laser, Plasma, Kinetic, Missile, Torpedo, Fighter, Bombard, PlanetBuster,
+    // other readouts
+    Supply, Time, Rank, Satisfaction,
+    // orders and actions
+    Move, Survey, Colonize, Claim, Terraform, Home, Stop, Pause, Play, Hold, Info, Refit, SelfDestruct, Scrap
+}
+
 // ============================================================================================
 // THE RESOURCE SYMBOLS (2026-12-09)
 //
@@ -21,6 +37,13 @@ public enum ResourceKind
 // Each resource has ONE colour (ColorOf / HexOf) and the icon is always drawn in it — the stats strip's
 // headers, the HUD, the tray cards, the map markers and the index buttons all use the same table, so a
 // grey ingot always means metal and a yellow bolt always means energy.
+//
+// STAT AND ACTION SYMBOLS (StatIcon): the same machinery carries a second set — ship stats (attack,
+// hull, armour, shields, speed...), weapon kinds (laser, kinetic, missile, torpedo, fighters...), common
+// readouts (time, rank, satisfaction) and orders (move, survey, colonize, stop...). They live in the same
+// arrays and atlas AFTER the resources (index Count + StatIcon), so every ResourceKind name/tag is
+// unchanged. `For(WeaponClass)` / `For(ComponentDef)` / `OrderTag(OrderKind)` pick the right one, and
+// `With(icon, "Label")` caches "[icon]Label" for constant labels returned from per-frame bindings.
 //
 // INLINE IN TEXT: `Tag(kind)` is `<sprite name="metal">`. UIFactory.Text gives every text a runtime
 // TMP_SpriteAsset built from an atlas of these icons (SpriteAsset), so the tag works in any runtime-built
@@ -41,23 +64,36 @@ public enum ResourceKind
 // ============================================================================================
 public static class ResourceIcons
 {
-    public const int Count = 13;
+    public const int Count = 13;          // resource icons (ResourceKind)
+    public const int StatCount = 37;      // stat / action icons (StatIcon), stored after the resources
+    const int Total = Count + StatCount;
     public const int Size = 32;          // texels per icon side
     const int GridSide = 16;             // the authored grid; doubled to Size
     const int Cell = 40;                 // atlas cell: the icon plus 4 texels of padding round it
     const int Pad = 4;
-    const int AtlasCols = 4;
+    const int AtlasCols = 8;
 
     static readonly string[] names =
     {
         "metal", "energy", "water", "food", "research", "industry", "labor", "storage", "population",
-        "powerdraw", "physics", "society", "engineering"
+        "powerdraw", "physics", "society", "engineering",
+        // StatIcon, in enum order
+        "attack", "hull", "armor", "shield", "speed", "evasion", "reach", "weaponrange", "accuracy", "sensors",
+        "pointdefense", "laser", "plasma", "kinetic", "missile", "torpedo", "fighter", "bombard", "planetbuster",
+        "supply", "time", "rank", "satisfaction",
+        "move", "survey", "colonize", "claim", "terraform", "home", "stop", "pause", "play", "hold", "info",
+        "refit", "selfdestruct", "scrap"
     };
 
     static readonly string[] labels =
     {
         "Metal", "Energy", "Water", "Food", "Research", "Industry", "Labor", "Storage", "Population",
-        "Power draw", "Physics", "Society", "Engineering"
+        "Power draw", "Physics", "Society", "Engineering",
+        "Attack", "Hull", "Armour", "Shields", "Speed", "Evasion", "Travel range", "Weapon range", "Accuracy", "Sensors",
+        "Point defence", "Energy weapon", "Plasma", "Kinetic", "Missile", "Torpedo", "Fighters", "Bombardment", "Planet buster",
+        "Supply upkeep", "Time", "Rank", "Satisfaction",
+        "Move", "Survey", "Colonize", "Claim", "Terraform", "Return home", "Stop", "Pause", "Resume", "Hold position", "Info",
+        "Refit", "Self-destruct", "Scrap"
     };
 
     /// The signature colours. Physics/Society/Engineering match GameHUD.PoolHex.
@@ -76,14 +112,53 @@ public static class ResourceIcons
         new Color32( 90, 180, 255, 255),   // Physics    — pool blue        5AB4FF
         new Color32( 90, 216, 140, 255),   // Society    — pool green       5AD88C
         new Color32(255, 170,  77, 255),   // Engineering— pool orange      FFAA4D
+
+        // ---- StatIcon. Offense reds/oranges, defence blues/teals, mobility greens, actions pale. ----
+        new Color32(242,  90,  74, 255),   // Attack       — red             F25A4A
+        new Color32(255,  84, 104, 255),   // Hull         — heart red       FF5468
+        new Color32(134, 169, 214, 255),   // Armor        — steel blue      86A9D6
+        new Color32( 79, 227, 255, 255),   // Shield       — cyan            4FE3FF
+        new Color32(125, 232,  90, 255),   // Speed        — green           7DE85A
+        new Color32(181, 238, 122, 255),   // Evasion      — light green     B5EE7A
+        new Color32( 79, 214, 164, 255),   // Reach        — sea green       4FD6A4
+        new Color32(255, 165,  74, 255),   // WeaponRange  — orange          FFA54A
+        new Color32(255, 122,  69, 255),   // Accuracy     — red-orange      FF7A45
+        new Color32(111, 227, 210, 255),   // Sensors      — aqua            6FE3D2
+        new Color32( 95, 207, 216, 255),   // PointDefense — teal            5FCFD8
+        new Color32(255,  92, 214, 255),   // Laser        — magenta         FF5CD6
+        new Color32(184, 255,  74, 255),   // Plasma       — acid green      B8FF4A
+        new Color32(221, 166,  69, 255),   // Kinetic      — brass           DDA645
+        new Color32(255, 140,  66, 255),   // Missile      — orange          FF8C42
+        new Color32(232, 100,  60, 255),   // Torpedo      — rust            E8643C
+        new Color32(255, 192,  90, 255),   // Fighter      — amber           FFC05A
+        new Color32(210, 122,  68, 255),   // Bombard      — clay            D27A44
+        new Color32(224,  68, 140, 255),   // PlanetBuster — crimson pink    E0448C
+        new Color32(201, 194,  90, 255),   // Supply       — olive           C9C25A
+        new Color32(221, 230, 240, 255),   // Time         — pale            DDE6F0
+        new Color32(255, 201,  77, 255),   // Rank         — gold            FFC94D
+        new Color32(255, 224, 102, 255),   // Satisfaction — sunny yellow    FFE066
+        new Color32(143, 216, 255, 255),   // Move         — pale cyan       8FD8FF
+        new Color32(143, 208, 255, 255),   // Survey       — pale cyan       8FD0FF
+        new Color32(143, 233, 192, 255),   // Colonize     — mint            8FE9C0
+        new Color32(200, 230, 255, 255),   // Claim        — ice white       C8E6FF
+        new Color32(111, 217, 143, 255),   // Terraform    — leaf green      6FD98F
+        new Color32(200, 216, 232, 255),   // Home         — pale grey-blue  C8D8E8
+        new Color32(255, 122, 106, 255),   // Stop         — soft red        FF7A6A
+        new Color32(221, 230, 240, 255),   // Pause        — pale            DDE6F0
+        new Color32(159, 232, 160, 255),   // Play         — pale green      9FE8A0
+        new Color32(255, 191,  77, 255),   // Hold         — amber           FFBF4D
+        new Color32(143, 208, 255, 255),   // Info         — pale cyan       8FD0FF
+        new Color32(127, 216, 255, 255),   // Refit        — cyan            7FD8FF
+        new Color32(255, 106,  61, 255),   // SelfDestruct — fire orange     FF6A3D
+        new Color32(180, 188, 200, 255),   // Scrap        — grey            B4BCC8
     };
 
-    static readonly string[] hexes = new string[Count];
-    static readonly string[] tags = new string[Count];
+    static readonly string[] hexes = new string[Total];
+    static readonly string[] tags = new string[Total];
 
     static ResourceIcons()
     {
-        for (int i = 0; i < Count; i++)
+        for (int i = 0; i < Total; i++)
         {
             hexes[i] = ColorUtility.ToHtmlStringRGB(colours[i]);
             tags[i] = "<sprite name=\"" + names[i] + "\">";
@@ -94,6 +169,12 @@ public static class ResourceIcons
     {
         int i = (int)k;
         return i < 0 || i >= Count ? 0 : i;
+    }
+
+    static int Idx(StatIcon s)
+    {
+        int i = (int)s;
+        return i < 0 || i >= StatCount ? Count : Count + i;
     }
 
     // ---- Names, colours and tags -------------------------------------------------------------
@@ -108,6 +189,110 @@ public static class ResourceIcons
     public static string HexOf(ResourceKind k) => hexes[Idx(k)];
     /// The inline icon: `<sprite name="metal">`. Cached — no allocation.
     public static string Tag(ResourceKind k) => tags[Idx(k)];
+
+    /// The same for a stat or action symbol: `<sprite name="attack">`. Cached — no allocation.
+    public static string Tag(StatIcon s) => tags[Idx(s)];
+    public static string SpriteName(StatIcon s) => names[Idx(s)];
+    public static string Label(StatIcon s) => labels[Idx(s)];
+    public static Color ColorOf(StatIcon s) => colours[Idx(s)];
+    public static string HexOf(StatIcon s) => hexes[Idx(s)];
+
+    static readonly Dictionary<(int, string), string> withCache = new Dictionary<(int, string), string>();
+
+    /// "[icon]text", built once and cached, so a CONSTANT label can be returned from a per-frame binding
+    /// (LiveSet.Button / Text) without allocating. Only for fixed label text: every distinct string is
+    /// kept for the life of the game — put the tag inside the interpolation for anything with a number.
+    public static string With(StatIcon s, string text) => WithAt(Idx(s), text);
+    /// The same for a resource symbol.
+    public static string With(ResourceKind k, string text) => WithAt(Idx(k), text);
+
+    static string WithAt(int i, string text)
+    {
+        if (text == null) text = "";
+        var key = (i, text);
+        if (!withCache.TryGetValue(key, out string cached))
+        {
+            cached = tags[i] + text;
+            withCache[key] = cached;
+        }
+        return cached;
+    }
+
+    /// The symbol for how a mounted weapon (Weaponry) delivers its damage.
+    public static StatIcon For(WeaponClass c)
+    {
+        switch (c)
+        {
+            case WeaponClass.PulseLaser:
+            case WeaponClass.BeamLaser: return StatIcon.Laser;
+            case WeaponClass.PlasmaCannon: return StatIcon.Plasma;
+            case WeaponClass.Railgun:
+            case WeaponClass.Autocannon: return StatIcon.Kinetic;
+            case WeaponClass.Missile: return StatIcon.Missile;
+            case WeaponClass.Torpedo: return StatIcon.Torpedo;
+            case WeaponClass.PointDefence: return StatIcon.PointDefense;
+            default: return StatIcon.Attack;
+        }
+    }
+
+    /// The symbol for a ship-designer component: its weapon kind, or what the system gives the ship.
+    public static StatIcon For(ComponentDef c)
+    {
+        if (c == null) return StatIcon.Info;
+        switch (c.kind)
+        {
+            case ComponentKind.Weapon:
+                switch (c.family)
+                {
+                    case WeaponFamily.Energy: return StatIcon.Laser;
+                    case WeaponFamily.Kinetic: return StatIcon.Kinetic;
+                    case WeaponFamily.Explosive: return c.id == "torpedo" ? StatIcon.Torpedo : StatIcon.Missile;
+                    case WeaponFamily.Hangar: return StatIcon.Fighter;
+                    case WeaponFamily.PlanetBuster: return StatIcon.PlanetBuster;
+                    case WeaponFamily.Bombard: return StatIcon.Bombard;
+                    default: return StatIcon.Attack;
+                }
+            case ComponentKind.PointDefense: return StatIcon.PointDefense;
+            case ComponentKind.Thruster: return StatIcon.Speed;
+            case ComponentKind.Armor: return StatIcon.Armor;
+            case ComponentKind.Shield: return StatIcon.Shield;
+            case ComponentKind.Sensor: return StatIcon.Sensors;
+            case ComponentKind.Bay: return StatIcon.Supply;
+            case ComponentKind.Command: return StatIcon.Rank;
+            default: return StatIcon.Info;
+        }
+    }
+
+    /// The symbol for a queued ship order (deep survey is the research flask). Cached tag, no allocation.
+    public static string OrderTag(OrderKind k)
+    {
+        switch (k)
+        {
+            case OrderKind.Survey: return Tag(StatIcon.Survey);
+            case OrderKind.Research: return Tag(ResourceKind.Research);
+            case OrderKind.Colonize: return Tag(StatIcon.Colonize);
+            case OrderKind.Terraform: return Tag(StatIcon.Terraform);
+            default: return Tag(StatIcon.Move);
+        }
+    }
+
+    /// The symbol for a designer palette category (ComponentKind). Power uses the energy bolt.
+    public static string CategoryTag(ComponentKind k)
+    {
+        switch (k)
+        {
+            case ComponentKind.Weapon: return Tag(StatIcon.Attack);
+            case ComponentKind.PointDefense: return Tag(StatIcon.PointDefense);
+            case ComponentKind.Power: return Tag(ResourceKind.Energy);
+            case ComponentKind.Thruster: return Tag(StatIcon.Speed);
+            case ComponentKind.Armor: return Tag(StatIcon.Armor);
+            case ComponentKind.Shield: return Tag(StatIcon.Shield);
+            case ComponentKind.Sensor: return Tag(StatIcon.Sensors);
+            case ComponentKind.Bay: return Tag(StatIcon.Supply);
+            case ComponentKind.Command: return Tag(StatIcon.Rank);
+            default: return Tag(StatIcon.Info);
+        }
+    }
 
     public static ResourceKind Of(ResourceType t)
         => t == ResourceType.Energy ? ResourceKind.Energy : t == ResourceType.Water ? ResourceKind.Water : ResourceKind.Metal;
@@ -173,11 +358,22 @@ public static class ResourceIcons
         return textures[Idx(k)];
     }
 
-    /// The icon as a UI Sprite (for Image components).
-    public static Sprite SpriteOf(ResourceKind k)
+    /// The 32x32 texture of a stat / action symbol.
+    public static Texture2D TextureOf(StatIcon s)
     {
         EnsureTextures();
-        int i = Idx(k);
+        return textures[Idx(s)];
+    }
+
+    /// The icon as a UI Sprite (for Image components).
+    public static Sprite SpriteOf(ResourceKind k) => SpriteAt(Idx(k));
+
+    /// A stat / action symbol as a UI Sprite.
+    public static Sprite SpriteOf(StatIcon s) => SpriteAt(Idx(s));
+
+    static Sprite SpriteAt(int i)
+    {
+        EnsureTextures();
         if (sprites[i] == null && textures[i] != null)
         {
             sprites[i] = Sprite.Create(textures[i], new Rect(0, 0, Size, Size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect);
@@ -189,13 +385,13 @@ public static class ResourceIcons
 
     static void EnsureTextures()
     {
-        if (textures == null) textures = new Texture2D[Count];
-        if (sprites == null) sprites = new Sprite[Count];
-        if (pixels == null) pixels = new Color32[Count][];
-        for (int i = 0; i < Count; i++)
+        if (textures == null) textures = new Texture2D[Total];
+        if (sprites == null) sprites = new Sprite[Total];
+        if (pixels == null) pixels = new Color32[Total][];
+        for (int i = 0; i < Total; i++)
         {
             if (textures[i] != null) continue;
-            if (pixels[i] == null) pixels[i] = Draw((ResourceKind)i);
+            if (pixels[i] == null) pixels[i] = Draw(i);
             var t = new Texture2D(Size, Size, TextureFormat.RGBA32, true)
             {
                 filterMode = FilterMode.Bilinear,
@@ -214,10 +410,10 @@ public static class ResourceIcons
     {
         if (atlas != null) return atlas;
         EnsureTextures();
-        int rows = (Count + AtlasCols - 1) / AtlasCols;
+        int rows = (Total + AtlasCols - 1) / AtlasCols;
         int aw = AtlasCols * Cell, ah = rows * Cell;
         var px = new Color32[aw * ah];   // transparent by default
-        for (int i = 0; i < Count; i++)
+        for (int i = 0; i < Total; i++)
         {
             var src = pixels[i];
             if (src == null) continue;
@@ -299,7 +495,7 @@ public static class ResourceIcons
         // Built while material is still null (see the TMP note at the top).
         var glyphs = asset.spriteGlyphTable;
         var chars = asset.spriteCharacterTable;
-        for (int i = 0; i < Count; i++)
+        for (int i = 0; i < Total; i++)
         {
             int gx = (i % AtlasCols) * Cell + Pad, gy = (i / AtlasCols) * Cell + Pad;
             // Width/height = the icon; bearingY puts ~16% of it under the baseline so it sits centred on
@@ -339,20 +535,27 @@ public static class ResourceIcons
     // ---- Drawing -------------------------------------------------------------------------------
     //
     // Grid characters: '.' clear, '#' the signature colour, 'h' highlight, 'l' pale (glass, pages),
-    // 's' shade, 'd' deep shade, 'w' white, 'g' neutral grey. The outline is added automatically.
+    // 's' shade, 'd' deep shade, 'w' white, 'g' neutral grey, 'q' dark grey, 'k' ink (pupils, clock
+    // hands), and three fixed accents: 'f' fire orange, 'y' hot yellow, 'r' red. The outline is automatic.
 
     static readonly Color32 OutlineCol = new Color32(12, 15, 22, 255);
 
-    static Color32[] Draw(ResourceKind k)
+    static Color32[] Draw(int index)
     {
-        string[] rows = Rows(k);
-        Color32 c = colours[Idx(k)];
+        int ci = index < 0 || index >= Total ? 0 : index;
+        string[] rows = ci < Count ? Rows((ResourceKind)ci) : StatRows((StatIcon)(ci - Count));
+        Color32 c = colours[ci];
         var white = new Color32(255, 255, 255, 255);
         var black = new Color32(0, 0, 0, 255);
         Color32 hi = Color32.Lerp(c, white, 0.45f), pale = Color32.Lerp(c, white, 0.75f);
         Color32 sh = Color32.Lerp(c, black, 0.32f), deep = Color32.Lerp(c, black, 0.55f);
         var grey = new Color32(150, 156, 166, 255);
         var wh = new Color32(245, 248, 255, 255);
+        var darkGrey = new Color32(96, 102, 114, 255);
+        var ink = new Color32(40, 44, 54, 255);
+        var fire = new Color32(255, 150, 40, 255);
+        var hot = new Color32(255, 232, 96, 255);
+        var red = new Color32(230, 58, 48, 255);
 
         var px = new Color32[Size * Size];
         for (int y = 0; y < Size; y++)
@@ -373,6 +576,11 @@ public static class ResourceIcons
                     case 'd': col = deep; break;
                     case 'w': col = wh; break;
                     case 'g': col = grey; break;
+                    case 'q': col = darkGrey; break;
+                    case 'k': col = ink; break;
+                    case 'f': col = fire; break;
+                    case 'y': col = hot; break;
+                    case 'r': col = red; break;
                     default: col = new Color32(0, 0, 0, 0); break;
                 }
                 // Texture rows run bottom-up; the grids are written top-down.
@@ -546,24 +754,69 @@ public static class ResourceIcons
         "................",
     };
 
-    /// A worker in a hard hat.
+    static string[] StatRows(StatIcon s)
+    {
+        switch (s)
+        {
+            case StatIcon.Attack: return AttackRows;
+            case StatIcon.Hull: return HullRows;
+            case StatIcon.Armor: return ArmorRows;
+            case StatIcon.Shield: return ShieldRows;
+            case StatIcon.Speed: return SpeedRows;
+            case StatIcon.Evasion: return EvasionRows;
+            case StatIcon.Reach: return ReachRows;
+            case StatIcon.WeaponRange: return WeaponRangeRows;
+            case StatIcon.Accuracy: return AccuracyRows;
+            case StatIcon.Sensors: return SensorsRows;
+            case StatIcon.PointDefense: return PointDefenseRows;
+            case StatIcon.Laser: return LaserRows;
+            case StatIcon.Plasma: return PlasmaRows;
+            case StatIcon.Kinetic: return KineticRows;
+            case StatIcon.Missile: return MissileRows;
+            case StatIcon.Torpedo: return TorpedoRows;
+            case StatIcon.Fighter: return FighterRows;
+            case StatIcon.Bombard: return BombardRows;
+            case StatIcon.PlanetBuster: return PlanetBusterRows;
+            case StatIcon.Supply: return SupplyRows;
+            case StatIcon.Time: return TimeRows;
+            case StatIcon.Rank: return RankRows;
+            case StatIcon.Satisfaction: return SatisfactionRows;
+            case StatIcon.Move: return MoveRows;
+            case StatIcon.Survey: return SurveyRows;
+            case StatIcon.Colonize: return ColonizeRows;
+            case StatIcon.Claim: return ClaimRows;
+            case StatIcon.Terraform: return TerraformRows;
+            case StatIcon.Home: return HomeRows;
+            case StatIcon.Stop: return StopRows;
+            case StatIcon.Pause: return PauseRows;
+            case StatIcon.Play: return PlayRows;
+            case StatIcon.Hold: return HoldRows;
+            case StatIcon.Info: return InfoRows;
+            case StatIcon.Refit: return RefitRows;
+            case StatIcon.SelfDestruct: return SelfDestructRows;
+            case StatIcon.Scrap: return ScrapRows;
+            default: return InfoRows;
+        }
+    }
+
+    /// A sledge hammer: grey head, wooden handle (the colour is the handle).
     static readonly string[] LaborRows =
     {
         "................",
-        "......hhhh......",
-        ".....hhhhhh.....",
-        "....hhhhhhhh....",
-        "......####......",
-        "......####......",
-        ".......##.......",
-        "....########....",
-        "...##########...",
-        "...##.####.##...",
-        "...##.####.##...",
-        "...ss.####.ss...",
-        "......#..#......",
-        "......#..#......",
-        ".....ss..ss.....",
+        "................",
+        "........gw......",
+        ".......gggw.....",
+        "......gggggw....",
+        ".......qggggw...",
+        "........qggggq..",
+        ".......h#qggqq..",
+        "......h#s.qqq...",
+        ".....h#s...q....",
+        "....h#s.........",
+        "...h#s..........",
+        "..sss...........",
+        ".ssd............",
+        ".sd.............",
         "................",
     };
 
@@ -689,6 +942,785 @@ public static class ResourceIcons
         "..###s..........",
         ".###s...........",
         ".##s............",
+        "................",
+        "................",
+    };
+
+    // ---- The stat and action symbols (StatIcon) ---------------------------------------------
+
+    /// Crossed swords.
+    static readonly string[] AttackRows =
+    {
+        "................",
+        ".lh..........hl.",
+        ".hlh........hlh.",
+        "..hlh......hlh..",
+        "...hlh....hlh...",
+        "....hlh..hlh....",
+        ".....hllllh.....",
+        "......llll......",
+        "......hllh......",
+        ".....lh..hl.....",
+        "....lh....hl....",
+        ".#.lh......hl.#.",
+        ".##h........h##.",
+        "..##........##..",
+        ".s..#......#..s.",
+        "ss............ss",
+    };
+
+    /// A heart.
+    static readonly string[] HullRows =
+    {
+        "................",
+        "...###....###...",
+        "..############..",
+        ".##ww##########.",
+        ".#wh###########.",
+        ".#h############.",
+        ".############s#.",
+        "..##########s#..",
+        "...########s#...",
+        "....######s#....",
+        ".....####s#.....",
+        "......####......",
+        ".......##.......",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A riveted armour plate.
+    static readonly string[] ArmorRows =
+    {
+        "................",
+        "................",
+        "..dddddddddddd..",
+        ".dhhhhhhhhhhhhd.",
+        ".dhw########wsd.",
+        ".dh##########sd.",
+        ".dh###h######sd.",
+        ".dh##h#######sd.",
+        ".dh#h########sd.",
+        ".dh##########sd.",
+        ".dh##########sd.",
+        ".dhw########wsd.",
+        ".dhsssssssssssd.",
+        "..dddddddddddd..",
+        "................",
+        "................",
+    };
+
+    /// A hollow energy shield with a shine.
+    static readonly string[] ShieldRows =
+    {
+        "................",
+        "..############..",
+        "..#llllllllll#..",
+        "..#lw..hlllll#..",
+        "..#lw.hl...ll#..",
+        "..#l.hl.....l#..",
+        "..#lhl......l#..",
+        "..#l........l#..",
+        "..#l.......l#...",
+        "...#l......l#...",
+        "...#l.....l#....",
+        "....#l...l#.....",
+        ".....#l.l#......",
+        "......#l#.......",
+        ".......#........",
+        "................",
+    };
+
+    /// Double chevrons.
+    static readonly string[] SpeedRows =
+    {
+        "................",
+        "................",
+        ".##.....##......",
+        ".h##....h##.....",
+        "..h##....h##....",
+        "...h##....h##...",
+        "....h##....h##..",
+        ".....h##....h##.",
+        ".....s##....s##.",
+        "....s##....s##..",
+        "...s##....s##...",
+        "..s##....s##....",
+        ".s##....s##.....",
+        ".##.....##......",
+        "................",
+        "................",
+    };
+
+    /// An arc hopping over a shot.
+    static readonly string[] EvasionRows =
+    {
+        "................",
+        "................",
+        ".....######.....",
+        "...##hhhhhh##...",
+        "..#hh......hh#..",
+        ".#h.........h#..",
+        ".#h.......######",
+        ".#h........####.",
+        ".#h.........##..",
+        "................",
+        "................",
+        "..ffffrrw.......",
+        "................",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A map pin at the end of a dotted route.
+    static readonly string[] ReachRows =
+    {
+        "................",
+        ".........####...",
+        "........#hhhh#..",
+        ".......#hhddh##.",
+        ".......#hdddd##.",
+        ".......#hhdd###.",
+        "........######..",
+        ".........####...",
+        "..........##....",
+        "..........#.....",
+        "................",
+        ".......##.......",
+        "....##..........",
+        ".##.............",
+        "................",
+        "................",
+    };
+
+    /// A span: two end bars and a double-headed arrow.
+    static readonly string[] WeaponRangeRows =
+    {
+        "................",
+        "................",
+        "................",
+        ".#............#.",
+        ".#............#.",
+        ".#..#......#..#.",
+        ".#.##......##.#.",
+        ".############h#.",
+        ".############s#.",
+        ".#.##......##.#.",
+        ".#..#......#..#.",
+        ".#............#.",
+        ".#............#.",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A crosshair.
+    static readonly string[] AccuracyRows =
+    {
+        ".......##.......",
+        ".....######.....",
+        "...##..##..##...",
+        "..#....##....#..",
+        "..#..........#..",
+        ".#............#.",
+        ".#............#.",
+        "###....##....###",
+        "###....##....###",
+        ".#............#.",
+        ".#............#.",
+        "..#..........#..",
+        "..#....##....#..",
+        "...##..##..##...",
+        ".....######.....",
+        ".......##.......",
+    };
+
+    /// An eye.
+    static readonly string[] SensorsRows =
+    {
+        "................",
+        "................",
+        "................",
+        ".....######.....",
+        "...##llllll##...",
+        "..#lll####lll#..",
+        ".#ll##kkkk##ll#.",
+        "#ll##kkwkkk##ll#",
+        "#ll##kkkkkk##ll#",
+        ".#ll##kkkk##ll#.",
+        "..#lll####lll#..",
+        "...##llllll##...",
+        ".....######.....",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A turret throwing a flak burst.
+    static readonly string[] PointDefenseRows =
+    {
+        "...........y....",
+        "........y..y..y.",
+        ".........yyyyy..",
+        "........yyywyyy.",
+        ".........yyyyy..",
+        "........y..y..y.",
+        "...........y....",
+        "........hh......",
+        ".......hh.......",
+        "......hh........",
+        ".....####.......",
+        "....#hhhh#......",
+        "...#hhhhhh#.....",
+        "..##########....",
+        "..ssssssssss....",
+        "................",
+    };
+
+    /// An emitter firing a beam.
+    static readonly string[] LaserRows =
+    {
+        "................",
+        "..............w.",
+        ".............wl.",
+        "............wlh.",
+        "...........wlh..",
+        "..........wlh...",
+        ".........wlh....",
+        "........wlh.....",
+        ".......wlh......",
+        "..gg..wlh.......",
+        ".ggggwlh........",
+        ".gwgggh.........",
+        ".gggggg.........",
+        ".ssgggs.........",
+        "..ssss..........",
+        "................",
+    };
+
+    /// A plasma bolt with its trail.
+    static readonly string[] PlasmaRows =
+    {
+        "................",
+        "................",
+        "..........###...",
+        ".........#lll#..",
+        "........#lwwll#.",
+        "......h.#lwwll#.",
+        "....hh##.#lll#..",
+        "..hh##....###...",
+        "...hh...........",
+        ".h##............",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A cannon shell.
+    static readonly string[] KineticRows =
+    {
+        "................",
+        ".......##.......",
+        "......#hh#......",
+        "......#h##......",
+        ".....#h###s.....",
+        ".....#h###s.....",
+        ".....gwgggs.....",
+        ".....#h###s.....",
+        ".....#h###s.....",
+        ".....#h###s.....",
+        ".....#h###s.....",
+        ".....#h###s.....",
+        "....dddddddd....",
+        "....#h#####s....",
+        "....ssssssss....",
+        "................",
+    };
+
+    /// A missile on its exhaust.
+    static readonly string[] MissileRows =
+    {
+        "................",
+        "............ww..",
+        "...........w#h..",
+        "..........#h#s..",
+        ".........#h#s...",
+        "....##..#h#s....",
+        "....#h##h#s.....",
+        ".....##h#s......",
+        "......#h#s##....",
+        ".....#h#s.#s....",
+        "....yfs#..s#....",
+        "...yff..........",
+        "..yyf...........",
+        "..yy............",
+        "................",
+        "................",
+    };
+
+    /// A torpedo with tail fins.
+    static readonly string[] TorpedoRows =
+    {
+        "................",
+        "................",
+        "................",
+        "..##............",
+        "..###...........",
+        "...###########..",
+        ".gg#hhhhhhyhhh#.",
+        ".gg#######y####.",
+        ".gg#######y###s.",
+        "...sssssssssss..",
+        "..###...........",
+        "..##............",
+        "................",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A delta-wing fighter.
+    static readonly string[] FighterRows =
+    {
+        "................",
+        ".......##.......",
+        ".......##.......",
+        "......#hh#......",
+        "......#hh#......",
+        ".....##hh##.....",
+        "....###hh###....",
+        "...####hh####...",
+        "..#####hh#####..",
+        ".######hh######.",
+        "#######hh#######",
+        "....###hh###....",
+        "....###dd###....",
+        "...####dd####...",
+        "...ff..yy..ff...",
+        "................",
+    };
+
+    /// A bomb dropping onto the ground.
+    static readonly string[] BombardRows =
+    {
+        "................",
+        ".......#........",
+        "......###.......",
+        ".......#........",
+        ".....#####......",
+        "....#hh####.....",
+        "...#hw#####s....",
+        "...#h######s....",
+        "...#h######s....",
+        "....#######s....",
+        ".....#####s.....",
+        "......sss.......",
+        "..y...f.f...y...",
+        ".gggg.yfy.gggg..",
+        "gggggggggggggggg",
+        "................",
+    };
+
+    /// A world split by a glowing crack.
+    static readonly string[] PlanetBusterRows =
+    {
+        "................",
+        "..........##.y..",
+        ".y...hhhy####...",
+        "....wh#yf#####..",
+        "...w###yff#####.",
+        "..hh####yff####.",
+        "..h######y#####s",
+        ".hh#####y#####ss",
+        ".hh####yf####sss",
+        ".hh####yff##sss.",
+        "..h#####yffssss.",
+        "..hh#####yssss..",
+        "...h####yssss...",
+        "....hh#yfsss....",
+        ".....hhyf....f..",
+        "................",
+    };
+
+    /// A jerry can.
+    static readonly string[] SupplyRows =
+    {
+        "................",
+        "......ggg.......",
+        ".....g...g......",
+        ".....g...g......",
+        "...##########...",
+        "..#hhhhhhhhh#s..",
+        "..#h##d##d##ss..",
+        "..#h#d##d###ss..",
+        "..#hd##d####ss..",
+        "..#h##d##d##ss..",
+        "..#h#d##d###ss..",
+        "..#hd##d####ss..",
+        "..#h########ss..",
+        "...ssssssssss...",
+        "................",
+        "................",
+    };
+
+    /// A clock.
+    static readonly string[] TimeRows =
+    {
+        "................",
+        ".....######.....",
+        "...##llllll##...",
+        "..#llllkllll##..",
+        "..#llllkllllls..",
+        ".#lllllklllllls.",
+        ".#lllllklllllls.",
+        ".#lllllkkkkklls.",
+        ".#llllllllllls..",
+        ".#lllllllllllls.",
+        "..#lllllllllls..",
+        "..s#lllllllls...",
+        "...sss####ss....",
+        ".....ssssss.....",
+        "................",
+        "................",
+    };
+
+    /// A star.
+    static readonly string[] RankRows =
+    {
+        "................",
+        ".......##.......",
+        "......####......",
+        "......#hh#......",
+        ".....##hh##.....",
+        "######hwwh######",
+        ".#####hhhh#####.",
+        "..####hhhh####..",
+        "...###h##h###...",
+        "...####hh####...",
+        "..####s##s####..",
+        "..###s....s###..",
+        ".###s......s###.",
+        ".##s........s##.",
+        "................",
+        "................",
+    };
+
+    /// A smiling face.
+    static readonly string[] SatisfactionRows =
+    {
+        "................",
+        ".....######.....",
+        "...##hhhhh###...",
+        "..#hhw######s#..",
+        "..#hw#######s#..",
+        ".#h##kk##kk##s#.",
+        ".#h##kk##kk##s#.",
+        ".#h##########s#.",
+        ".#h#k######k#s#.",
+        ".#h##k####k##s#.",
+        "..#h##kkkk##s#..",
+        "..#hh######ss#..",
+        "...##sssssss#...",
+        ".....######.....",
+        "................",
+        "................",
+    };
+
+    /// An arrow.
+    static readonly string[] MoveRows =
+    {
+        "................",
+        "................",
+        "................",
+        ".........#......",
+        ".........##.....",
+        ".........#h#....",
+        "..########hh#...",
+        "..#hhhhhhhhhw#..",
+        "..#hhhhhhhhh#s..",
+        "..#########h#s..",
+        ".........#h#s...",
+        ".........##s....",
+        ".........#s.....",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A magnifying glass.
+    static readonly string[] SurveyRows =
+    {
+        "................",
+        "....######......",
+        "...#lllll##.....",
+        "..#lwwllll##....",
+        ".#lwllllllll#...",
+        ".#llllllllll#...",
+        ".#llllllllll#...",
+        ".#llllllllll#...",
+        "..#llllllll#s...",
+        "...#llllll#ss...",
+        "....######ssss..",
+        "..........ssggg.",
+        "...........gggg.",
+        "............ggg.",
+        "................",
+        "................",
+    };
+
+    /// A colony dome with its pennant.
+    static readonly string[] ColonizeRows =
+    {
+        "................",
+        ".......g........",
+        ".......gww......",
+        ".......g#ww.....",
+        ".......g........",
+        ".....######.....",
+        "...##llllll##...",
+        "..#llwlllllll#..",
+        "..#lwlll#llll#..",
+        ".#llllll#lllll#.",
+        ".#ll#lllllll#l#.",
+        ".##############.",
+        ".#hhhhhhhhhhhh#.",
+        "..ssssssssssss..",
+        "................",
+        "................",
+    };
+
+    /// A flag.
+    static readonly string[] ClaimRows =
+    {
+        "................",
+        "...g............",
+        "...g#######.....",
+        "...g#hhhhh##....",
+        "...g#hhhh##.....",
+        "...g#hhh##......",
+        "...g#hhhh##.....",
+        "...g#hhhhh##....",
+        "...g#######.....",
+        "...g............",
+        "...g............",
+        "...g............",
+        "..ggg...........",
+        ".ggggg..........",
+        "................",
+        "................",
+    };
+
+    /// A globe with continents.
+    static readonly string[] TerraformRows =
+    {
+        "................",
+        ".....######.....",
+        "...##ss##sss##..",
+        "..#hw##ss#sss##.",
+        "..#h####sssss#..",
+        ".#hh#####sss###.",
+        ".#h####ssss####.",
+        ".#ss###ssss####.",
+        ".#sss##sss#####.",
+        ".#ssss##ss####s.",
+        "..#sss####sss#..",
+        "..#ss#####ssss..",
+        "...##sssss#ss...",
+        ".....######.....",
+        "................",
+        "................",
+    };
+
+    /// A house.
+    static readonly string[] HomeRows =
+    {
+        "................",
+        ".......##.......",
+        "......####......",
+        ".....##hh##.....",
+        "....##hhhh##....",
+        "...##hhhhhh##...",
+        "..##hhhhhhhh##..",
+        ".#############s.",
+        "...#hhhhhhhh#...",
+        "...#hhh##hhh#...",
+        "...#hhhddhhh#...",
+        "...#hhhddhhh#...",
+        "...#hhhddhhh#...",
+        "...##########...",
+        "................",
+        "................",
+    };
+
+    /// A stop square.
+    static readonly string[] StopRows =
+    {
+        "................",
+        "................",
+        "................",
+        "...##########...",
+        "...#hhhhhhhh#...",
+        "...#hw######s...",
+        "...#h#######s...",
+        "...#h#######s...",
+        "...#h#######s...",
+        "...#h#######s...",
+        "...#h#######s...",
+        "...#h#######s...",
+        "...#sssssssss...",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// Pause bars.
+    static readonly string[] PauseRows =
+    {
+        "................",
+        "................",
+        "................",
+        "....###..###....",
+        "....#h#..#h#....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....#hs..#hs....",
+        "....sss..sss....",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A play triangle.
+    static readonly string[] PlayRows =
+    {
+        "................",
+        "................",
+        "................",
+        "....##..........",
+        "....#h##........",
+        "....#hhh##......",
+        "....#hhhhh##....",
+        "....#hhhhhhh##..",
+        "....#hhhhhhss#..",
+        "....#hhhhss##...",
+        "....#hhss##.....",
+        "....#ss##.......",
+        "....s##.........",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// An anchor.
+    static readonly string[] HoldRows =
+    {
+        "................",
+        ".......##.......",
+        "......#..#......",
+        "......#..#......",
+        ".......##.......",
+        ".......##.......",
+        "....########....",
+        ".......##.......",
+        ".......##.......",
+        ".#.....##.....#.",
+        ".##....##....##.",
+        "..##...##...##..",
+        "...###.##.###...",
+        ".....######.....",
+        "................",
+        "................",
+    };
+
+    /// An "i" in a circle.
+    static readonly string[] InfoRows =
+    {
+        "................",
+        ".....######.....",
+        "...##hhhhhh##...",
+        "..#hhhhwwhhhh#..",
+        "..#hhhhwwhhhh#..",
+        ".#hhhhhhhhhhhh#.",
+        ".#hhhhwwwhhhhs#.",
+        ".#hhhhhwwhhhhs#.",
+        ".#hhhhhwwhhhhs#.",
+        ".#hhhhhwwhhhhs#.",
+        "..#hhhwwwwhhs#..",
+        "..#hhhhhhhhss#..",
+        "...##ssssss##...",
+        ".....######.....",
+        "................",
+        "................",
+    };
+
+    /// An upgrade arrow.
+    static readonly string[] RefitRows =
+    {
+        "................",
+        ".......##.......",
+        "......#hh#......",
+        ".....#hhhh#.....",
+        "....#hhwhhh#....",
+        "...#hhhhhhhh#...",
+        "..######hh######",
+        ".......#hh#s....",
+        ".......#hh#s....",
+        ".......#hh#s....",
+        ".......#hh#s....",
+        "................",
+        "...##########...",
+        "...#hhhhhhhh#s..",
+        "...sssssssssss..",
+        "................",
+    };
+
+    /// An explosion.
+    static readonly string[] SelfDestructRows =
+    {
+        "................",
+        ".......#........",
+        "..#....#....#...",
+        "...#..###..#....",
+        "....#######.....",
+        "..###ffffff##...",
+        "...#ffyyyyf#....",
+        ".###fywwwyf###..",
+        "...#fyywyyf#....",
+        "..##ffyyyff##...",
+        "....#ffffff#....",
+        "...#.#####.#....",
+        "..#....#....#...",
+        ".......#........",
+        "................",
+        "................",
+    };
+
+    /// A bin.
+    static readonly string[] ScrapRows =
+    {
+        "................",
+        "......####......",
+        "..############..",
+        "..ssssssssssss..",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "...#h#h##h#h#...",
+        "....########....",
+        "................",
         "................",
         "................",
     };

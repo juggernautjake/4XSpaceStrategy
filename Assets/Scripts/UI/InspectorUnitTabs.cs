@@ -31,9 +31,9 @@ public partial class InspectorWindow
         Stat(card, "Class", () => u.FromDesign
             ? $"{u.designName} <color=#9FB4C8>(design, drawn as {u.Info.name})</color>" : u.Info.name);
         if (u.FromDesign)
-            Stat(card, "Design stats", () => $"HP {u.EffectiveHealth} · Armour {u.Armor} · Attack {u.EffectiveAttack} · " +
-                $"Speed {u.Speed} · Shields {u.MaxShield} · Sensors {u.SensorRange}");
-        Stat(card, "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");
+            Stat(card, "Design stats", () => $"{ResourceIcons.Tag(StatIcon.Hull)}HP {u.EffectiveHealth} · {ResourceIcons.Tag(StatIcon.Armor)}Armour {u.Armor} · {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack} · " +
+                $"{ResourceIcons.Tag(StatIcon.Speed)}Speed {u.Speed} · {ResourceIcons.Tag(StatIcon.Shield)}Shields {u.MaxShield} · {ResourceIcons.Tag(StatIcon.Sensors)}Sensors {u.SensorRange}");
+        Stat(card, ResourceIcons.Tag(StatIcon.Rank) + "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");
 
         // REFIT (2026-12-09): upgrade this ship to the newest version of its design, or another design of
         // the same hull class, at one of your shipyards. One button per option; each says why it can't.
@@ -59,7 +59,7 @@ public partial class InspectorWindow
                         if (um == null) return (false, dd.name);
                         UnitManager.RefitPrice(u, dd, out int cm, out int ce);
                         bool ok = um.CanRefit(u, dd, out string why);
-                        string label = dd.name == u.designName ? $"Refit to latest {dd.name}" : $"Refit to {dd.name}";
+                        string label = dd.name == u.designName ? $"{ResourceIcons.Tag(StatIcon.Refit)}Refit to latest {dd.name}" : $"{ResourceIcons.Tag(StatIcon.Refit)}Refit to {dd.name}";
                         return (ok, ok ? $"{label}  ({ResourceIcons.Tag(ResourceKind.Metal)}{cm} {ResourceIcons.Tag(ResourceKind.Energy)}{ce})" : $"{label} — {why}");
                     });
                 }
@@ -81,13 +81,13 @@ public partial class InspectorWindow
         Bar(p, () =>
         {
             float f = u.HealthFraction;
-            return (f, $"Hull {u.Health:F0} / {u.EffectiveHealth}", Fleets.ConditionColor(f));
+            return (f, $"{ResourceIcons.Tag(StatIcon.Hull)}Hull {u.Health:F0} / {u.EffectiveHealth}", Fleets.ConditionColor(f));
         });
         if (u.MaxShield > 0)
             Bar(p, () =>
             {
                 float f = u.ShieldFraction;
-                return (f, f <= 0.001f ? "Shield DOWN — recharging once out of the fight" : $"Shield {u.Shield:F0} / {u.MaxShield}",
+                return (f, f <= 0.001f ? ResourceIcons.With(StatIcon.Shield, "Shield DOWN — recharging once out of the fight") : $"{ResourceIcons.Tag(StatIcon.Shield)}Shield {u.Shield:F0} / {u.MaxShield}",
                         Shields.BarColour(f));
             });
 
@@ -125,8 +125,8 @@ public partial class InspectorWindow
         }, 26);
         live.Button(surveyBtn, () =>
         {
-            if (!Survey.CanSurvey(u.location, u, out string why)) return (false, $"Survey — {why}");
-            return (true, $"Survey {u.location.name}");
+            if (!Survey.CanSurvey(u.location, u, out string why)) return (false, $"{ResourceIcons.Tag(StatIcon.Survey)}Survey — {why}");
+            return (true, $"{ResourceIcons.Tag(StatIcon.Survey)}Survey {u.location.name}");
         });
 
         var researchBtn = UIFactory.Button(p, "", () =>
@@ -137,10 +137,10 @@ public partial class InspectorWindow
         {
             // Survey owns the rules and answers in words. A research hull may take an UNMAPPED world:
             // it maps it first and then reads it (UnitManager.BeginAction), and the caption says so.
-            if (!Survey.CanDeepSurvey(u.location, u, out string why)) return (false, $"Deep Survey — {why}");
+            if (!Survey.CanDeepSurvey(u.location, u, out string why)) return (false, $"{ResourceIcons.Tag(ResourceKind.Research)}Deep Survey — {why}");
             return (true, u.location.Surveyed
-                ? $"Deep Survey {u.location.name}"
-                : $"Survey + Deep Survey {u.location.name}");
+                ? $"{ResourceIcons.Tag(ResourceKind.Research)}Deep Survey {u.location.name}"
+                : $"{ResourceIcons.Tag(ResourceKind.Research)}Survey + Deep Survey {u.location.name}");
         });
 
         var colonizeBtn = UIFactory.Button(p, "", () =>
@@ -149,12 +149,12 @@ public partial class InspectorWindow
         }, 26);
         live.Button(colonizeBtn, () =>
         {
-            if (!u.Info.canColonize) return (false, "Found Colony — colony ships only");
-            if (u.location == null) return (false, "Found Colony — travel to a world first");
-            if (u.location.owner == FactionManager.Player) return (false, "Found Colony — already yours");
+            if (!u.Info.canColonize) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — colony ships only"));
+            if (u.location == null) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — travel to a world first"));
+            if (u.location.owner == FactionManager.Player) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — already yours"));
             if (u.location.habitability < UnitManager.ColonizeMinHabitability)
-                return (false, $"Found Colony — needs {UnitManager.ColonizeMinHabitability:F0}% hab (this: {u.location.habitability:F0}%)");
-            return (true, $"Found Colony on {u.location.name} (consumes ship)");
+                return (false, $"{ResourceIcons.Tag(StatIcon.Colonize)}Found Colony — needs {UnitManager.ColonizeMinHabitability:F0}% hab (this: {u.location.habitability:F0}%)");
+            return (true, $"{ResourceIcons.Tag(StatIcon.Colonize)}Found Colony on {u.location.name} (consumes ship)");
         });
 
         if (u.Info.canTerraform)
@@ -165,47 +165,47 @@ public partial class InspectorWindow
             }, 26);
             live.Button(tfBtn, () =>
             {
-                if (u.location == null) return (false, "Terraform — travel to a world first");
-                if (u.location.habitability >= Colony.FoundThreshold) return (false, "Terraform — already habitable");
-                if (!Colony.CanReachLivable(u.location)) return (false, "Terraform — can't be made livable yet");
-                return (true, $"Terraform {u.location.name}");
+                if (u.location == null) return (false, ResourceIcons.With(StatIcon.Terraform, "Terraform — travel to a world first"));
+                if (u.location.habitability >= Colony.FoundThreshold) return (false, ResourceIcons.With(StatIcon.Terraform, "Terraform — already habitable"));
+                if (!Colony.CanReachLivable(u.location)) return (false, ResourceIcons.With(StatIcon.Terraform, "Terraform — can't be made livable yet"));
+                return (true, $"{ResourceIcons.Tag(StatIcon.Terraform)}Terraform {u.location.name}");
             });
         }
 
         var row = UIFactory.NewUI(p, "Row"); UIFactory.AddLayout(row, 28);
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-        UIFactory.Button(row.transform, "Send…", () =>
+        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Move) + "Send…", () =>
         {
             var fleet = new List<Unit>();
             foreach (var s in UnitSelection.Selected) if (s.location != null || s.inSpace) fleet.Add(s);
             if (fleet.Count == 0 && (u.location != null || u.inSpace)) fleet.Add(u);
             FleetMovementController.Instance?.Arm(fleet);
         }, 26);
-        var homeBtn = UIFactory.Button(row.transform, "Return Home", () =>
+        var homeBtn = UIFactory.Button(row.transform, ResourceIcons.With(StatIcon.Home, "Return Home"), () =>
         {
             UnitManager.Instance?.SendUnitsHome(new List<Unit> { u });
         }, 26);
-        live.Button(homeBtn, () => (u.location != UnitManager.Instance?.HomePlanet, "Return Home"));
+        live.Button(homeBtn, () => (u.location != UnitManager.Instance?.HomePlanet, ResourceIcons.With(StatIcon.Home, "Return Home")));
 
         // Where it is, so you can jump to the world it's sitting at.
         var locBtn = UIFactory.Button(p, "", () => { if (u.location != null) PlanetUI.Instance?.Show(u.location); }, 24);
         live.Button(locBtn, () => u.location != null
-            ? (true, $"Inspect {u.location.name} »")
-            : (false, u.inSpace ? "Holding position in deep space" : "In transit"));
+            ? (true, $"{ResourceIcons.Tag(StatIcon.Info)}Inspect {u.location.name} »")
+            : (false, u.inSpace ? ResourceIcons.With(StatIcon.Hold, "Holding position in deep space") : ResourceIcons.With(StatIcon.Move, "In transit")));
 
         // Disposal.
         Header(p, "DISPOSE");
         var row2 = UIFactory.NewUI(p, "Row2"); UIFactory.AddLayout(row2, 28);
         var h2 = row2.AddComponent<HorizontalLayoutGroup>();
         h2.spacing = 6; h2.childControlWidth = true; h2.childControlHeight = true; h2.childForceExpandWidth = true;
-        var sd = UIFactory.Button(row2.transform, "Self-Destruct", () => { UnitManager.Instance?.DestroyUnit(u, false); Hide(); }, 26);
+        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { UnitManager.Instance?.DestroyUnit(u, false); Hide(); }, 26);
         var sdc = sd.colors; sdc.normalColor = new Color(0.4f, 0.15f, 0.15f); sdc.highlightedColor = sdc.normalColor; sdc.selectedColor = sdc.normalColor; sd.colors = sdc;
         var scrapBtn = UIFactory.Button(row2.transform, "", () => { UnitManager.Instance?.DestroyUnit(u, true); Hide(); }, 26);
         live.Button(scrapBtn, () =>
         {
             bool can = UnitManager.Instance != null && UnitManager.Instance.CanScrap(u);
-            return (can, can ? "Scrap (recover 20-30%)" : "Scrap — only at a world you hold");
+            return (can, can ? ResourceIcons.With(StatIcon.Scrap, "Scrap (recover 20-30%)") : ResourceIcons.With(StatIcon.Scrap, "Scrap — only at a world you hold"));
         });
     }
 
@@ -251,8 +251,8 @@ public partial class InspectorWindow
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
         var pauseBtn = UIFactory.Button(row.transform, "", () => UnitManager.Instance?.SetPaused(u, !u.queuePaused), 26);
-        live.Button(pauseBtn, () => (true, u.queuePaused ? "Resume Queue" : "Pause Queue"));
-        UIFactory.Button(row.transform, "Stop All", () => { UnitManager.Instance?.StopAll(u); lastSig = null; }, 26);
+        live.Button(pauseBtn, () => (true, u.queuePaused ? ResourceIcons.With(StatIcon.Play, "Resume Queue") : ResourceIcons.With(StatIcon.Pause, "Pause Queue")));
+        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Stop) + "Stop All", () => { UnitManager.Instance?.StopAll(u); lastSig = null; }, 26);
 
         int count = u.orders != null ? u.orders.Count : 0;
         if (count == 0) { Note(p, "No orders queued. The ship is following its class default."); return; }
@@ -266,7 +266,7 @@ public partial class InspectorWindow
             live.Text(t, () =>
             {
                 string tag = idx == 0 ? "<color=#4DFF6E>» now</color>" : $"<color=#9FB4C8>{idx}.</color>";
-                return $"{tag}  {o.Describe()}";
+                return $"{tag}  {ResourceIcons.OrderTag(o.kind)}{o.Describe()}";
             });
             UIFactory.Button(card, "Remove", () => { UnitManager.Instance?.RemoveOrder(u, idx); lastSig = null; }, 22);
         }
@@ -280,15 +280,15 @@ public partial class InspectorWindow
 
         Header(p, "COMBAT & MOVEMENT");
         var card = Card(p);
-        Stat(card, "Health", () => u.EffectiveHealth.ToString());
-        Stat(card, "Shield", () => u.MaxShield > 0
+        Stat(card, ResourceIcons.Tag(StatIcon.Hull) + "Health", () => u.EffectiveHealth.ToString());
+        Stat(card, ResourceIcons.Tag(StatIcon.Shield) + "Shield", () => u.MaxShield > 0
             ? $"{u.MaxShield}  <color=#9FB4C8>(regen {Shields.RegenPerSecond * 100f:F0}%/day after {Shields.RegenDelay:F0} quiet days)</color>"
             : "<color=#9FB4C8>none</color>");
-        Stat(card, "Armor", () => u.Armor.ToString());
-        Stat(card, "Attack", () => u.EffectiveAttack.ToString());
-        Stat(card, "Speed", () => u.Speed.ToString());
-        Stat(card, "Research", () => u.EffectiveResearch.ToString());
-        Stat(card, "Range", () =>
+        Stat(card, ResourceIcons.Tag(StatIcon.Armor) + "Armor", () => u.Armor.ToString());
+        Stat(card, ResourceIcons.Tag(StatIcon.Attack) + "Attack", () => u.EffectiveAttack.ToString());
+        Stat(card, ResourceIcons.Tag(StatIcon.Speed) + "Speed", () => u.Speed.ToString());
+        Stat(card, ResourceIcons.Tag(ResourceKind.Research) + "Research", () => u.EffectiveResearch.ToString());
+        Stat(card, ResourceIcons.Tag(StatIcon.Reach) + "Range", () =>
         {
             float er = UnitManager.Instance != null ? UnitManager.Instance.EffectiveRange(u) : info.range;
             return (info.range <= 0 || er >= float.MaxValue) ? "unlimited" : $"{er:F0}  <color=#9FB4C8>(base {info.range})</color>";
@@ -296,16 +296,16 @@ public partial class InspectorWindow
 
         Header(p, "SERVICE RECORD");
         var rec = Card(p);
-        Stat(rec, "Rank", () => $"<color=#FFD24D>{u.RankName}</color>");
+        Stat(rec, ResourceIcons.Tag(StatIcon.Rank) + "Rank", () => $"<color=#FFD24D>{u.RankName}</color>");
         Stat(rec, "Experience", () => $"{u.experience:F0} XP");
         Stat(rec, "Worlds visited", () => u.worldsExplored.ToString());
-        Stat(rec, "Time in service", () => $"{GameCalendar.Duration(u.serviceTime)}");
+        Stat(rec, ResourceIcons.Tag(StatIcon.Time) + "Time in service", () => $"{GameCalendar.Duration(u.serviceTime)}");
 
         Header(p, "CLASS");
         var cls = Card(p);
         Stat(cls, "Build cost", () => $"{ResourceIcons.Tag(ResourceKind.Metal)}{ColonyManager.DiscCost(info.costMetal)} {ResourceIcons.Tag(ResourceKind.Energy)}{ColonyManager.DiscCost(info.costEnergy)}");
         Stat(cls, "Build power", () => $"{info.buildPower}");
-        Stat(cls, "Build time", () => $"{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}");
+        Stat(cls, ResourceIcons.Tag(StatIcon.Time) + "Build time", () => $"{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}");
         Note(cls, info.description);
     }
 

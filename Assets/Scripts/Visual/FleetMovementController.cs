@@ -295,7 +295,7 @@ public class FleetMovementController : MonoBehaviour
         var options = new List<ContextMenu.Option>();
 
         options.Add(new ContextMenu.Option(
-            $"Concentrate fire: {shooters.Count} ship(s) on {target.name}",
+            $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: {shooters.Count} ship(s) on {target.name}",
             () => CombatOrders.FocusSelection(shooters, target)));
 
         // The squadron, when the selection is all of one and there is more of it than is selected.
@@ -305,7 +305,7 @@ public class FleetMovementController : MonoBehaviour
             int n = ControlGroups.Members(g).Count;
             if (n > shooters.Count)
                 options.Add(new ContextMenu.Option(
-                    $"Concentrate fire: all of {Squadrons.NameOf(g)} ({n} ships)",
+                    $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: all of {Squadrons.NameOf(g)} ({n} ships)",
                     () => CombatOrders.FocusSquadron(g, target)));
 
             int f = Fleets.FleetOf(g);
@@ -314,14 +314,14 @@ public class FleetMovementController : MonoBehaviour
                 int fn = Fleets.Ships(f).Count;
                 if (fn > n)
                     options.Add(new ContextMenu.Option(
-                        $"Concentrate fire: all of {Fleets.NameOf(f)} ({fn} ships)",
+                        $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: all of {Fleets.NameOf(f)} ({fn} ships)",
                         () => CombatOrders.FocusFleet(f, target)));
             }
         }
 
         // Closing on it is a MOVE, not an attack — combat starts on its own once they are in range.
         // Stopping short by a squadron's engagement standoff rather than flying into the hull.
-        options.Add(new ContextMenu.Option($"Move to engage {target.name}", () =>
+        options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Attack)}Move to engage {target.name}", () =>
         {
             var mgr = UnitManager.Instance;
             if (mgr == null) return;
@@ -341,8 +341,8 @@ public class FleetMovementController : MonoBehaviour
         // how badly hurt. A player deciding where to concentrate is choosing between targets, and the
         // one already at 20% hull is usually the answer.
         NotificationManager.Instance?.Push($"{target.name}",
-            $"{owner} {what} — hull {target.HealthFraction * 100f:F0}%, " +
-            $"attack {target.EffectiveAttack}, armour {target.Armor}.",
+            $"{owner} {what} — {ResourceIcons.Tag(StatIcon.Hull)}hull {target.HealthFraction * 100f:F0}%, " +
+            $"{ResourceIcons.Tag(StatIcon.Attack)}attack {target.EffectiveAttack}, {ResourceIcons.Tag(StatIcon.Armor)}armour {target.Armor}.",
             null, NotifKind.Info);
         return true;
     }
@@ -414,9 +414,9 @@ public class FleetMovementController : MonoBehaviour
             bool reach = mgr == null || mgr.CanReachBody(group, body, out _);
             var options = new List<ContextMenu.Option>();
             if (reach)
-                options.Add(new ContextMenu.Option($"{verb}: move to {body.name}", () => mgr?.IssueMove(group, body, queue)));
+                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}", () => mgr?.IssueMove(group, body, queue)));
             else
-                options.Add(new ContextMenu.Option($"Out of range — {body.name}",
+                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Reach)}Out of range — {body.name}",
                     () => NotificationManager.Instance?.Push($"Out of range — {body.name}",
                         "Your fleet can't reach it yet. Upgrade drives or build a relay to extend your range.", null, NotifKind.Danger)));
             bool canSurvey = reach && !body.Surveyed && Any(group, u => u.Info.canExplore);
@@ -429,10 +429,10 @@ public class FleetMovementController : MonoBehaviour
             // still has the final say on feasibility when the ship arrives.
             bool canTerraform = reach && body.type != CelestialBodyType.GasGiant && !body.terraforming &&
                                 Any(group, u => u.Info.canTerraform);
-            if (canSurvey) options.Add(new ContextMenu.Option($"{verb}: survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Survey, body, queue)));
-            if (canResearch) options.Add(new ContextMenu.Option($"{verb}: deep survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Research, body, queue)));
-            if (canColonize) options.Add(new ContextMenu.Option($"{verb}: colonize {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Colonize, body, queue)));
-            if (canTerraform) options.Add(new ContextMenu.Option($"{verb}: terraform {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Terraform, body, queue)));
+            if (canSurvey) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Survey)}{verb}: survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Survey, body, queue)));
+            if (canResearch) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(ResourceKind.Research)}{verb}: deep survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Research, body, queue)));
+            if (canColonize) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Colonize)}{verb}: colonize {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Colonize, body, queue)));
+            if (canTerraform) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Terraform)}{verb}: terraform {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Terraform, body, queue)));
             options.Add(new ContextMenu.Option("Cancel", () => TargetIndicator.Instance?.Hide()));
             ContextMenu.Instance?.Show(mp, options);
         }
@@ -447,10 +447,10 @@ public class FleetMovementController : MonoBehaviour
                 // Inside a planet's orbital field the point IS that planet's orbit, and the menu says so.
                 var orbitOf = ZoomFieldRules.HostAt(pt);
                 string where = orbitOf != null ? $"move into {orbitOf.name}'s orbit" : "move here (deep space)";
-                opts.Add(new ContextMenu.Option($"{verb}: {where}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
             }
             else
-                opts.Add(new ContextMenu.Option("Out of range — deep space",
+                opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Reach) + "Out of range — deep space",
                     () => NotificationManager.Instance?.Push("Out of range",
                         "Your fleet can't reach that far yet. Upgrade drives or build a relay.", null, NotifKind.Danger)));
             opts.Add(new ContextMenu.Option("Cancel", () => TargetIndicator.Instance?.Hide()));
@@ -557,7 +557,7 @@ public class FleetMovementController : MonoBehaviour
             var u = token.Unit;
             opts.Add(Focus($"Focus on {u.name}", hit.collider.transform, 3f));
             opts.Add(new ContextMenu.Option($"Select {u.name}", () => UnitSelection.SelectOnly(u)));
-            opts.Add(new ContextMenu.Option("Ship info", () =>
+            opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Info) + "Ship info", () =>
                 InspectorWindow.Instance?.Inspect(InspectorTarget.Of(u), resetTrail: true)));
         }
         else if (hit.collider.GetComponent<PlanetClick>() is PlanetClick pc && pc.data != null)
@@ -572,16 +572,16 @@ public class FleetMovementController : MonoBehaviour
             // Claiming is the one action worth offering straight off the map — it's the thing you do to a
             // world you just found, and it's a single click that would otherwise mean opening a panel.
             if (Claim.CanClaim(b, out string whyClaim))
-                opts.Add(new ContextMenu.Option($"Claim ({Claim.BeaconMetal(b)}m {Claim.BeaconEnergy(b)}e)",
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Claim ({ResourceIcons.Price(Claim.BeaconMetal(b), Claim.BeaconEnergy(b))})",
                     () => Claim.DoClaim(b)));
             else if (!Claim.IsMine(b) && b.owner == null)
-                opts.Add(new ContextMenu.Option($"Can't claim — {whyClaim}", null, false));
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Can't claim — {whyClaim}", null, false));
         }
         else if (hit.collider.GetComponent<StarInteraction>() is StarInteraction si && si.star != null)
         {
             var s = si.star; var sys = si.system;
             opts.Add(Focus($"Focus on {s.name}", hit.collider.transform, hit.collider.transform.lossyScale.x));
-            opts.Add(new ContextMenu.Option($"{s.name} info", () =>
+            opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Info)}{s.name} info", () =>
                 InspectorWindow.Instance?.Inspect(InspectorTarget.Of(s, sys), resetTrail: true)));
             if (sys != null)
                 opts.Add(new ContextMenu.Option($"Focus system {sys.name}", () => GameManager.Instance?.SetFocus(sys)));
@@ -607,7 +607,7 @@ public class FleetMovementController : MonoBehaviour
             }));
             if (pu.owner == FactionManager.Player)
                 opts.Add(new ContextMenu.Option($"Select {pu.name}", () => UnitSelection.SelectOnly(pu)));
-            opts.Add(new ContextMenu.Option("Ship info", () =>
+            opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Info) + "Ship info", () =>
             {
                 if (InspectorWindow.Instance != null) InspectorWindow.Instance.Inspect(InspectorTarget.Of(pu), resetTrail: true);
             }));
@@ -622,17 +622,17 @@ public class FleetMovementController : MonoBehaviour
                 if (PlanetViewWindow.Instance != null) PlanetViewWindow.Instance.ShowFor(pb);
             }));
             if (Claim.CanClaim(pb, out string whyNot))
-                opts.Add(new ContextMenu.Option($"Claim ({Claim.BeaconMetal(pb)}m {Claim.BeaconEnergy(pb)}e)",
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Claim ({ResourceIcons.Price(Claim.BeaconMetal(pb), Claim.BeaconEnergy(pb))})",
                     () => Claim.DoClaim(pb)));
             else if (!Claim.IsMine(pb) && pb.owner == null)
-                opts.Add(new ContextMenu.Option($"Can't claim — {whyNot}", null, false));
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Can't claim — {whyNot}", null, false));
         }
         else if (pick.kind == MapPickKind.Star && pick.star != null && pick.star.star != null)
         {
             var ps = pick.star.star; var psys = pick.star.system;
             Transform pst = pick.star.transform;
             opts.Add(Focus($"Focus on {ps.name}", pst, pst.lossyScale.x));
-            opts.Add(new ContextMenu.Option($"{ps.name} info", () =>
+            opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Info)}{ps.name} info", () =>
             {
                 if (InspectorWindow.Instance != null) InspectorWindow.Instance.Inspect(InspectorTarget.Of(ps, psys), resetTrail: true);
             }));

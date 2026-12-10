@@ -156,8 +156,8 @@ public class FleetRosterPanel : MonoBehaviour
                Fleets.ConditionOf(members),
                $"{Squadrons.NameOf(g)} — {members.Count} ship(s).\n" +
                $"Formation: {o.formation}\nProtocol: {o.protocol}\n\n" +
-               $"Attack {st.attack} · hull {st.hull:F0}/{st.hullMax:F0}\n" +
-               $"Speed {st.speed} (slowest ship) · range {range} (shortest)\n" +
+               $"{ResourceIcons.Tag(StatIcon.Attack)}Attack {st.attack} · {ResourceIcons.Tag(StatIcon.Hull)}hull {st.hull:F0}/{st.hullMax:F0}\n" +
+               $"{ResourceIcons.Tag(StatIcon.Speed)}Speed {st.speed} (slowest ship) · {ResourceIcons.Tag(StatIcon.Reach)}range {range} (shortest)\n" +
                (st.pacer != null
                    ? $"<color=#FFBF4D>{st.pacer.name} is holding it to {st.speed}; the rest would " +
                      $"make {st.packSpeed}.</color>\n"
@@ -174,14 +174,14 @@ public class FleetRosterPanel : MonoBehaviour
             var ship = u;
             var focus = CombatOrders.FocusFor(ship);
             string orders =
-                (focus != null ? $"\n<color=#FF8A7A>Concentrating fire on {focus.name}</color>" : "") +
-                (CombatOrders.Holding(ship) ? "\n<color=#FFBF4D>Holding position</color>" : "");
+                (focus != null ? $"\n{ResourceIcons.Tag(StatIcon.Accuracy)}<color=#FF8A7A>Concentrating fire on {focus.name}</color>" : "") +
+                (CombatOrders.Holding(ship) ? $"\n{ResourceIcons.Tag(StatIcon.Hold)}<color=#FFBF4D>Holding position</color>" : "");
 
             AddRow(indent + 1, ship.name, 0, ship.HealthFraction,
                    $"{ship.name} — {ship.Info.name}\n" +
-                   $"Hull {ship.Health:F0} / {ship.EffectiveHealth}\n" +
-                   (ship.MaxShield > 0 ? $"Shield {ship.Shield:F0} / {ship.MaxShield}\n" : "") +
-                   $"Rank {ship.RankName}{orders}\n\n" +
+                   $"{ResourceIcons.Tag(StatIcon.Hull)}Hull {ship.Health:F0} / {ship.EffectiveHealth}\n" +
+                   (ship.MaxShield > 0 ? $"{ResourceIcons.Tag(StatIcon.Shield)}Shield {ship.Shield:F0} / {ship.MaxShield}\n" : "") +
+                   $"{ResourceIcons.Tag(StatIcon.Rank)}Rank {ship.RankName}{orders}\n\n" +
                    Magazines.SupplyReport(ship) +
                    "\n\nClick to select and open its panel.",
                    () => { UnitSelection.SelectOnly(ship); UnitInfoPanel.Instance?.Show(ship); },

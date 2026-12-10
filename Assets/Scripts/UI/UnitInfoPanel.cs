@@ -124,14 +124,14 @@ public class UnitInfoPanel : MonoBehaviour
         // they do it now. (Right-clicking the map with Ctrl also queues.)
         queueModeToggle = UIFactory.Toggle(content, "Queue mode (add to end instead of doing now)", false, null);
 
-        surveyBtn = UIFactory.Button(content, "Survey / Collect Samples", DoSurvey, 28);
+        surveyBtn = UIFactory.Button(content, ResourceIcons.Tag(StatIcon.Survey) + "Survey / Collect Samples", DoSurvey, 28);
         // "Deep Survey", not "Research Here": it is the second half of the survey ladder — the surface
         // pass any explorer can fly, then the long landing a research ship makes on top of it.
-        researchBtn = UIFactory.Button(content, "Deep Survey", DoResearch, 28);
+        researchBtn = UIFactory.Button(content, ResourceIcons.With(ResourceKind.Research, "Deep Survey"), DoResearch, 28);
         researchLabel = researchBtn.GetComponentInChildren<TMP_Text>();
-        colonizeBtn = UIFactory.Button(content, "Found Colony", DoColonize, 28);
+        colonizeBtn = UIFactory.Button(content, ResourceIcons.Tag(StatIcon.Colonize) + "Found Colony", DoColonize, 28);
         colonizeLabel = colonizeBtn.GetComponentInChildren<TMP_Text>();
-        terraformBtn = UIFactory.Button(content, "Terraform", DoTerraform, 28);
+        terraformBtn = UIFactory.Button(content, ResourceIcons.Tag(StatIcon.Terraform) + "Terraform", DoTerraform, 28);
         terraformLabel = terraformBtn.GetComponentInChildren<TMP_Text>();
 
         var row = UIFactory.NewUI(content, "Row"); UIFactory.AddLayout(row, 30);
@@ -139,16 +139,16 @@ public class UnitInfoPanel : MonoBehaviour
         // TWO ways to send, because they answer different situations. "Send…" arms click-to-target and
         // is the fast one when the destination is on screen. "Send to…" lists everywhere you have
         // actually charted, which is the only workable route to a world three systems over.
-        UIFactory.Button(row.transform, "Send…", DoSend, 28);
-        UIFactory.Button(row.transform, "Send to…", DoSendTo, 28);
-        returnBtn = UIFactory.Button(row.transform, "Return Home", DoReturn, 28);
+        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Move) + "Send…", DoSend, 28);
+        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Move) + "Send to…", DoSendTo, 28);
+        returnBtn = UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Home) + "Return Home", DoReturn, 28);
 
         // Queue controls + a live list of queued orders (each removable).
         var qrow = UIFactory.NewUI(content, "QueueRow"); UIFactory.AddLayout(qrow, 30);
         var qh = qrow.AddComponent<HorizontalLayoutGroup>(); qh.spacing = 6; qh.childControlWidth = true; qh.childControlHeight = true; qh.childForceExpandWidth = true;
-        pauseBtn = UIFactory.Button(qrow.transform, "Pause Queue", TogglePause, 28);
+        pauseBtn = UIFactory.Button(qrow.transform, ResourceIcons.With(StatIcon.Pause, "Pause Queue"), TogglePause, 28);
         pauseLabel = pauseBtn.GetComponentInChildren<TMP_Text>();
-        UIFactory.Button(qrow.transform, "Stop All", DoStop, 28);
+        UIFactory.Button(qrow.transform, ResourceIcons.Tag(StatIcon.Stop) + "Stop All", DoStop, 28);
 
         queueHeader = UIFactory.Label(content, "Orders", UITheme.SmallSize, UITheme.Accent, 16);
         var qholder = UIFactory.NewUI(content, "QueueHolder").GetComponent<RectTransform>();
@@ -157,9 +157,9 @@ public class UnitInfoPanel : MonoBehaviour
 
         var row2 = UIFactory.NewUI(content, "Row2"); UIFactory.AddLayout(row2, 30);
         var h2 = row2.AddComponent<HorizontalLayoutGroup>(); h2.spacing = 6; h2.childControlWidth = true; h2.childControlHeight = true; h2.childForceExpandWidth = true;
-        var sd = UIFactory.Button(row2.transform, "Self-Destruct", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, false); root.SetActive(false); } }, 28);
+        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, false); root.SetActive(false); } }, 28);
         var sdc = sd.colors; sdc.normalColor = new Color(0.4f, 0.15f, 0.15f); sd.colors = sdc;
-        scrapBtn = UIFactory.Button(row2.transform, "Scrap (20-30%)", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, true); root.SetActive(false); } }, 28);
+        scrapBtn = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.Scrap) + "Scrap (20-30%)", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, true); root.SetActive(false); } }, 28);
 
         root.SetActive(false);
     }
@@ -201,7 +201,7 @@ public class UnitInfoPanel : MonoBehaviour
         float hf = u.HealthFraction;
         hullFill.rectTransform.anchorMax = new Vector2(hf, 1f);
         hullFill.color = Fleets.ConditionColor(hf);
-        hullLabel.text = $"Hull {u.Health:F0}/{u.EffectiveHealth}";
+        hullLabel.text = $"{ResourceIcons.Tag(StatIcon.Hull)}Hull {u.Health:F0}/{u.EffectiveHealth}";
 
         bool shielded = u.MaxShield > 0;
         if (shieldHalf != null && shieldHalf.activeSelf != shielded) shieldHalf.SetActive(shielded);
@@ -209,7 +209,7 @@ public class UnitInfoPanel : MonoBehaviour
         float sf = u.ShieldFraction;
         shieldFill.rectTransform.anchorMax = new Vector2(sf, 1f);
         shieldFill.color = Shields.BarColour(sf);
-        shieldLabel.text = sf <= 0.001f ? "Shield DOWN" : $"Shield {u.Shield:F0}/{u.MaxShield}";
+        shieldLabel.text = sf <= 0.001f ? ResourceIcons.With(StatIcon.Shield, "Shield DOWN") : $"{ResourceIcons.Tag(StatIcon.Shield)}Shield {u.Shield:F0}/{u.MaxShield}";
     }
 
     public void Show(Unit u)
@@ -389,14 +389,14 @@ public class UnitInfoPanel : MonoBehaviour
                     Magazines.MountAmmo(u, k, out float have, out float full);
                     int left = Mathf.FloorToInt(have);
                     string col = left <= 0 ? "#FF6A5C" : (have < full * 0.25f ? "#FFBF4D" : "#D9E6F2");
-                    armsLine += $"\n  {w.name}  <color={col}>{left}/{Mathf.FloorToInt(full)}</color>";
+                    armsLine += $"\n  {ResourceIcons.Tag(ResourceIcons.For(w.cls))}{w.name}  <color={col}>{left}/{Mathf.FloorToInt(full)}</color>";
                 }
                 else
                 {
-                    armsLine += $"\n  {w.name}  <color=#7FA9D4>reactor</color>";
+                    armsLine += $"\n  {ResourceIcons.Tag(ResourceIcons.For(w.cls))}{w.name}  <color=#7FA9D4>reactor</color>";
                 }
             }
-            armsLine += $"\n  Capacitor <color=#7FA9D4>{Magazines.EnergyFraction(u) * 100f:F0}%</color>";
+            armsLine += $"\n  {ResourceIcons.Tag(ResourceKind.Energy)}Capacitor <color=#7FA9D4>{Magazines.EnergyFraction(u) * 100f:F0}%</color>";
             if (Magazines.Resupplying(u)) armsLine += "   <color=#4DFF6E>rearming</color>";
             else if (Magazines.CarriesOrdnance(u) && Magazines.AmmoFraction(u) <= 0.001f)
                 armsLine += "   <color=#FF6A5C>out of ordnance — return to a colony, station or carrier</color>";
@@ -408,17 +408,17 @@ public class UnitInfoPanel : MonoBehaviour
             // says something.
             var focus = CombatOrders.FocusFor(u);
             if (focus != null)
-                armsLine += $"\n  <color=#FF8A7A>Concentrating fire on {focus.name}</color>";
+                armsLine += $"\n  {ResourceIcons.Tag(StatIcon.Accuracy)}<color=#FF8A7A>Concentrating fire on {focus.name}</color>";
             if (CombatOrders.Holding(u))
-                armsLine += "\n  <color=#FFBF4D>Holding position</color> — its squadron will not move it";
+                armsLine += $"\n  {ResourceIcons.Tag(StatIcon.Hold)}<color=#FFBF4D>Holding position</color> — its squadron will not move it";
         }
 
         body.text =
             $"<b>{u.Info.name}</b>  ·  <color=#FFD24D>{u.RankName}</color>\n" +
             $"Owner: <color={ownerHex}>{FactionManager.OwnerName(u.owner)}</color>\n" +
-            $"Health {u.EffectiveHealth}  Armor {u.Armor}  Speed {u.Speed}  Range {rangeStr}\n" +
-            $"Research {u.EffectiveResearch}  Attack {u.EffectiveAttack}{armsLine}\n" +
-            $"XP {u.experience:F0}  Worlds {u.worldsExplored}{structLine}\n\n" +
+            $"{ResourceIcons.Tag(StatIcon.Hull)}Health {u.EffectiveHealth}  {ResourceIcons.Tag(StatIcon.Armor)}Armor {u.Armor}  {ResourceIcons.Tag(StatIcon.Speed)}Speed {u.Speed}  {ResourceIcons.Tag(StatIcon.Reach)}Range {rangeStr}\n" +
+            $"{ResourceIcons.Tag(ResourceKind.Research)}Research {u.EffectiveResearch}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack}{armsLine}\n" +
+            $"{ResourceIcons.Tag(StatIcon.Rank)}XP {u.experience:F0}  {ResourceIcons.Tag(StatIcon.Survey)}Worlds {u.worldsExplored}{structLine}\n\n" +
             $"<color=#8FD0FF>Task:</color> {task}{queueLine}{sampleLine}";
 
         // Button availability. In Queue mode the target is the ship's last queued destination (so you
@@ -433,14 +433,14 @@ public class UnitInfoPanel : MonoBehaviour
         researchBtn.interactable = t != null && u.Info.canResearch && (q || canDeep);
         if (researchLabel != null)
         {
-            if (t == null) researchLabel.text = "Deep Survey";
-            else if (t.deepProgress >= 1f) researchLabel.text = "Fully studied";
-            else if (!t.Surveyed && u.Info.canExplore && u.Info.canResearch) researchLabel.text = "Survey + Deep Survey";
-            else researchLabel.text = t.deepProgress > 0f ? $"Deep Survey ({t.deepProgress * 100f:F0}%)" : "Deep Survey";
+            if (t == null) researchLabel.text = ResourceIcons.With(ResourceKind.Research, "Deep Survey");
+            else if (t.deepProgress >= 1f) researchLabel.text = ResourceIcons.With(ResourceKind.Research, "Fully studied");
+            else if (!t.Surveyed && u.Info.canExplore && u.Info.canResearch) researchLabel.text = ResourceIcons.With(ResourceKind.Research, "Survey + Deep Survey");
+            else researchLabel.text = t.deepProgress > 0f ? $"{ResourceIcons.Tag(ResourceKind.Research)}Deep Survey ({t.deepProgress * 100f:F0}%)" : ResourceIcons.With(ResourceKind.Research, "Deep Survey");
         }
         returnBtn.interactable = u.location != null && u.location != UnitManager.Instance?.HomePlanet;
         scrapBtn.interactable = UnitManager.Instance != null && UnitManager.Instance.CanScrap(u);
-        if (pauseLabel != null) pauseLabel.text = u.queuePaused ? "Resume Queue" : "Pause Queue";
+        if (pauseLabel != null) pauseLabel.text = u.queuePaused ? ResourceIcons.With(StatIcon.Play, "Resume Queue") : ResourceIcons.With(StatIcon.Pause, "Pause Queue");
 
         UpdateColonizeButton(u, t);
 
@@ -453,7 +453,7 @@ public class UnitInfoPanel : MonoBehaviour
             else if (t.habitability >= Colony.FoundThreshold) tr = "already habitable";
             else if (!Colony.CanReachLivable(t)) tr = "can't be made livable";
             terraformBtn.interactable = tr == null;
-            if (terraformLabel != null) terraformLabel.text = tr == null ? $"Terraform {t.name}" : $"Terraform — {tr}";
+            if (terraformLabel != null) terraformLabel.text = tr == null ? $"{ResourceIcons.Tag(StatIcon.Terraform)}Terraform {t.name}" : $"{ResourceIcons.Tag(StatIcon.Terraform)}Terraform — {tr}";
         }
 
         RefreshQueue(u);
@@ -472,7 +472,7 @@ public class UnitInfoPanel : MonoBehaviour
 
         colonizeBtn.interactable = reason == null;
         if (colonizeLabel != null)
-            colonizeLabel.text = reason == null ? "Found Colony (consumes ship)" : $"Found Colony — {reason}";
+            colonizeLabel.text = reason == null ? ResourceIcons.With(StatIcon.Colonize, "Found Colony (consumes ship)") : $"{ResourceIcons.Tag(StatIcon.Colonize)}Found Colony — {reason}";
     }
 
     // Rebuilds the visible order list only when it actually changes (so it's not recreated per frame).
@@ -503,7 +503,7 @@ public class UnitInfoPanel : MonoBehaviour
             hl.spacing = 4; hl.childControlWidth = true; hl.childControlHeight = true; hl.childForceExpandWidth = false;
 
             string tag = i == 0 ? "<color=#4DFF6E>»</color>" : $"{i}.";
-            var lbl = UIFactory.Text(rowGo.transform, $"{tag} {o.Describe()}", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
+            var lbl = UIFactory.Text(rowGo.transform, $"{tag} {ResourceIcons.OrderTag(o.kind)}{o.Describe()}", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
             var le = lbl.gameObject.AddComponent<LayoutElement>(); le.flexibleWidth = 1;
 
             var rm = UIFactory.Button(rowGo.transform, "X", () => UnitManager.Instance?.RemoveOrder(current, idx), 22);

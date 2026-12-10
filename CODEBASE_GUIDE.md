@@ -1058,11 +1058,36 @@ Button, Toggle, LabeledSlider, Slider, InputField, ScrollView`, plus `Stretch/Ad
 ### ResourceIcons.cs + ResourceMapMarkers.cs  *(the resource symbols, 2026-12-09)*
 **One icon and ONE signature colour per resource, used everywhere.** `enum ResourceKind` and its colours:
 Metal steel-grey ingot `B8C6D4` · Energy yellow bolt `FFD23F` · Water blue droplet `4FB3FF` · Food green wheat
-`72D94A` · Research lavender flask `C29BFF` · Industry orange gear `FF8A3D` · Labor tan hard-hat worker `E8B57E` ·
+`72D94A` · Research lavender flask `C29BFF` · Industry orange gear `FF8A3D` · Labor tan sledge hammer `E8B57E` (grey head, tan handle) ·
 Storage brown crate `C79A5E` · Population rose two-people `FF9FC6` · PowerDraw amber plug `E9C13A` · research pools
 Physics blue atom `5AB4FF` · Society green book `5AD88C` · Engineering orange spanner `FFAA4D` (= `GameHUD.PoolHex`).
+- **`enum StatIcon` (2026-12-09, same sprite asset, stored after the resources so every resource name/tag is
+  unchanged):** stats — Attack crossed swords `F25A4A` · Hull heart `FF5468` · Armor riveted plate `86A9D6` · Shield
+  hollow energy shield `4FE3FF` · Speed double chevron `7DE85A` · Evasion arc over a shot `B5EE7A` · Reach (travel
+  range) map pin + dotted route `4FD6A4` · WeaponRange span bar `FFA54A` · Accuracy crosshair `FF7A45` · Sensors eye
+  `6FE3D2`; weapon kinds — PointDefense turret + flak burst `5FCFD8` · Laser beam emitter `FF5CD6` · Plasma bolt
+  `B8FF4A` · Kinetic shell `DDA645` · Missile `FF8C42` · Torpedo `E8643C` · Fighter (hangar) delta jet `FFC05A` ·
+  Bombard falling bomb `D27A44` · PlanetBuster cracked world `E0448C`; readouts — Supply jerry can `C9C25A` · Time
+  clock `DDE6F0` · Rank star `FFC94D` · Satisfaction smiley `FFE066`; orders — Move arrow `8FD8FF` · Survey magnifier
+  `8FD0FF` · Colonize dome `8FE9C0` · Claim flag `C8E6FF` · Terraform globe `6FD98F` · Home house `C8D8E8` · Stop
+  square `FF7A6A` · Pause bars `DDE6F0` · Play (resume) triangle `9FE8A0` · Hold anchor `FFBF4D` · Info "i" `8FD0FF` ·
+  Refit up-arrow `7FD8FF` · SelfDestruct explosion `FF6A3D` · Scrap bin `B4BCC8`. Deep survey reuses Research's flask.
+  Families: offense reds/oranges, defence blues/teals, mobility greens, actions pale cyan/white. Sprite names are the
+  lower-case enum names (`attack`, `weaponrange`, `pointdefense`, `selfdestruct`...). API mirrors ResourceKind:
+  `Tag(s)`, `HexOf(s)`, `ColorOf(s)`, `Label(s)`, `SpriteName(s)`, `TextureOf(s)`, `SpriteOf(s)`; plus `For(WeaponClass)`
+  (mounted weapons: pulse/beam→Laser, railgun/autocannon→Kinetic...), `For(ComponentDef)` (designer parts by family/
+  kind), `CategoryTag(ComponentKind)` (designer palette headers), `OrderTag(OrderKind)`, and `With(icon, "Label")` —
+  a CACHED "[icon]Label" for constant labels returned from per-frame `LiveSet` bindings (never pass changing text).
+  **Applied (icon before the label, readouts and controls only, not prose):** Inspector ship tab (design stats line,
+  combat stats, rank, service time, build time, hull/shield bars, action buttons, queue rows, refit buttons);
+  UnitInfoPanel (stat lines, armament per weapon kind + capacitor, focus/hold lines, hull/shield bars, every order
+  button, queue rows); ship designer (stats panel labels, built-ship line, weapon/PD system lists, hovered-system
+  readout, component tooltips, palette category headers, upkeep); shipyard catalogue stat lines and build-time;
+  fleet command bar strength line; Order of Battle tooltips; `Magazines.SupplyReport`; map right-click menus (move/
+  survey/deep survey/colonize/terraform/engage/concentrate fire/out of range/claim with resource price/info) and
+  the target-intel notification; satisfaction bars and city row in the Inspector body/facility tabs.
 - Drawn in code like PixelIcons: 16×16 character grids (`'#'` colour, `h` highlight, `l` pale, `s`/`d` shade, `w`
-  white, `g` grey), doubled to 32×32, plus an automatic 1px near-black outline so they read on any background.
+  white, `g` grey, `q` dark grey, `k` ink, fixed accents `f` fire / `y` hot yellow / `r` red), doubled to 32×32, plus an automatic 1px near-black outline so they read on any background.
   Bilinear + mipmaps (they are shown at 12–26px). **To change an icon, edit its `…Rows` grid; to change a colour,
   edit `colours` — never hard-code a resource colour elsewhere** (use `HexOf` / `ColorOf`).
 - API: `TextureOf(k)`, `SpriteOf(k)` (UI Image), `ColorOf(k)`, `HexOf(k)` ("RRGGBB"), `Label(k)`, `SpriteName(k)`,

@@ -250,7 +250,7 @@ public static class Magazines
         if (l == null || l.loadout.Length == 0) return "Unarmed.";
 
         var sb = new System.Text.StringBuilder();
-        sb.Append($"Capacitor {EnergyFraction(u) * 100f:F0}%");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Energy)}Capacitor {EnergyFraction(u) * 100f:F0}%");
         if (Resupplying(u)) sb.Append("   <color=#7FD46A>rearming</color>");
 
         for (int k = 0; k < l.loadout.Length; k++)
@@ -259,9 +259,9 @@ public static class Magazines
             if (w == null) continue;
             sb.Append('\n');
             if (w.ammo == AmmoKind.Energy)
-                sb.Append($"  {w.name} — reactor-fed");
+                sb.Append($"  {ResourceIcons.Tag(ResourceIcons.For(w.cls))}{w.name} — reactor-fed");
             else
-                sb.Append($"  {w.name} — {Mathf.FloorToInt(l.rounds[k])} / {Mathf.FloorToInt(l.capacity[k])} rounds");
+                sb.Append($"  {ResourceIcons.Tag(ResourceIcons.For(w.cls))}{w.name} — {Mathf.FloorToInt(l.rounds[k])} / {Mathf.FloorToInt(l.capacity[k])} rounds");
         }
         return sb.ToString();
     }
