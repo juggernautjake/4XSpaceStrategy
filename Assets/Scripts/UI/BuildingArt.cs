@@ -35,7 +35,7 @@ using UnityEngine;
 // To change a building's look, edit its drawing in tools/make-building-art.mjs and re-run it; nothing
 // that uses the art needs to change.
 // ============================================================================================
-public static class BuildingArt
+public static partial class BuildingArt
 {
     // ---- Public API ----------------------------------------------------------------------------
 
@@ -194,8 +194,9 @@ public static class BuildingArt
     public static Texture2D Site(SurfaceBuildingType t)
         => Get(t, "site", () =>
         {
-            // A 1x1 fixed class's site is one 16px tile (the Hydro Pump), so its single cell shows all of it.
-            int n = t == SurfaceBuildingType.SurfaceShipyard ? 48 : t == SurfaceBuildingType.HydroPump ? 16 : 32;
+            // 16 texels per cell of the authored footprint's bounding box: a 1x1 fixed class (the Hydro Pump)
+            // is one 16px tile, a 3x3 (Shipyard, Orbital Foundry) a 48px site. SiteSize (BuildingArtSpecies.cs).
+            int n = SiteSize(t);
             var c = new Px(n, n);
             DrawSite(t, c);
             return c;

@@ -148,6 +148,10 @@ public static class Carrying
             case SurfaceBuildingType.Habitat:       b = 30f; break;
             case SurfaceBuildingType.CityBlock:     b = 42f; break;   // denser than a habitat (2026-12-09)
             case SurfaceBuildingType.CityCenter:    b = 35f; break;   // ~88% of a capitol
+            // Species-unique housing (2026-12-09).
+            case SurfaceBuildingType.Arcology:      b = 60f; break;   // Terran: a city in one tower
+            case SurfaceBuildingType.SpawningReef:  b = 36f; break;   // Aquarii: painted, per tile like a City block
+            case SurfaceBuildingType.MotherTree:    b = 45f; break;   // Sylvan: the colony's heart
             default: return 0;
         }
         // PAINTED housing is one record for many tiles: scale by its size like every other painted output

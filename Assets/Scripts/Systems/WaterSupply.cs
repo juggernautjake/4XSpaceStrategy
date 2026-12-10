@@ -260,6 +260,14 @@ public static class WaterSupply
         why = null;
         if (b == null || b.surface == null || cells == null || cells.Count == 0) return true;
 
+        // The Aquarii Tidal Generator (2026-12-09) stands in the tide race: the same coast rule.
+        if (t == SurfaceBuildingType.TidalGenerator)
+        {
+            if (TouchesSea(b, cells)) return true;
+            why = "a Tidal Generator must stand on the coast — put one of its tiles beside the open sea";
+            return false;
+        }
+
         if (t == SurfaceBuildingType.DesalinationPlant)
         {
             if (TouchesSea(b, cells)) return true;

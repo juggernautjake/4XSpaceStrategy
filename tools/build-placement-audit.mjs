@@ -55,8 +55,11 @@ const CostMult = n => n + CostStep * (n <= 1 ? 0 : n * (n - 1) / 2);
 const B = {};
 const ctor = /new SurfaceBuildingInfo\(SurfaceBuildingType\.(\w+),\s*SurfaceBuildingCategory\.(\w+),[\s\S]*?S\(([\d,\s]*)\),\s*SurfaceIndexKind\.(\w+),\s*(\d+),\s*(\d+),\s*([\d.]+)f/g;
 for (let m; (m = ctor.exec(src));) {
-  const cells = m[3].split(',').map(s => s.trim()).filter(Boolean).length / 2;
-  B[m[1]] = { type: m[1], cat: m[2], cells, index: m[4], metal: +m[5], energy: +m[6], time: +m[7],
+  const nums = m[3].split(',').map(s => s.trim()).filter(Boolean).map(Number);
+  const cells = nums.length / 2;
+  let fw = 0, fh = 0;
+  for (let i = 0; i + 1 < nums.length; i += 2) { fw = Math.max(fw, nums[i] + 1); fh = Math.max(fh, nums[i + 1] + 1); }
+  B[m[1]] = { type: m[1], cat: m[2], cells, fw, fh, index: m[4], metal: +m[5], energy: +m[6], time: +m[7],
               drawMode: 'Free', minTiles: 1, minIndex: 0, tech: null, unique: false, draw: 0, water: false };
 }
 for (const m of src.matchAll(/Drawn\(SurfaceBuildingType\.(\w+),\s*BuildDrawMode\.(\w+),\s*(\d+)\)/g))
@@ -68,6 +71,9 @@ const locals = {};
 for (const m of src.matchAll(/var (\w+) = new SurfaceBuildingInfo\(SurfaceBuildingType\.(\w+)/g)) locals[m[1]] = m[2];
 for (const m of src.matchAll(/(\w+)\.requiredTech = "(\w+)"/g)) if (B[locals[m[1]]]) B[locals[m[1]]].tech = m[2];
 for (const m of src.matchAll(/(\w+)\.uniquePerWorld = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].unique = true;
+for (const m of src.matchAll(/(\w+)\.empireUnique = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].empireUnique = true;
+for (const m of src.matchAll(/(\w+)\.retired = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].retired = true;
+for (const m of src.matchAll(/(\w+)\.toolboxOnly = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].toolboxOnly = true;
 for (const m of src.matchAll(/(\w+)\.allowsWater = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].water = true;
 for (const m of src.matchAll(/(\w+)\.requiresWater = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].requiresWater = true;
 
@@ -204,6 +210,45 @@ console.log('\nWhere each index-driven class can stand (yes / usually / no):');
 console.log(pad('', 18), worlds.map((w, i) => `W${i + 1}`).join('  '));
 for (const r of rows) if (r.where && r.b.index !== 'None') console.log(pad(r.b.type, 18), r.where.map(x => pad(x, 3)).join(' '));
 worlds.forEach((w, i) => console.log(`  W${i + 1} ${w.name}`));
+
+// ---- Placement ghost vs what gets placed (2026-12-09) ------------------------------------------
+// Mirrors PlanetViewWindow / PlanetViewToolbox.cs: StampSide (Square -> ceil(sqrt(min)), Rectangle -> max(2, that),
+// else 1), PaintsAsBrush (Fixed, one cell, not unique), the default click-drag brush vs the Area fill toggle.
+// The idle ghost must cover what one click places; a minimum-footprint class must stamp a LEGAL shape.
+{
+  const side = b => b.drawMode === 'Square' ? Math.max(1, Math.ceil(Math.sqrt(Math.max(1, b.minTiles))))
+                  : b.drawMode === 'Rectangle' ? Math.max(2, Math.ceil(Math.sqrt(Math.max(1, b.minTiles)))) : 1;
+  const paintsAsBrush = b => b.drawMode === 'Fixed' && b.cells === 1 && !b.unique && !b.empireUnique;
+  console.log('\nPlacement ghost vs placed footprint (brush = default, area = Area fill toggle on):');
+  console.log(pad('Structure', 24), pad('Mode', 10), pad('Min', 4), pad('Ghost', 7), pad('Brush places', 30), 'Area fill places');
+  for (const b of Object.values(B)) {
+    if (GROWN.has(b.type) || b.retired) continue;
+    let ghost, brush, area, ghostTiles, clickTiles;
+    if (b.drawMode === 'Fixed') {
+      ghost = `${b.fw}x${b.fh}`; ghostTiles = clickTiles = b.cells;
+      if (paintsAsBrush(b)) { brush = '1 per tile crossed'; area = '1 per tile in the box'; }
+      else { brush = `${b.fw}x${b.fh} per click`; area = '(fixed: same as brush)'; }
+    } else if (b.drawMode === 'NodeChain') {
+      ghost = '1x1'; ghostTiles = clickTiles = 1; brush = 'spaced pylon run'; area = '(chain: same as brush)';
+    } else if (b.drawMode === 'Free') {
+      ghost = '1x1'; ghostTiles = 1; clickTiles = 1;
+      brush = b.minTiles > 1 ? `tiles painted (builds at ${b.minTiles})` : 'tiles painted, one building';
+      area = 'filled box, one building';
+      if (b.minTiles > 1) clickTiles = 1;   // accumulates: "needs N more" keeps the shape painted
+    } else {
+      const s = side(b);
+      ghost = `${s}x${s}`; ghostTiles = clickTiles = s * s;
+      brush = `${s}x${s} stamp per lattice slot`;
+      area = b.drawMode === 'Square' ? `dragged square >= ${s}x${s}` : 'dragged rectangle >= 2x2';
+      if (s * s < b.minTiles) FAIL(`${b.type}: stamp ${s}x${s} is below its minimum ${b.minTiles}`);
+      if (b.drawMode === 'Rectangle' && s < 2) FAIL(`${b.type}: rectangle stamp under 2 wide`);
+    }
+    if (ghostTiles !== clickTiles) FAIL(`${b.type}: ghost shows ${ghostTiles} tiles but a click places ${clickTiles}`);
+    if (b.drawMode !== 'Free' && b.drawMode !== 'NodeChain' && ghostTiles < b.minTiles)
+      FAIL(`${b.type}: ghost ${ghost} is smaller than its minimum ${b.minTiles} tiles`);
+    console.log(pad(b.type + (b.toolboxOnly ? ' (toolbox)' : ''), 24), pad(b.drawMode, 10), pad(b.minTiles, 4), pad(ghost, 7), pad(brush, 30), area);
+  }
+}
 
 // ---- An aquatic species on an ocean world (2026-10-11) ----------------------------------------
 // The Aquarii build on water (SurfaceBuildingInfo.aquaticWater, set from one list in SurfaceBuilding.cs).

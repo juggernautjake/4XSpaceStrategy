@@ -53,6 +53,7 @@ public class SurfaceFx : MonoBehaviour
         fx.aoeLayer = fx.Layer("AreaOfEffect");
         fx.flowLayer = fx.Layer("PowerFlow");
         fx.animLayer = fx.Layer("Animations");
+        BuildingAnimator.Attach(fx);   // every class's working animation but the farms' (UI/BuildingAnimator.cs)
         return fx;
     }
 
@@ -248,6 +249,7 @@ public class SurfaceFx : MonoBehaviour
 
         foreach (var p in SurfaceBuildManager.On(b))
         {
+            if (p == null || BuildingAnimator.Owns(p.Type)) continue;   // animated by BuildingAnimator instead
             var cells = SurfaceBuildingDatabase.Footprint(p);
             if (cells == null || cells.Count == 0) continue;
             Bounds(cells, out var mn, out var mx);

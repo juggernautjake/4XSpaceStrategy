@@ -305,6 +305,17 @@ public static class SurfaceBuildManager
         // The same rule OfferedOn hides the card by, for every path that bypasses the tray.
         if (t == SurfaceBuildingType.GeothermalPlant && !GameMode.DevMode && !GeothermalMap.Active(b))
         { why = "this world has no geothermal activity — no plates and no hotspots, so no heat to tap"; return false; }
+        // The Pyrothian Magma Forge reads the same heat (2026-12-09).
+        if (t == SurfaceBuildingType.MagmaForge && !GameMode.DevMode && !GeothermalMap.Active(b))
+        { why = "this world has no geothermal activity — no magma close enough to the surface for a forge"; return false; }
+        // SPECIES-UNIQUE buildings (2026-12-09): only the race that designed one may build it. Dev Mode too,
+        // so the tray never shows another race's architecture by accident.
+        if (info.requiredSpecies >= 0 && info.requiredSpecies != SpeciesManager.CurrentIndex)
+        {
+            var owner = SpeciesDatabase.Get(info.requiredSpecies);
+            why = $"only the {(owner != null ? owner.name : "species that designed it")} can build a {info.name}";
+            return false;
+        }
 
         return true;
     }
@@ -329,8 +340,13 @@ public static class SurfaceBuildManager
     /// card visible with its reason, so the player can see what they are working toward.
     public static bool OfferedOn(CelestialBody b, SurfaceBuildingType t)
     {
+        // Species-unique architecture (2026-12-09) is offered only to its own species — before the Dev
+        // Mode pass, so the tray stays one race's catalogue.
+        var uinfo = SurfaceBuildingDatabase.Get(t);
+        if (uinfo != null && uinfo.requiredSpecies >= 0 && uinfo.requiredSpecies != SpeciesManager.CurrentIndex) return false;
         if (GameMode.DevMode || b == null) return true;
         if (t == SurfaceBuildingType.Habitat) return !HasCapitol(b);
+        if (t == SurfaceBuildingType.MagmaForge) return GeothermalMap.Active(b);
         if (t == SurfaceBuildingType.CityBlock) return HasCapitol(b);
         // No geothermal activity at all (no plates, no hotspots): the plant is not offered (2026-12-09).
         // The world-level test, not the survey-locked index, so the tray does not change as surveys land.

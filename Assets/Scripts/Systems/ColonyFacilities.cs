@@ -121,7 +121,8 @@ public static class ColonyFacilities
 
     public static bool IsHousing(SurfaceBuildingType t)
         => t == SurfaceBuildingType.Habitat || t == SurfaceBuildingType.CityBlock || t == SurfaceBuildingType.PlanetCapitol
-        || t == SurfaceBuildingType.ColonyShipBase || t == SurfaceBuildingType.CityCenter || CityGrowth.IsSettlement(t);
+        || t == SurfaceBuildingType.ColonyShipBase || t == SurfaceBuildingType.CityCenter || CityGrowth.IsSettlement(t)
+        || t == SurfaceBuildingType.Arcology || t == SurfaceBuildingType.SpawningReef || t == SurfaceBuildingType.MotherTree;
 
     /// How many structures one PlacedBuilding counts as (2026-12-09). A PAINTED building is one record
     /// covering many tiles — four habitat tiles painted in one stroke are one record — so it counts its

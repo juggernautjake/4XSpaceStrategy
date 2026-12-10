@@ -39,7 +39,12 @@ public enum SurfaceBuildingType
     DesalinationPlant, HydroPump,
     // 2026-12-09: the farm's support building (SupportBuildings), beside the Refinery (mines) and Power
     // Distribution (plants).
-    IrrigationHub
+    IrrigationHub,
+    // 2026-12-09: SPECIES-UNIQUE buildings (SurfaceBuildingInfo.requiredSpecies) — each race's own
+    // architecture, offered in the tray only to that species. Terrans: Arcology. Aquarii: Tidal Generator,
+    // Spawning Reef. Pyrothians: Magma Forge, Resonance Spire. Cryithn: Deep Archive, Cryo Vault. Sylvans:
+    // Sun Grove, Mother Tree. Appended (ordinals are in saves) like everything above.
+    Arcology, TidalGenerator, SpawningReef, MagmaForge, ResonanceSpire, DeepArchive, CryoVault, SunGrove, MotherTree
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -235,6 +240,12 @@ public class SurfaceBuildingInfo
     public bool retired = false;
     /// Limited: one per EMPIRE, not per world (the outline's high-tier research buildings).
     public bool empireUnique = false;
+
+    /// SPECIES-UNIQUE (2026-12-09): the SpeciesDatabase index of the only species that may build this, or
+    /// -1 for everyone. The builder is always the player (SpeciesManager.Current); the tray hides the card
+    /// for every other species (SurfaceBuildManager.OfferedOn) and CanPlaceType refuses it. A standing one
+    /// keeps working whoever owns the world later — the gate is on building, not on running.
+    public int requiredSpecies = -1;
 
     public Color color;                // how it reads on the map
 
@@ -981,6 +992,7 @@ public static class SurfaceBuildingDatabase
         BuildCities(bal);
         BuildWater(bal);
         BuildIrrigation();
+        BuildSpeciesUnique(bal);
 
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
@@ -1093,6 +1105,130 @@ public static class SurfaceBuildingDatabase
         irr.aquaticWater = true;         // farms (kelp beds) may stand at sea for an aquatic builder; so may their pumps
         _all[(int)SurfaceBuildingType.IrrigationHub] = irr;
         Drawn(SurfaceBuildingType.IrrigationHub, BuildDrawMode.Free, 1);
+    }
+
+    // ============================================================================================
+    // SPECIES-UNIQUE BUILDINGS (2026-12-09)
+    //
+    // One or two per race, each built from systems that already exist (housing, growth, research mix,
+    // storage, generation, siting) so nothing here needs a rule of its own beyond `requiredSpecies`.
+    // Species indices are SpeciesDatabase's order: 0 Terrans, 1 Aquarii, 2 Pyrothians, 3 Cryithn, 4 Sylvans.
+    // Art and animation: BuildingArtSpecies.cs (DrawUnique) and BuildingAnimator.cs. AI rivals do not build
+    // these (they build from RivalFleets' own list).
+    // ============================================================================================
+    static void BuildSpeciesUnique(DesignBalanceData bal)
+    {
+        // ---- Terrans: the Arcology — a city stacked into one tower ----
+        var arco = new SurfaceBuildingInfo(SurfaceBuildingType.Arcology, SurfaceBuildingCategory.Civil,
+            "Arcology",
+            "TERRAN. A self-contained city-tower: apartments, hydroponic floors and a research wing stacked a kilometre high. Houses as many as a City Center, grows the colony and adds a little research and warehousing. Hungry for power.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 340, 260, 34f, new Color(0.55f, 0.78f, 1.00f));
+        arco.requiredSpecies = 0;
+        arco.requiredTech = "SO_CITYCENTER";
+        arco.popGrowthPerSec = 1.6f; arco.researchPerSec = 0.5f; arco.storageCapacity = 300f;
+        arco.powerDraw = 1.4f;
+        _all[(int)SurfaceBuildingType.Arcology] = arco;
+        Drawn(SurfaceBuildingType.Arcology, BuildDrawMode.Fixed, 4);
+
+        // ---- Aquarii: the Tidal Generator — turbines in the tide race ----
+        var tidal = new SurfaceBuildingInfo(SurfaceBuildingType.TidalGenerator, SurfaceBuildingCategory.Electrical,
+            "Tidal Generator",
+            "AQUARII. Coral-grown turbine vanes slung across a tide race. Must touch the open sea, like a Desalination Plant; its output follows the Hydro Index under it, and it lights the water and shore around it like any plant.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.Water, 120, 50, 18f, new Color(0.30f, 0.85f, 0.80f));
+        tidal.requiredSpecies = 1;
+        tidal.energyPerSec = 3.2f; tidal.powerRange = 3f;
+        tidal.aquaticWater = true;
+        tidal.siteRequirement = "Must touch the open sea: at least one tile of it beside an ocean tile.";
+        _all[(int)SurfaceBuildingType.TidalGenerator] = tidal;
+        Drawn(SurfaceBuildingType.TidalGenerator, BuildDrawMode.Fixed, 4);
+
+        // ---- Aquarii: the Spawning Reef — painted housing that breeds ----
+        var reef = new SurfaceBuildingInfo(SurfaceBuildingType.SpawningReef, SurfaceBuildingCategory.Civil,
+            "Spawning Reef",
+            "AQUARII. Living coral warrens where the young are raised in the shallows. Painted like housing, on land or sea: houses a little less than a City block per tile but grows the population faster than anything else you can build.",
+            S(0, 0), SurfaceIndexKind.None, 50, 30, 12f, new Color(0.95f, 0.55f, 0.75f));
+        reef.requiredSpecies = 1;
+        reef.popGrowthPerSec = 1.6f;
+        reef.aquaticWater = true;
+        _all[(int)SurfaceBuildingType.SpawningReef] = reef;
+        Drawn(SurfaceBuildingType.SpawningReef, BuildDrawMode.Free, 1);
+
+        // ---- Pyrothians: the Magma Forge — a smelter that drinks the crust's heat ----
+        var forge = new SurfaceBuildingInfo(SurfaceBuildingType.MagmaForge, SurfaceBuildingCategory.Industry,
+            "Magma Forge",
+            "PYROTHIAN. A furnace sunk straight into a magma vent: it melts metal out of the rock around it with the world's own heat, and needs no power at all. Its yield follows the Geothermal Index, so build it where a Geothermal Plant would go.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.Geothermal, 150, 60, 22f, new Color(1.00f, 0.40f, 0.15f));
+        forge.requiredSpecies = 2;
+        forge.requiredTech = "I2";
+        forge.metalPerSec = 2.4f;
+        _all[(int)SurfaceBuildingType.MagmaForge] = forge;
+        Drawn(SurfaceBuildingType.MagmaForge, BuildDrawMode.Fixed, 4);
+
+        // ---- Pyrothians: the Resonance Spire — a singing crystal ----
+        var spire = new SurfaceBuildingInfo(SurfaceBuildingType.ResonanceSpire, SurfaceBuildingCategory.Science,
+            "Resonance Spire",
+            "PYROTHIAN. A grown crystal tuned to ring with the world's own tremors. One tile, mostly Physics research with some Engineering. A forest of them is how a Pyrothian world thinks.",
+            S(0, 0), SurfaceIndexKind.None, 90, 70, 16f, new Color(1.00f, 0.70f, 0.30f))
+        { researchPerSec = 0.9f };
+        spire.requiredSpecies = 2;
+        spire.requiredTech = "S2";
+        spire.researchMix = new Vector3(0.7f, 0f, 0.3f);
+        spire.powerDraw = 0.4f;
+        _all[(int)SurfaceBuildingType.ResonanceSpire] = spire;
+        Drawn(SurfaceBuildingType.ResonanceSpire, BuildDrawMode.Fixed, 1);
+
+        // ---- Cryithn: the Deep Archive — centuries of memory under the ice ----
+        var archive = new SurfaceBuildingInfo(SurfaceBuildingType.DeepArchive, SurfaceBuildingCategory.Science,
+            "Deep Archive",
+            "CRYITHN. Vaults cut deep under the ice where the elders keep everything they have ever learned. Mostly Society research with some Physics, and its cold halls add warehousing.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 200, 150, 30f, new Color(0.65f, 0.60f, 1.00f))
+        { researchPerSec = 1.5f };
+        archive.requiredSpecies = 3;
+        archive.requiredTech = "SO_INSTITUTE";
+        archive.researchMix = new Vector3(0.3f, 0.7f, 0f);
+        archive.storageCapacity = 600f; archive.powerDraw = 0.6f;
+        _all[(int)SurfaceBuildingType.DeepArchive] = archive;
+        Drawn(SurfaceBuildingType.DeepArchive, BuildDrawMode.Fixed, 4);
+
+        // ---- Cryithn: the Cryo Vault — painted cold storage ----
+        var vault = new SurfaceBuildingInfo(SurfaceBuildingType.CryoVault, SurfaceBuildingCategory.Civil,
+            "Cryo Vault",
+            $"CRYITHN. Frozen galleries under the surface. Painted like a field, +{bal.storageFacilityStorage * 1.6f:0} storage per tile — more than a Storage Facility, but it adds no Labor.",
+            S(0, 0), SurfaceIndexKind.None, 40, 15, 8f, new Color(0.70f, 0.85f, 1.00f));
+        vault.requiredSpecies = 3;
+        vault.requiredTech = "SO_STORAGE";
+        vault.storageCapacity = bal.storageFacilityStorage * 1.6f; vault.powerDraw = 0.2f;
+        _all[(int)SurfaceBuildingType.CryoVault] = vault;
+        Drawn(SurfaceBuildingType.CryoVault, BuildDrawMode.Free, 1);
+
+        // ---- Sylvans: the Sun Grove — a forest that is a power plant ----
+        var grove = new SurfaceBuildingInfo(SurfaceBuildingType.SunGrove, SurfaceBuildingCategory.Electrical,
+            "Sun Grove",
+            "SYLVAN. Photosynthetic canopy trees wired into the grid: painted like a Solar Array and read off the Solar Index, a little less power per tile, but the grove also feeds the colony's growth.",
+            S(0, 0), SurfaceIndexKind.Solar, 45, 20, 12f, new Color(0.45f, 0.85f, 0.35f));
+        grove.requiredSpecies = 4;
+        grove.energyPerSec = 1.2f; grove.powerRange = 2f;
+        grove.popGrowthPerSec = 0.5f;
+        _all[(int)SurfaceBuildingType.SunGrove] = grove;
+        Drawn(SurfaceBuildingType.SunGrove, BuildDrawMode.Free, 1);
+
+        // ---- Sylvans: the Mother Tree — the heart of a Sylvan world ----
+        var mother = new SurfaceBuildingInfo(SurfaceBuildingType.MotherTree, SurfaceBuildingCategory.Civil,
+            "Mother Tree",
+            "SYLVAN. One vast tree that the whole colony grows from: housing in its boughs and the fastest growth a Sylvan world can have. One per world.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 160, 90, 24f, new Color(0.40f, 0.75f, 0.30f));
+        mother.requiredSpecies = 4;
+        mother.uniquePerWorld = true;
+        mother.popGrowthPerSec = 2.2f;
+        _all[(int)SurfaceBuildingType.MotherTree] = mother;
+        Drawn(SurfaceBuildingType.MotherTree, BuildDrawMode.Fixed, 4);
+    }
+
+    /// Is this a species-unique building (SurfaceBuildingInfo.requiredSpecies)?
+    public static bool IsSpeciesUnique(SurfaceBuildingType t)
+    {
+        var info = Get(t);
+        return info != null && info.requiredSpecies >= 0;
     }
 
     /// How this class is drawn, and the fewest tiles it may be built with. See BuildShapeRules.

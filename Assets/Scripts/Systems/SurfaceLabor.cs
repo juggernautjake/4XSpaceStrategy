@@ -76,6 +76,9 @@ public static class SurfaceLabor
                 case SurfaceBuildingType.City:
                 case SurfaceBuildingType.Habitat:
                 case SurfaceBuildingType.CityBlock:
+                case SurfaceBuildingType.Arcology:
+                case SurfaceBuildingType.SpawningReef:
+                case SurfaceBuildingType.MotherTree:
                     total += HousingEach * condition;
                     break;
 

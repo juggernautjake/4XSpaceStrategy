@@ -4405,7 +4405,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             case SurfaceBuildingType.Town:
             case SurfaceBuildingType.City:
             case SurfaceBuildingType.Habitat:
-            case SurfaceBuildingType.CityBlock: return SurfaceLabor.HousingEach;
+            case SurfaceBuildingType.CityBlock:
+            case SurfaceBuildingType.Arcology:
+            case SurfaceBuildingType.SpawningReef:
+            case SurfaceBuildingType.MotherTree: return SurfaceLabor.HousingEach;
             case SurfaceBuildingType.CityCenter: return SurfaceLabor.CapitolBase * 0.85f;
             case SurfaceBuildingType.StorageFacility: return DesignBalance.Current.storageFacilityLabor;
             case SurfaceBuildingType.LogisticsHub: return 1f;
@@ -4495,7 +4498,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         var le = holder.AddComponent<LayoutElement>();
         le.preferredWidth = 32; le.minWidth = 32; le.preferredHeight = 32; le.flexibleWidth = 0;
         var img = holder.AddComponent<RawImage>();
-        img.texture = BuildingArt.CardArt(t, FactionManager.Player?.color);   // in your own colours
+        img.texture = BuildingArt.CardArt(t, FactionManager.Player?.color, SpeciesManager.CurrentIndex);   // your colours, your species' architecture
         img.raycastTarget = false;
         // No uGUI Outline any more: the art carries its own ink line and shadow, and on a transparent
         // sprite the effect only stamped a second, offset black copy of it behind the first.
@@ -7348,6 +7351,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         k = KeyMix(k, w); k = KeyMix(k, h); k = KeyMix(k, mirrors.Count);
         k = KeyMix(k, type); k = KeyMix(k, level);
         k = KeyMix(k, body.owner != null ? body.owner.color.GetHashCode() : 0);
+        k = KeyMix(k, BuildingArt.SpeciesOf(body));   // the architecture style (BuildingArtSpecies)
         k = KeyMix(k, cells.Count);
         for (int i = 0; i < cells.Count; i++)
         {
@@ -8254,15 +8258,15 @@ public partial class PlanetViewWindow : MonoBehaviour
         k = KeyMix(k, drawWhy == null ? 0 : drawWhy.GetHashCode());
         k = KeyMix(k, paintTool.HasValue ? (int)paintTool.Value : -1);
         k = KeyMix(k, brushSize); k = KeyMix(k, brushShape);
-        // Off the grid the piece rides the cursor in screen space, sized from the map's current scale.
-        if (!hasHover)
-        {
-            Vector2 mp = Input.mousePosition;
         // The paint method and its two gestures (PlanetViewToolbox.cs): the area box, the stamp stroke.
         k = KeyMix(k, areaFill ? 1 : 0); k = KeyMix(k, areaDragging ? 1 : 0);
         k = KeyMix(k, areaAnchor.x); k = KeyMix(k, areaAnchor.y);
         k = KeyMix(k, stamping ? 1 : 0); k = KeyMix(k, stampAnchor.x); k = KeyMix(k, stampAnchor.y);
         k = KeyMix(k, stampOrigins.Count);
+        // Off the grid the piece rides the cursor in screen space, sized from the map's current scale.
+        if (!hasHover)
+        {
+            Vector2 mp = Input.mousePosition;
             k = KeyMix(k, Mathf.RoundToInt(mp.x)); k = KeyMix(k, Mathf.RoundToInt(mp.y));
             if (mapRT != null) { k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.width * 8f)); k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.height * 8f)); }
         }
@@ -8362,10 +8366,6 @@ public partial class PlanetViewWindow : MonoBehaviour
             return;
         }
 
-        if (HasHoverCell)
-        {
-            // Vivid when it fits, red when it doesn't, so validity is obvious before you click.
-            Color c = hoverValid ? Vivid(info.color) : new Color(1f, 0.25f, 0.2f, 0.85f);
         // ---- Area fill of a one-tile fixed class (the Storage Facility) — the box being dragged ----
         if (areaDragging && areaType == info.type && PaintsAsBrush(info))
         {
@@ -8374,6 +8374,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             return;
         }
 
+        if (HasHoverCell)
+        {
+            // Vivid when it fits, red when it doesn't, so validity is obvious before you click.
+            Color c = hoverValid ? Vivid(info.color) : new Color(1f, 0.25f, 0.2f, 0.85f);
 
             // A DRAWN class has no authored footprint worth previewing — a farm's stored 2x3 is not what
             // you are about to build, it is only the fallback for saves older than drawing. Showing it
@@ -9457,25 +9461,35 @@ public partial class PlanetViewWindow : MonoBehaviour
         int w = body.surface.width, h = body.surface.height;
         var tint = new Color(1f, 1f, 1f, alpha);
         Color? livery = body.owner != null ? body.owner.color : (Color?)null;
-        // A rectangle's slice depends on its neighbours; hand CellArt a set once rather than per cell.
+        // A rectangle's slice and a painted cell's merge mask depend on its neighbours; hand the art a set
+        // once rather than searching a list per cell.
         var info = SurfaceBuildingDatabase.Get(t);
-        if (info != null && info.drawMode == BuildDrawMode.Rectangle && !(cells is HashSet<Vector2Int>))
+        if (info != null && (info.drawMode == BuildDrawMode.Rectangle || BuildingArt.IsPainted(t)) && !(cells is HashSet<Vector2Int>))
             cells = new HashSet<Vector2Int>(cells);
+        // Drawn in the architecture of the species that owns the world (BuildingArtSpecies, 2026-12-09).
+        int species = BuildingArt.SpeciesOf(body);
         // UNDERWATER, a structure an aquatic species built on the sea reads as submerged: its cells are
         // washed a cool sea-blue (UnderwaterTint) so the map shows at a glance what stands in the water.
         var wetTint = new Color(UnderwaterTint.r, UnderwaterTint.g, UnderwaterTint.b, alpha);
-        // Storage Facilities join their neighbours into one warehouse (BuildingArt.JoinedTile), so the
-        // art needs to know which cells round it are Storage Facilities too.
+        // PAINTED classes merge with their neighbours of the same type — across separate pieces too, so two
+        // farms painted side by side read as one field (BuildingArt.StyledCellArt). Storage Facilities, as
+        // before, join into one warehouse. The test is over STANDING buildings (pieceCellType, refreshed by
+        // DrawPieces; PieceSig hashes the neighbours, so a piece redraws when one appears beside it),
+        // wrapped east-west so a block straddling longitude 0 still reads as one.
         System.Func<Vector2Int, bool> joins = null;
         if (t == SurfaceBuildingType.StorageFacility)
         {
             var store = StorageCells();
-            // Wrapped east-west, so a yard straddling longitude 0 still reads as one building.
             joins = c => store.Contains(new Vector2Int(((c.x % w) + w) % w, c.y));
+        }
+        else if (BuildingArt.IsPainted(t))
+        {
+            int want = (int)t;
+            joins = c => pieceCellType.TryGetValue(new Vector2Int(((c.x % w) + w) % w, c.y), out int there) && there == want;
         }
         foreach (var cell in cells)
         {
-            var tex = BuildingArt.CellArt(t, cells, cell, out Rect uv, livery, joins);
+            var tex = BuildingArt.StyledCellArt(t, cells, cell, out Rect uv, livery, species, joins, w);
             var img = UIFactory.NewUI(layer, "a").AddComponent<RawImage>();
             collect?.Add(img);
             img.texture = tex;
@@ -9818,6 +9832,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     void PollFixedPaint(SurfaceBuildingInfo info)
     {
+        // Area fill toggled on: drag a box, release fills it one per cell (PlanetViewToolbox.cs).
+        if (areaFill) { fixedPainting = false; PollAreaFill(info.type); return; }
         if (!Input.GetMouseButton(0)) { fixedPainting = false; strokeCells.Clear(); return; }
         bool press = false;
         if (!fixedPainting)
@@ -9832,8 +9848,6 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         var c = hoverCell;
         if (!strokeCells.Add(c)) return;
-        // Area fill toggled on: drag a box, release fills it one per cell (PlanetViewToolbox.cs).
-        if (areaFill) { fixedPainting = false; PollAreaFill(info.type); return; }
         if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null)
         {
             if (press) { BuildPlacement.Flash(c, "something is already here"); SimpleAudio.Instance?.PlayTick(); }
@@ -10367,6 +10381,9 @@ public partial class PlanetViewWindow : MonoBehaviour
     bool PlacementCheck(SurfaceBuildingType t, Vector2Int cell, out string why)
     {
         var info = SurfaceBuildingDatabase.Get(t);
+        // A 2x2-minimum class is asked about its WHOLE minimum footprint at this corner (mid-stamp-stroke,
+        // the lattice slot under the cursor) — the ghost shows all of it, so the verdict is about all of it.
+        if (IsDrawn(info) && StampSide(info) > 1) return StampFits(t, StampOrigin(info, cell), out why);
         if (IsDrawn(info)) return SurfaceBuildManager.CanStartAt(body, t, cell, out why);
         return SurfaceBuildManager.CanPlace(body, t, cell.x, cell.y, rotation, out why);
     }
@@ -10381,9 +10398,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         var cell = new Vector2Int(x, y);
         string good = ColorUtility.ToHtmlStringRGB(UITheme.Good), bad = ColorUtility.ToHtmlStringRGB(UITheme.Bad);
 
-        // A 2x2-minimum class is asked about its WHOLE minimum footprint at this corner (mid-stamp-stroke,
-        // the lattice slot under the cursor) — the ghost shows all of it, so the verdict is about all of it.
-        if (IsDrawn(info) && StampSide(info) > 1) return StampFits(t, StampOrigin(info, cell), out why);
         bool ok; string why;
         if (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0)
         {
@@ -10402,6 +10416,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (!ok) return $"\n<color=#{bad}><b>Can't build here:</b> {why}</color>";
         string verb = info.drawMode == BuildDrawMode.Fixed ? "Click to place"
                     : info.drawMode == BuildDrawMode.NodeChain ? "Click, or drag to lay a run of pylons"
+                    : StampsFootprint(info) ? "Click to build, or drag to lay more"
+                    : areaFill ? "Press and drag a box"
                     : "Click or drag to start drawing";
         return $"\n<color=#{good}>{verb}</color>";
     }
@@ -10416,8 +10432,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             case BuildDrawMode.Fixed:
             {
-                    : StampsFootprint(info) ? "Click to build, or drag to lay more"
-                    : areaFill ? "Press and drag a box"
                 // R only when it changes anything. Every fixed footprint in the game is a square today,
                 // and advertising a rotate key that visibly does nothing reads as a broken control.
                 var a = new HashSet<Vector2Int>(SurfaceBuildingDatabase.CellsOf(info.type, 0));

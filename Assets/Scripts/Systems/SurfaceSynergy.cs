@@ -69,13 +69,15 @@ public static class SurfaceSynergy
     static bool IsIndustry(SurfaceBuildingInfo i) => IsMine(i) || IsRefinery(i) || IsFactory(i);
     static bool IsHousing(SurfaceBuildingInfo i)
         => i.type == SurfaceBuildingType.Habitat || i.type == SurfaceBuildingType.CityBlock || i.type == SurfaceBuildingType.Settlement
-        || i.type == SurfaceBuildingType.Town || i.type == SurfaceBuildingType.City;
+        || i.type == SurfaceBuildingType.Town || i.type == SurfaceBuildingType.City
+        || i.type == SurfaceBuildingType.Arcology || i.type == SurfaceBuildingType.SpawningReef || i.type == SurfaceBuildingType.MotherTree;
     // The specialised research buildings (2026-12-09) are laboratories too: a research quarter of mixed
     // facilities shares its people and instruments the same way two labs do.
     static bool IsResearch(SurfaceBuildingInfo i)
         => i.type == SurfaceBuildingType.ResearchOutpost || i.type == SurfaceBuildingType.ResearchCenter
         || i.type == SurfaceBuildingType.ParticleAccelerator || i.type == SurfaceBuildingType.ProvingGrounds
-        || i.type == SurfaceBuildingType.CulturalInstitute;
+        || i.type == SurfaceBuildingType.CulturalInstitute
+        || i.type == SurfaceBuildingType.ResonanceSpire || i.type == SurfaceBuildingType.DeepArchive;
 
     static readonly Rule[] Rules =
     {
