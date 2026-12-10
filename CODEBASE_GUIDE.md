@@ -1488,7 +1488,8 @@ Physics blue atom `5AB4FF` · Society green book `5AD88C` · Engineering orange 
   building card, hover frame and markers): while an index overlay is on (`IndexToggles`) and its level-2 survey is
   complete, the best ground gets that index's resource symbol — block-wise local maxima, best first, spaced across the
   horizontal wrap, never the bottom quarter of the floor→best range, ≤40 icons shared between active indexes. Rebuilt
-  only when its key (world, surface, active indexes + completion, Dev Mode) changes (checked 4×/s); pooled Images in
+  only when its key (world, surface, active indexes + completion, Dev Mode, `SurfaceIndex.DataVersion`) changes
+  (checked 4×/s), reading `SurfaceIndex.Values` grids; pooled Images in
   normalised map space, sized ~1.5 cells clamped 14–26px, resized only when the map size changes. Not mirrored
   across the wrap seam (deliberate).
 
@@ -1596,6 +1597,11 @@ say what's missing is a dead end. Milestones: visited → surveyed → deep-surv
 
 Drawing: overlays are ONE point-filtered texture the size of the grid (a texel per cell), not a
 GameObject per tile — a 40×20 world is 800 cells. Structures and the ghost are a few quads on top.
+**Index overlay cost (2026-12-10)** — toggling an index is NOT in the window signature any more: Update
+repaints the map alone on `IndexToggles.Version` (no side-panel/pieces rebuild). `PaintIndexInto` reads
+`SurfaceIndex.Values` (no noise), reuses scratch buffers, per-band colour LUT, memoised texel blend.
+`RefreshIndexOverlay` skips the repaint when kinds/world/size/DevMode/`SurfaceIndex.DataVersion` are unchanged
+and every index is fully surveyed (no 5 s expiry any more); moon panes likewise (they keep the expiry).
 
 2026-12-09 surface visuals:
 - **City limits overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layers "RangeOverlay" (wash) and
@@ -1696,6 +1702,12 @@ Per-tile survey overlays, **derived not stored** — a stable hash of the terrai
 they cost nothing to save and survive a reload untouched (the same guarantee terrain already makes).
 - `SurfaceIndexKind` — Mineral · **Geothermal** · Fertile · Weather · Solar · Water.
   `Get / Ramp / Name / Describe`.
+- **Value grid (2026-12-10, overlay lag fix)** — `Get` reads `Values(b, kind)`: every tile's value baked
+  ONCE per world+index (raws in one pass, the consolidation band built from those same raws, then the remap),
+  reused by `GetStats`. Stale when `InvalidateStats` (marks it, array reused) / `InvalidateAll` run, or when a
+  per-frame-checked stamp (surface ref, size, type, seed, terrainParams, atmospheres, solar max, biosphere,
+  tidal lock, modifier flags, species, remodel) moves. `DataVersion` bumps on every bake/invalidation — key
+  drawings on it. Hot loops should take `Values` once rather than `Get` per tile.
 - `Field(b,x,y)` samples through `PlanetTerrainGenerator.SampleForIndex` (2026-12-10) — the cached geology
   while a world is being terraformed, so rebuilding the stats after each step re-runs only the climate half.
 - **Molten Rock** (2026-12-10): `CrustHeat` 0.97, and `Geothermal` reads at least `MoltenGeothermal` (0.9) on

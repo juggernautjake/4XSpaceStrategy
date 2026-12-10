@@ -301,17 +301,138 @@ public static class SurfaceIndex
         => k == SurfaceIndexKind.Geothermal || k == SurfaceIndexKind.Water || k == SurfaceIndexKind.Solar;
 
     /// What the game actually reads: the raw score, consolidated into this world's usable band.
+    ///
+    /// READ FROM THE WORLD'S VALUE GRID (2026-12-10). Every call used to re-sample the terrain noise for
+    /// its tile, and the index overlay, the resource markers and the stats each walk the whole world —
+    /// so toggling an overlay on a 200x100 world re-ran twenty thousand noise samples per index, and a
+    /// survey in progress did it again at every repaint. The grid is baked once per world and index (see
+    /// Values) and holds exactly what this used to compute.
     public static float Get(CelestialBody b, SurfaceIndexKind kind, int x, int y)
     {
         if (b?.surface == null || kind == SurfaceIndexKind.None) return 0f;
         if (x < 0 || y < 0 || x >= b.surface.width || y >= b.surface.height) return 0f;
+        var vals = Values(b, kind);
+        return vals != null ? vals[y * b.surface.width + x] : 0f;
+    }
 
-        if (IsAbsolute(kind)) return Mathf.Clamp01(Raw(b, kind, x, y));
+    // ============================================================================================
+    // THE VALUE GRID — every tile's Get, baked once per world and index
+    //
+    // Get is a pure function of the world: its terrain seed and parameters, its tiles, its star and
+    // air, its biosphere, the builder species, and the cached fields InvalidateStats drops. So the whole
+    // world's answer is computed in ONE pass (raw scores once, the consolidation band built from those
+    // same raws rather than a second noise pass, then the remap) and kept until either InvalidateStats /
+    // InvalidateAll drops it, or the cheap stamp below notices that something it reads has moved
+    // without anyone calling them (an atmosphere project, a biosphere seeded, a species switch).
+    //
+    // `DataVersion` is bumped on every bake and every invalidation, so a drawing keyed on it repaints
+    // exactly when the numbers changed, and never otherwise.
+    // ============================================================================================
+    sealed class ValueGrid
+    {
+        public float[] v;
+        public PlanetSurface surface;
+        public int w, h, type, remodel, flags, species, surfaceSize;
+        public float seed, atm, solar, contFreq;
+        public bool bio, locked;
+        public PlanetTerrainGenerator.NoiseParams p;
+        public int checkedFrame = -1;   // the stamp was last verified on this frame (see Values)
+        public float bakedAt;           // Time.unscaledTime of the last bake (see RestampSeconds)
 
-        var fld = FieldFor(b, kind);
+        public bool Matches(CelestialBody b)
+        {
+            var q = b.terrainParams;
+            return v != null && ReferenceEquals(surface, b.surface) && w == b.surface.width && h == b.surface.height
+                && type == (int)b.type && remodel == b.remodelToType && flags == b.worldModifierFlags
+                && species == SpeciesManager.CurrentIndex && surfaceSize == b.surfaceSize
+                && Eq(seed, b.terrainSeed) && Eq(atm, b.atmospheres) && Eq(contFreq, b.continentFrequency)
+                && bio == b.biosphereActive && locked == b.tidallyLocked && Eq(solar, SolarSurfaceMax(b))
+                && Eq(p.scale, q.scale) && Eq(p.elevation, q.elevation) && Eq(p.moisture, q.moisture)
+                && Eq(p.heat, q.heat) && Eq(p.ridge, q.ridge) && Eq(p.seaLevel, q.seaLevel);
+        }
+
+        // Exact equality, but NaN equals NaN — a NaN field must not read as "changed" every frame.
+        static bool Eq(float a, float b) => a == b || (float.IsNaN(a) && float.IsNaN(b));
+
+        public void Stamp(CelestialBody b)
+        {
+            surface = b.surface; w = b.surface.width; h = b.surface.height;
+            type = (int)b.type; remodel = b.remodelToType; flags = b.worldModifierFlags;
+            species = SpeciesManager.CurrentIndex; surfaceSize = b.surfaceSize;
+            seed = b.terrainSeed; atm = b.atmospheres; contFreq = b.continentFrequency;
+            bio = b.biosphereActive; locked = b.tidallyLocked; solar = SolarSurfaceMax(b);
+            p = b.terrainParams;
+        }
+    }
+
+    static readonly Dictionary<(CelestialBody, SurfaceIndexKind), ValueGrid> grids
+        = new Dictionary<(CelestialBody, SurfaceIndexKind), ValueGrid>();
+
+    /// Bumped whenever any world's index values may have changed (a bake or an invalidation).
+    public static int DataVersion { get; private set; }
+
+    /// The shortest gap between two re-bakes of one grid when its inputs drift without an invalidation.
+    const float RestampSeconds = 1f;
+
+    /// Every tile's Get for this world and index, row-major (y * width + x). Baked on first ask; the
+    /// array is the cache itself — read it, never write it. Null for no surface / None.
+    public static float[] Values(CelestialBody b, SurfaceIndexKind kind)
+    {
+        if (b?.surface == null || kind == SurfaceIndexKind.None) return null;
+        var key = (b, kind);
+        if (grids.TryGetValue(key, out var g) && g.v != null && ReferenceEquals(g.surface, b.surface))
+        {
+            // The full stamp once a frame, not once a call: Get is asked per tile in loops, and the
+            // stamp reads a few dozen fields plus the solar maximum. InvalidateStats still takes effect
+            // at once (it clears `surface`, failing the test above).
+            int frame = Time.frameCount;
+            if (g.checkedFrame == frame) return g.v;
+            if (g.Matches(b)) { g.checkedFrame = frame; return g.v; }
+            // An input moved WITHOUT an invalidation. An orbit migration moves the star distance and the
+            // heat every frame (TerraformManager.SetOrbitRadiusLive), which would otherwise re-bake every
+            // grid of that world every frame something asks — a full noise pass each. At most once per
+            // RestampSeconds instead; every real invalidation above still re-bakes at once.
+            if (Time.unscaledTime - g.bakedAt < RestampSeconds) { g.checkedFrame = frame; return g.v; }
+        }
+        if (g == null) { g = new ValueGrid(); grids[key] = g; }
+        BakeValues(b, kind, g);
+        DataVersion++;
+        return g.v;
+    }
+
+    static void BakeValues(CelestialBody b, SurfaceIndexKind kind, ValueGrid g)
+    {
+        int w = b.surface.width, h = b.surface.height, n = w * h;
+        if (g.v == null || g.v.Length != n) g.v = new float[n];
+        var v = g.v;
+        g.v = null;   // not readable until finished (a re-entrant Get falls through to a fresh bake)
+
+        int i = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                v[i++] = Raw(b, kind, x, y);
+
+        if (IsAbsolute(kind))
+        {
+            for (int j = 0; j < n; j++) v[j] = Mathf.Clamp01(v[j]);
+        }
+        else
+        {
+            var fld = FieldFor(b, kind, v);
+            for (int j = 0; j < n; j++) v[j] = Consolidate(fld, kind, v[j]);
+        }
+
+        g.v = v;
+        g.Stamp(b);
+        g.checkedFrame = Time.frameCount;
+        g.bakedAt = Time.unscaledTime;
+    }
+
+    /// The consolidation of one raw score into the world's usable band — what Get returned for a
+    /// non-absolute index, factored out so the grid bake runs it over raws it already has.
+    static float Consolidate(IndexBand fld, SurfaceIndexKind kind, float raw)
+    {
         if (fld == null || fld.rawMax <= 0.0001f) return 0f;
-
-        float raw = Raw(b, kind, x, y);
 
         // A world whose ceiling never reaches the floor has no usable ground for this index at all. Its
         // numbers are still ORDERED and still honest — an airless world's windiest ridge really is its
@@ -371,17 +492,25 @@ public static class SurfaceIndex
     static readonly Dictionary<(CelestialBody, SurfaceIndexKind), IndexBand> bands
         = new Dictionary<(CelestialBody, SurfaceIndexKind), IndexBand>();
 
-    static IndexBand FieldFor(CelestialBody b, SurfaceIndexKind k)
+    /// `raws`, when given, is this world's Raw for every tile in row-major order (the value-grid bake
+    /// has just computed them) and is copied rather than re-sampled — the same numbers, one noise pass
+    /// instead of two.
+    static IndexBand FieldFor(CelestialBody b, SurfaceIndexKind k, float[] raws = null)
     {
         var key = (b, k);
         if (bands.TryGetValue(key, out var f)) return f;
 
         int w = b.surface.width, h = b.surface.height;
-        var vals = new float[w * h];
-        int i = 0;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                vals[i++] = Raw(b, k, x, y);
+        float[] vals;
+        if (raws != null && raws.Length == w * h) vals = (float[])raws.Clone();
+        else
+        {
+            vals = new float[w * h];
+            int i = 0;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    vals[i++] = Raw(b, k, x, y);
+        }
 
         System.Array.Sort(vals);
 
@@ -1415,12 +1544,9 @@ public static class SurfaceIndex
         var key = (b, k);
         if (statsCache.TryGetValue(key, out var s)) return s;
 
-        int w = b.surface.width, h = b.surface.height;
-        var vals = new float[w * h];
-        int i = 0;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                vals[i++] = Get(b, k, x, y);
+        // A sorted copy of the value grid — the same numbers Get returns, without a second pass.
+        var grid = Values(b, k);
+        var vals = grid != null ? (float[])grid.Clone() : new float[1];
 
         System.Array.Sort(vals);
         s = new Stats { sorted = vals, min = vals[0], max = vals[vals.Length - 1] };
@@ -1441,7 +1567,14 @@ public static class SurfaceIndex
     public static void InvalidateStats(CelestialBody b)
     {
         if (b == null) return;
-        foreach (var k in All) { statsCache.Remove((b, k)); bands.Remove((b, k)); }
+        foreach (var k in All)
+        {
+            statsCache.Remove((b, k)); bands.Remove((b, k));
+            // The value grid is marked stale rather than dropped, so a terraform step re-bakes into the
+            // same array instead of allocating a new one per index per step.
+            if (grids.TryGetValue((b, k), out var g)) g.surface = null;
+        }
+        DataVersion++;
         waterFields.Remove(b);
         // ...and the drinking-water siting field (WaterSupply), built from the same wet tiles.
         WaterSupply.Invalidate(b);
@@ -1469,6 +1602,8 @@ public static class SurfaceIndex
     {
         PlanetTerrainGenerator.DropTerraformFields();   // new game / load: the cached geology goes too
         statsCache.Clear();
+        grids.Clear();
+        DataVersion++;
         waterFields.Clear();
         WaterSupply.InvalidateAll();
         stormFields.Clear();

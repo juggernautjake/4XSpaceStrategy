@@ -2204,21 +2204,13 @@ public partial class PlanetViewWindow : MonoBehaviour
         sb.Append(BuildDemolition.IsFor(body) ? 1 : 0).Append('|');
         // The opening's current step moves the "!" markers on the Build tab.
         sb.Append((int)HomeworldOnboarding.Step).Append(body.settled ? 1 : 0).Append('|');
-        scratchKinds.Clear();
-        IndexToggles.Active(body, scratchKinds);
-        for (int i = 0; i < scratchKinds.Count; i++) sb.Append((int)scratchKinds[i]).Append(',');
-        // ...and each open moon's, so an index only a MOON has still repaints its pane when toggled.
-        foreach (var om in moonOverlay.Keys)
-        {
-            IndexToggles.Active(om, scratchKinds);
-            sb.Append('m');
-            for (int i = 0; i < scratchKinds.Count; i++) sb.Append((int)scratchKinds[i]).Append(',');
-            sb.Append(';');
-            // (A moon's survey PROGRESS used to be here too, so its highlights filled in while it was
-            // being read. It only ever changed the moon's map, so it lives in SurveyMapKey now and repaints
-            // the map alone, rather than rebuilding the side panel two hundred times a survey level.)
-        }
-        sb.Append('|').Append((int)TopIndex()).Append('|').Append(showPowerOverlay ? 1 : 0).Append('|').Append(body.Surveyed ? 1 : 0).Append('|').Append(body.deepSurveyed ? 1 : 0).Append('|');
+        // WHICH INDEX OVERLAYS ARE UP IS NOT IN HERE ANY MORE (2026-12-10). It used to be — the planet's
+        // set, each open moon's, and TopIndex — so every toggle tore down and rebuilt the whole side panel
+        // and every building drawing just to repaint the map, which was most of the lag on switching an
+        // overlay. Nothing in any panel depends on the set (the Survey cards' captions are live text, the
+        // status line keys on TopIndex itself), so a toggle now repaints the map alone: see
+        // overlayToggleVersion in Update.
+        sb.Append('|').Append(showPowerOverlay ? 1 : 0).Append('|').Append(body.Surveyed ? 1 : 0).Append('|').Append(body.deepSurveyed ? 1 : 0).Append('|');
 
         // A SURVEY IN PROGRESS IS A CHANGING PICTURE, and the whole point of it is that you can watch.
         // Quantised rather than raw so this is not a rebuild every frame: 200 steps across a level is
@@ -2334,6 +2326,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     long queueSig, surveyMapKey;
+    /// IndexToggles.Version as of the last overlay repaint: a toggle repaints the map only, not the panel.
+    int overlayToggleVersion = -1;
 
     void Update()
     {
@@ -2366,7 +2360,12 @@ public partial class PlanetViewWindow : MonoBehaviour
             // The two things that used to rebuild the whole window through the signature, and only ever
             // changed one part of it each.
             long sm = SurveyMapKey();
-            if (sm != surveyMapKey) { surveyMapKey = sm; RefreshOverlay(); }
+            int tv = IndexToggles.Version;
+            if (sm != surveyMapKey || tv != overlayToggleVersion)
+            {
+                surveyMapKey = sm; overlayToggleVersion = tv;
+                RefreshOverlay();
+            }
             long qs = QueueSig();
             if (qs != queueSig) { queueSig = qs; RefreshQueueInPlace(); }
         }
@@ -3172,6 +3171,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Everything is now drawn from the current queue and survey state; don't redo it next frame.
         queueSig = QueueSig();
         surveyMapKey = SurveyMapKey();
+        overlayToggleVersion = IndexToggles.Version;
     }
 
     /// Two rows, four across (2026-10-09): Overview, Build, Survey, Orbit on top; Terraform first on the
@@ -5758,7 +5758,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // IndexToggles means pressing either one moves both, rather than the tab quietly holding a
             // different opinion from the map it is describing.
             IndexToggles.ToggleSystem(body, k);   // the planet and its moons together, like the map bar
-            lastSig = null;
+            // No rebuild: the map repaints on IndexToggles.Version (Update) and this card's caption is live.
         }, 24);
         live.Button(btn, () =>
         {
@@ -6254,25 +6254,29 @@ public partial class PlanetViewWindow : MonoBehaviour
         // every placement confirmed, every road tile queued, every job finished, every tab switched —
         // although none of those change the ground. Skipped when the same indexes are up on the same
         // world and each is fully surveyed; a survey still in progress is a moving picture and always
-        // repaints, exactly as before. The expiry lets slow changes to the ground (ore worked out of a
-        // seam, a re-survey find) reach the map at the next rebuild after a few seconds, which is no
-        // staler than it ever was between rebuilds.
+        // repaints, exactly as before. There used to be a 5 s expiry here so slow changes to the ground
+        // reached the map; the key now carries SurfaceIndex.DataVersion, which moves exactly when any
+        // index value can have changed, so the expiry went (2026-12-10) — switching an overlay off and
+        // back on is free, and an idle Rebuild never repaints.
+        // The value grids are made current FIRST (a no-op when cached), so a bake they trigger is already
+        // in DataVersion when the key below reads it — ground that changed repaints, and only then.
+        for (int i = 0; i < kinds.Count; i++) SurfaceIndex.Values(body, kinds[i]);
         long key = 1469598103934665603L;
         key = KeyMix(key, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
         key = KeyMix(key, tw0); key = KeyMix(key, th0); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
+        key = KeyMix(key, SurfaceIndex.DataVersion);
         bool settled = true;
         for (int i = 0; i < kinds.Count; i++)
         {
             key = KeyMix(key, (int)kinds[i]);
             if (!Survey.RevealOf(body, kinds[i]).complete) settled = false;
         }
-        if (settled && key == indexOverlayKey && overlayTex != null && Time.unscaledTime < indexOverlayExpires)
+        if (settled && key == indexOverlayKey && overlayTex != null)
         {
             overlayImage.texture = overlayTex;
             return;
         }
         indexOverlayKey = settled ? key : 0;
-        indexOverlayExpires = Time.unscaledTime + 5f;
 
         if (overlayPx == null || overlayPx.Length != tw0 * th0) overlayPx = new Color32[tw0 * th0];
         // Zeroed is fully transparent, which is what "no index reaches this ground" means.
@@ -6287,7 +6291,6 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     Color32[] overlayPx;
     long indexOverlayKey;          // what overlayTex currently holds (0 = unknown) — see RefreshIndexOverlay
-    float indexOverlayExpires;
 
     /// Composite one index into an overlay buffer that may already hold others.
     void PaintIndexInto(SurfaceIndexKind kind, Color32[] px, int tw, int th, int sub)
@@ -6298,14 +6301,35 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         int w = pb.surface.width, h = pb.surface.height;
 
-        // Resolved for every tile FIRST, because the outline pass has to ask about neighbours — and
-        // asking Shown again per neighbour would re-sample the terrain noise four more times per tile.
-        // `step` is the tile's 10% band, -1 for ground the index does not reach at all.
-        var fill = new Color32[w * h];
-        var edgeOf = new Color32[w * h];
-        var step = new int[w * h];
+        // THE WORLD'S CACHED VALUE GRID (2026-12-10), not SurfaceIndex.Get per tile — Get used to
+        // re-sample the terrain noise for every tile on every repaint, and a survey in progress repaints
+        // hundreds of times. The grid is baked once per world and index (SurfaceIndex.Values).
+        var vals = SurfaceIndex.Values(pb, kind);
+        if (vals == null || vals.Length != w * h) return;
+
+        // Resolved for every tile FIRST, because the outline pass has to ask about neighbours.
+        // `step` is the tile's 10% band, -1 for ground the index does not reach at all. Scratch buffers
+        // reused across repaints (were three fresh arrays per index per repaint).
+        int n = w * h;
+        if (paintFill == null || paintFill.Length < n)
+        {
+            paintFill = new Color32[n]; paintEdge = new Color32[n]; paintStep = new int[n];
+        }
+        var fill = paintFill;
+        var edgeOf = paintEdge;
+        var step = paintStep;
         int steps = SurfaceIndex.Steps(kind);
-        for (int i = 0; i < step.Length; i++) step[i] = -1;
+        for (int i = 0; i < n; i++) step[i] = -1;
+
+        // Each band's fill and outline, once per paint rather than once per tile — a tile is always
+        // drawn at t = band / (steps - 1), so this is the same colour Highlight/Outline gave per tile.
+        if (bandFill == null || bandFill.Length < steps) { bandFill = new Color32[steps]; bandEdge = new Color32[steps]; }
+        for (int bi = 0; bi < steps; bi++)
+        {
+            float tb = steps > 1 ? bi / (float)(steps - 1) : 1f;
+            bandFill[bi] = SurfaceIndex.Highlight(kind, tb);
+            bandEdge[bi] = SurfaceIndex.Outline(kind, tb);
+        }
 
         // ============================================================================================
         // THE SURVEY IS DRAWN WHILE IT HAPPENS
@@ -6336,7 +6360,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             for (int x = 0; x < w; x++)
             {
                 int i = y * w + x;
-                float v = SurfaceIndex.Get(pb, kind, x, y);
+                float v = vals[i];
                 if (!SurfaceIndex.ShownFor(pb, kind, v, out float t)) continue;
 
                 int band = Mathf.Clamp(Mathf.RoundToInt(t * (steps - 1)), 0, steps - 1);
@@ -6352,8 +6376,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                 }
 
                 step[i] = band;
-                fill[i] = SurfaceIndex.Highlight(kind, t);
-                edgeOf[i] = SurfaceIndex.Outline(kind, t);
+                fill[i] = bandFill[band];
+                edgeOf[i] = bandEdge[band];
 
                 // Under the sweep head, the cell is drawn white instead of its band colour — it is being
                 // read right now, and what it is worth is not settled until the head has passed.
@@ -6377,6 +6401,11 @@ public partial class PlanetViewWindow : MonoBehaviour
                     }
                 }
             }
+
+        // Consecutive texels almost always blend the same pair (a cell's interior over the same layer
+        // beneath), so the last blend is remembered — the same result, a fraction of the float maths.
+        Color32 memoUnder = default, memoOver = default, memoOut = default;
+        bool memoSet = false;
 
         // ============================================================================================
         // EVERY BAND GETS ITS OWN EDGE, so the contours NEST
@@ -6416,7 +6445,12 @@ public partial class PlanetViewWindow : MonoBehaviour
                             ((openL && sx < et) || (openR && sx >= sub - et) ||
                              (openD && sy < et) || (openU && sy >= sub - et));
                         int t = (y * sub + sy) * tw + (x * sub + sx);
-                        px[t] = Blend(px[t], onEdge ? edge : c);
+                        Color32 under = px[t], over = onEdge ? edge : c;
+                        if (!memoSet || !Same(under, memoUnder) || !Same(over, memoOver))
+                        {
+                            memoUnder = under; memoOver = over; memoOut = Blend(under, over); memoSet = true;
+                        }
+                        px[t] = memoOut;
                     }
             }
 
@@ -6438,6 +6472,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (kind == SurfaceIndexKind.Geothermal && TectonicsMap.Active(pb))
             PaintPlateLines(pb, px, tw, th, sub, reveal, maxBand);
     }
+
+    // PaintIndexInto's reused scratch (per-tile band, fill and edge; per-band colours).
+    Color32[] paintFill, paintEdge, bandFill, bandEdge;
+    int[] paintStep;
+
+    static bool Same(Color32 a, Color32 b) => a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
 
     /// Source-over. The straightforward compositing rule, written out because the alternative — letting
     /// the later index simply overwrite — is what made a second overlay useless before highlights
@@ -11264,8 +11304,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             // The host's rule (RefreshIndexOverlay): an unchanged set of fully surveyed indexes on the same
             // moon is not repainted on every Rebuild, and the cache lapses after a few seconds so slow
             // changes to the ground still arrive at the next one.
+            for (int i = 0; i < moonKinds.Count; i++) SurfaceIndex.Values(m, moonKinds[i]);   // see the host's note
             long key = 1469598103934665603L;
             key = KeyMix(key, tw); key = KeyMix(key, th); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
+            key = KeyMix(key, SurfaceIndex.DataVersion);
             bool settled = true;
             for (int i = 0; i < moonKinds.Count; i++)
             {

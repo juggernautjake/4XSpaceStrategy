@@ -116,6 +116,10 @@ public class ResourceMapMarkers : MonoBehaviour
         k = Mix(k, b.biosphereActive ? 1 : 0);
         k = Mix(k, GameMode.DevMode ? 1 : 0);
         IndexToggles.Active(b, active);
+        // The active grids made current first, so a bake they need is already counted in DataVersion
+        // (otherwise the next check would see it move and rebuild a second time for nothing).
+        for (int i = 0; i < active.Count; i++) SurfaceIndex.Values(b, active[i]);
+        k = Mix(k, SurfaceIndex.DataVersion);
         for (int i = 0; i < active.Count; i++)
         {
             var kind = active[i];
@@ -146,6 +150,9 @@ public class ResourceMapMarkers : MonoBehaviour
             if (!Markable(b, kind)) continue;
 
             float floor = SurfaceIndex.Floor(kind);
+            // The world's cached value grid (one lookup), not Get per tile.
+            var vals = SurfaceIndex.Values(b, kind);
+            if (vals == null || vals.Length != w * h) continue;
             float best = -1f;
             candidates.Clear();
             for (int by = 0; by < h; by += block)
@@ -157,7 +164,7 @@ public class ResourceMapMarkers : MonoBehaviour
                     for (int y = by; y < ymax; y++)
                         for (int x = bx; x < xmax; x++)
                         {
-                            float v = SurfaceIndex.Get(b, kind, x, y);
+                            float v = vals[y * w + x];
                             if (v >= floor && v > top) { top = v; tx = x; ty = y; }
                         }
                     if (top < 0f) continue;
