@@ -18,6 +18,28 @@ public class GenerationMenu : MonoBehaviour
     int selectedSpecies = 0;
     Difficulty selectedDifficulty = Difficulty.Medium;
 
+    // 2026-12-10 layout: wider window so Species and Empire Colours & Mark share a row (see Build).
+    const float WindowW = 780f, WindowH = 700f;
+    const float SpeciesPad = 18f;        // per side, around the widest species label
+    const float TechOptionH = 34f, TechIconSize = 26f;
+
+    Button[] speciesButtons;
+    Outline[] speciesFrames;
+    NewGameIdentityBlock identity;
+
+    /// One Starting Weapon / Starting FTL option, painted in the colour of the tech it grants.
+    struct TechOption
+    {
+        public Button button;
+        public Image icon;
+        public Outline frame;
+        public TMP_Text label;
+        public string techId;
+        public Color pool;
+    }
+    TechOption[] weaponOptions, ftlOptions;
+    bool techIconsDrawn;
+
     public static void Create(Transform parent)
     {
         if (Instance != null) return;
@@ -29,7 +51,7 @@ public class GenerationMenu : MonoBehaviour
 
     void Build(Transform parent)
     {
-        var content = UIFactory.Window(parent, "New Game", new Vector2(520, 640), out root, out _);
+        var content = UIFactory.Window(parent, "New Game", new Vector2(WindowW, WindowH), out root, out _);
         root.GetComponent<RectTransform>().anchoredPosition = Vector2.zero;
 
         // Scrollable wizard fills the window EXCEPT the bottom strip, where Start Game is pinned so it
@@ -41,31 +63,67 @@ public class GenerationMenu : MonoBehaviour
         UIFactory.Label(col, "FACTION NAME", UITheme.SmallSize, UITheme.Accent, 16);
         nameInput = UIFactory.InputField(col, "Name your empire…", "Your Empire");
 
-        UIFactory.Label(col, "SPECIES", UITheme.SmallSize, UITheme.Accent, 16);
+        // ---- Species | Empire colours & mark, one row (2026-12-10) -----------------------------------
+        // Colours and mark sit right beside the species list, because they are the same decision: who
+        // you are, and what that looks like. Species buttons are sized to their text (widest label plus
+        // padding) rather than the full width, which is what frees the right-hand side for the identity
+        // block (NewGameIdentityBlock: crest, Primary / Secondary swatches with a slide-out palette,
+        // mark grid). CivIdentityPanel is the previous, stacked version and is no longer built here.
+        var topRow = Row(col, "SpeciesIdentityRow");
+        var speciesCol = Column(topRow, "SpeciesColumn");
+        UIFactory.Label(speciesCol, "SPECIES", UITheme.SmallSize, UITheme.Accent, 16);
         var all = SpeciesDatabase.All;
+        speciesButtons = new Button[all.Count];
+        speciesFrames = new Outline[all.Count];
+        float widest = 0f;
         for (int i = 0; i < all.Count; i++)
         {
             int idx = i;
             var s = all[i];
-            UIFactory.Button(col, $"{s.name} — {s.signature}", () => { selectedSpecies = idx; UpdateSummary(); }, 28);
+            string label = $"{s.name} — {s.signature}";
+            var b = UIFactory.Button(speciesCol, label, () => { selectedSpecies = idx; UpdateSummary(); }, 28);
+            var bt = b.GetComponentInChildren<TMP_Text>();
+            if (bt != null) widest = Mathf.Max(widest, bt.GetPreferredValues(label).x);
+            var so = b.gameObject.AddComponent<Outline>();
+            so.effectColor = UITheme.Accent;
+            so.effectDistance = new Vector2(1.5f, -1.5f);
+            so.enabled = false;
+            UIFactory.Tooltip(b.gameObject, $"<b>{s.name}</b> — {s.signature}\n{s.description}\n" +
+                                            $"<color=#5AD88C>+</color> {s.strengths}\n<color=#FF6B61>-</color> {s.weaknesses}");
+            speciesButtons[i] = b;
+            speciesFrames[i] = so;
         }
+        // Widest label + SpeciesPad each side, so no name ever touches the button edge.
+        Fixed(speciesCol.gameObject, Mathf.Max(160f, Mathf.Ceil(widest) + SpeciesPad * 2f));
 
-        // Colours and mark sit directly under the species list, because they are the same decision:
-        // who you are, and what that looks like. See CivIdentityPanel.
-        CivIdentityPanel.Build(col, UpdateSummary);
+        identity = NewGameIdentityBlock.Build(topRow, root.GetComponent<RectTransform>(), UpdateSummary);
 
-        // Empire creation choices (2026-12-08 outline §6): a starting weapon family and a starting FTL.
-        UIFactory.Label(col, "STARTING WEAPON", UITheme.SmallSize, UITheme.Accent, 16);
-        foreach (StartingWeapon w in System.Enum.GetValues(typeof(StartingWeapon)))
+        // ---- Starting weapon | Starting FTL, side by side (2026-12-08 outline §6) ----------------------
+        // Each option wears the icon and research-pool colour of the tech it grants, exactly as the
+        // Research window draws that tech (TechIcons + GameHUD.PoolHex), so the choice reads as "this is
+        // where that lives in the tree". The tech ids come from EmpireStart.WeaponTech / FtlTech.
+        var choiceRow = Row(col, "StartingChoicesRow");
+        var weaponCol = Column(choiceRow, "WeaponColumn");
+        Flexible(weaponCol.gameObject);
+        UIFactory.Label(weaponCol, "STARTING WEAPON", UITheme.SmallSize, UITheme.Accent, 16);
+        var weapons = (StartingWeapon[])System.Enum.GetValues(typeof(StartingWeapon));
+        weaponOptions = new TechOption[weapons.Length];
+        for (int i = 0; i < weapons.Length; i++)
         {
-            var wv = w;
-            UIFactory.Button(col, EmpireStart.WeaponName(wv), () => { EmpireStart.Weapon = wv; UpdateSummary(); }, 28);
+            var wv = weapons[i];
+            weaponOptions[i] = MakeTechOption(weaponCol, EmpireStart.WeaponName(wv), EmpireStart.WeaponTech(wv),
+                () => { EmpireStart.Weapon = wv; UpdateSummary(); });
         }
-        UIFactory.Label(col, "STARTING FTL", UITheme.SmallSize, UITheme.Accent, 16);
-        foreach (StartingFtl f in System.Enum.GetValues(typeof(StartingFtl)))
+        var ftlCol = Column(choiceRow, "FtlColumn");
+        Flexible(ftlCol.gameObject);
+        UIFactory.Label(ftlCol, "STARTING FTL", UITheme.SmallSize, UITheme.Accent, 16);
+        var ftls = (StartingFtl[])System.Enum.GetValues(typeof(StartingFtl));
+        ftlOptions = new TechOption[ftls.Length];
+        for (int i = 0; i < ftls.Length; i++)
         {
-            var fv = f;
-            UIFactory.Button(col, EmpireStart.FtlName(fv), () => { EmpireStart.Ftl = fv; UpdateSummary(); }, 28);
+            var fv = ftls[i];
+            ftlOptions[i] = MakeTechOption(ftlCol, EmpireStart.FtlName(fv), EmpireStart.FtlTech(fv),
+                () => { EmpireStart.Ftl = fv; UpdateSummary(); });
         }
 
         UIFactory.Label(col, "DIFFICULTY", UITheme.SmallSize, UITheme.Accent, 16);
@@ -111,13 +169,159 @@ public class GenerationMenu : MonoBehaviour
         summary.text = $"<b>{s.name}</b> · <b>{selectedDifficulty}</b> · " +
                        $"{Mathf.RoundToInt(systemsS.value)} systems\n" +
                        $"{EmpireStart.WeaponName(EmpireStart.Weapon)} · {EmpireStart.FtlName(EmpireStart.Ftl)}";
+        RefreshSelection();
     }
 
     public void Open()
     {
+        DrawTechIcons();
+        if (identity != null) { identity.ClosePopup(); identity.Refresh(); }
         UpdateSummary();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
+    }
+
+    // ---- selection highlight (species, weapon, FTL) ----------------------------------------------
+
+    void RefreshSelection()
+    {
+        if (speciesButtons != null)
+        {
+            var selBg = Color.Lerp(UITheme.ButtonBg, UITheme.Accent, 0.30f);
+            for (int i = 0; i < speciesButtons.Length; i++)
+            {
+                bool on = i == selectedSpecies;
+                NewGameIdentityBlock.PaintButton(speciesButtons[i], on ? selBg : UITheme.ButtonBg);
+                if (speciesFrames[i] != null) speciesFrames[i].enabled = on;
+            }
+        }
+        if (weaponOptions != null)
+            for (int i = 0; i < weaponOptions.Length; i++)
+                PaintTechOption(weaponOptions[i], weaponOptions[i].techId == EmpireStart.WeaponTech(EmpireStart.Weapon));
+        if (ftlOptions != null)
+            for (int i = 0; i < ftlOptions.Length; i++)
+                PaintTechOption(ftlOptions[i], ftlOptions[i].techId == EmpireStart.FtlTech(EmpireStart.Ftl));
+    }
+
+    static void PaintTechOption(TechOption o, bool on)
+    {
+        if (o.button == null) return;
+        // Unselected: a faint wash of the pool colour with a pool-coloured rim. Selected: a strong wash,
+        // a white rim and white label — unmistakable next to its neighbours whatever the pool colour.
+        NewGameIdentityBlock.PaintButton(o.button, Color.Lerp(UITheme.ButtonBg, o.pool, on ? 0.55f : 0.14f));
+        if (o.frame != null)
+        {
+            o.frame.effectColor = on ? Color.white : new Color(o.pool.r, o.pool.g, o.pool.b, 0.55f);
+            o.frame.effectDistance = on ? new Vector2(2f, -2f) : new Vector2(1f, -1f);
+        }
+        if (o.label != null)
+        {
+            o.label.color = on ? Color.white : UITheme.Text;
+            o.label.fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
+        }
+    }
+
+    // ---- Starting Weapon / FTL options ----------------------------------------------------------
+
+    TechOption MakeTechOption(Transform parent, string text, string techId, System.Action onClick)
+    {
+        var tech = TechDatabase.Get(techId);
+        var o = new TechOption { techId = techId, pool = tech != null ? PoolColor(tech.Pool) : UITheme.AccentDim };
+
+        o.button = UIFactory.Button(parent, text, onClick, TechOptionH);
+        o.label = o.button.GetComponentInChildren<TMP_Text>();
+        if (o.label != null)
+        {
+            o.label.alignment = TextAlignmentOptions.MidlineLeft;
+            UIFactory.Stretch(o.label.rectTransform, 14f + TechIconSize + 10f, 8f, 0f, 0f);
+        }
+
+        // Pool-colour strip down the left edge, then the tech's own emblem.
+        var strip = UIFactory.Panel(o.button.transform, "PoolStrip", o.pool);
+        strip.raycastTarget = false;
+        var srt = strip.rectTransform;
+        srt.anchorMin = new Vector2(0, 0); srt.anchorMax = new Vector2(0, 1); srt.pivot = new Vector2(0, 0.5f);
+        srt.sizeDelta = new Vector2(4f, 0f); srt.anchoredPosition = Vector2.zero;
+
+        o.icon = UIFactory.Panel(o.button.transform, "TechIcon", Color.white);
+        o.icon.raycastTarget = false;
+        o.icon.preserveAspect = true;
+        o.icon.enabled = false;   // drawn on first Open (DrawTechIcons) — no icon work at boot
+        var irt = o.icon.rectTransform;
+        irt.anchorMin = irt.anchorMax = new Vector2(0, 0.5f); irt.pivot = new Vector2(0, 0.5f);
+        irt.sizeDelta = new Vector2(TechIconSize, TechIconSize); irt.anchoredPosition = new Vector2(12f, 0f);
+
+        o.frame = o.button.gameObject.AddComponent<Outline>();
+
+        string where = tech != null
+            ? $"Starts you with <b>{tech.name}</b> — found in the research tree under {tech.branch}, " +
+              $"paid from the {GameHUD.PoolTag(tech.Pool)} pool."
+            : "Starts you with this technology.";
+        UIFactory.Tooltip(o.button.gameObject, $"<b>{text}</b>\n{where}\nThe others stay researchable.");
+        return o;
+    }
+
+    /// The emblems are drawn on first Open rather than at boot: TechIcons draws on the CPU, and the
+    /// New Game screen is the only place these seven appear before the Research window ever opens.
+    void DrawTechIcons()
+    {
+        if (techIconsDrawn) return;
+        techIconsDrawn = true;
+        DrawIcons(weaponOptions);
+        DrawIcons(ftlOptions);
+    }
+
+    static void DrawIcons(TechOption[] options)
+    {
+        if (options == null) return;
+        for (int i = 0; i < options.Length; i++)
+        {
+            if (options[i].icon == null) continue;
+            var sp = TechIcons.GetNow(TechDatabase.Get(options[i].techId));
+            options[i].icon.sprite = sp;
+            options[i].icon.enabled = sp != null;
+        }
+    }
+
+    /// The research window's pool colours (ResearchWindow.PoolColor is private; same source, PoolHex).
+    static Color PoolColor(ResearchPool p)
+        => ColorUtility.TryParseHtmlString("#" + GameHUD.PoolHex(p), out var c) ? c : UITheme.Text;
+
+    // ---- layout helpers ------------------------------------------------------------------------
+
+    /// A horizontal row of columns, top-aligned, each column sized by its own LayoutElement.
+    static Transform Row(Transform parent, string name)
+    {
+        var go = UIFactory.NewUI(parent, name);
+        var h = go.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 24f; h.padding = new RectOffset(0, 0, 0, 0);
+        h.childAlignment = TextAnchor.UpperLeft;
+        h.childControlWidth = true; h.childControlHeight = true;
+        h.childForceExpandWidth = false; h.childForceExpandHeight = false;
+        return go.transform;
+    }
+
+    static Transform Column(Transform parent, string name)
+    {
+        var go = UIFactory.NewUI(parent, name);
+        var v = go.AddComponent<VerticalLayoutGroup>();
+        v.spacing = 6f; v.padding = new RectOffset(0, 0, 0, 0);
+        v.childAlignment = TextAnchor.UpperLeft;
+        v.childControlWidth = true; v.childControlHeight = true;
+        v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+        return go.transform;
+    }
+
+    static void Fixed(GameObject go, float width)
+    {
+        var le = UIFactory.Ensure<LayoutElement>(go);
+        le.minWidth = width; le.preferredWidth = width; le.flexibleWidth = 0f;
+    }
+
+    static void Flexible(GameObject go)
+    {
+        var le = UIFactory.Ensure<LayoutElement>(go);
+        le.minWidth = 200f; le.flexibleWidth = 1f;
     }
 
     public void Toggle() { if (root.activeSelf) root.SetActive(false); else Open(); }
