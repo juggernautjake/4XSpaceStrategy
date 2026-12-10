@@ -429,6 +429,7 @@ public class UnitManager : MonoBehaviour
         });
         Schedule();
         OnBuildChanged?.Invoke();
+        { var orderAudio = SimpleAudio.Instance; if (orderAudio != null) orderAudio.PlayShipOrdered(type, d); }
         if (GameMode.DevMode) CompleteDevBuilds();
         return true;
     }
@@ -459,6 +460,7 @@ public class UnitManager : MonoBehaviour
         });
         Schedule();
         OnBuildChanged?.Invoke();
+        { var orderAudio = SimpleAudio.Instance; if (orderAudio != null) orderAudio.PlayShipOrdered(type, d); }
         if (GameMode.DevMode) CompleteDevBuilds();
         return true;
     }
@@ -487,6 +489,7 @@ public class UnitManager : MonoBehaviour
         });
         Schedule();
         OnBuildChanged?.Invoke();
+        { var orderAudio = SimpleAudio.Instance; if (orderAudio != null) orderAudio.PlayShipOrdered(type, null); }   // "order confirmed" in the hull's voice
         if (GameMode.DevMode) CompleteDevBuilds();   // Dev Mode builds instantly
         return true;
     }
@@ -634,6 +637,7 @@ public class UnitManager : MonoBehaviour
                 if (atYard)
                 {
                     ApplyDesign(ship, o);
+                    { var refitAudio = SimpleAudio.Instance; if (refitAudio != null) refitAudio.PlayShipLaunched(ship); }
                     NotificationManager.Instance?.Push($"{ship.name} refitted",
                         $"Now built to the current {o.design} design. {o.Power} build power freed.", null, NotifKind.Info);
                 }
@@ -665,7 +669,7 @@ public class UnitManager : MonoBehaviour
             // is a thing the next reader has to notice.
             string joined = Reinforce(built, o.squadron);
 
-            SimpleAudio.Instance?.PlayNotify(NotifKind.Info);
+            { var launchAudio = SimpleAudio.Instance; if (launchAudio != null) launchAudio.PlayShipLaunched(built); }   // its own voice, not the generic chime
             NotificationManager.Instance?.Push($"{o.DisplayName} built",
                 $"Ready at {(yard != null ? yard.name : "home")}. {o.Power} build power freed." + joined,
                 null, NotifKind.Info);

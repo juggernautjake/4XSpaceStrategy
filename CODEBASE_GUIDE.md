@@ -549,6 +549,29 @@ nothing ticks it, and the save no longer carries it.
 - **`Assign(g, units)` / `Members(g)` / `GroupOf(unit)`**, `Export/Import`.
 - **`ControlGroupInput`** — `Ctrl+1..9` bind, `1..9` select + fly camera, `Shift+1..9` add.
 
+### ShipVoices.cs + SimpleAudio "SHIP VOICES"  *(per-ship-type sounds, 2026-12-09)*
+No audio assets. `ShipVoices.Build(ShipVoice, out order)` synthesises one short (0.5–1.3 s) voice per
+`ShipVoice` from layered primitives (`Tone` glide/vibrato/tremolo, `Noise` low-pass/hiss, `Blip` FM,
+`Clank` inharmonic metal, `Thump`, `Echo`) plus its "order confirmed" cut (first ~40%, low-passed).
+- **Mapping**: `ShipVoices.Of(unit)` — designs by hull/role (`Fighter`+`Strike` = Bomber, `Cruiser`+
+  `Carrier` = Carrier, Corvette / MissileBoat / Gunship / Destroyer / Battleship / Titan …), catalogue
+  ships by `UnitType` (Mk II/III share the family voice at `Pitch` 0.94 / 0.89). `Rank` picks who speaks
+  for a group. Add a voice: append to `ShipVoice`, add a `case` in `Build`, `Rank`, and map it in `For`.
+- **Select**: every selection path still calls `SimpleAudio.PlayUnitSelect(type)`; it only flags a
+  request. `ShipVoiceTick` (from `Update`) resolves it against the WHOLE `UnitSelection` (highest-ranked
+  ship), skips a re-selection of the same set (order-independent id signature, re-armed when the
+  selection empties), 0.35 s gap (trailing: the selection as it stands when the gap ends speaks).
+  Plays on its own `shipVoiceSrc` (new cuts old). Replaces the old `cUnitSelect` cues.
+- **Order**: `UnitManager.QueueBuild/QueueDesign/QueueRefit` call `PlayShipOrdered` (the quieter cut);
+  dropped if the hull completes the same frame (Dev Mode).
+- **Launch**: `UnitManager.AdvanceBuild` (new hull or refit) and `RivalFleets.Tick` call
+  `PlayShipLaunched(u)`: `Audibility(PosOf(u))`-scaled full voice; own ships out of view get a soft
+  non-positional one; rivals only if audible. Max one per 0.5 s — a batch speaks once as its top-ranked
+  ship. Suppresses that frame's generic Info chime from the "built" toast.
+- **Dev audition**: Sandbox window (Ctrl+Shift+B) → SHIP VOICES: each name plays the full voice,
+  "order" the cut (`SimpleAudio.AuditionShipVoice`).
+- Clips are built lazily and pre-warmed one per frame after frame 90 (skipped on slow frames).
+
 ### MusicDirector.cs  *(procedural songs + battle layer, 2026-12-09)*
 No audio assets. Created by `SimpleAudio.Awake` next to `AmbientDrone`. One AudioSource with a silent
 stereo carrier clip; all synthesis runs live in **`OnAudioFilterRead`** (audio thread: no allocation,

@@ -116,7 +116,9 @@ public static class RivalFleets
 
             var type = Pick(f);
             var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
-            um.CreateUnit(type, f, at);
+            var rivalShip = um.CreateUnit(type, f, at);
+            // Heard only if you are looking at that yard (SimpleAudio.PlayShipLaunched gates rivals on Audibility).
+            { var rivalAudio = SimpleAudio.Instance; if (rivalAudio != null) rivalAudio.PlayShipLaunched(rivalShip); }
             // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
             // any of your ships — survey ships included — that come within range of its worlds.
             if (f.relation == FactionRelation.Enemy && have == 0 && warned.Add(f.id))

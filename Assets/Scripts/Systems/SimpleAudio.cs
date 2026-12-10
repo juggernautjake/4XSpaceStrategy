@@ -35,7 +35,6 @@ public class SimpleAudio : MonoBehaviour
         public float level;     // per-family loudness trim
     }
     List<SpaceNoise> noises;
-    AudioClip[] cUnitSelect; // per-unit-type selection cue
     AudioClip cDestroyed;
 
     public float MasterVolume { get; private set; } = 0.8f;
@@ -97,17 +96,9 @@ public class SimpleAudio : MonoBehaviour
         cDefeat = Seq(new[] { 523f, 415f, 349f, 262f }, 0.13f, 0.01f, 6f, 0.5f);   // descending minor
         BuildSpaceNoises();
 
-        // Per-unit selection cues (distinct character per class) + a destruction sound. Sized to the
-        // enum so newer classes (Mk II variants, Terraformer) always have an entry.
-        cUnitSelect = new AudioClip[System.Enum.GetValues(typeof(UnitType)).Length];
-        cUnitSelect[(int)UnitType.Scout]        = Seq(new[] { 1200f, 1500f }, 0.05f, 0.01f, 20f, 0.4f);      // quick chirp
-        cUnitSelect[(int)UnitType.ResearchShip] = Sweep(760f, 1180f, 0.14f, 8f, 0.42f);                       // warble
-        cUnitSelect[(int)UnitType.Fighter]      = Seq(new[] { 320f, 260f }, 0.07f, 0.01f, 12f, 0.5f);         // low growl
-        cUnitSelect[(int)UnitType.ColonyShip]   = Chord(new[] { 300f, 400f, 500f }, 0.28f, 6f, 0.45f);        // deep swell
-        cUnitSelect[(int)UnitType.ScoutII]        = cUnitSelect[(int)UnitType.Scout];
-        cUnitSelect[(int)UnitType.ResearchShipII] = cUnitSelect[(int)UnitType.ResearchShip];
-        cUnitSelect[(int)UnitType.FighterII]      = cUnitSelect[(int)UnitType.Fighter];
-        cUnitSelect[(int)UnitType.Terraformer]    = Sweep(420f, 700f, 0.2f, 5f, 0.45f);                       // deep rising engineering tone
+        // Per-ship-type voices (selection / order / launch) are synthesised lazily by ShipVoices — see
+        // the SHIP VOICES section below. A destruction sound for the legacy path.
+        InitShipVoices();
         cDestroyed = Explosion(0.6f);
         BuildCombatClips();
 
@@ -125,6 +116,7 @@ public class SimpleAudio : MonoBehaviour
 
     void Update()
     {
+        ShipVoiceTick();
         ambientTimer -= Time.unscaledDeltaTime;
         if (ambientTimer <= 0f)
         {
@@ -235,15 +227,22 @@ public class SimpleAudio : MonoBehaviour
     }
     public void PlaySave() { sfx.pitch = 1f; sfx.PlayOneShot(cSave, 0.6f); }
     public void PlayLoad() { sfx.pitch = 1f; sfx.PlayOneShot(cLoad, 0.6f); }
-    public void PlayNotify(NotifKind k) { sfx.pitch = 1f; sfx.PlayOneShot(NotifyClip(k), 0.6f); }
+    public void PlayNotify(NotifKind k)
+    {
+        // A ship rolling out speaks with its own voice; the "built" toast pushed in the same frame
+        // must not stack the generic Info chime on top of it.
+        if (k == NotifKind.Info && notifySuppressFrame == Time.frameCount) return;
+        sfx.pitch = 1f; sfx.PlayOneShot(NotifyClip(k), 0.6f);
+    }
 
+    /// A ship was selected. Every selection path (click, Tab, box, control-group recall, the ship
+    /// lists) calls this with the clicked ship's type; the voice itself is resolved a moment later
+    /// from the WHOLE selection (see ResolveSelectVoice), so callers need not know about cooldowns,
+    /// multi-selections or designs.
     public void PlayUnitSelect(UnitType t)
     {
-        if (cUnitSelect == null) return;
-        int i = (int)t;
-        if (i < 0 || i >= cUnitSelect.Length || cUnitSelect[i] == null) return;
-        sfx.pitch = 1f;
-        sfx.PlayOneShot(cUnitSelect[i], 0.55f);
+        selectPending = true;
+        selectFallback = t;
     }
     public void PlayUnitDestroyed() { sfx.pitch = 1f; sfx.PlayOneShot(cDestroyed, 0.7f); }
 
@@ -1010,5 +1009,190 @@ public class SimpleAudio : MonoBehaviour
         }
         // stream:false — we fill the whole buffer up front with SetData (streamed clips reject SetData).
         var c = AudioClip.Create("hum", n, 1, sr, false); c.SetData(d, 0); return c;
+    }
+
+    // ============================================================================================
+    // SHIP VOICES (2026-12-09)
+    //
+    // Each kind of ship has its own short voice (ShipVoices: a twin laser zap for fighters, a falling
+    // whistle and thump for bombers, a bubbly scanner arpeggio for research ships, ...). Three moments
+    // use it, chosen so the sound always answers something the player did or needs to know:
+    //
+    //   SELECT  the full voice on the dedicated ship-voice source (a new selection cuts the last one
+    //           off rather than stacking). A multi-selection speaks once, as its most significant ship
+    //           (ShipVoices.Rank). Re-selecting the SAME set of ships is silent; clearing the selection
+    //           re-arms it. At most one per SelectVoiceGap: a request inside the gap is held and the
+    //           selection AS IT STANDS when the gap ends speaks — so Tab-cycling fast ends on the ship
+    //           you stopped at rather than the one you started from.
+    //   ORDER   queueing a hull (UnitManager.QueueBuild / QueueDesign / QueueRefit — every shipyard
+    //           button goes through those) plays the quieter low-passed "order confirmed" cut. Dropped
+    //           when the same order completes in the same frame (Dev Mode builds instantly): the
+    //           launch voice says it instead.
+    //   LAUNCH  a hull rolling out. In view (Audibility > 0.05) the full voice scaled by Audibility;
+    //           your own ships out of view still get a soft non-positional version, because "your
+    //           ship is ready" is news; a rival's is heard only if you are looking at it. At most one
+    //           per LaunchVoiceGap: launches inside the gap are collected and the batch speaks once,
+    //           as its most significant (audible first) ship. The generic Info chime of the "built"
+    //           toast is suppressed that frame so the two don't stack.
+    // All three go through EffectsVolume (and the master/mute on the listener).
+    // ============================================================================================
+    const float SelectVoiceGap = 0.35f;
+    const float LaunchVoiceGap = 0.5f;
+    const float SelectVoiceVolume = 0.5f;
+    const float OrderVoiceVolume = 0.3f;
+    const float LaunchVoiceVolume = 0.6f;   // in view, times Audibility
+    const float LaunchSoftVolume = 0.22f;   // your own ship, out of view
+
+    AudioSource shipVoiceSrc;
+    AudioClip[] shipVoiceFull, shipVoiceOrder;
+    int shipVoicePrewarm;
+
+    bool selectPending;
+    UnitType selectFallback;
+    float selectVoiceNextAt;
+    int lastSelectSig;
+
+    bool orderPending;
+    ShipVoice orderVoice;
+    float orderPitch = 1f;
+
+    int launchCount, launchScore;
+    ShipVoice launchVoice;
+    float launchPitch = 1f, launchGain, launchNextAt;
+
+    int notifySuppressFrame = -1;
+
+    void InitShipVoices()
+    {
+        int n = System.Enum.GetValues(typeof(ShipVoice)).Length;
+        shipVoiceFull = new AudioClip[n];
+        shipVoiceOrder = new AudioClip[n];
+        shipVoiceSrc = gameObject.AddComponent<AudioSource>();
+        shipVoiceSrc.playOnAwake = false;
+        shipVoiceSrc.loop = false;
+        shipVoiceSrc.spatialBlend = 0f;
+        UnitSelection.OnChanged += OnSelectionChangedForVoice;
+    }
+
+    void OnDestroy() { UnitSelection.OnChanged -= OnSelectionChangedForVoice; }
+
+    // An emptied selection re-arms the voice, so deselect-then-reselect the same ship speaks again.
+    void OnSelectionChangedForVoice()
+    {
+        if (UnitSelection.Selected.Count == 0) lastSelectSig = 0;
+    }
+
+    AudioClip VoiceClip(ShipVoice v, bool order)
+    {
+        int i = (int)v;
+        if (shipVoiceFull == null || i < 0 || i >= shipVoiceFull.Length) return null;
+        if (shipVoiceFull[i] == null)
+        {
+            shipVoiceFull[i] = ShipVoices.Build(v, out AudioClip cut);
+            shipVoiceOrder[i] = cut;
+        }
+        return order ? shipVoiceOrder[i] : shipVoiceFull[i];
+    }
+
+    void ShipVoiceTick()
+    {
+        float now = Time.unscaledTime;
+        if (selectPending && now >= selectVoiceNextAt) { selectPending = false; ResolveSelectVoice(now); }
+        if (orderPending) { orderPending = false; PlayOnShipSource(VoiceClip(orderVoice, true), OrderVoiceVolume, orderPitch); }
+        if (launchCount > 0 && now >= launchNextAt) FlushLaunches(now);
+
+        // Pre-warm: one voice per frame once the game is up and running smoothly, so the first click on
+        // any ship plays at once without synthesising on the spot.
+        if (shipVoiceFull != null && shipVoicePrewarm < shipVoiceFull.Length && Time.frameCount > 90
+            && Time.unscaledDeltaTime < 0.05f)
+        {
+            VoiceClip((ShipVoice)shipVoicePrewarm, false);
+            shipVoicePrewarm++;
+        }
+    }
+
+    void ResolveSelectVoice(float now)
+    {
+        var sel = UnitSelection.Selected;
+        int count = sel.Count;
+        ShipVoice best = ShipVoices.For(selectFallback);
+        float pitch = ShipVoices.Pitch(selectFallback);
+        if (count > 0)
+        {
+            int bestRank = int.MinValue;
+            int sig = count * 7919;
+            for (int i = 0; i < count; i++)
+            {
+                var su = sel[i];
+                if (su == null) continue;
+                unchecked { sig += (su.id + 1) * -1640531535; }   // order-independent: a set, not a list
+                var sv = ShipVoices.Of(su);
+                int r = ShipVoices.Rank(sv);
+                if (r > bestRank) { bestRank = r; best = sv; pitch = ShipVoices.PitchOf(su); }
+            }
+            if (sig == 0) sig = 1;
+            if (sig == lastSelectSig) return;   // the same ships, selected again
+            lastSelectSig = sig;
+        }
+        selectVoiceNextAt = now + SelectVoiceGap;
+        PlayOnShipSource(VoiceClip(best, false), SelectVoiceVolume, pitch);
+    }
+
+    void PlayOnShipSource(AudioClip clip, float volume, float pitch)
+    {
+        if (clip == null) return;
+        if (shipVoiceSrc == null) { PlayVoice(clip, volume, pitch); return; }
+        shipVoiceSrc.Stop();
+        shipVoiceSrc.clip = clip;
+        shipVoiceSrc.pitch = pitch;
+        shipVoiceSrc.volume = Mathf.Clamp01(volume * EffectsVolume);
+        shipVoiceSrc.Play();
+    }
+
+    /// The player queued a hull (d = its design, or null for a catalogue class).
+    public void PlayShipOrdered(UnitType t, ShipDesign d)
+    {
+        orderVoice = ShipVoices.For(t, d);
+        orderPitch = d != null ? 1f : ShipVoices.Pitch(t);
+        orderPending = true;
+    }
+
+    /// A hull rolled out (or finished a refit). See LAUNCH above for who hears it and how loud.
+    public void PlayShipLaunched(Unit u)
+    {
+        if (u == null) return;
+        bool mine = u.owner == FactionManager.Player;
+        float gain = Audibility(CombatManager.PosOf(u));
+        if (!mine && gain <= 0.05f) return;
+        if (mine)
+        {
+            orderPending = false;                    // the launch voice replaces the order cue
+            notifySuppressFrame = Time.frameCount;   // and the "built" toast's Info chime
+        }
+        var v = ShipVoices.Of(u);
+        int score = ShipVoices.Rank(v) + (gain > 0.05f ? 100 : 0);
+        if (launchCount == 0 || score > launchScore)
+        {
+            launchVoice = v; launchScore = score; launchGain = gain; launchPitch = ShipVoices.PitchOf(u);
+        }
+        launchCount++;
+    }
+
+    void FlushLaunches(float now)
+    {
+        var clip = VoiceClip(launchVoice, false);
+        if (launchGain > 0.05f) PlayVoice(clip, LaunchVoiceVolume * launchGain, launchPitch * Random.Range(0.98f, 1.02f));
+        else PlayVoice(clip, LaunchSoftVolume, launchPitch * 0.98f);
+        launchCount = 0;
+        launchScore = 0;
+        launchNextAt = now + LaunchVoiceGap;
+    }
+
+    /// Dev Mode audition (SandboxWindow's SHIP VOICES list).
+    public static void AuditionShipVoice(ShipVoice v, bool order)
+    {
+        var a = Instance;
+        if (a == null) return;
+        a.PlayOnShipSource(a.VoiceClip(v, order), order ? OrderVoiceVolume : SelectVoiceVolume, 1f);
     }
 }
