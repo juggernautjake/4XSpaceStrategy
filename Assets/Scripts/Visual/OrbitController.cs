@@ -253,7 +253,10 @@ public class OrbitController : MonoBehaviour
     {
         if (parentBody == null) return;
         // orbitSpeed is now an angular speed in deg/sec (Kepler-defaulted, dev-overridable).
-        currentAngle += direction * orbitSpeed * Time.deltaTime;
+        // WRAPPED (2026-12-10). An unbounded float angle loses precision as it grows: hours into a session
+        // at 5x an inner moon has turned through millions of degrees, where a float only resolves to a
+        // tenth of a degree or worse — so the world (and every ship docked at it) advanced in uneven steps.
+        currentAngle = Mathf.Repeat(currentAngle + direction * orbitSpeed * Time.deltaTime, 360f);
         // NEGATED, so +1 means the same thing for the spin that it means for the orbit.
         //
         // "Some planets seem to be rotating the wrong direction." They were — every one of them. The

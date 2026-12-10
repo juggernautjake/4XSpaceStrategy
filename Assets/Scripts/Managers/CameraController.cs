@@ -492,7 +492,12 @@ public class CameraController : MonoBehaviour
 
             // What the camera looks at: the subject itself, or — in local gravity — the point the player
             // has panned to, held in the body's own moving frame.
-            Vector3 look = followTarget.position;
+            // A followed SHIP is tracked at its hull's visual centre through a critically damped spring
+            // with velocity feed-forward (CameraFollowShip, 2026-12-10): no lag at speed, no shake from its
+            // jinks, a short blend or a cut across a jump. Worlds and stars are still placed exactly.
+            Vector3 look = followUnit != null && gravityBody == null
+                ? CameraFollowShip.Look(followUnit, followTarget, SlantRange)
+                : followTarget.position;
             if (gravityBody != null)
             {
                 RideGravity(look);

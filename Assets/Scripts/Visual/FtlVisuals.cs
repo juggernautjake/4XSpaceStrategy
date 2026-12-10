@@ -419,7 +419,10 @@ public class FtlVisuals : MonoBehaviour
                 if (!FtlTravel.Charging(u) || !VisibilityService.ShownToPlayer(u)) continue;
                 if (used >= rings.Count) rings.Add(NewLine("ChargeRing", true, RingSegments));
                 var lr = rings[used++];
-                Vector3 c = um.UnitPos(u);
+                // Round the DRAWN hull (2026-12-10): a charging ship waits on its orbit slot
+                // (UnitMotionSmoother.DepartureOffset) while the marker sits at the world's centre.
+                var ut = UnitVisuals.TransformOf(u);
+                Vector3 c = ut != null ? UnitMotionSmoother.DrawnCentre(u, ut) : um.UnitPos(u);
                 float wpp = WorldPerPixel(c);
                 float prog = u.TravelProgress;
                 float r = wpp * RingPx * Mathf.Lerp(1.6f, 0.7f, prog);

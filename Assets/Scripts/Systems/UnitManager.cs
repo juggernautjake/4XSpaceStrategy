@@ -847,7 +847,7 @@ public class UnitManager : MonoBehaviour
 
         Vector3 pos = u.location != null && u.location.visualObject != null
             ? u.location.visualObject.transform.position + Vector3.up * 1.2f
-            : Vector3.Lerp(u.travelFrom, u.travelTo, u.TravelProgress);
+            : UnitPos(u);   // 2026-12-10: where it really is (a hyperlane leg curves; a parked ship is not mid-leg)
 
         // Not for a ship the player is not shown (system fog of war, or any concealment): the red X would
         // mark exactly where the hidden ship was.

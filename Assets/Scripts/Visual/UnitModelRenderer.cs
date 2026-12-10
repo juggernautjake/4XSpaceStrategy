@@ -420,6 +420,11 @@ public static class UnitModelLibrary
     }
 }
 
+// BEFORE the camera (2026-12-10). Both used LateUpdate at the default order, which Unity leaves
+// undefined, so the camera following a ship often placed itself on the hull's PREVIOUS-frame position:
+// a one-frame lag that varies with the frame time — the ship shivered on screen, worse the faster it
+// flew. The hulls now move first, then the camera, then the markers (1000) and status icons (1001).
+[DefaultExecutionOrder(-50)]
 public class UnitModelRenderer : MonoBehaviour
 {
     public static UnitModelRenderer Instance;
@@ -484,6 +489,9 @@ public class UnitModelRenderer : MonoBehaviour
         /// into orbit (or onto its parking spot) instead of jumping there.
         public Vector3 settleOffset;
         public float settleT = 1f;
+        /// The settle offset's own velocity: a critically damped spring seeded with the hull's arrival
+        /// speed, so it flies INTO orbit instead of stopping dead first (UnitMotionSmoother, 2026-12-10).
+        public Vector3 settleVel;
 
         /// Parked inside a world's field: the world, and where the ship sat relative to it when it
         /// parked. Keyed on the park position so a new parking order re-reads it.
@@ -579,6 +587,17 @@ public class UnitModelRenderer : MonoBehaviour
     /// rendered by EITHER this or UnitTokenRenderer, so neither can answer the question alone.
     public Transform TransformOf(Unit u)
         => u != null && models.TryGetValue(u, out var m) && m != null && m.go != null ? m.go.transform : null;
+
+    /// The hull's visual CENTRE this frame (root + its pivot offset), which is what the camera and the
+    /// status icons track — the root circles an off-centre hull as it turns (UnitMotionSmoother.DrawnCentre).
+    public bool TryCentre(Unit u, out Vector3 centre)
+    {
+        centre = Vector3.zero;
+        if (u == null || !models.TryGetValue(u, out var m) || m == null || m.go == null) return false;
+        var t = m.go.transform;
+        centre = t.position + t.TransformVector(m.pivotLocal);
+        return true;
+    }
 
     /// This unit's light rig, or null if it is drawn as a token rather than a mesh. Used by the
     /// projectile renderer to flash a muzzle on the frame a round is created — see ShipLights.
@@ -1313,15 +1332,24 @@ public class UnitModelRenderer : MonoBehaviour
         {
             Vector3 off = (m.go.transform.position + m.go.transform.TransformVector(m.pivotLocal) - m.sep) - pos;
             // A hull that was nowhere near (built in place, or an F10 rebuild) does not fly in from afar.
-            m.settleOffset = off.sqrMagnitude < 40f * 40f ? off : Vector3.zero;
+            bool near = off.sqrMagnitude < UnitMotionSmoother.TeleportDistance * UnitMotionSmoother.TeleportDistance;
+            m.settleOffset = near ? off : Vector3.zero;
+            // 2026-12-10: seeded with the hull's own arrival speed (flightVel is the flight it just finished;
+            // zero when it was already at rest), so it does not stop dead on the frame it arrives.
+            m.settleVel = near ? UnitMotionSmoother.SettleStartVelocity(m.flightVel, off) : Vector3.zero;
             m.settleT = 0f;
         }
         m.mode = mode;
-        if (mode == 0) { m.settleT = 1f; return pos; }
+        if (mode == 0) { m.settleT = 1f; m.settleVel = Vector3.zero; return pos; }
         if (m.settleT < 1f)
         {
-            m.settleT = Mathf.Min(1f, m.settleT + dt / SettleSeconds);
-            pos += m.settleOffset * (1f - Mathf.SmoothStep(0f, 1f, m.settleT));
+            // A critically damped spring rather than a SmoothStep (whose velocity starts at zero — the
+            // stop-start hitch at every orbit insertion). Runs until the gap is gone, with a generous cap.
+            m.settleT = Mathf.Min(1f, m.settleT + dt / (SettleSeconds * 3f));
+            UnitMotionSmoother.SpringToZero(ref m.settleOffset, ref m.settleVel, UnitMotionSmoother.SettleOmega, dt);
+            if (m.settleT >= 1f || (m.settleOffset.sqrMagnitude < 1e-8f && m.settleVel.sqrMagnitude < 1e-6f))
+            { m.settleT = 1f; m.settleOffset = Vector3.zero; m.settleVel = Vector3.zero; }
+            pos += m.settleOffset;
         }
         return pos;
     }
@@ -1616,7 +1644,9 @@ public class UnitModelRenderer : MonoBehaviour
             //
             // Position easing lives in UnitManager.FlightEase — burn, coast, brake — so the ship is
             // already accelerating out and braking in. This is the attitude half of the same idea.
-            Vector3 dir = u.travelTo - u.travelFrom;
+            // The course's own direction AT the ship: a hyperlane leg curves (FtlTravel.TravelPoint), and
+            // the chord between its ends would set the formation sideways to the lane (2026-12-10).
+            Vector3 dir = UnitMotionSmoother.CourseDir(u);
 
             // Stand off the fleet's shared course line, so a flight of eight reads as eight ships
             // rather than as one that got heavier. Drawing only — see FleetFormation.
@@ -1630,7 +1660,11 @@ public class UnitModelRenderer : MonoBehaviour
                 Vector3 outward = u.travelTo - m.flightPos;
                 outward.y = 0f;
                 if (outward.sqrMagnitude > 1e-4f) m.flightVel = outward.normalized * 0.6f;
+                // ...and carry the gap between the hull and the marker, eased out over the burn, so the
+                // hull sets off from its slot instead of first chasing the world's centre (2026-12-10).
+                UnitMotionSmoother.BeginDeparture(u, m.flightPos - pos);
             }
+            pos += UnitMotionSmoother.DepartureOffset(u);
 
             // ---- LEVEL FLIGHT (2026-12-09: no bobbing) ----
             //
@@ -1658,7 +1692,10 @@ public class UnitModelRenderer : MonoBehaviour
             int steerSteps = Mathf.Clamp(Mathf.CeilToInt(dt / SteerStep), 1, 8);
             float steerDt = dt / steerSteps;
             Vector3 steered = pos;
-            for (int si = 0; si < steerSteps; si++) steered = Steer(u, m, flatMarker, steerDt);
+            // Each sub-step chases the marker where it was at THAT point of the frame (2026-12-10), not the
+            // end-of-frame marker every time — a staircase target the hull used to lurch after.
+            for (int si = 0; si < steerSteps; si++)
+                steered = Steer(u, m, UnitMotionSmoother.SubMarker(u, flatMarker, si, steerSteps), steerDt);
             m.flightVel.y = 0f;
             m.flightPos = new Vector3(steered.x, Mathf.Lerp(steered.y, cruiseY, Damp(HeightEaseRate, dt)), steered.z);
             pos = m.flightPos;
@@ -1675,19 +1712,14 @@ public class UnitModelRenderer : MonoBehaviour
                 // How far off course the hull still is, measured BEFORE the correction is applied and
                 // in the game's frame — so the hull's own orientation offset does not pollute it.
                 Quaternion current = m.go.transform.rotation * Quaternion.Inverse(m.entry.modelRotation);
-                float off = Quaternion.Angle(current, want);
+                // YAW only (2026-12-10): Quaternion.Angle counted the hull's own roll as "off course".
+                float off = UnitMotionSmoother.YawOff(current, want);
 
-                // Roll proportional to the turn still to make, capped so a ship never flies inverted.
-                const float MaxBank = 32f;
-                float bank = Mathf.Clamp(off, 0f, 90f) / 90f * MaxBank;
-
-                // Which way to lean: positive when the target heading lies to starboard.
-                Vector3 local = Quaternion.Inverse(want) * (current * Vector3.forward);
-                if (local.x > 0f) bank = -bank;
-
-                // Ease the roll in and out rather than tracking `off` exactly, so a ship settles level
-                // instead of twitching as the angle noise crosses zero.
-                m.bank = Mathf.MoveTowards(m.bank, bank, 90f * dt);
+                // Roll INTO the turn, in proportion to how fast the heading is turning, through a damped
+                // spring (2026-12-10). It used to follow the angle still to turn — roll included, with a
+                // sign that flipped with noise near zero (a shimmer on every straight run) and leaned
+                // OUT of the turn. See UnitMotionSmoother.Bank.
+                m.bank = UnitMotionSmoother.Bank(u, dir, m.flightVel.magnitude, dt);
 
                 Quaternion target = want * Quaternion.AngleAxis(m.bank, Vector3.forward) * m.entry.modelRotation;
                 float rate = Mathf.Lerp(1.6f, 6f, Mathf.Clamp01(off / 90f));

@@ -626,7 +626,9 @@ public class ShipMarkers : MonoBehaviour
                    (mine ? "Click to select them · zoom in to split" : "Zoom in to split the stack") + "</color></size>";
         }
         string owner = mine ? "" : $" · <color=#{hex}>{FactionManager.OwnerName(u.owner)}</color>";
-        return $"<b>{u.name}</b>\n<size=10><color=#9FB4C8>{u.Info.name} · {ShipRoster.StatusWord(u)}</color>{owner}</size>";
+        // 2026-12-10: + the status line (ShipStatusIcons: the state and its badges, category-coloured)
+        return $"<b>{u.name}</b>\n<size=10><color=#9FB4C8>{u.Info.name} · {ShipRoster.StatusWord(u)}</color>{owner}</size>" +
+               $"\n<size=10>{ShipStatusIcons.LabelLine(u)}</size>";
     }
 }
 

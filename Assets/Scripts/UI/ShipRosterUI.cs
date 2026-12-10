@@ -43,6 +43,7 @@ public static class ShipRosterUI
         // ---- the hull's thumbnail (ShipThumbnails; hover = ship type), with the map's class glyph in
         // the owner's colour as a corner badge, so the list and the map still read as the same objects ----
         var thumb = ShipThumbnails.Icon(row.transform, u, 30f);
+        ShipStatusIcons.Chip(row.transform, u, 18f);   // 2026-12-10: what it is doing (+ badges; hover = details)
         var gGo = UIFactory.NewUI(thumb.transform, "Glyph");
         var glyph = gGo.AddComponent<RawImage>();
         glyph.texture = ShipGlyphs.For(u);

@@ -343,6 +343,19 @@ WASD pan + mouse-wheel height, fixed 55° pitch, ignores input over UI.
 - **`GalaxyRadius()` / `HeightToFrame(r)` / `ZoomCeiling()`** — the zoom-out limit is derived from the
   galaxy's real extent, so you can always reach the whole map and never further.
 - Panning stays enabled at wide zoom even with a planet selected (the mini-map cursor only owns WASD up close).
+- **Following a SHIP (2026-12-10, `Visual/CameraFollowShip.cs`)** — when `followUnit` is set and no gravity well is
+  being ridden, the look point comes from `CameraFollowShip.Look(u, t, SlantRange)` instead of `followTarget.position`:
+  the hull's visual CENTRE (`UnitMotionSmoother.DrawnCentre` → `UnitModelRenderer.TryCentre`), through a critically
+  damped spring (ω 14, exact closed-form step) run in the ship's moving frame with filtered-velocity feed-forward, so
+  there is no lag at cruise and its weave / separation pushes are filtered out; leash 0.2 × slant range. A one-frame
+  jump bigger than max(40, 3 × slant) is a teleport: blended over 0.35 s when moderate, cut when huge (jumps,
+  wormholes). Zoom, rotate and the orbit angle are untouched (only the look point is smoothed); WASD / click space
+  releases as before. `CameraFollowIndicator` (same file, canvas "FollowIndicatorCanvas" 46, under the Local Gravity
+  plate's slot) shows "Following: <ship>" with its status icon and a × button → `ClearFocus()`.
+- **Execution order** — `UnitModelRenderer` and `UnitTokenRenderer` are `[DefaultExecutionOrder(-50)]`, so the
+  hulls are placed BEFORE the camera's LateUpdate (both were default order, so the camera sometimes framed last
+  frame's hull: the main follow jitter). Screen-space labels (Nameplates, ObjectLabels, ShipMarkers 1000,
+  ShipStatusBillboards 1001) still run after the camera.
 - **Feel (2026-12-09)** — the zoom eases in LOG space (`EaseHeight`, capped at `MaxZoomRate` e-folds/s), and an
   anchored ease moves X/Z by the same fraction as the height, so the point under the cursor stays pinned every
   frame and long flights pan early going in / late going out. **`GlideTo` / `GlideCentre`** fly instead of
@@ -1143,6 +1156,49 @@ never invisible. Setting "Pixelated ships" (on by default, PlayerPrefs `Graphics
   orbit. **Departures** start from where the hull is drawn (flightPos follows it while parked) with an initial
   heading toward the destination, not from the world's centre where the sim marker sets off.
 - **Stations** circle their world at 0.3× and spin at 0.5× their old rates — slow and stately.
+- **Smoothing pass (2026-12-10, `Visual/UnitMotionSmoother.cs`, presentation only — sim positions/timing unchanged)**:
+  `Settle` is now a critically damped spring (`SpringToZero`, ω 4) SEEDED with the hull's flight velocity
+  (`SettleStartVelocity`), so a ship glides into its orbit slot instead of stopping and re-starting (SmoothStep from
+  rest); offsets ≥ `TeleportDistance` (40) still snap. Departures: `BeginDeparture`/`DepartureOffset` hold the gap
+  between the drawn hull and the sim marker leaving the world's centre and ease it out over 1.6 s / the first 30% of
+  the leg (held in full while an FTL drive charges, so the hull no longer slides into the planet). `Steer`
+  sub-steps chase `SubMarker` (the marker interpolated across the sub-steps) instead of the end-of-frame marker.
+  Bank: `Bank()` — from the filtered YAW RATE, into the turn (the old one leaned out of turns and fed its own roll
+  back into the angle, so it shimmered), spring ω 5, ±30°, faded out below 2 u/s. `YawOff` measures the turn on
+  the flat. `OrbitController.currentAngle` is wrapped (`Mathf.Repeat`), it grew without bound.
+- **Curved hyperlanes (2026-12-10)**: the in-flight point is `FtlTravel.TravelPoint` (a hyperlane transit follows
+  its curve). `UnitMotionSmoother.CoursePoint(u)` = that point through `FlightEase` (= `UnitManager.UnitPos` in
+  flight) and `CourseDir(u)` = the curve's tangent at the ship (the chord elsewhere). The emblem token
+  (`UnitTokenRenderer`) and the formation offset (both renderers) use them; `DestroyUnit` places its wreck X at
+  `UnitPos(u)`. All smoothing works on the rendered positions, never by re-lerping between leg endpoints.
+
+### Ship status icons  *(UI/ShipStatusIcons.cs, UI/ShipStatusBillboards.cs — 2026-12-10)*
+What each ship is doing, as a symbol. **One primary state + up to two badges**, all DERIVED from existing state
+(no new gameplay state), cached per ship and re-evaluated ≤ 4×/s (`Evaluate(u)` → `ShipStatus`); the design checks
+(`UnitManager.Outdated`, library default, one-off count) refresh every ~3 s.
+- **Primary, by priority** (`Priority`; the first that applies; also what a stack / galaxy fleet marker shows):
+  Retreating (travelling to its own world in / within 8 s of combat) · Fighting · Stranded (Ionized, sat 3 s on
+  orders it cannot start, or idle between the stars with no FTL method) · Out of ammo (< 5%, not rearming) ·
+  Rearming · Charging (warp coils) / Charging jump drive · Warp / Hyperlane / Wormhole / Fling (an FTL plan's
+  transit or approach) · Colonising · Surveying · Deep survey · Constructing (building a structure, or a design
+  lending Construction-Bay labour) · Travelling · Studying (hyperlane scan, or a science hull near debris) ·
+  Repairing (docked, damaged, `ShipRepair.RatePerDay` > 0) · Mining · Hauling · Awaiting orders (yours, open space,
+  nothing queued) · In orbit · Holding.
+- **Badges** (first two): Needs repairs (< 50% hull) · Low ammo (< 25%) · Ionized · Fleet commander · Outdated
+  design · Custom design ("one-off" if it is the only ship of that design) · Cloaked. Standard design has an icon
+  for tooltips only.
+- **Colour = category, plate shape too**: combat red diamond, movement blue circle, work green rounded square,
+  problem amber hexagon (dark glyph), info grey circle; white glyph with a dark outline. Procedural SDF art, 64 px
+  icons / 32 px badges with mipmaps, cached (`Icon`, `BadgeIcon`). Preview: `node tools/ship-status-icons-preview.mjs
+  <out.png>` — a line-for-line JS mirror of `Plate`/`DrawGlyph`/`Sdf`; keep the two in step.
+- **Where**: `ShipStatusBillboards` (order 1001, canvas 48, pooled RawImages, no raycasts) — system view: above each
+  ShipMarkers item (stacks show their top state) or above the hull once its marker has faded; your ships unless
+  resting without a problem badge, rivals only for combat/FTL, any ship while selected or hovered (`ShowResting`
+  shows all). Galaxy view: one fleet marker per owner per system beside the star (class glyph in owner colour +
+  top state + count; yours first), ships between stars clustered on screen; regrouped at 4 Hz. `Chip(parent, u,
+  size)` — a self-updating icon + badges with a hover tooltip (`Describe`) — on Fleet/Orbit ship rows
+  (`ShipRosterUI`), the Inspector portrait and multi-ship rows, and `FleetRosterPanel` ship rows. The map hover
+  label adds `LabelLine(u)`; `CameraFollowIndicator` shows the followed ship's icon.
 
 ### ShipThumbnails.cs  *(a portrait of every hull × civilization, for the menus — 2026-12-09)*
 - **`ShipThumbnails.Get(type, civ, out ready)`** — cached 128² Texture2D per (UnitType, civ index; -1 = player's).

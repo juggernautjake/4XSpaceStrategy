@@ -221,6 +221,12 @@ public class FleetRosterPanel : MonoBehaviour
             thrt.pivot = new Vector2(0, 0.5f);
             thrt.anchoredPosition = new Vector2(left, 0);
             left += 26f;
+            // 2026-12-10: what the ship is doing (ShipStatusIcons; hover = details)
+            var sc = ShipStatusIcons.Chip(row.transform, thumbOf, 14f, false);
+            sc.anchorMin = sc.anchorMax = new Vector2(0, 0.5f);
+            sc.pivot = new Vector2(0, 0.5f);
+            sc.anchoredPosition = new Vector2(left, 0);
+            left += 22f;
         }
         else if (!string.IsNullOrEmpty(icon))
         {

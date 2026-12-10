@@ -5,6 +5,9 @@ using UnityEngine;
 // hover by their current body (or home in on a moving destination while travelling). The emblem is
 // solid on worlds the owner controls and semi-transparent where the owner merely has a presence.
 // Tokens are clickable (select + zoom + stats) and show a tooltip on hover.
+// Placed BEFORE the camera (2026-12-10), like UnitModelRenderer: a followed token must be where it is
+// this frame when the camera reads it, or it shivers by one frame's travel.
+[DefaultExecutionOrder(-50)]
 public class UnitTokenRenderer : MonoBehaviour
 {
     public static UnitTokenRenderer Instance;
@@ -173,8 +176,11 @@ public class UnitTokenRenderer : MonoBehaviour
                 // the ship under it burns, coasts and brakes (UnitManager.FlightEase). The token drifted
                 // ahead of its own ship on departure and fell behind it on arrival, so the marker and the
                 // hull it marks separated by the width of the icon in the middle of every crossing.
-                pos = Vector3.Lerp(u.travelFrom, u.travelTo, UnitManager.FlightEase(u.TravelProgress))
-                    + FleetFormation.Offset(u, u.travelTo - u.travelFrom, u.TravelProgress)
+                // 2026-12-10: along the leg's real course (FtlTravel.TravelPoint — a hyperlane transit CURVES),
+                // the same point UnitManager.UnitPos gives the hull, with the formation set off the curve's
+                // tangent. The straight lerp it used drew the token off the lane, apart from its own hull.
+                pos = UnitMotionSmoother.CoursePoint(u)
+                    + FleetFormation.Offset(u, UnitMotionSmoother.CourseDir(u), u.TravelProgress)
                     + Vector3.up * 1.2f;
                 emblemAlpha = 0.85f;
                 smoothKey = 1;
