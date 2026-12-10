@@ -1328,7 +1328,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         // world's terrain outright and a cache keyed only on identity would show the planet it used
         // to be.
         if (mapTex != null) Destroy(mapTex);
-        mapTex = SurfaceTextureRenderer.BuildGridTextured(body);
+        // With its build state kept, so a terraform step can repaint just the cells it changed
+        // (OnTerrainStep) instead of rebuilding the whole texture.
+        mapTex = SurfaceTextureRenderer.BuildGridTextured(body, SurfaceTextureRenderer.MapTexelBudget, mapTexState);
         mapImage.texture = mapTex;
         titleText.text = $"Planet View — {body.name}";
         ApplyMapSize();
@@ -1337,6 +1339,90 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The map texture this window owns. Terrain comes out of the renderer at full vibrance — no tone
     // pass, here or there.
     Texture2D mapTex;
+    readonly SurfaceTextureRenderer.TexturedMapState mapTexState = new SurfaceTextureRenderer.TexturedMapState();
+
+    // ============================================================================================
+    // TERRAFORM STEPS — the dirty list, not the whole window (2026-12-10)
+    //
+    // A terraform step used to land here as RefreshIfShowing: the whole map texture rebuilt (up to 2M
+    // texels and a fresh mip chain), every building drawing destroyed and redrawn, the index overlay
+    // repainted and the side panel torn down and rebuilt — every second, for the world on screen.
+    //
+    // Now a step hands over the cells it changed (TerraformRepaint -> OnTerrainStep), and:
+    //   * the MAP repaints those cells only (SurfaceTextureRenderer.RepaintGridTextured), once a frame
+    //     however many steps arrived;
+    //   * the BUILDING drawings are dropped only if a changed cell lies under a structure or a queued
+    //     job — the one thing their keys cannot see (a building now standing in water tints);
+    //   * the OVERLAY and the SIDE PANEL re-read at most every TerrainRebuildInterval seconds. The index
+    //     overlay cannot be patched cell by cell and stay true: every index reads the world's moisture
+    //     and temperature fields and is consolidated against the WHOLE world's distribution, both of
+    //     which move with every step. So it is repainted whole, just not every second.
+    // ============================================================================================
+    const float TerrainRebuildInterval = 2f;
+    readonly List<int> terrainPending = new List<int>();
+    readonly HashSet<int> terrainFootprint = new HashSet<int>();
+    bool terrainMapDirty, terrainMapAll, terrainPanelDue, terrainTouchedPieces;
+    float nextTerrainRebuild;
+
+    /// One terraform step changed these cells of `b` in place (see TerraformVisuals.Advance).
+    public void OnTerrainStep(CelestialBody b, PlanetTerrainGenerator.TerrainDelta d)
+    {
+        if (root == null || !root.activeSelf) return;   // closed: the next open builds the map fresh
+        if (b == null || body != b || d == null) return;
+
+        terrainPanelDue = true;
+        if (d.full) { terrainMapDirty = true; terrainMapAll = true; terrainTouchedPieces = true; return; }
+        if (d.cells.Count == 0) return;
+        terrainMapDirty = true;
+        terrainPending.AddRange(d.cells);
+        if (!terrainTouchedPieces && TouchesStructures(d.cells)) terrainTouchedPieces = true;
+    }
+
+    // Does any changed cell lie under a standing structure or a queued job's ghost?
+    bool TouchesStructures(List<int> cells)
+    {
+        if (body?.surface == null) return true;
+        int w = body.surface.width;
+        terrainFootprint.Clear();
+        foreach (var p in SurfaceBuildManager.On(body))
+        {
+            if (p == null) continue;
+            foreach (var c in SurfaceBuildingDatabase.Footprint(p)) terrainFootprint.Add(c.y * w + c.x);
+        }
+        var queued = SurfaceBuildQueue.Peek(body);
+        if (queued != null)
+            foreach (var job in queued)
+                if (job?.cells != null)
+                    foreach (var c in job.cells) terrainFootprint.Add(c.y * w + c.x);
+        if (terrainFootprint.Count == 0) return false;
+        for (int i = 0; i < cells.Count; i++)
+            if (terrainFootprint.Contains(cells[i])) return true;
+        return false;
+    }
+
+    // Called from Update: apply whatever terraform steps arrived since the last frame.
+    void TickTerrainSteps()
+    {
+        if (terrainMapDirty)
+        {
+            bool patched = !terrainMapAll &&
+                           SurfaceTextureRenderer.RepaintGridTextured(body, mapTex, mapTexState, terrainPending, true);
+            if (!patched) RefreshMapTexture();
+            terrainPending.Clear();
+            terrainMapDirty = false;
+            terrainMapAll = false;
+        }
+
+        if (terrainPanelDue && Time.unscaledTime >= nextTerrainRebuild)
+        {
+            nextTerrainRebuild = Time.unscaledTime + TerrainRebuildInterval;
+            terrainPanelDue = false;
+            if (terrainTouchedPieces) { ClearPieceGroups(); terrainTouchedPieces = false; }
+            indexOverlayKey = 0;
+            // One rebuild path, as RefreshIfShowing does it: through the signature.
+            lastSig = null;
+        }
+    }
 
     // ============================================================================================
     // PANE VIEWS — ONE zoom/pan model for every map pane, the planet's and each moon's (2026-10-11)
@@ -2258,6 +2344,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (body == null) { root.SetActive(false); return; }
 
         TickScrollHold();
+        // Terraform steps since the last frame: the map's changed cells now, the rest throttled. Before
+        // the mirrors, which copy whatever texture the map ends up holding.
+        TickTerrainSteps();
 
         // Once per frame rather than at each of the half-dozen places the map's texture, overlay or size
         // can change. Those are scattered (RefreshMapTexture, the overlay refreshes, ApplyMapSize, the

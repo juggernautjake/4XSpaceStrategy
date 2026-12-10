@@ -107,6 +107,13 @@ public class ResourceMapMarkers : MonoBehaviour
         k = Mix(k, RuntimeHelpers.GetHashCode(b.surface));
         k = Mix(k, b.surface.width);
         k = Mix(k, b.surface.height);
+        // A terraform step patches the grid IN PLACE now (2026-12-10), so the surface object above no
+        // longer changes when the climate does — the climate the indexes read does, so key on that.
+        k = Mix(k, b.terrainParams.heat.GetHashCode());
+        k = Mix(k, b.terrainParams.moisture.GetHashCode());
+        k = Mix(k, b.terrainParams.SeaLevelOrNeutral.GetHashCode());
+        k = Mix(k, b.atmospheres.GetHashCode());
+        k = Mix(k, b.biosphereActive ? 1 : 0);
         k = Mix(k, GameMode.DevMode ? 1 : 0);
         IndexToggles.Active(b, active);
         for (int i = 0; i < active.Count; i++)

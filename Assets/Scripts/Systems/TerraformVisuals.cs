@@ -274,16 +274,28 @@ public static class TerraformVisuals
 
     /// Habitability must move this far before the surface is regenerated.
     ///
-    /// Regenerating is ~12,000 cells x 6 octaves x 3 noise fields, so it is not a per-frame operation —
-    /// but it's cheap enough to do every second or so, which is what makes the change readable as motion
-    /// rather than as a jump. Small enough to look continuous, big enough not to melt the CPU.
+    /// A step re-runs the CLIMATE half of the generator over the world's cached geology and patches the
+    /// live grid in place (PlanetTerrainGenerator.RegenerateClimateInPlace) — a few milliseconds on an
+    /// Earth-sized grid, where the full ~50-Perlin-per-cell rebuild it replaced cost 60 ms to over half a
+    /// second. Cheap enough for every second or so, which is what makes the change readable as motion;
+    /// the globe then blends the changed cells over a second (TerraformRepaint), so it reads as a wash.
     public const float RegenStep = 1.5f;
+
+    /// The cells the most recent Advance changed, and which modifier each change belongs to (water cover,
+    /// biosphere, molten rock). Reused — read it straight after Advance, do not keep it.
+    public static PlanetTerrainGenerator.TerrainDelta LastDelta => stepDelta;
+    static readonly PlanetTerrainGenerator.TerrainDelta stepDelta = new PlanetTerrainGenerator.TerrainDelta();
 
     /// Push the world's terrain toward the species' ideal for its current habitability, and rebuild the
     /// visuals if it moved enough to be worth redrawing. Returns true if it regenerated.
     ///
     /// Called from the terraform tick. Safe to call every tick: it does nothing until the world has
     /// actually changed by RegenStep.
+    ///
+    /// THE SAME SURFACE AS BEFORE, TILE FOR TILE. Only the way it gets there changed: the old body
+    /// replaced b.surface with GenerateSurface(b); the in-place path produces the identical grid (see the
+    /// TERRAFORMING section in PlanetTerrainGenerator) and reports which tiles moved, so everything
+    /// downstream works from that list instead of the whole world.
     public static bool Advance(CelestialBody b, Species s, bool force = false)
     {
         if (b == null || b.surface == null) return false;
@@ -293,17 +305,23 @@ public static class TerraformVisuals
         b.terrainParams = Compose(b, s);
 
         // Same seed, so the same continents — only the climate on them changes.
-        b.surface = PlanetTerrainGenerator.GenerateSurface(b);
-        OreGenerator.Populate(b);
+        PlanetTerrainGenerator.RegenerateClimateInPlace(b, stepDelta);
+        // Ore re-roll, exactly as before — a no-op beyond clearing while OreGenerator is disabled, and the
+        // in-place path already wrote cleared ore onto every tile it touched.
+        if (stepDelta.full || OreGenerator.Enabled) OreGenerator.Populate(b);
 
         // The survey indexes cache a per-world distribution derived from the terrain field. That field
-        // just moved, so the cache now describes the planet this used to be — the overlays would be
-        // scoring new ground against old statistics.
+        // just moved — even where no tile changed TYPE, the moisture and temperature every index reads
+        // did — so the cache now describes the planet this used to be. Always dropped, as before.
         SurfaceIndex.InvalidateStats(b);
+        // The water share is memoised against the surface OBJECT, which a patch in place keeps — so it is
+        // told explicitly now that the grid is no longer replaced.
+        if (stepDelta.cells.Count > 0) PlanetHealth.InvalidateWater(b);
 
         // Both places a world is drawn: the globe in space, and the map if you happen to be watching it.
-        PlanetAppearance.RefreshTexture(b, b.visualObject);
-        PlanetViewWindow.Instance?.RefreshIfShowing(b);
+        // A replaced grid redraws whole, as before; a patched one hands over its dirty list.
+        if (stepDelta.full || OreGenerator.Enabled) TerraformRepaint.SurfaceReplaced(b);
+        else TerraformRepaint.TerrainChanged(b, stepDelta);   // an empty list is fine: nothing repaints
         return true;
     }
 

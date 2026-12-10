@@ -324,6 +324,244 @@ public static class PlanetTerrainGenerator
         return result;
     }
 
+    // ============================================================================================
+    // TERRAFORMING REGENERATES ONLY THE CLIMATE, IN PLACE (2026-12-10)
+    //
+    // "Terraforming causes a lot of lag." It did: every terraform step (about once a second per world,
+    // twice when a project and the terraformer grind both fired) rebuilt the whole surface from scratch —
+    // ~50 Perlin lookups plus a plate query per cell, 20,000 cells on an Earth, 80,000 on a super-earth,
+    // 200,000 on the biggest grids — then threw away every TerrainTile and allocated a new grid. 60 ms to
+    // over half a second, in one frame, every second.
+    //
+    // Terraforming moves heat, moisture and the waterline (Blend/Compose), never the GROUND, so everything
+    // SampleGeo computes is the same every step. A TerraformField keeps it per world and each step re-runs
+    // only SampleClimate, the same clean-up passes, and then COPIES the result onto the live grid,
+    // recording which cells actually changed — the dirty list every downstream consumer (overlays, the
+    // globe, the map texture) works from instead of the whole world.
+    //
+    // IDENTICAL RESULTS, BY CONSTRUCTION: SampleNormalized is literally SampleClimate(SampleGeo(...)), the
+    // clean-up passes are the same functions in the same order, and the field is re-baked whenever
+    // anything SampleGeo reads might have moved (the key below — seed, grid, shape params, type, plates).
+    // ============================================================================================
+
+    /// Which cells one terraform step changed, and how. Cell index = y * width + x.
+    public sealed class TerrainDelta
+    {
+        public readonly List<int> cells = new List<int>();   // every cell whose tile changed at all
+        public int water, biosphere, molten, other;          // the modifier each change belongs to
+        public bool full;                                    // the grid was replaced (size changed / first build)
+        public void Clear() { cells.Clear(); water = biosphere = molten = other = 0; full = false; }
+    }
+
+    sealed class TerraformField
+    {
+        // ---- the key: everything SampleGeo reads ----
+        public float seed, scale, elevation, ridge, continentFrequency;
+        public int w, h, surfaceSize, id;
+        public CelestialBodyType type;
+        public bool tectonics, remodelling;
+        public TectonicsMap.Layout layout;
+
+        public GeoSample[] geo;
+        public GeoSample[] indexGeo;           // the same geology at the index sampler's octave count
+        public int indexOctaves;
+        public PlanetSurface scratch;          // reused grid the climate pass is built into
+        public TerrainType[,] inland;          // reused Sample.inland buffer for the shore pass
+        public readonly ClimateMemo memo = new ClimateMemo();
+        public float lastUse;
+
+        public bool Matches(CelestialBody b, NoiseParams p, int width, int height, TectonicsMap.Layout l)
+            => geo != null && w == width && h == height && id == b.id && type == b.type &&
+               seed == b.terrainSeed && scale == p.scale && elevation == p.elevation && ridge == p.ridge &&
+               continentFrequency == b.continentFrequency && surfaceSize == b.surfaceSize &&
+               tectonics == b.hasTectonics && remodelling == (b.remodelToType >= 0) &&
+               ReferenceEquals(layout, l);
+    }
+
+    static readonly Dictionary<CelestialBody, TerraformField> terraformFields = new Dictionary<CelestialBody, TerraformField>();
+    // A field is width*height GeoSamples (28 bytes each) plus a reusable grid — a few MB on the largest
+    // worlds — so only the worlds actually being terraformed keep one.
+    const int MaxTerraformFields = 6;
+
+    /// Forget every cached geology field (new game, load). Cheap; the next step re-bakes.
+    public static void DropTerraformFields() => terraformFields.Clear();
+    public static void DropTerraformField(CelestialBody b) { if (b != null) terraformFields.Remove(b); }
+
+    /// Re-run this world's climate over its cached geology and write the result onto the LIVE surface,
+    /// changing only the tiles that differ. Fills `delta` with the cells that changed. Produces exactly
+    /// the grid GenerateSurface(body) would — see the section comment.
+    public static void RegenerateClimateInPlace(CelestialBody body, TerrainDelta delta)
+    {
+        delta.Clear();
+        if (body == null) return;
+        var p = body.terrainParams;
+        int width = MapMetrics.SurfW(body), height = MapMetrics.SurfH(body);
+
+        // A world whose grid is missing or the wrong size cannot be patched: build it whole, as before.
+        var live = body.surface;
+        if (live == null || live.tiles == null || live.width != width || live.height != height)
+        {
+            body.surface = GenerateSurface(body);
+            delta.full = true;
+            return;
+        }
+
+        // ---- the geology, baked once per world (or whenever anything it reads has moved) ----
+        TectonicsMap.Layout layout = TectonicsMap.Active(body) ? TectonicsMap.Get(body) : null;
+        GeothermalMap.HotspotIntensity(body);   // the same lazy bake BuildStepped pays up front
+        terraformFields.TryGetValue(body, out var f);
+        if (f == null || !f.Matches(body, p, width, height, layout))
+        {
+            if (f == null)
+            {
+                if (terraformFields.Count >= MaxTerraformFields) EvictOldestField();
+                f = new TerraformField();
+                terraformFields[body] = f;
+            }
+            BakeField(f, body, p, width, height, layout);
+        }
+        f.lastUse = Time.realtimeSinceStartup;
+
+        // ---- the climate, into the reused scratch grid — BuildStepped's loop, minus the noise ----
+        var scratch = f.scratch;
+        var inland = f.inland;
+        f.memo.Reset();
+        int i = 0;
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < height; y++)
+            {
+                float u = (x + 0.5f) / width;
+                float v = (y + 0.5f) / height;
+                i = y * width + x;
+                Sample s = SampleClimate(body, u, v, p, in f.geo[i], f.memo);
+                var t = scratch.tiles[x, y];
+                // Exactly what `new TerrainTile(s.terrain, s.ground, s.shade, s.elevation)` holds.
+                t.type = s.terrain; t.ground = s.ground; t.shade = s.shade; t.elevation = s.elevation;
+                t.ore = OreType.None; t.oreRichness = 0f; t.occupied = false;
+                inland[x, y] = s.inland;
+            }
+
+        // The same neighbour passes, in the same order, as BuildStepped.
+        { var d = DespeckleStepped(scratch); while (d.MoveNext()) { } }
+        ApplyWaterAndShores(scratch, inland);
+        ForestFoothills(body, scratch);
+
+        // ---- copy onto the live grid, cell by cell, recording what moved ----
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                var src = scratch.tiles[x, y];
+                var dst = live.tiles[x, y];
+                if (dst == null)
+                {
+                    dst = new TerrainTile(src.type, src.ground, src.shade, src.elevation);
+                    live.tiles[x, y] = dst;
+                    delta.cells.Add(y * width + x); delta.other++;
+                    continue;
+                }
+                bool terrain = dst.type != src.type || dst.ground != src.ground;
+                bool look = dst.shade != src.shade || dst.elevation != src.elevation;
+                if (!terrain && !look && dst.ore == src.ore && dst.oreRichness == src.oreRichness) continue;
+
+                if (terrain) CountChange(delta, dst.type, dst.ground, src.type, src.ground);
+                else delta.other++;
+                dst.type = src.type; dst.ground = src.ground; dst.shade = src.shade; dst.elevation = src.elevation;
+                dst.ore = src.ore; dst.oreRichness = src.oreRichness;
+                // `occupied` is left alone: it describes the structures standing here, not the ground, and
+                // a step that leaves a tile's terrain as it was must not un-stamp a building on it.
+                delta.cells.Add(y * width + x);
+            }
+    }
+
+    // Which modifier a changed tile belongs to — for the report and for consumers that only care about
+    // one of them. Water: sea, lake, ice and snow cover appearing, leaving or changing. Molten: molten rock
+    // forming or cooling. Biosphere: living ground (forest, grass, jungle, swamp...) appearing or dying.
+    static void CountChange(TerrainDelta d, TerrainType oldT, TerrainType oldG, TerrainType newT, TerrainType newG)
+    {
+        if (oldT == TerrainType.MoltenRock || newT == TerrainType.MoltenRock) d.molten++;
+        else if (IsCover(oldT) || IsCover(newT)) d.water++;
+        else if (IsLiving(oldT) || IsLiving(newT)) d.biosphere++;
+        else d.other++;
+    }
+
+    /// Ground that only exists because something is growing on it.
+    public static bool IsLiving(TerrainType t)
+    {
+        switch (t)
+        {
+            case TerrainType.Forest: case TerrainType.Grassland: case TerrainType.Jungle:
+            case TerrainType.Swamp: case TerrainType.Savanna: case TerrainType.Steppe:
+            case TerrainType.Taiga: case TerrainType.Tundra: case TerrainType.Plains:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static void BakeField(TerraformField f, CelestialBody body, NoiseParams p, int width, int height,
+                          TectonicsMap.Layout layout)
+    {
+        f.seed = body.terrainSeed; f.scale = p.scale; f.elevation = p.elevation; f.ridge = p.ridge;
+        f.continentFrequency = body.continentFrequency; f.surfaceSize = body.surfaceSize; f.id = body.id;
+        f.w = width; f.h = height; f.type = body.type; f.tectonics = body.hasTectonics;
+        f.remodelling = body.remodelToType >= 0; f.layout = layout;
+
+        int n = width * height;
+        if (f.geo == null || f.geo.Length != n) f.geo = new GeoSample[n];
+        f.indexGeo = null;   // baked lazily by SampleForIndex against this key
+        if (f.scratch == null || f.scratch.width != width || f.scratch.height != height)
+        {
+            f.scratch = new PlanetSurface(width, height);
+            for (int x = 0; x < width; x++)
+                for (int y = 0; y < height; y++)
+                    f.scratch.tiles[x, y] = new TerrainTile(TerrainType.Barren);
+            f.inland = new TerrainType[width, height];
+        }
+
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < height; y++)
+            {
+                float u = (x + 0.5f) / width;
+                float v = (y + 0.5f) / height;
+                f.geo[y * width + x] = SampleGeo(body, u, v, p, Octaves);
+            }
+    }
+
+    /// SurfaceIndex's per-cell sample. On a world with a live TerraformField this re-uses its geology
+    /// (baked once at the index's own octave count) and runs only the climate half; anywhere else it is
+    /// SampleNormalized. Same result either way — see the TERRAFORMING section above.
+    public static Sample SampleForIndex(CelestialBody body, int x, int y, float u, float v, NoiseParams p, int octaves)
+    {
+        if (body != null && body.surface != null && terraformFields.TryGetValue(body, out var f) && f.geo != null &&
+            body.surface.width == f.w && body.surface.height == f.h && x >= 0 && y >= 0 && x < f.w && y < f.h &&
+            MapMetrics.SurfW(body) == f.w && MapMetrics.SurfH(body) == f.h)
+        {
+            TectonicsMap.Layout layout = TectonicsMap.Active(body) ? TectonicsMap.Get(body) : null;
+            if (f.Matches(body, p, f.w, f.h, layout))
+            {
+                if (f.indexGeo == null || f.indexOctaves != octaves)
+                {
+                    GeothermalMap.HotspotIntensity(body);
+                    if (f.indexGeo == null || f.indexGeo.Length != f.w * f.h) f.indexGeo = new GeoSample[f.w * f.h];
+                    for (int ix = 0; ix < f.w; ix++)
+                        for (int iy = 0; iy < f.h; iy++)
+                            f.indexGeo[iy * f.w + ix] = SampleGeo(body, (ix + 0.5f) / f.w, (iy + 0.5f) / f.h, p, octaves);
+                    f.indexOctaves = octaves;
+                }
+                return SampleClimate(body, u, v, p, in f.indexGeo[y * f.w + x], null);
+            }
+        }
+        return SampleNormalized(body, u, v, p, octaves);
+    }
+
+    static void EvictOldestField()
+    {
+        CelestialBody oldest = null; float t = float.MaxValue;
+        foreach (var kv in terraformFields)
+            if (kv.Value.lastUse < t) { t = kv.Value.lastUse; oldest = kv.Key; }
+        if (oldest != null) terraformFields.Remove(oldest);
+    }
+
     /// How long a single frame may spend building terrain before yielding, in milliseconds.
     ///
     /// A TIME budget rather than a row count, because grids run from 10x5 to 640x320 — any fixed number
@@ -774,9 +1012,100 @@ public static class PlanetTerrainGenerator
     // ---- The shared, resolution-independent sampler ----
     public static Sample SampleNormalized(CelestialBody body, float u, float v, NoiseParams p, int octaves)
     {
-        float seed = body.terrainSeed;
-        float freq = Mathf.Max(1f, body.continentFrequency) * p.scale;
+        // TWO HALVES, ONE SAMPLER (2026-12-10, terraforming lag). The GEOLOGY half — every noise field,
+        // the plate hit, the hotspot — reads nothing terraforming moves; the CLIMATE half reads heat,
+        // moisture, sea level, air and the biosphere, and is a few dozen float ops. Terraforming keeps
+        // the geology half per world (TerraformField) and re-runs only the climate half, which is what
+        // made a terraform step cost a fraction of a full regeneration. Every other caller runs both,
+        // back to back, exactly as the single function did — the split moves no arithmetic.
+        GeoSample g = SampleGeo(body, u, v, p, octaves);
+        return SampleClimate(body, u, v, p, in g, null);
+    }
 
+    /// The climate-independent half of a sample: what the ground is shaped like and what the noise
+    /// fields read there. Depends on the seed, the grid, the plates and hotspots, and on `p.scale`,
+    /// `p.elevation` and `p.ridge` only — never on heat, moisture, sea level, air or life.
+    public struct GeoSample
+    {
+        public float landHeight;    // finished ground height (Elevation slider and relief scale applied)
+        public float moistNoise;    // the moisture field BEFORE p.moisture scales it
+        public float ridge;         // RidgeFromRelief, p.ridge applied
+        public float geothermal;    // GeothermalMap.Combine at this point
+        public float heatNoise;     // the local-weather wobble
+        public float fine;          // per-tile shade jitter
+        public float remodelMask;   // NaN unless a remodel was running when this was sampled
+    }
+
+    /// Per-world climate figures the climate half would otherwise re-derive for every cell. Same
+    /// functions, same inputs — so the same numbers — resolved once per (world, type) per pass.
+    public sealed class ClimateMemo
+    {
+        struct Entry { public bool have; public float baseC, swingC, freezeC, boilC, internalC; }
+        readonly Entry[] byType = new Entry[16];
+
+        public void Reset() { System.Array.Clear(byType, 0, byType.Length); }
+
+        internal void Get(CelestialBody body, NoiseParams p, CelestialBodyType classifyType,
+                          out float baseC, out float swingC, out float freezeC, out float boilC, out float internalC)
+        {
+            int i = (int)classifyType;
+            if (i < 0 || i >= byType.Length)
+            {
+                ClimateFigures(body, p, classifyType, out baseC, out swingC, out freezeC, out boilC, out internalC);
+                return;
+            }
+            if (!byType[i].have)
+            {
+                ClimateFigures(body, p, classifyType, out byType[i].baseC, out byType[i].swingC,
+                               out byType[i].freezeC, out byType[i].boilC, out byType[i].internalC);
+                byType[i].have = true;
+            }
+            baseC = byType[i].baseC; swingC = byType[i].swingC; freezeC = byType[i].freezeC;
+            boilC = byType[i].boilC; internalC = byType[i].internalC;
+        }
+    }
+
+    // The five per-world figures, in one place so the memo and the unmemoised path cannot disagree.
+    static void ClimateFigures(CelestialBody body, NoiseParams p, CelestialBodyType classifyType,
+                               out float baseC, out float swingC, out float freezeC, out float boilC, out float internalC)
+    {
+        // The five-argument form, so a runaway-greenhouse world's deep sky (PlanetTemperature.
+        // DeepGreenhouseC) bakes its map exactly as hard as the readout says it is.
+        baseC = PlanetTemperature.BaseCelsius(p.heat, body.atmosphereThickness, classifyType,
+                                              GeothermalMap.WorldIntensity(body), body.atmospheres);
+        // The equator-to-pole swing is the world's own: wide under thin air, narrow under thick
+        // (PlanetTemperature.LatitudeSwingC — the readout uses the same figure).
+        swingC = PlanetTemperature.LatitudeSwingC(body.atmospheres);
+        // THE LIQUID-WATER WINDOW IS THIS WORLD'S OWN, and it depends on its air: at one atmosphere water
+        // runs 1°C to 100°C, at four it runs 0°C to 144°C (BiosphereRules).
+        BiosphereRules.LiquidRange(body, out freezeC, out boilC);
+        // Internal heat is a property of the WORLD, not of the tile, and InternalCelsius calls
+        // GeothermalMap.WorldIntensity every time it is asked.
+        internalC = PlanetTemperature.InternalCelsius(body);
+    }
+
+    // The base feature frequency and how many cells one feature spans — shared by both halves (the
+    // remodel mask is re-derived in the climate half when the geology half was sampled before a
+    // remodel began).
+    static void BaseFrequency(CelestialBody body, NoiseParams p, out float freq, out float cellsPerPeriod)
+    {
+        freq = Mathf.Max(1f, body.continentFrequency) * p.scale;
+        int gridW = MapMetrics.SurfW(body);
+        freq = Mathf.Min(freq, gridW / (2f * MinBasePeriodCells));
+        cellsPerPeriod = gridW / Mathf.Max(0.001f, freq * 2f);
+    }
+
+    static float RemodelMask(CelestialBody body, float u, float v, NoiseParams p)
+    {
+        float seed = body.terrainSeed;
+        BaseFrequency(body, p, out float freq, out _);
+        float fy = v * freq;
+        return WrapU(u, freq * 2f, 0.6f, fy * 0.6f, seed + 211f, seed + 173f, 3);
+    }
+
+    public static GeoSample SampleGeo(CelestialBody body, float u, float v, NoiseParams p, int octaves)
+    {
+        float seed = body.terrainSeed;
         // NEVER FINER THAN THE GRID CAN DRAW. continentFrequency has a floor of 2.5, chosen for worlds
         // hundreds of cells across; on a fifteen-cell moon that is five base periods across the map,
         // three cells each, and every field built on it — elevation, moisture, the ridge texture — is
@@ -785,10 +1114,8 @@ public static class PlanetTerrainGenerator
         // world's own cell count keeps a base period at least MinBasePeriodCells wide, so a small moon
         // gets one or two real features instead of thirty imaginary ones. Bites only below ~0.5 mass;
         // an Earth-sized grid is already coarser than this cap at every scale roll.
-        int gridW = MapMetrics.SurfW(body);
-        freq = Mathf.Min(freq, gridW / (2f * MinBasePeriodCells));
         // How many cells one base feature spans here. The octave cap and the relief scale both read it.
-        float cellsPerPeriod = gridW / Mathf.Max(0.001f, freq * 2f);
+        BaseFrequency(body, p, out float freq, out float cellsPerPeriod);
 
         // 2:1 map aspect -> stretch u so continents stay roughly square. The u term is folded into WrapU
         // (which needs the span, not the coordinate), so only the v term is precomputed here.
@@ -932,8 +1259,9 @@ public static class PlanetTerrainGenerator
         // its highlands to plains, and draining it promoted plains into mountains. The terrain appeared
         // to change shape as the water moved, when the only thing that should change is how much of it
         // is under water.
-        float seaShift = SeaShift(p.SeaLevelOrNeutral);
-        float moisture  = WrapU(u, freq * 2f,        1.3f, fy * 1.3f, seed + 31f, seed + 17f,  octaves) * p.moisture;
+        // The moisture FIELD; p.moisture scales it in the climate half. The sea's height (SeaShift) is
+        // climate and is resolved there too.
+        float moistNoise = WrapU(u, freq * 2f,        1.3f, fy * 1.3f, seed + 31f, seed + 17f,  octaves);
 
         // ============================================================================================
         // RIDGE IS DERIVED FROM THE GROUND NOW, not rolled beside it
@@ -969,8 +1297,37 @@ public static class PlanetTerrainGenerator
         // Used below to decide where a volcano actually stands.
         float geothermal = GeothermalMap.Combine(body, tec, hotspot);
 
-        float lat = Mathf.Abs(v - 0.5f) * 2f;                 // 0 equator, 1 pole
         float heatNoise = WrapU(u, freq * 2f,        0.9f, fy * 0.9f, seed + 11f, seed + 7f,   2);
+
+        // Wrapped too. This is the highest-frequency field, so an unwrapped one shows as a thin line of
+        // mismatched per-tile detail down the join even when the continents themselves line up.
+        float fine = WrapU(u, freq * 2f, 6f, fy * 6f, seed, seed, 1);
+
+        // The remodel mask is geology too (position + seed), but only worth sampling while a remodel is
+        // under way; NaN tells the climate half to derive it itself.
+        float remodelMask = body.remodelToType >= 0
+            ? WrapU(u, freq * 2f, 0.6f, fy * 0.6f, seed + 211f, seed + 173f, 3)
+            : float.NaN;
+
+        return new GeoSample
+        {
+            landHeight = landHeight, moistNoise = moistNoise, ridge = ridge, geothermal = geothermal,
+            heatNoise = heatNoise, fine = fine, remodelMask = remodelMask
+        };
+    }
+
+    /// The climate half: everything heat, water, air and life decide, on top of a GeoSample. `memo` may
+    /// be null (every figure re-derived per call, as SampleNormalized always did).
+    public static Sample SampleClimate(CelestialBody body, float u, float v, NoiseParams p, in GeoSample g,
+                                       ClimateMemo memo)
+    {
+        float landHeight = g.landHeight;
+        float ridge = g.ridge;
+        float geothermal = g.geothermal;
+        float heatNoise = g.heatNoise;
+        float seaShift = SeaShift(p.SeaLevelOrNeutral);
+        float moisture = g.moistNoise * p.moisture;
+        float lat = Mathf.Abs(v - 0.5f) * 2f;                 // 0 equator, 1 pole
 
         // ============================================================================================
         // ELEVATION MOVES THE TEMPERATURE, IN BOTH DIRECTIONS
@@ -1027,9 +1384,7 @@ public static class PlanetTerrainGenerator
         float heatExp = Mathf.Clamp(1f / Mathf.Max(0.05f, p.heat), 0.2f, 5f);
         float temperature = Mathf.Pow(band, heatExp);
 
-        // Wrapped too. This is the highest-frequency field, so an unwrapped one shows as a thin line of
-        // mismatched per-tile detail down the join even when the continents themselves line up.
-        float fine = WrapU(u, freq * 2f, 6f, fy * 6f, seed, seed, 1);
+        float fine = g.fine;
 
         // A directed Planetary Remodelling project spreads a NEW world type across the old one. Tiles
         // whose low-frequency mask value has been overtaken by the transition progress (body.remodelT,
@@ -1040,7 +1395,7 @@ public static class PlanetTerrainGenerator
         CelestialBodyType classifyType = body.type;
         if (body.remodelToType >= 0 && body.remodelT > 0.001f && body.remodelToType != (int)body.type)
         {
-            float mask = WrapU(u, freq * 2f, 0.6f, fy * 0.6f, seed + 211f, seed + 173f, 3);
+            float mask = float.IsNaN(g.remodelMask) ? RemodelMask(body, u, v, p) : g.remodelMask;
             if (mask < body.remodelT) classifyType = (CelestialBodyType)body.remodelToType;
         }
 
@@ -1086,27 +1441,15 @@ public static class PlanetTerrainGenerator
         // plus the standard ±15°C equator→pole swing and a small local-weather wobble from the heat noise.
         // The five-argument form, so a runaway-greenhouse world's deep sky (PlanetTemperature.
         // DeepGreenhouseC) bakes its map exactly as hard as the readout says it is.
-        float baseC = PlanetTemperature.BaseCelsius(p.heat, body.atmosphereThickness, classifyType,
-                                                    GeothermalMap.WorldIntensity(body), body.atmospheres);
-        // The equator-to-pole swing is the world's own: wide under thin air, narrow under thick
-        // (PlanetTemperature.LatitudeSwingC — the readout uses the same figure).
-        float swingC = PlanetTemperature.LatitudeSwingC(body.atmospheres);
+        // baseC is the WORLD average before the equator/pole swing; swingC the world's own equator-to-pole
+        // swing; freezeC/boilC its liquid-water window (pressure-dependent, BiosphereRules); internalC its
+        // internal heat. All five are per-world figures — see ClimateFigures — so a memo resolves them once
+        // per pass instead of once per cell. Same functions, same inputs, same numbers.
+        float baseC, swingC, freezeC, boilC, internalC;
+        if (memo != null) memo.Get(body, p, classifyType, out baseC, out swingC, out freezeC, out boilC, out internalC);
+        else ClimateFigures(body, p, classifyType, out baseC, out swingC, out freezeC, out boilC, out internalC);
         float tileC = baseC + Mathf.Lerp(swingC, -swingC, lat) + (heatNoise - 0.5f) * 12f - altDelta * AltitudeLapseC
                     + tidalFullC;
-
-        // THE LIQUID-WATER WINDOW IS THIS WORLD'S OWN, and it depends on its air: at one atmosphere water
-        // runs 1°C to 100°C, at four it runs 0°C to 144°C (BiosphereRules). Passing both ends in rather
-        // than baking constants into the coherence pass is what makes "higher atmospheres allow for
-        // liquid water at higher temperatures" true of the actual map instead of only of a readout.
-        BiosphereRules.LiquidRange(body, out float freezeC, out float boilC);
-        // baseC is the WORLD average before the equator/pole swing is added — see the frozen-world
-        // gate at the top of ClimateCoherence.
-        //
-        // Internal heat is passed as a NUMBER rather than by handing ClimateCoherence the body it would
-        // read it from. It is a property of the WORLD, not of the tile — one value for all 200,000 of
-        // them — and PlanetTemperature.InternalCelsius calls GeothermalMap.WorldIntensity every time it
-        // is asked. Resolved once here, where the other per-world figures are already being resolved.
-        float internalC = PlanetTemperature.InternalCelsius(body);
         t = ClimateCoherence(t, tileC, freezeC, boilC, baseC, internalC);
 
         // ============================================================================================
@@ -1138,8 +1481,23 @@ public static class PlanetTerrainGenerator
         // would have doubled the cost of the hottest function in world generation.
         //
         // Skipped entirely when the tile is neither flooded nor frozen, which is most of them.
+        // ============================================================================================
+        // MOLTEN ROCK — a furnace world's pooled lava, as a MODIFIER (2026-12-10)
+        //
+        // "Maybe add Molten Rock as a modifier for extreme hot worlds." The same kind of thing as a sea:
+        // something lying ON the ground rather than being it, so the tile reads "Molten Rock over Lava
+        // Rock" and cooling the world uncovers that rock again — tile by tile, the lowest and hottest
+        // last. Only on a world whose average is past MoltenWorldMinC, only where the tile itself is past
+        // MoltenTileMinC, and only on ground where melt would collect: a basin below the mid-line, or
+        // ground over a strong geothermal field. MagmaField (the ground itself liquid, 800 °C+ with
+        // internal heat) and the vents are left as they are; this is the stage before and around them.
         TerrainType groundUnder = t;
-        if (IsCover(t))
+        if (MoltenHere(classifyType, t, baseC, tileC, altDelta, geothermal))
+        {
+            groundUnder = t;                      // the rock the melt is lying on
+            t = TerrainType.MoltenRock;
+        }
+        else if (IsCover(t))
         {
             groundUnder = Classify(classifyType, landHeight, SeaShiftDry, moisture,
                                    Mathf.Max(temperature, ThawedTemperature), ridge, lat,
@@ -1275,10 +1633,42 @@ public static class PlanetTerrainGenerator
         {
             case TerrainType.Snow:
             case TerrainType.Glacier:
+            // Molten rock lies on the ground the same way a sea does (2026-12-10) — cool the world and
+            // the rock under it is still there.
+            case TerrainType.MoltenRock:
                 return true;
             default:
                 return IsWater(t);
         }
+    }
+
+    /// World average (°C) a world must pass before any of its ground can carry molten rock.
+    public const float MoltenWorldMinC = 450f;
+    /// Tile temperature (°C) at which melt stays liquid on the surface.
+    public const float MoltenTileMinC = 520f;
+    /// How far below the mid-line (landHeight units) ground has to sit to count as a basin melt pools in.
+    public const float MoltenBasinDepth = 0.04f;
+    /// Geothermal Index over which ground is hot enough from below to carry melt at any height.
+    public const float MoltenVentIndex = 0.6f;
+
+    /// Does molten rock lie on this tile? See the MOLTEN ROCK block in SampleClimate.
+    static bool MoltenHere(CelestialBodyType classifyType, TerrainType t, float worldC, float tileC,
+                           float altDelta, float geothermal)
+    {
+        if (worldC < MoltenWorldMinC || tileC < MoltenTileMinC) return false;
+        if (classifyType == CelestialBodyType.GasGiant) return false;
+        if (IsCover(t)) return false;
+        switch (t)
+        {
+            case TerrainType.MagmaField:     // already liquid ground
+            case TerrainType.Volcano:
+            case TerrainType.CryoVolcano:
+            case TerrainType.Mountains:      // melt runs off a range, it does not sit on it
+            case TerrainType.GasClouds:
+            case TerrainType.Storm:
+                return false;
+        }
+        return altDelta <= -MoltenBasinDepth || geothermal >= MoltenVentIndex;
     }
 
     // ============================================================================================

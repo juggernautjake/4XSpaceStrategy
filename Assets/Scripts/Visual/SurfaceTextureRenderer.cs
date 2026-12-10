@@ -49,42 +49,52 @@ public static class SurfaceTextureRenderer
             wrapMode = TextureWrapMode.Repeat
         };
 
-        var pixels = new Color[w * h];
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                var tile = body.surface.tiles[x, y];
-                if (tile == null) { pixels[y * w + x] = Color.black; continue; }
-
-                // Per-type colour, so every terrain type stays clearly distinguishable...
-                Color c = TerrainColorMap.Get(tile.type);
-
-                // ...and then, on a gas giant only, moved round the wheel by that world's own tint. The
-                // table is keyed on terrain type and so cannot tell one giant from another; this is the
-                // only place the BODY gets a say. Banding, storms and the per-tile jitter are all
-                // structure and survive untouched — see GasGiantPalette.
-                c = GasGiantPalette.Apply(body, c, tile.type);
-
-                // The same per-tile shade jitter the detailed map uses, so the two views still look
-                // like the same world — just at different fidelity. Times the ELEVATION shade, so the
-                // globe and the thumbnails show the same relief the map does.
-                float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
-                c = new Color(c.r * b, c.g * b, c.b * b, 1f);
-
-                // NO ore tint here — deliberately.
-                //
-                // This texture is the TERRAIN, and it is used by the planet map, the moon panes, the moon
-                // thumbnails, the 3D globe and the loading screen alike. Tinting ore into it meant named
-                // deposits speckled across every one of those views at all times, which both muddied the
-                // terrain read and gave away a world's mineral wealth at a glance from anywhere.
-                // Deposits are drawn on the OVERLAY layer instead, under the Mineral Index — see
-                // PlanetViewWindow.RefreshOverlay. One place, one rule, and the globe gets it for free.
-                pixels[y * w + x] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
-            }
-
-        tex.SetPixels(pixels);
+        var pixels = new Color32[w * h];
+        FillGrid(body, pixels);
+        tex.SetPixels32(pixels);
         tex.Apply();
         return tex;
+    }
+
+    /// Every cell's BuildGrid colour into `pixels` (w*h, row-major). Shared by BuildGrid and the
+    /// terraform repaint (TerraformRepaint), which keeps its own buffer and texture per globe.
+    public static void FillGrid(CelestialBody body, Color32[] pixels)
+    {
+        int w = body.surface.width, h = body.surface.height;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                pixels[y * w + x] = GridColor32(body, body.surface.tiles[x, y]);
+    }
+
+    /// One cell's colour on the one-texel-per-cell grid render (globe, thumbnails, moon panes).
+    public static Color32 GridColor32(CelestialBody body, TerrainTile tile)
+    {
+        if (tile == null) return new Color32(0, 0, 0, 255);
+
+        // Per-type colour, so every terrain type stays clearly distinguishable...
+        Color c = TerrainColorMap.Get(tile.type);
+
+        // ...and then, on a gas giant only, moved round the wheel by that world's own tint. The
+        // table is keyed on terrain type and so cannot tell one giant from another; this is the
+        // only place the BODY gets a say. Banding, storms and the per-tile jitter are all
+        // structure and survive untouched — see GasGiantPalette.
+        c = GasGiantPalette.Apply(body, c, tile.type);
+
+        // The same per-tile shade jitter the detailed map uses, so the two views still look
+        // like the same world — just at different fidelity. Times the ELEVATION shade, so the
+        // globe and the thumbnails show the same relief the map does.
+        float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
+        c = new Color(c.r * b, c.g * b, c.b * b, 1f);
+
+        // NO ore tint here — deliberately.
+        //
+        // This texture is the TERRAIN, and it is used by the planet map, the moon panes, the moon
+        // thumbnails, the 3D globe and the loading screen alike. Tinting ore into it meant named
+        // deposits speckled across every one of those views at all times, which both muddied the
+        // terrain read and gave away a world's mineral wealth at a glance from anywhere.
+        // Deposits are drawn on the OVERLAY layer instead, under the Mineral Index — see
+        // PlanetViewWindow.RefreshOverlay. One place, one rule, and the globe gets it for free.
+        return new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
     }
 
     // ============================================================================================
@@ -120,8 +130,25 @@ public static class SurfaceTextureRenderer
 
     public static Texture2D BuildGridTextured(CelestialBody body) => BuildGridTextured(body, MapTexelBudget);
 
-    public static Texture2D BuildGridTextured(CelestialBody body, int texelBudget)
+    public static Texture2D BuildGridTextured(CelestialBody body, int texelBudget) => BuildGridTextured(body, texelBudget, null);
+
+    /// What a textured map was built from, kept by its owner (PlanetViewWindow) so a terraform step can
+    /// repaint only the cells that changed (RepaintGridTextured) instead of rebuilding 2M texels.
+    public sealed class TexturedMapState
     {
+        public bool valid;
+        internal int w, h, scale, tw, th, typeCount;
+        internal float[][] pattern;
+        internal Color[] colour;
+        internal int[] cellKey;          // what each cell was painted as: type and elevation-shade band
+        internal float sea;              // the sea level the bands were read against
+        internal Color32[] cell;         // one cell's texels, reused
+        internal readonly System.Collections.Generic.List<int> dirty = new System.Collections.Generic.List<int>();
+    }
+
+    public static Texture2D BuildGridTextured(CelestialBody body, int texelBudget, TexturedMapState state)
+    {
+        if (state != null) state.valid = false;
         if (body?.surface == null) return null;
         int w = body.surface.width, h = body.surface.height;
 
@@ -155,54 +182,15 @@ public static class SurfaceTextureRenderer
         }
 
         var px = new Color32[tw * th];
-        int mask = scale - 1;
+        var cell = new Color32[scale * scale];
 
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                var tile = body.surface.tiles[x, y];
+                FillCell(body, body.surface.tiles[x, y], x, y, scale, typeCount, colour, pattern, cell);
                 int ox = x * scale, oy = y * scale;
-
-                if (tile == null)
-                {
-                    for (int sy = 0; sy < scale; sy++)
-                        for (int sx = 0; sx < scale; sx++)
-                            px[(oy + sy) * tw + ox + sx] = new Color32(0, 0, 0, 255);
-                    continue;
-                }
-
-                int ti = (int)tile.type;
-                Color c = (uint)ti < (uint)typeCount ? colour[ti]
-                                                    : GasGiantPalette.Apply(body, TerrainColorMap.Get(tile.type), tile.type);
-                float[] pat = (uint)ti < (uint)typeCount ? pattern[ti] : null;
-
-                // The same per-tile shade jitter BuildGrid uses, so the two views still look like the
-                // same world — and so a field of one biome is not a field of one repeated stamp. Times
-                // the elevation shade: brighter every 500 m up, darker every 500 m down.
-                float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
-                float cr = c.r * b * 255f, cg = c.g * b * 255f, cb = c.b * b * 255f;
-
-                // Slide the pattern by a per-tile amount. The art tiles seamlessly, so any offset is a
-                // valid window onto it, and without one every cell of a continent is the same stamp and
-                // the grid reads as wallpaper. Hashed off the coordinates so it is stable across rebuilds
-                // — the map must not shimmer when a terraform redraws it.
-                uint hash = (uint)(x * 73856093) ^ (uint)(y * 19349663);
-                int px0 = (int)(hash & (uint)mask), py0 = (int)((hash >> 8) & (uint)mask);
-
                 for (int sy = 0; sy < scale; sy++)
-                {
-                    int row = (oy + sy) * tw + ox;
-                    int prow = ((sy + py0) & mask) * scale;
-                    for (int sx = 0; sx < scale; sx++)
-                    {
-                        float m = pat != null ? pat[prow + ((sx + px0) & mask)] : 1f;
-                        px[row + sx] = new Color32(
-                            (byte)Mathf.Clamp(cr * m, 0f, 255f),
-                            (byte)Mathf.Clamp(cg * m, 0f, 255f),
-                            (byte)Mathf.Clamp(cb * m, 0f, 255f),
-                            255);
-                    }
-                }
+                    System.Array.Copy(cell, sy * scale, px, (oy + sy) * tw + ox, scale);
             }
 
         // NOT ON A GAS GIANT. "Gas Giants do not need topography lines on their grid as they have no
@@ -217,7 +205,180 @@ public static class SurfaceTextureRenderer
         tex.SetPixels32(px, 0);
         BuildMips(tex, px, contour, tw, th, scale);
         tex.Apply(false);
+
+        // Remember what was painted, so a terraform step can repaint just the cells that moved. Not with
+        // contours baked in: a contour belongs to the EDGE between two cells, so one changed band can
+        // move lines in its neighbours — that case rebuilds whole, as before.
+        if (state != null && contour == null)
+        {
+            float sea = body.terrainParams.SeaLevelOrNeutral;
+            state.w = w; state.h = h; state.scale = scale; state.tw = tw; state.th = th;
+            state.typeCount = typeCount; state.pattern = pattern; state.colour = colour; state.cell = cell;
+            state.sea = sea;
+            if (state.cellKey == null || state.cellKey.Length != w * h) state.cellKey = new int[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                    state.cellKey[y * w + x] = CellKey(body, body.surface.tiles[x, y], sea);
+            state.valid = true;
+        }
         return tex;
+    }
+
+    // One cell of the textured map: N x N texels of its biome's grain, shaded. The ONLY place those
+    // texels are computed, so a full build and a terraform repaint cannot disagree.
+    static void FillCell(CelestialBody body, TerrainTile tile, int x, int y, int scale, int typeCount,
+                         Color[] colour, float[][] pattern, Color32[] cell)
+    {
+        if (tile == null)
+        {
+            for (int i = 0; i < scale * scale; i++) cell[i] = new Color32(0, 0, 0, 255);
+            return;
+        }
+        int mask = scale - 1;
+
+        int ti = (int)tile.type;
+        Color c = (uint)ti < (uint)typeCount ? colour[ti]
+                                            : GasGiantPalette.Apply(body, TerrainColorMap.Get(tile.type), tile.type);
+        float[] pat = (uint)ti < (uint)typeCount ? pattern[ti] : null;
+
+        // The same per-tile shade jitter BuildGrid uses, so the two views still look like the
+        // same world — and so a field of one biome is not a field of one repeated stamp. Times
+        // the elevation shade: brighter every 500 m up, darker every 500 m down.
+        float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
+        float cr = c.r * b * 255f, cg = c.g * b * 255f, cb = c.b * b * 255f;
+
+        // Slide the pattern by a per-tile amount. The art tiles seamlessly, so any offset is a
+        // valid window onto it, and without one every cell of a continent is the same stamp and
+        // the grid reads as wallpaper. Hashed off the coordinates so it is stable across rebuilds
+        // — the map must not shimmer when a terraform redraws it.
+        uint hash = (uint)(x * 73856093) ^ (uint)(y * 19349663);
+        int px0 = (int)(hash & (uint)mask), py0 = (int)((hash >> 8) & (uint)mask);
+
+        for (int sy = 0; sy < scale; sy++)
+        {
+            int row = sy * scale;
+            int prow = ((sy + py0) & mask) * scale;
+            for (int sx = 0; sx < scale; sx++)
+            {
+                float m = pat != null ? pat[prow + ((sx + px0) & mask)] : 1f;
+                cell[row + sx] = new Color32(
+                    (byte)Mathf.Clamp(cr * m, 0f, 255f),
+                    (byte)Mathf.Clamp(cg * m, 0f, 255f),
+                    (byte)Mathf.Clamp(cb * m, 0f, 255f),
+                    255);
+            }
+        }
+    }
+
+    // What a cell's texels depend on that terraforming can move: its type, and its elevation-shade band
+    // (the band is read against the sea, so a rising sea re-shades ground whose type did not change).
+    static int CellKey(CelestialBody body, TerrainTile tile, float sea)
+    {
+        if (tile == null) return -1;
+        int band = body.type == CelestialBodyType.GasGiant ? 0 : PlanetTerrainGenerator.ContourBand(tile.elevation, sea);
+        return ((int)tile.type << 16) ^ (band & 0xFFFF);
+    }
+
+    // ============================================================================================
+    // TERRAFORM REPAINT — only the cells that changed (2026-12-10)
+    //
+    // A terraform step used to rebuild the whole textured map: up to 2M texels filled, a fresh mip chain
+    // allocated and box-filtered, a new 10 MB texture created and the old destroyed — once a second
+    // while the window was open. Now the step hands over its dirty list (PlanetTerrainGenerator.
+    // TerrainDelta) and this repaints those cells' texels and the mip texels above them, in place, in the
+    // texture's own memory (GetPixelData — no managed copy), then uploads once. When the sea moved, the
+    // elevation-shade bands can move on cells whose TYPE did not change, so every cell's key is
+    // re-checked (a cheap integer pass) and only those whose key changed are repainted.
+    //
+    // Returns false when it cannot patch (no state, size changed, contours on) — the caller rebuilds.
+    // ============================================================================================
+    public static bool RepaintGridTextured(CelestialBody body, Texture2D tex, TexturedMapState st,
+                                           System.Collections.Generic.List<int> changed, bool changedIsComplete)
+    {
+        if (body?.surface == null || tex == null || st == null || !st.valid) return false;
+        if (ShowContours && body.type != CelestialBodyType.GasGiant) return false;
+        int w = body.surface.width, h = body.surface.height;
+        if (w != st.w || h != st.h || tex.width != st.tw || tex.height != st.th) return false;
+
+        float sea = body.terrainParams.SeaLevelOrNeutral;
+        var dirty = st.dirty;
+        dirty.Clear();
+        var tiles = body.surface.tiles;
+
+        if (changed != null && changedIsComplete && sea == st.sea)
+        {
+            // THE DIRTY LIST ALONE — no other cell is looked at.
+            for (int k = 0; k < changed.Count; k++)
+            {
+                int i = changed[k];
+                if ((uint)i >= (uint)(w * h)) continue;
+                st.cellKey[i] = CellKey(body, tiles[i % w, i / w], sea);
+                dirty.Add(i);
+            }
+        }
+        else
+        {
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * w + x;
+                    int key = CellKey(body, tiles[x, y], sea);
+                    if (key == st.cellKey[i]) continue;
+                    st.cellKey[i] = key;
+                    dirty.Add(i);
+                }
+            // A change the key cannot see (shade or elevation re-read) still repaints its cell.
+            if (changed != null)
+                for (int k = 0; k < changed.Count; k++)
+                    if ((uint)changed[k] < (uint)(w * h)) dirty.Add(changed[k]);
+            st.sea = sea;
+        }
+        if (dirty.Count == 0) return true;
+
+        int scale = st.scale, tw = st.tw, th = st.th;
+        var level0 = tex.GetPixelData<Color32>(0);
+        for (int k = 0; k < dirty.Count; k++)
+        {
+            int i = dirty[k], x = i % w, y = i / w;
+            FillCell(body, tiles[x, y], x, y, scale, st.typeCount, st.colour, st.pattern, st.cell);
+            int ox = x * scale, oy = y * scale;
+            for (int sy = 0; sy < scale; sy++)
+            {
+                int row = (oy + sy) * tw + ox;
+                for (int sx = 0; sx < scale; sx++) level0[row + sx] = st.cell[sy * scale + sx];
+            }
+        }
+
+        // The mip texels over each dirty cell, level by level — BuildMips' plain box average (contours
+        // are off on this path, so its line-wins rule never applies), so the chain is exactly what a
+        // full build would have produced.
+        int levels = tex.mipmapCount;
+        int sw = tw, sh = th;
+        for (int level = 1; level < levels; level++)
+        {
+            var src = tex.GetPixelData<Color32>(level - 1);
+            var dst = tex.GetPixelData<Color32>(level);
+            int dw = Mathf.Max(1, sw >> 1), dh = Mathf.Max(1, sh >> 1);
+            for (int k = 0; k < dirty.Count; k++)
+            {
+                int i = dirty[k], cx = i % w, cy = i / w;
+                int x0 = Mathf.Min((cx * scale) >> level, dw - 1), x1 = Mathf.Min(((cx + 1) * scale - 1) >> level, dw - 1);
+                int y0 = Mathf.Min((cy * scale) >> level, dh - 1), y1 = Mathf.Min(((cy + 1) * scale - 1) >> level, dh - 1);
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int ax = Mathf.Min(x * 2, sw - 1), bx = Mathf.Min(x * 2 + 1, sw - 1);
+                        int ay = Mathf.Min(y * 2, sh - 1), by = Mathf.Min(y * 2 + 1, sh - 1);
+                        Color32 a = src[ay * sw + ax], b = src[ay * sw + bx], c = src[by * sw + ax], d = src[by * sw + bx];
+                        dst[y * dw + x] = new Color32((byte)((a.r + b.r + c.r + d.r) / 4), (byte)((a.g + b.g + c.g + d.g) / 4),
+                                                      (byte)((a.b + b.b + c.b + d.b) / 4), 255);
+                    }
+            }
+            sw = dw; sh = dh;
+        }
+
+        tex.Apply(false);
+        return true;
     }
 
     // ============================================================================================

@@ -59,5 +59,8 @@ public enum TerrainType
     // Fine grey dust over smooth airless ground.
     Regolith,
     // A frozen world's vent: water and volatiles under pressure, not lava (2026-10-09).
-    CryoVolcano
+    CryoVolcano,
+    // Pooled melt lying on a furnace world's low or vent-heated ground — a COVER, like a sea: the
+    // tile's `ground` is the rock under it, and cooling the world uncovers it (2026-12-10).
+    MoltenRock
 }

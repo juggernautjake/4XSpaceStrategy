@@ -169,7 +169,11 @@ public static class SurfaceIndex
     {
         float u = (x + 0.5f) / Mathf.Max(1, b.surface.width);
         float v = (y + 0.5f) / Mathf.Max(1, b.surface.height);
-        return PlanetTerrainGenerator.SampleNormalized(b, u, v, b.terrainParams, 4);
+        // Through the generator's cached-geology path while the world is being terraformed (identical
+        // to SampleNormalized, which it falls back to everywhere else): every terraform step drops the
+        // index statistics, and rebuilding them re-sampled the full noise field for every cell of the
+        // world, per index, every step.
+        return PlanetTerrainGenerator.SampleForIndex(b, x, y, u, v, b.terrainParams, 4);
     }
 
     // ============================================================================================
@@ -559,6 +563,8 @@ public static class SurfaceIndex
             case TerrainType.CryoVolcano: return 0.4f;
             case TerrainType.Hills: return 0.45f;
             case TerrainType.MagmaField: return 0.45f;
+            // Melt over rock: nothing to dig until it cools (2026-12-10).
+            case TerrainType.MoltenRock: return 0.08f;
             // Hot springs deposit their load at the surface: sulphur, cinnabar, metal salts.
             case TerrainType.GeyserField: case TerrainType.CrackedGround: return 0.4f;
             case TerrainType.Barren: case TerrainType.Wasteland: return 0.35f;
@@ -633,6 +639,13 @@ public static class SurfaceIndex
         // near zero. Which is the truth — there is no heat down there to build a plant on.
         geo = Mathf.Max(geo, CrustHeat(f.terrain) * GeothermalMap.WorldIntensity(b));
 
+        // MOLTEN ROCK IS HEAT YOU CAN SEE (2026-12-10). Unlike a volcano it does not need a live
+        // interior to be real: the melt is lying on the surface, hot from whatever made the world a
+        // furnace, so a Geothermal Plant on it reads at least MoltenGeothermal whatever the core does.
+        // This is the Geothermal Plant's whole benefit from it — the only structure that may stand there
+        // (SurfaceBuildManager.CellBuildable).
+        if (f.terrain == TerrainType.MoltenRock) geo = Mathf.Max(geo, MoltenGeothermal);
+
         // A deep sea floor bleeds its heat into the water above it long before a plant could take any.
         // Applied last, so it cuts the finished figure rather than one of its inputs — a fault under an
         // ocean is still a fault, it is just not a building site.
@@ -655,6 +668,9 @@ public static class SurfaceIndex
         return Mathf.Clamp01(geo);
     }
 
+    /// The Geothermal Index a Molten Rock tile reads at the least — high in the usable band.
+    public const float MoltenGeothermal = 0.9f;
+
     static float CrustHeat(TerrainType t)
     {
         switch (t)
@@ -662,6 +678,7 @@ public static class SurfaceIndex
             case TerrainType.Volcano: return 1.0f;
             case TerrainType.CryoVolcano: return 0.95f;     // pressure, not heat — still a vent
             case TerrainType.MagmaField: return 0.95f;
+            case TerrainType.MoltenRock: return 0.97f;      // heat lying right at the surface (2026-12-10)
             case TerrainType.GeyserField: return 0.92f;
             case TerrainType.LavaRock: return 0.72f;
             case TerrainType.AshWaste: return 0.55f;
@@ -778,6 +795,7 @@ public static class SurfaceIndex
             case TerrainType.CrystalField: case TerrainType.MetallicCrust: return 0.02f;
             case TerrainType.Ice: case TerrainType.Glacier: return 0.01f;
             case TerrainType.Volcano: case TerrainType.MagmaField: case TerrainType.CryoVolcano: return 0.01f;
+            case TerrainType.MoltenRock: return 0f;             // nothing grows in melt
             case TerrainType.GasClouds: case TerrainType.Storm: return 0f;
         }
         return 0.08f;
@@ -1023,6 +1041,7 @@ public static class SurfaceIndex
             case TerrainType.Plains: case TerrainType.Grassland:
             case TerrainType.Savanna: case TerrainType.Steppe: return 0.15f;
             case TerrainType.AshWaste: case TerrainType.MagmaField: return 0.15f;
+            case TerrainType.MoltenRock: return 0.1f;           // open, flat, and convecting
             case TerrainType.Desert: case TerrainType.Dunes: case TerrainType.SaltFlat:
             case TerrainType.Badlands: case TerrainType.Wasteland: case TerrainType.Barren:
             case TerrainType.Regolith: return 0.1f;
@@ -1448,6 +1467,7 @@ public static class SurfaceIndex
 
     public static void InvalidateAll()
     {
+        PlanetTerrainGenerator.DropTerraformFields();   // new game / load: the cached geology goes too
         statsCache.Clear();
         waterFields.Clear();
         WaterSupply.InvalidateAll();

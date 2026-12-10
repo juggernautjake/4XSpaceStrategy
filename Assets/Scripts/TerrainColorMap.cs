@@ -24,6 +24,9 @@ public static class TerrainColorMap
             // Lighter and cooler than Barren's rock, so dust and bare rock read apart on a grey world.
             case TerrainType.Regolith:      return new Color(0.76f, 0.75f, 0.73f);
             case TerrainType.CryoVolcano:   return new Color(0.45f, 0.85f, 0.95f);
+            // Brighter and yellower than MagmaField so pooled melt GLOWS against the darker rock around it,
+            // on the map and on the globe alike (both read this table).
+            case TerrainType.MoltenRock:    return new Color(1.00f, 0.62f, 0.16f);
 
             // Temperate / life-bearing
             case TerrainType.Grassland:     return new Color(0.52f, 0.76f, 0.34f);
@@ -93,6 +96,7 @@ public static class TerrainColorMap
             case TerrainType.Barren:        return "Bare, lifeless ground.";
             case TerrainType.Regolith:      return "Fine grey dust over airless rock.";
             case TerrainType.CryoVolcano:   return "Ice volcano venting water and volatiles under pressure.";
+            case TerrainType.MoltenRock:    return "Pooled molten rock over the ground — cool the world and the rock beneath reappears.";
             default:                        return type.ToString();
         }
     }

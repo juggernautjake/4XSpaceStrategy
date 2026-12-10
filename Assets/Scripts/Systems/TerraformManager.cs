@@ -757,7 +757,9 @@ public class TerraformManager : MonoBehaviour
     static void RescoreOrbit(CelestialBody b, bool settled = true)
     {
         var oc = b.visualObject != null ? b.visualObject.GetComponent<OrbitController>() : null;
-        if (oc != null) { oc.SetRadius(b.orbitRadius); oc.ForceRingRedraw(); }
+        // SetRadius already redraws the ring; the extra ForceRingRedraw drew it twice, every frame of a
+        // migration (2026-12-10).
+        if (oc != null) oc.SetRadius(b.orbitRadius);
 
         var star = b.hostStar;
         var s = SpeciesManager.Current;

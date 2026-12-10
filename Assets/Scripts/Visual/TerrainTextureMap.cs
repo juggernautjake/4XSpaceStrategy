@@ -70,6 +70,9 @@ public static class TerrainTextureMap
             case TerrainType.Forest:        return "forest";
             case TerrainType.Ice:           return "ice";
             case TerrainType.MagmaField:    return "MagmaField";
+            // Melt is melt: the magma grain, tinted brighter by its own colour (new art would need its
+            // own Read/Write import settings).
+            case TerrainType.MoltenRock:    return "MagmaField";
             case TerrainType.Desert:        return "desert";
             case TerrainType.Ocean:         return "ocean";
             case TerrainType.Barren:        return "barren";

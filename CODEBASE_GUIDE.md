@@ -19,7 +19,8 @@ BarrenPlanet, OceanPlanet), `StarType` (G,F,K,M,A,B,O), `ResourceType` (Metal, E
 
 ### TerrainTypes.cs
 Enum `TerrainType` — ~40 biomes (core + temperate + cold + hot + volcanic + exotic). Every value
-must have a colour in `TerrainColorMap`.
+must have a colour in `TerrainColorMap`. Append-only (saves store the number). **`MoltenRock`**
+(2026-12-10, last) is a COVER like a sea: pooled melt over the rock in `ground` — see PlanetTerrainGenerator.
 
 ### CelestialBody.cs
 The core runtime model for a planet/moon/star-body.
@@ -239,6 +240,27 @@ One 0..1 field per surface point, from two sources, whichever is stronger:
 - `ElevationBand / ElevationMetres` — the words Hills/Highlands used to be, as a separate fact.
 - `IsWater(type)`, `IsCover(type)` (sea/ice/snow are modifiers over real ground), `FBm`, `WorldNoise`,
   and per-type biome classifiers (`Terran, OceanWorld, Ice, Volcanic, Barren, Airless, GasGiant`).
+- **THE SAMPLER IS TWO HALVES (2026-12-10)**: `SampleNormalized = SampleClimate(SampleGeo(...))`. `SampleGeo`
+  (`GeoSample`: landHeight, moisture field, ridge, geothermal, heat noise, shade jitter, remodel mask) reads
+  the seed, grid, plates, hotspots and `p.scale/elevation/ridge` ONLY — everything noise. `SampleClimate`
+  reads heat, moisture, sea level, air, life and the remodel, and is a few dozen float ops; its per-world
+  figures (baseC, swing, liquid window, internal heat) go through `ClimateFigures` / an optional
+  `ClimateMemo`. The split moves no arithmetic — same functions, same inputs.
+- **`RegenerateClimateInPlace(body, TerrainDelta)`** — the terraform step. Keeps a per-world
+  `TerraformField` (cached `GeoSample[]`, a reusable scratch grid + inland buffer; ≤ 6 worlds, keyed on
+  seed / grid / scale / elevation / ridge / continentFrequency / type / tectonics / remodelling / the
+  `TectonicsMap.Layout` reference, re-baked when any moves), re-runs only the climate half + Despeckle +
+  ApplyWaterAndShores + ForestFoothills into the scratch grid, then COPIES onto the live grid only the
+  tiles that differ (keeps `occupied`) and records them in `TerrainDelta.cells` (y*w+x) with per-modifier
+  counts (`water` cover / `biosphere` / `molten` / `other`). Produces exactly `GenerateSurface`'s grid; a
+  missing or wrong-size grid falls back to it (`delta.full`). `SampleForIndex` is SurfaceIndex's per-cell
+  sample through the same cache (its own 4-octave geology), SampleNormalized elsewhere.
+  `DropTerraformFields()` runs from `SurfaceIndex.InvalidateAll` (new game / load). `IsLiving(t)`.
+- **MOLTEN ROCK (2026-12-10)** — `MoltenHere`: world average ≥ `MoltenWorldMinC` (450 °C) and tile
+  ≥ `MoltenTileMinC` (520 °C), on a basin (`altDelta ≤ −MoltenBasinDepth`) or over geothermal ≥
+  `MoltenVentIndex`; never on a cover, MagmaField, vents, Mountains or gas. `IsCover` includes it, so
+  `ground` keeps the rock and cooling uncovers it tile by tile. Old saves: the saved grid wins on load, so a
+  world only grows molten rock when its surface is next regenerated (terraform step, remodel, Dev).
 - `ClimateCoherence(t, tileC, freezeC, boilC)` — the liquid-water window is the WORLD'S OWN and depends
   on its pressure (1 atm → 1–100 °C, 4 atm → 0–144 °C); above boiling a sea leaves salt flats, at
   650 °C+ the ground itself is magma.
@@ -466,6 +488,21 @@ Two layers: **projects raise a world's CEILING**; terraformer ships then grind h
 - **`CanStart/Start(body, type)`**, `SetPaused`, `Cancel` (full refund), `JobsFor`, `Export/Import`.
 - `ApplyPhysicalEffect` — projects really change the world (water added/vented, spin, orbit, and
   **`Reshape`** converts the body TYPE and re-scores habitability).
+
+### TerraformVisuals.cs + the terraform step's cost  *(2026-12-10, "terraforming causes a lot of lag")*
+- `Advance(b, s, force)` — the step (ColonyManager.TickTerraform every 1.5 habitability; TerraformManager.
+  MorphActiveWorlds once a second per world with a running project; Complete). `Compose` → terrainParams, then
+  **`PlanetTerrainGenerator.RegenerateClimateInPlace`** (cached geology, climate only, tiles patched in place,
+  dirty list in `LastDelta`), `SurfaceIndex.InvalidateStats` (always — every index reads the climate fields),
+  `PlanetHealth.InvalidateWater` (its memo is keyed on the surface object, which no longer changes), then
+  `TerraformRepaint.TerrainChanged` (or `SurfaceReplaced` for a replaced grid). Same surface, tile for tile,
+  as the old `b.surface = GenerateSurface(b)`.
+- What it replaced, per step per world: a full ~48-Perlin-per-cell rebuild (20k cells on an Earth, 80k on a
+  mass-2, 205k max) + a new TerrainTile grid; a new globe Texture2D + Color[]; and, with the Planet View open,
+  a full 2M-texel map + mips + a new 10 MB texture, every building drawing, the index overlay and the side panel.
+- Measured shape: `node tools/terraform-step-check.mjs` (full vs climate-only, split identity, Molten Rock
+  cooling monotonic, dirty fraction per step, texture bytes).
+- `RescoreOrbit` no longer redraws the ring twice per frame of an orbit migration (`SetRadius` already does).
 
 ### Visibility.cs  *(hiding, and WHY a thing is hidden)*
 Concealment is a **game mechanic** with a dev tool on top, not a boolean.
@@ -825,7 +862,23 @@ own lists via `GetItem` / `GetHull`).
   trenches go dark. Downward is linear, clamped at `ShadeMin`; UPWARD is a soft knee toward `ShadeMax`
   (1.28, was a 1.45 clamp — "high spots too bright"), so every band still steps brighter without whiting out.
 - `ShowContours` defaults to **false** (2026-12-09) and is not saved — the Terrain Heightmap shortcut turns it on.
+- **Terraform repaint (2026-12-10)**: `GridColor32(body, tile)` / `FillGrid` are BuildGrid's per-cell colour
+  (BuildGrid now Color32 + SetPixels32). `BuildGridTextured(body, budget, TexturedMapState)` records what it
+  painted (per-cell key = type + elevation-shade band, sea level, patterns); `RepaintGridTextured(body, tex,
+  state, changedCells, complete)` rewrites ONLY those cells' texels and the mip texels above them, in the
+  texture's own memory (`GetPixelData`), one `Apply(false)`. If the sea moved it re-keys every cell (cheap)
+  and repaints only those whose band/type changed. Returns false (caller rebuilds) with contours on, a size
+  change or no state. `FillCell` is the single source of a cell's texels for both paths.
 - `Build(body)` — the legacy sampled render, same shading. Used by nothing on the main paths now.
+
+### TerraformRepaint.cs  *(Visual — a terraform step's visuals, 2026-12-10)*
+- `TerrainChanged(body, TerrainDelta)` — from `TerraformVisuals.Advance`; `SurfaceReplaced(body)` — the old
+  full redraw (RefreshTexture + RefreshIfShowing) for a replaced grid.
+- Per globe: ONE Texture2D + Color32 buffers, reused; only dirty cells (all cells re-keyed when the sea moved)
+  are re-coloured; changed cells **fade** old→new over 0.9 s at 15 uploads/s; **only while
+  `renderer.isVisible`** (pending cells wait; an unseen fade snaps); ≤ 2 ms/frame budget; leaves a forming
+  world (`TerrainMorph`) alone. Installs its texture the way `RefreshTexture` does (destroys the one replaced).
+- Forwards the dirty list to `PlanetViewWindow.OnTerrainStep`.
 
 ### PlanetAppearance.cs
 - **`Apply(body, go)`** — textures the sphere with its surface map, sets material params, adds a
@@ -1342,6 +1395,12 @@ Drag a window by its title bar; brings it to front on click.
 ### PlanetViewWindow.cs  *(HUD "Surface" — the world you develop)*
 While the opening is choosing a world, the side panel is the starting-world card instead of any tab and the tab
 strip is not built (`PlanetViewChooseWorld.cs`; see HomeworldOnboarding.cs).
+**Terraform steps (2026-12-10)** — `OnTerrainStep(body, TerrainDelta)` (from TerraformRepaint) replaces the
+per-step `RefreshIfShowing`: `TickTerrainSteps` (in Update) repaints only the changed cells of the map
+(`SurfaceTextureRenderer.RepaintGridTextured` on `mapTexState`, coalesced per frame; full rebuild if it can't
+patch), drops building drawings only when a changed cell is under a structure or queued job, and re-reads the
+overlay + side panel at most every `TerrainRebuildInterval` (2 s). `RefreshIfShowing` remains for real
+remodels (grid replaced).
 Seven tabs over one shared surface grid:
 - **Info** — name, type, size class, climate/weather prose, development density, survey state.
 - **Sites** — the points of interest on this world (what the retired detailed-map window used to hang).
@@ -1506,6 +1565,10 @@ Per-tile survey overlays, **derived not stored** — a stable hash of the terrai
 they cost nothing to save and survive a reload untouched (the same guarantee terrain already makes).
 - `SurfaceIndexKind` — Mineral · **Geothermal** · Fertile · Weather · Solar · Water.
   `Get / Ramp / Name / Describe`.
+- `Field(b,x,y)` samples through `PlanetTerrainGenerator.SampleForIndex` (2026-12-10) — the cached geology
+  while a world is being terraformed, so rebuilding the stats after each step re-runs only the climate half.
+- **Molten Rock** (2026-12-10): `CrustHeat` 0.97, and `Geothermal` reads at least `MoltenGeothermal` (0.9) on
+  it whatever the interior does — the Geothermal Plant's benefit. Mineral 0.08, Fertile 0, Shelter 0.1.
 - **`Geothermal` was `Heat`, and it absorbed the tectonics overlay.** One index for "where is the crust
   hot and moving", because two systems describing the same ground could and did disagree — a red fault
   line could run across ground the Heat Index called cold. The field lives in `GeothermalMap`; selecting
@@ -1556,6 +1619,7 @@ they cost nothing to save and survive a reload untouched (the same guarantee ter
 - `SurfaceBuildingType` / `SurfaceBuildingInfo` — footprint `shape`, driving `index`, cost, output.
   Mine = L, Farm = 2×3, Geothermal = O, Solar = I, Wind = T, Habitat = S, Factory/Spaceport = blocks.
 - **`Rotated / CellsOf / Footprint`** — 90° rotation, re-normalized so the piece stays under the cursor.
+- `CellBuildable` refuses **Molten Rock** to everything but the Geothermal Plant (2026-12-10).
 - **`CanPlace / Place / Demolish`** (85% refund, see below), `Occupied`, `Density`. `CanPlace` asks `CanPlaceType`
   for every world/empire gate (one copy, 2026-10-11) and adds the footprint, pending sites and price.
   `Place` is now only the two placements that settle a world (founding capitol, colony landing);
@@ -2757,6 +2821,16 @@ explains. Fails if the NEW pipeline produces any.
 rule: band in xR and units, rings covered, cradle ring, type, °C and own-species rating; then the
 temperature chain (a rocky world on each ring under 0-60 atm: °C, liquid or not, pole swing). Fails if a
 cradle leaves its band, misses its ideal by more than its tolerance or rates under `ExcellentRating`.
+
+**`terraform-step-check.mjs`** (2026-12-10) — Node port of the cost shape of one terraform step: full
+rebuild vs climate-only over cached geology (same WrapU/FBm octave counts, a Voronoi stand-in for the plate
+query), split identity (climate over stored geology == one-shot), Molten Rock on a furnace world cooled step
+by step (monotonic; constants read from PlanetTerrainGenerator.cs), dirty cells per step, texture bytes.
+Absolute ms are Node's; the ratio carries over. Exits 1 on a broken promise.
+
+```
+node tools/terraform-step-check.mjs
+```
 
 **`terrain-relief-check.mjs`** — how rough is a dead world from one tile to the next, and does a small
 moon read as a small moon?

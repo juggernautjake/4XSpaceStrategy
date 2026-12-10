@@ -80,6 +80,15 @@ public static class SurfaceBuildManager
             return false;
         }
 
+        // MOLTEN ROCK (2026-12-10) — pooled melt on a furnace world. Nothing stands in it except a plant
+        // built to drink its heat: the Geothermal Plant, which also reads high there (SurfaceIndex.
+        // Geothermal, MoltenGeothermal). Cool the world and the melt goes back to rock you can build on.
+        if (tile.type == TerrainType.MoltenRock && info.type != SurfaceBuildingType.GeothermalPlant)
+        {
+            why = "molten rock — only a Geothermal Plant can stand in it; cool the world to build here";
+            return false;
+        }
+
         // ============================================================================================
         // A STRUCTURE THAT READS AN INDEX MAY ONLY STAND ON THAT INDEX'S GROUND
         //

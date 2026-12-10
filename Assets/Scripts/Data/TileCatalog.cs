@@ -102,6 +102,8 @@ public static class TileCatalog
             "Peaks over convergent faults", "Furnace-hot at the vent", "—", "Volcanic worlds; active Rocky worlds"),
         E(TerrainType.CryoVolcano, "Volcanic", "An ice volcano venting water and volatiles from under the crust.",
             "Peaks of strong hotspots", "Frozen — needs no heat", "—", "Frozen worlds with geothermal hotspots"),
+        E(TerrainType.MoltenRock, "Volcanic", "Pooled melt lying over the rock of a furnace world. Only a Geothermal Plant can stand on it — and it runs hotter there. Cooling the world turns it back into the rock beneath.",
+            "Basins and vent-heated ground", "520°C+ on a 450°C+ world", "—", "Extreme-heat worlds"),
         E(TerrainType.MagmaField, "Volcanic", "Open fields of molten rock.",
             "Low to mid", "Extreme heat", "—", "Volcanic worlds"),
         E(TerrainType.LavaRock, "Volcanic", "Cooled, jagged volcanic rock.",
