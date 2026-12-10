@@ -18,19 +18,43 @@ const OUT = process.argv[2] || path.join(HERE, '..', 'Art', '_review', 'techicon
 // ------------------------------------------------------------------------------------------------
 // Tech data
 // ------------------------------------------------------------------------------------------------
+// The node-data calls after a T(...)/N(...) up to the next one: .Deprecate, .AtLevel, .WithIcon, species.
+const SPECIES_PREFIX = { TR_: 0, AQ_: 1, PY_: 2, CR_: 3, SY_: 4 };
+function extras(seg, id) {
+  const lv = seg.match(/\.AtLevel\((\d+)\)/);
+  const ic = seg.match(/\.WithIcon\((null|"(\w*)")(?:,\s*(null|"(\w*)"))?\)/);
+  const icon2 = seg.match(/\.icon = "(\w+)"/), badge2 = seg.match(/\.badge = "(\w+)"/);
+  const sp = seg.match(/species\s*[=:]\s*(\d+)/);
+  const pfx = Object.keys(SPECIES_PREFIX).find(p => id.startsWith(p));
+  return {
+    deprecated: /\.Deprecate\(/.test(seg),
+    lvl: lv ? +lv[1] : 0,
+    icon: ic && ic[2] ? ic[2] : icon2 ? icon2[1] : null,
+    badgeOverride: ic && ic[4] ? ic[4] : badge2 ? badge2[1] : null,
+    species: sp ? +sp[1] : pfx ? SPECIES_PREFIX[pfx] : -1,
+  };
+}
 function readTechs() {
   const techs = [];
-  const add = (id, name, branch, tier, prereqs, pool) => techs.push({ id, name, branch, tier: +tier, prereqs, pool });
+  const add = (id, name, branch, tier, prereqs, pool, x) => techs.push({ id, name, branch, tier: +tier, prereqs, pool, ...x });
   const pre = s => !s || s === 'null' ? [] : [...s.matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  const segOf = (txt, m, all) => { const nx = all.find(o => o.index > m.index); return txt.slice(m.index, nx ? nx.index : txt.length); };
   const a = fs.readFileSync(path.join(SYS, 'Tech.cs'), 'utf8');
-  for (const m of a.matchAll(/T\("([^"]+)", "([^"]+)", TechBranch\.(\w+), (\d+), (\d+), (\d+), (null|new\[\] \{[^}]*\})/g))
-    add(m[1], m[2], m[3], m[4], pre(m[7]), null);
-  const b = fs.readFileSync(path.join(SYS, 'TechContent.cs'), 'utf8');
-  for (const m of b.matchAll(/N\("([^"]+)", "([^"]+)", TechBranch\.(\w+), (\d+), (\d+), (null|new\[\] \{[^}]*\})/g)) {
-    const rest = b.slice(m.index, b.indexOf('all.Add', m.index + 5) >>> 0);
-    const ip = rest.match(/InPool\(ResearchPool\.(\w+)\)/);
-    add(m[1], m[2], m[3], m[4], pre(m[6]), ip ? ip[1] : null);
+  const am = [...a.matchAll(/T\("([^"]+)", "([^"]+)", TechBranch\.(\w+), (\d+), (\d+), (\d+), (null|new\[\] \{[^}]*\})/g)];
+  for (const m of am) add(m[1], m[2], m[3], m[4], pre(m[7]), null, extras(segOf(a, m, am), m[1]));
+  // TechContent.cs, plus the civ (A4) and secret (A5) content files once they exist.
+  for (const file of ['TechContent.cs', 'TechContentSpecies.cs', 'TechContentSecrets.cs']) {
+    const fp = path.join(SYS, file);
+    if (!fs.existsSync(fp)) continue;
+    const b = fs.readFileSync(fp, 'utf8');
+    const bm = [...b.matchAll(/N\("([^"]+)", "([^"]+)", TechBranch\.(\w+), (\d+), (\d+), (null|new\[\] \{[^}]*\})/g)];
+    for (const m of bm) {
+      const seg = segOf(b, m, bm);
+      const ip = seg.match(/InPool\(ResearchPool\.(\w+)\)/);
+      add(m[1], m[2], m[3], m[4], pre(m[6]), ip ? ip[1] : null, extras(seg, m[1]));
+    }
   }
+  const b = fs.readFileSync(path.join(SYS, 'TechContent.cs'), 'utf8');
   const R = ['', 'I', 'II', 'III', 'IV', 'V'];
   for (let i = 1; i <= 4; i++) add('SO_CIVIC' + i, 'Power Transmission ' + R[i], 'Logistics', Math.min(3, 1 + (i >> 1)), [i === 1 ? 'SO_ROADS' : 'SO_CIVIC' + (i - 1)], null);
   for (let i = 1; i <= 3; i++) add('SO_LOGI' + i, 'Logistics Networks ' + R[i], 'Logistics', Math.min(3, i), [i === 1 ? 'SO_ROADS' : 'SO_LOGI' + (i - 1)], null);
@@ -57,44 +81,75 @@ function poolOf(t) {
 // Themes (TechIcons.Rules / Fallback / Modifiers / GlyphHex) — same order as the C#.
 // ------------------------------------------------------------------------------------------------
 const RULES = [
-  ['hangar', 'Hangar'], ['fleet logistics', 'Fleet'],
-  ['armor', 'Armor'], ['armour', 'Armor'], ['plating', 'Armor'],
-  ['point-defen', 'Reticle'], ['point defen', 'Reticle'], ['flak', 'Reticle'], ['tracking', 'Reticle'],
-  ['shield', 'Shield'], ['deflector', 'Shield'],
-  ['planetcracker', 'PlanetCrack'], ['bombard', 'PlanetCrack'],
-  ['missile', 'Missile'], ['torpedo', 'Missile'], ['warhead', 'Missile'],
-  ['laser', 'Beam'], ['ion cannon', 'Beam'],
-  ['autocannon', 'Kinetic'], ['ballistic', 'Kinetic'], ['railgun', 'Kinetic'], ['penetrator', 'Kinetic'],
-  ['hull', 'Hull'],
-  ['thruster', 'Thruster'], ['rocket', 'Thruster'], [' drive', 'Thruster'],
-  ['jump', 'Jump'], ['wormhole', 'Wormhole'], ['fling', 'Fling'], ['hyperlane', 'Lane'], ['warp', 'Warp'],
-  ['transmission', 'Pylon'], ['switchyard', 'Pylon'],
-  ['reactor', 'Reactor'], ['fission', 'Reactor'], ['fusion', 'Reactor'], ['zero point', 'Reactor'],
-  ['survey drone', 'Drone'], ['sensor', 'Sensor'], ['scanner', 'Sensor'], ['array', 'Sensor'],
-  ['geothermal', 'Flame'], ['support reach', 'Reach'], ['support efficiency', 'Chevrons'],
-  ['irrigation', 'Droplet'], ['hydrosphere', 'Droplet'], ['comet', 'Comet'], ['desiccation', 'Desert'],
-  ['climate', 'Thermometer'], ['ecopoiesis', 'Leaf'], ['ecoforming', 'Leaf'], ['life support', 'Leaf'],
-  ['xeno-adapt', 'Helix'], ['cargo', 'Trade'], ['trade', 'Trade'], ['stellar', 'Sun'], ['solar', 'Mirror'], ['magnetospher', 'Magnet'],
-  ['rotational', 'Rotation'], ['moon', 'Moon'], ['crust', 'Strata'], ['deep core', 'Strata'],
-  ['shellworld', 'Shell'], ['atmospher', 'Planet'], ['remodel', 'Planet'], ['worldshaping', 'Planet'],
-  ['doctrine', 'Banner'], ['mobilization', 'Banner'], ['unified theory', 'Banner'], ['frontier', 'Banner'], ['post-scarcity', 'Banner'],
-  ['precursor', 'Rune'], ['xenoarch', 'Rune'], ['cloak', 'Cloak'],
-  ['accelerator', 'Collider'], ['proving', 'Burst'],
-  ['computing', 'Chip'], ['cognition', 'Chip'], ['think-tank', 'Chip'],
-  ['exotic', 'Atom'], ['laborator', 'Flask'], ['research', 'Flask'], ['science', 'Flask'],
-  ['mining', 'Pickaxe'], ['materials', 'Ingot'], ['refiner', 'Ingot'],
-  ['damage control', 'Wrench'], ['repair', 'Wrench'],
-  ['orbital construction', 'Station'], ['shipyard', 'Dock'], ['slipway', 'Dock'], ['drydock', 'Dock'], ['foundry', 'Dock'],
-  ['construction', 'Gear'], ['factory', 'Gear'], ['fabricat', 'Gear'], ['assembly', 'Gear'],
-  ['road', 'Road'], ['storage', 'Crate'],
-  ['logistics', 'Network'], ['administration', 'Civic'], ['institute', 'Civic'], ['charter', 'City'], ['urban', 'City'],
-  ['crystal', 'Crystal'], ['xeno', 'Helix'],
+  ['leviathan', 'Hangar'], ['flight-deck', 'Hangar'], ['hangar', 'Hangar'], ['fleet logistics', 'Fleet'],
+  ['grown hull', 'Tree'], ['self-sufficient', 'Leaf'], ['lumen', 'Shield'], ['armor', 'Armor'], ['armour', 'Armor'],
+  ['plating', 'Armor'], ['carapace', 'Armor'], ['point-defen', 'Reticle'], ['point defen', 'Reticle'],
+  ['flak', 'Reticle'], ['tracking', 'Reticle'], ['shield', 'Shield'], ['deflector', 'Shield'], ['barrier', 'Shield'],
+  ['planetcracker', 'PlanetCrack'], ['bombard', 'PlanetCrack'], ['missile', 'Missile'], ['torpedo', 'Missile'],
+  ['warhead', 'Missile'], ['seed-pod', 'Missile'], ['laser', 'Beam'], ['ion cannon', 'Beam'],
+  ['plasma cannon', 'Beam'], ['resonance cannon', 'Beam'], ['xeno-derived', 'Beam'], ['gauss', 'Kinetic'],
+  ['coilgun', 'Kinetic'], ['autocannon', 'Kinetic'], ['ballistic', 'Kinetic'], ['railgun', 'Kinetic'],
+  ['penetrator', 'Kinetic'], ['depleted', 'Kinetic'], ['hull', 'Hull'], ['thruster', 'Thruster'],
+  ['rocket', 'Thruster'], ['photon sail', 'Thruster'], ['ftl', 'Ftl'], ['warp field', 'Ftl'], ['miniaturis', 'Ftl'],
+  ['jump coil', 'Ftl'], ['threshold', 'Ftl'], ['jump', 'Jump'], ['wormhole', 'Wormhole'],
+  ['event horizon', 'Wormhole'], ['fling', 'Fling'], ['hyperlane', 'Lane'], ['long dark', 'Lane'], ['warp', 'Warp'],
+  ['precursor', 'Rune'], [' drive', 'Thruster'], ['heart of the vael', 'Sigil'], ['vael glass', 'Sensor'],
+  ['silent running', 'Cloak'], ['sunken choir', 'Wave'], ['tidal', 'Wave'], ['ashen court', 'Magma'],
+  ['forge rite', 'Magma'], ['pale synod', 'Snowflake'], ['lattice', 'Crystal'], ['automata', 'Gear'],
+  ['toolkit', 'Wrench'], ['monolith resonance', 'Rune'], ['signal', 'Sensor'], ['bloom', 'Leaf'],
+  ['seismic', 'Strata'], ['buried architecture', 'Gear'], ['canopy', 'Tree'], ['root network', 'Network'],
+  ['spore', 'Leaf'], ['gaian', 'Planet'], ['kelp', 'Leaf'], ['echo-location', 'Sensor'], ['pelagic', 'Droplet'],
+  ['brood', 'Helix'], ['reclamation', 'Droplet'], ['dome', 'Shell'], ['scientific method', 'Flask'],
+  ['vertical cit', 'City'], ['command', 'Fleet'], ['directorate', 'Civic'], ['vent mining', 'Flame'],
+  ['habitat', 'Planet'], ['crystal lens', 'Sensor'], ['lens', 'Sensor'], ['burrow', 'Strata'], ['memory', 'Civic'],
+  ['long count', 'Chip'], ['elder lore', 'Rune'], ['superconduct', 'Reactor'], ['census', 'City'],
+  ['broadcast', 'Sensor'], ['freight', 'Trade'], ['containment', 'Reactor'], ['cartograph', 'Sensor'],
+  ['science module', 'Sensor'], ['transmission', 'Pylon'], ['switchyard', 'Pylon'], ['reactor', 'Reactor'],
+  ['fission', 'Reactor'], ['fusion', 'Reactor'], ['zero point', 'Reactor'], ['survey drone', 'Drone'],
+  ['sensor', 'Sensor'], ['scanner', 'Sensor'], ['array', 'Sensor'], ['geothermal', 'Flame'],
+  ['support reach', 'Reach'], ['support efficiency', 'Chevrons'], ['irrigation', 'Droplet'],
+  ['hydrosphere', 'Droplet'], ['comet', 'Comet'], ['desiccation', 'Desert'], ['climate', 'Thermometer'],
+  ['ecopoiesis', 'Leaf'], ['ecoforming', 'Leaf'], ['life support', 'Leaf'], ['xeno-adapt', 'Helix'],
+  ['cargo', 'Trade'], ['trade', 'Trade'], ['stellar', 'Sun'], ['solar', 'Mirror'], ['magnetospher', 'Magnet'],
+  ['rotational', 'Rotation'], ['moon', 'Moon'], ['crust', 'Strata'], ['deep core', 'Strata'], ['shellworld', 'Shell'],
+  ['atmospher', 'Planet'], ['remodel', 'Planet'], ['worldshaping', 'Banner'], ['doctrine', 'Banner'],
+  ['mobilization', 'Banner'], ['unified theory', 'Banner'], ['frontier', 'Banner'], ['post-scarcity', 'Banner'],
+  ['xenoarch', 'Rune'], ['cloak', 'Cloak'], ['accelerator', 'Collider'], ['proving', 'Burst'], ['computing', 'Chip'],
+  ['cognition', 'Chip'], ['think-tank', 'Chip'], ['exotic', 'Atom'], ['laborator', 'Flask'], ['research', 'Flask'],
+  ['science', 'Flask'], ['mining', 'Pickaxe'], ['materials', 'Ingot'], ['refiner', 'Ingot'],
+  ['damage control', 'Wrench'], ['repair', 'Wrench'], ['orbital construction', 'Station'], ['shipyard', 'Dock'],
+  ['slipway', 'Dock'], ['drydock', 'Dock'], ['foundry', 'Dock'], ['construction', 'Gear'], ['factory', 'Gear'],
+  ['fabricat', 'Gear'], ['assembly', 'Gear'], ['road', 'Road'], ['storage', 'Crate'], ['logistics', 'Network'],
+  ['administration', 'Civic'], ['institute', 'Civic'], ['charter', 'City'], ['urban', 'City'], ['crystal', 'Crystal'],
+  ['xeno', 'Helix'],
 ];
 const FALLBACK = {
   Foundations: 'Ingot', Warfare: 'Kinetic', Science: 'Atom', Expansion: 'Planet', Exploration: 'Sensor',
   Industry: 'Gear', Doctrine: 'Banner', Ancients: 'Rune', Logistics: 'Network', Hulls: 'Hull', Weapons: 'Kinetic',
   Defense: 'Armor', Propulsion: 'Thruster', Power: 'Reactor', Sensors: 'Sensor', Hidden: 'Crystal',
 };
+// Named badges (TechIcons.BadgeRules): after Tech.badge, before the species emblem and the prerequisite echo.
+const BADGE_RULES = [
+  ['war doctrine', 'Kinetic'], ['total-war', 'Kinetic'], ['science doctrine', 'Flask'], ['unified theory', 'Flask'],
+  ['exploration doctrine', 'Sensor'], ['boundless frontier', 'Sensor'], ['expansion doctrine', 'Planet'],
+  ['worldshaping', 'Planet'], ['prosperity doctrine', 'Trade'], ['post-scarcity', 'Trade'], ['railgun', 'Magnet'],
+  ['gauss', 'Magnet'], ['penetrator', 'Armor'], ['depleted', 'Atom'], ['swarm missile', 'Fleet'],
+  ['assembly swarm', 'Drone'], ['nanofab', 'Chip'], ['flak', 'Burst'], ['defense cannon', 'Kinetic'],
+  ['ion cannon', 'Reactor'], ['x-ray', 'Atom'], ['plasma', 'Flame'], ['xeno-derived', 'Rune'],
+  ['hardened plating', 'Ingot'], ['phased sensor', 'Chip'], ['deep space array', 'Planet'],
+  ['nuclear thermal', 'Atom'], ['long-haul', 'Comet'], ['self-sufficient', 'Hull'], ['stellar cartograph', 'Sun'],
+  ['containment', 'Magnet'], ['science module', 'Flask'], ['research wing', 'Civic'], ['institute', 'Flask'],
+  ['administration', 'Planet'], ['census', 'Chip'], ['broadcast', 'City'], ['precursor alloy', 'Ingot'],
+  ['precursor drive', 'Thruster'], ['precursor ecoforming', 'Leaf'], ['ascendancy', 'Sigil'],
+  ['crystal lens', 'Crystal'], ['resonance cannon', 'Crystal'], ['photon sail', 'Sun'], ['seed-pod', 'Leaf'],
+  ['heart of the vael', 'Reactor'], ['vael', 'Sigil'], ['threshold', 'Sigil'], ['sunken choir', 'Sigil'],
+  ['ashen court', 'Sigil'], ['pale synod', 'Sigil'], ['lattice kings', 'Sigil'], ['iron prophets', 'Sigil'],
+  ['first builders', 'Sigil'], ['event horizon', 'Moon'], ['corona', 'Sun'], ['silent running', 'Hull'],
+  ['long dark', 'Moon'], ['signal', 'Planet'], ['bloom', 'Helix'], ['cometary chem', 'Flask'], ['seismic', 'Sensor'],
+  ['buried architecture', 'Strata'],
+];
+// TechIcons.SpeciesGlyph: SpeciesDatabase order (Terrans, Aquarii, Pyrothians, Cryithn, Sylvans).
+const SPECIES_GLYPH = ['Sol', 'Wave', 'Magma', 'Snowflake', 'Tree'];
 const MODIFIERS = [
   ['antimatter', 'Atom'], ['fusion', 'Sun'], ['zero point', 'Wormhole'], ['zpe', 'Wormhole'], ['plasma', 'Flame'],
   ['quantum', 'Atom'], ['nano', 'Chip'], ['robotic', 'Chip'], ['crystal', 'Crystal'], ['living', 'Leaf'],
@@ -116,10 +171,16 @@ const GLYPH_HEX = {
   Planet: '74DB5A', Droplet: '52B8FF', Leaf: '7EE05A', Thermometer: 'FF8A6A', Sun: 'FFD24A', Magnet: '7FB8FF',
   Rotation: '8FD8FF', Moon: 'D8DEE8', Strata: 'D2A070', Comet: '9FE8FF', Shell: 'A8C8FF', Mirror: 'FFE58A',
   Desert: 'E8B070', Helix: '8AF0B0', Banner: 'FF6A6A', Rune: 'EACB6E', Cloak: 'B07CFF', Crystal: 'D98CFF',
+  Ftl: 'B58CFF', Wave: '3FD8E8', Magma: 'FF6A2E', Snowflake: 'CFEFFF', Tree: '4FCB6A', Sol: 'FFC94A', Question: 'E8E0FF',
+  Sigil: 'FFE9A8',
 };
 const POOL_HEX = { Physics: '5AB4FF', Society: '5AD88C', Engineering: 'FFAA4D' };
 
+// Tech.icon / Tech.badge: a glyph name, case-insensitive (TechIcons.TryGlyph).
+const glyphName = s => s ? Object.keys(GLYPH_HEX).concat(['None']).find(k => k.toLowerCase() === String(s).toLowerCase()) || null : null;
 function glyphOf(t) {
+  const forced = glyphName(t.icon);
+  if (forced && forced !== 'None') return forced;
   const n = t.name.toLowerCase();
   for (const [k, g] of RULES) if (n.includes(k)) return g;
   return FALLBACK[t.branch] || 'Atom';
@@ -144,7 +205,7 @@ function analyse(techs) {
   };
   const L = (t, guard = 0) => {
     if (level.has(t.id)) return level.get(t.id);
-    let l = romanSuffix(t.name);
+    let l = t.lvl > 0 ? t.lvl : romanSuffix(t.name);
     if (l === 0) {
       l = 1;
       const g = glyphOf(t);
@@ -154,10 +215,19 @@ function analyse(techs) {
   };
   for (const t of techs) {
     t.glyph = glyphOf(t); t.depth = D(t); t.level = L(t); t.poolName = poolOf(t);
-    t.badge = null;
-    for (const p of t.prereqs) { const pt = byId.get(p); if (pt && glyphOf(pt) !== t.glyph) { t.badge = glyphOf(pt); break; } }
-    if (!t.badge) t.badge = modifierOf(t, t.glyph);
+    t.badge = badgeOf(t, byId);
   }
+}
+// TechIcons.BadgeOf: Tech.badge ('None' = none), a named badge rule, the species emblem, the prerequisite echo, a modifier.
+function badgeOf(t, byId) {
+  const g = t.glyph, forced = glyphName(t.badgeOverride);
+  if (forced) return forced === g || forced === 'None' ? null : forced;
+  const low = t.name.toLowerCase();
+  for (const [k, b] of BADGE_RULES) if (b !== g && low.includes(k)) return b;
+  const sp = t.species >= 0 ? SPECIES_GLYPH[t.species] || null : null;
+  if (sp && sp !== g) return sp;
+  for (const p of t.prereqs) { const pt = byId.get(p); if (pt && glyphOf(pt) !== g) return glyphOf(pt); }
+  return modifierOf(t, g);
 }
 function romanSuffix(name) {
   const m = name.match(/ (I|II|III|IV|V|VI)$/);
@@ -275,7 +345,7 @@ function sdShape(sh, px, py) {
 // Glyphs (TechIcons.DrawGlyph). Glyph-local box -1..1; W = the one stroke weight.
 // ------------------------------------------------------------------------------------------------
 const W = 0.17;
-function drawGlyph(g, s, acc, level) {
+function drawGlyph(g, s, acc, level, emblem = null) {
   switch (g) {
     case 'Kinetic': {
       // two shells side by side, tilted; casing bands cut out
@@ -634,7 +704,7 @@ function drawGlyph(g, s, acc, level) {
     case 'Banner': {
       s.seg(-0.6, -0.9, -0.6, 0.85, 0.12);
       s.poly([-0.55, 0.8, 0.8, 0.8, 0.5, 0.35, 0.8, -0.1, -0.55, -0.1]);
-      acc.ngon(0.06, 0.35, 0.22, 5, 0);
+      if (!emblem) acc.ngon(0.06, 0.35, 0.22, 5, 0);   // else the emblem is painted there
       break;
     }
     case 'Rune': {
@@ -653,6 +723,76 @@ function drawGlyph(g, s, acc, level) {
     case 'Crystal': {
       s.poly([0, 0.9, 0.5, 0.35, 0.32, -0.7, 0, -0.9, -0.32, -0.7, -0.5, 0.35]);
       acc.poly([0, 0.9, 0.18, 0.3, 0, -0.9, -0.18, 0.3]);
+      break;
+    }
+    case 'Ftl': {
+      s.ellipse(0.22, 0, 0.7, 0.52, 0, W * 0.8);
+      acc.poly([0.62, 0, -0.02, 0.3, 0.1, 0, -0.02, -0.3]);
+      s.seg(-0.98, 0.3, -0.62, 0.3, 0.09); s.seg(-1.0, 0, -0.56, 0, 0.09); s.seg(-0.98, -0.3, -0.62, -0.3, 0.09);
+      break;
+    }
+    case 'Wave': {
+      for (let row = 0; row < 3; row++) {
+        const wy = 0.48 - row * 0.48, amp = row === 0 ? 0.17 : 0.13;
+        for (let j = 0; j < 12; j++) {
+          const wx0 = -0.85 + j * (1.7 / 12), wx1 = wx0 + 1.7 / 12;
+          (row === 1 ? acc : s).seg(wx0, wy + Math.sin(wx0 * 4.6) * amp, wx1, wy + Math.sin(wx1 * 4.6) * amp, row === 1 ? 0.12 : W * 0.9);
+        }
+      }
+      break;
+    }
+    case 'Magma': {
+      s.poly([-0.92, -0.82, 0.92, -0.82, 0.34, 0.3, 0.14, 0.2, -0.1, 0.32, -0.34, 0.3]);
+      acc.poly([-0.12, 0.28, 0.12, 0.24, 0.2, -0.1, 0.06, -0.42, 0.14, -0.82, -0.14, -0.82, -0.08, -0.4, -0.18, -0.05]);
+      acc.circle(0.02, 0.6, 0.12); acc.circle(-0.32, 0.78, 0.08); acc.circle(0.36, 0.76, 0.08);
+      break;
+    }
+    case 'Snowflake': {
+      for (let arm = 0; arm < 6; arm++) {
+        const sa = (90 + arm * 60) * Math.PI / 180;
+        const bxp = Math.cos(sa) * 0.5, byp = Math.sin(sa) * 0.5;
+        s.seg(0, 0, Math.cos(sa) * 0.9, Math.sin(sa) * 0.9, 0.13);
+        s.seg(bxp, byp, bxp + Math.cos(sa + 0.75) * 0.3, byp + Math.sin(sa + 0.75) * 0.3, 0.1);
+        s.seg(bxp, byp, bxp + Math.cos(sa - 0.75) * 0.3, byp + Math.sin(sa - 0.75) * 0.3, 0.1);
+      }
+      acc.circle(0, 0, 0.17);
+      break;
+    }
+    case 'Tree': {
+      s.box(0, -0.55, 0.11, 0.33);
+      s.seg(-0.4, -0.88, 0.4, -0.88, 0.1);
+      s.circle(0, 0.3, 0.44); s.circle(-0.4, 0.02, 0.32); s.circle(0.4, 0.02, 0.32);
+      acc.seg(0, -0.25, 0, 0.42, 0.09); acc.seg(0, 0.04, -0.3, 0.2, 0.07); acc.seg(0, 0.16, 0.28, 0.32, 0.07);
+      break;
+    }
+    case 'Sol': {
+      s.circle(0, 0.12, 0.4, W);
+      acc.circle(0, 0.12, 0.15);
+      s.arc(0, 0.12, 0.76, 200, 340, W * 0.7);
+      for (let lf = 0; lf < 3; lf++) {
+        const la = (205 + lf * 22) * Math.PI / 180, ra = (335 - lf * 22) * Math.PI / 180;
+        s.box(Math.cos(la) * 0.76, 0.12 + Math.sin(la) * 0.76, 0.15, 0.06, 205 + lf * 22 + 60, 0.05);
+        s.box(Math.cos(ra) * 0.76, 0.12 + Math.sin(ra) * 0.76, 0.15, 0.06, 335 - lf * 22 - 60, 0.05);
+      }
+      for (let ry = 0; ry < 3; ry++) {
+        const ya = (60 + ry * 30) * Math.PI / 180;
+        acc.seg(Math.cos(ya) * 0.6, 0.12 + Math.sin(ya) * 0.6, Math.cos(ya) * 0.84, 0.12 + Math.sin(ya) * 0.84, 0.09);
+      }
+      break;
+    }
+    case 'Question': {
+      const qa = -60 * Math.PI / 180;
+      s.arc(0, 0.36, 0.4, -60, 180, W * 1.15);
+      s.seg(Math.cos(qa) * 0.4, 0.36 + Math.sin(qa) * 0.4, 0, -0.25, W * 1.15);
+      acc.circle(0, -0.66, 0.15);
+      break;
+    }
+    case 'Sigil': {
+      s.arc(0, 0, 0.8, 115, 245, W * 0.8); s.arc(0, 0, 0.8, -65, 65, W * 0.8);
+      s.seg(0, -0.95, 0, 0.95, W * 0.8);
+      s.seg(-0.36, 0.56, 0.36, 0.56, 0.11);
+      s.seg(-0.42, -0.18, 0, -0.58, 0.11); s.seg(0.42, -0.18, 0, -0.58, 0.11);
+      acc.ngon(0, 0.12, 0.24, 4, 0);
       break;
     }
     default: s.circle(0, 0, 0.5);
@@ -704,7 +844,12 @@ function drawIconInto(buf, size, t) {
   const main = new Shape(), acc = new Shape();
   const gs = 0.56 * (1 + Math.min(L - 1, 5) * 0.012);
   main.at(0, 0.02, gs); acc.at(0, 0.02, gs);
-  drawGlyph(t.glyph, main, acc, L);
+  // A doctrine (Banner) wears its badge as the emblem on its flag; the corner badge is dropped (TechIcons.Make).
+  const emblem = t.glyph === 'Banner' && t.badge ? t.badge : null;
+  const badgeG = emblem ? null : t.badge;
+  drawGlyph(t.glyph, main, acc, L, emblem);
+  let emb = null;
+  if (emblem) { emb = new Shape().at(0.1 * gs, 0.02 + 0.36 * gs, 0.4 * gs); drawGlyph(emblem, emb, emb, 1); }
 
   // depth rings / orbit pips / rays
   const orbit = new Shape();
@@ -718,11 +863,11 @@ function drawIconInto(buf, size, t) {
 
   // badge
   let badgeDisc = null, badgeMain = null, badgeAcc = null, bc = null;
-  if (t.badge) {
+  if (badgeG) {
     badgeDisc = new Shape().circle(0.62, 0.62, 0.3);
     badgeMain = new Shape().at(0.62, 0.62, 0.19); badgeAcc = new Shape().at(0.62, 0.62, 0.19);
-    drawGlyph(t.badge, badgeMain, badgeAcc, 1);
-    bc = hex(GLYPH_HEX[t.badge] || 'FFFFFF');
+    drawGlyph(badgeG, badgeMain, badgeAcc, 1);
+    bc = hex(GLYPH_HEX[badgeG] || 'FFFFFF');
   }
 
   const dark = [0.02, 0.03, 0.06];
@@ -762,6 +907,7 @@ function drawIconInto(buf, size, t) {
     const gcol = lerp3(lerp3(gBot, gTop, vy), [1, 1, 1], 0.0);
     over(buf, i, gcol.map(c => c * (0.78 + 0.22 * bevel)), aa(dm));
     over(buf, i, aCol, aa(da));
+    if (emb && rc < 0.82) over(buf, i, lerp3(dark, gc, 0.12), 0.92 * aa(sdShape(emb, u, v)));   // engraved
     // rim, lit from above
     const rimCol = lerp3(rimBot, rimTop, sstep(-0.6, 0.8, v - u * 0.25));
     over(buf, i, rimCol, aa(sdShape(rim, u, v)));
@@ -809,27 +955,98 @@ function png(w, h, rgba) {
 }
 
 // ------------------------------------------------------------------------------------------------
+// The planned civ (§2.4, phase A4) and secret (§2.3, phase A5) techs of docs/tech-tree-v2.md, so their icons can
+// be reviewed before they exist: `node tools/tech-icons-preview.mjs out.png --planned`. Once TechContentSpecies.cs /
+// TechContentSecrets.cs exist, readTechs() reads the real ones (and these are skipped as duplicates).
+const PLANNED = [
+  // id, name, pool, tier, prereqs, species (-1 = a secret)
+  ['TR_MODULAR', 'Modular Plating', 'Engineering', 1, ['EN_ARMOR1'], 0], ['TR_RECLAIM', 'Water Reclamation', 'Society', 1, ['SO_STORAGE'], 0],
+  ['TR_DOMES', 'Pressure Domes', 'Society', 2, ['X1'], 0], ['TR_COILGUN', 'Coilgun Batteries', 'Engineering', 2, ['EN_RAILGUN'], 0],
+  ['TR_METHOD', 'Scientific Method', 'Physics', 2, ['S2'], 0], ['TR_ARCO', 'Vertical Cities', 'Society', 2, ['SO_CITYCENTER'], 0],
+  ['TR_COMMAND', 'Integrated Command', 'Engineering', 3, ['EN_FLEET2'], 0], ['TR_DIRECTORATE', 'United Directorate', 'Society', 3, ['SO_ADMIN'], 0],
+  ['AQ_KELP', 'Kelp Cultivation', 'Society', 1, ['AG_IRRIGATION'], 1], ['AQ_SONAR', 'Echo-Location Arrays', 'Physics', 1, ['PH_SENS1'], 1],
+  ['AQ_HYDRAULICS', 'Bio-Hydraulic Armour', 'Engineering', 1, ['EN_ARMOR1'], 1], ['AQ_TIDES', 'Tidal Harmonics', 'Physics', 2, ['PH_GRIDDIST'], 1],
+  ['AQ_BROOD', 'Brood Currents', 'Society', 2, ['AQ_KELP'], 1], ['AQ_FILM', 'Water-Film Shields', 'Physics', 2, ['PH_SHIELD1'], 1],
+  ['AQ_PELAGIC', 'Pelagic Colonisation', 'Society', 2, ['X1'], 1], ['AQ_LEVIATHAN', 'Leviathan Broods', 'Engineering', 3, ['EN_HANGAR'], 1],
+  ['PY_VENT', 'Vent Mining', 'Engineering', 1, ['EN_GEOTHERMAL'], 2], ['PY_SLAG', 'Slag Plating', 'Engineering', 1, ['EN_ARMOR1'], 2],
+  ['PY_FORGE', 'Deep Forge Rites', 'Engineering', 2, ['I2'], 2], ['PY_HARMONICS', 'Harmonic Lattices', 'Physics', 2, ['S2'], 2],
+  ['PY_MAGMA', 'Magma Reactors', 'Physics', 2, ['PH_PWR_FISSION', 'EN_GEOTHERMAL'], 2], ['PY_PRESSURE', 'Crushing-Air Habitats', 'Society', 2, ['X2'], 2],
+  ['PY_RESONANCE', 'Resonance Cannon', 'Physics', 3, ['PH_ION', 'PY_HARMONICS'], 2], ['PY_CARAPACE', 'Thermal Carapace', 'Engineering', 3, ['PY_SLAG', 'EN_ARMOR3'], 2],
+  ['CR_VAULT', 'Deep Cold Storage', 'Society', 1, ['SO_STORAGE'], 3], ['CR_LENS', 'Crystal Lenses', 'Physics', 1, ['PH_SENS1'], 3],
+  ['CR_BURROW', 'Burrow Cities', 'Society', 2, ['SO_CIVIC1'], 3], ['CR_MEMORY', 'Ancestral Memory', 'Society', 2, ['SO_INSTITUTE'], 3],
+  ['CR_ICELASER', 'Cryo-Focused Lasers', 'Physics', 2, ['PH_LASER'], 3], ['CR_LONGCOUNT', 'The Long Count', 'Society', 3, ['S5'], 3],
+  ['CR_ELDERS', 'Elder Lore', 'Physics', 2, ['S3'], 3], ['CR_SUPERCOOL', 'Superconducting Cores', 'Physics', 3, ['PH_PWR_FUSION'], 3],
+  ['SY_CANOPY', 'Canopy Engineering', 'Society', 1, ['AG_IRRIGATION'], 4], ['SY_SAIL', 'Photon Sails', 'Physics', 1, ['PH_THR_CHEM'], 4],
+  ['SY_ROOTS', 'Root Networks', 'Society', 2, ['SO_LOGI1'], 4], ['SY_BARK', 'Grown Hulls', 'Engineering', 2, ['EN_HULL2'], 4],
+  ['SY_SEEDPOD', 'Seed-Pod Launchers', 'Engineering', 2, ['EN_MISSILE'], 4], ['SY_SPORES', 'Spore Colonies', 'Society', 2, ['X1'], 4],
+  ['SY_GAIA', 'Gaian Accord', 'Society', 3, ['X14'], 4],
+  ['SEC_VAEL_GLASS', 'Vael Glass Optics', 'Physics', 2, [], -1], ['SEC_THRESHOLD', 'The Threshold Engine', 'Physics', 3, [], -1],
+  ['SEC_VAEL_HEART', 'Heart of the Vael', 'Physics', 3, [], -1], ['SEC_HORIZON', 'Event Horizon Mechanics', 'Physics', 3, [], -1],
+  ['SEC_CORONA', 'Corona Shielding', 'Physics', 3, [], -1], ['SEC_SILENCE', 'Silent Running', 'Physics', 2, [], -1],
+  ['SEC_LONGDARK', 'Long Dark Navigation', 'Physics', 2, [], -1], ['SEC_CHOIR', 'Songs of the Sunken Choir', 'Society', 2, [], -1],
+  ['SEC_ASHEN', 'Furnaces of the Ashen Court', 'Engineering', 2, [], -1], ['SEC_SYNOD', 'Pale Synod Cryostasis', 'Society', 2, [], -1],
+  ['SEC_LATTICE', "Lattice Kings' Geometry", 'Physics', 3, [], -1], ['SEC_IRON', "Iron Prophets' Automata", 'Engineering', 3, [], -1],
+  ['SEC_BUILDERS', "First Builders' Toolkit", 'Society', 3, [], -1], ['SEC_MONOLITH', 'Monolith Resonance', 'Physics', 2, [], -1],
+  ['SEC_SIGNAL', 'The Signal', 'Physics', 3, [], -1], ['SEC_BLOOM', 'Bloom Biology', 'Society', 2, [], -1],
+  ['SEC_COMET', 'Cometary Chemistry', 'Society', 2, [], -1], ['SEC_QUAKE', 'Seismic Forecasting', 'Society', 2, [], -1],
+  ['SEC_BURIED', 'Buried Architecture', 'Engineering', 2, [], -1],
+  ['MYSTERY', 'Mystery node', 'Physics', 2, [], -1, 'Question'],
+];
+
+// A 3x5 pixel font for the id labels under each icon (review aid only).
+const FONT = {
+  A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111',
+  F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010',
+  K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '010101101101010',
+  P: '110101110100100', Q: '010101101110011', R: '110101110101101', S: '011100010001110', T: '111010010010010',
+  U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010',
+  Z: '111001010100111', 0: '111101101101111', 1: '010110010010111', 2: '110001010100111', 3: '110001010001110',
+  4: '101101111001001', 5: '111100110001110', 6: '011100111101111', 7: '111001010010010', 8: '111101111101111',
+  9: '111101111001110', _: '000000000000111', '-': '000000111000000', '?': '110001010000010',
+};
+function label(sheet, W2, x0, y0, text, maxW) {
+  const k = 2;
+  for (let c = 0; c < text.length && (c + 1) * 4 * k <= maxW; c++) {
+    const f = FONT[text[c]];
+    if (!f) continue;
+    for (let r = 0; r < 5; r++) for (let q = 0; q < 3; q++) if (f[r * 3 + q] === '1')
+      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) {
+        const di = ((y0 + r * k + dy) * W2 + x0 + c * 4 * k + q * k + dx) * 4;
+        sheet[di] = 225; sheet[di + 1] = 230; sheet[di + 2] = 240;
+      }
+  }
+}
+
+const planned = process.argv.includes('--planned');
 let techs = readTechs();
+const realIds = new Set(techs.map(t => t.id));
+if (planned)
+  for (const [id, name, pool, tier, prereqs, species, icon] of PLANNED)
+    if (!realIds.has(id)) techs.push({ id, name, branch: 'Hidden', tier, prereqs, pool, species, icon: icon || null, planned: true });
 analyse(techs);
-if (process.argv[3]) { const want = process.argv[3].split(','); techs = techs.filter(t => want.includes(t.id)); }
-// order: by pool, then glyph family (first appearance in RULES), then level
+// Merged-away (deprecated) techs are never drawn in the game; leave them off the sheet too.
+techs = techs.filter(t => !t.deprecated && (!planned || t.planned || t.species >= 0 || /^SEC_/.test(t.id)));
+const want = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3].split(',') : null;
+if (want) techs = techs.filter(t => want.includes(t.id));
+// order: by pool, then glyph family (first appearance in RULES), then level (the planned sheet keeps doc order)
 const order = Object.keys(GLYPH_HEX);
-techs.sort((a, b) => (a.poolName > b.poolName ? 1 : a.poolName < b.poolName ? -1 : 0) || order.indexOf(a.glyph) - order.indexOf(b.glyph) || a.level - b.level || a.depth - b.depth);
-const S = 64, SCALE = process.argv[3] ? 4 : 2, CELL = S * SCALE + 8, COLS = 14;
+if (!planned) techs.sort((a, b) => (a.poolName > b.poolName ? 1 : a.poolName < b.poolName ? -1 : 0) || order.indexOf(a.glyph) - order.indexOf(b.glyph) || a.level - b.level || a.depth - b.depth);
+const S = 64, SCALE = want ? 4 : 2, CELL = S * SCALE + 8, CELLH = CELL + 14, COLS = 14;
 const rows = Math.ceil(techs.length / COLS);
-const W2 = COLS * CELL, H2 = rows * CELL;
+const W2 = COLS * CELL, H2 = rows * CELLH;
 const sheet = Buffer.alloc(W2 * H2 * 4);
 for (let i = 0; i < W2 * H2; i++) { sheet[i * 4] = 18; sheet[i * 4 + 1] = 22; sheet[i * 4 + 2] = 32; sheet[i * 4 + 3] = 255; }
 const listing = [];
 techs.forEach((t, k) => {
   const buf = new Float32Array(S * S * 4);
   drawIconInto(buf, S, t);
-  const cx = (k % COLS) * CELL + 4, cy = Math.floor(k / COLS) * CELL + 4;
+  const cx = (k % COLS) * CELL + 4, cy = Math.floor(k / COLS) * CELLH + 4;
   for (let y = 0; y < S * SCALE; y++) for (let x = 0; x < S * SCALE; x++) {
     const si = ((y / SCALE | 0) * S + (x / SCALE | 0)) * 4, di = ((cy + y) * W2 + cx + x) * 4;
     const a = buf[si + 3];
     for (let c = 0; c < 3; c++) sheet[di + c] = Math.round(sheet[di + c] * (1 - a) + Math.min(1, buf[si + c]) * 255 * a);
   }
+  label(sheet, W2, cx, cy + S * SCALE + 2, t.id, CELL - 4);
   listing.push(`${String(k).padStart(3)} r${Math.floor(k / COLS)}c${k % COLS} ${t.id.padEnd(14)} ${t.name.padEnd(28)} ${t.glyph}/L${t.level}/T${t.tier}/D${t.depth}${t.badge ? ' +' + t.badge : ''}`);
 });
 fs.mkdirSync(path.dirname(OUT), { recursive: true });

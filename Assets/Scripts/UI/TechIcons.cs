@@ -10,7 +10,7 @@ using UnityEngine;
 //   * THEME GLYPH — the tech's name is matched against keyword Rules (first hit wins; then the branch's
 //     Fallback). Weapons, shields, armour, hulls, thrusters, FTL kinds, reactors, sensors, labs, chips,
 //     mining, gears, docks, roads, crates, trade, civic, planets, water, life, stellar works, doctrines,
-//     precursor runes, rare crystals… ~57 glyphs, each with ONE signature colour (Hex).
+//     precursor runes, rare crystals, FTL fields, species emblems, Sigil, "?"… ~66 glyphs, ONE colour each (Hex).
 //   * FRAME = the pool and the tier: the emblem's plate and lit rim take the POOL colour (Physics blue,
 //     Society green, Engineering orange); its shape is the TIER — circle (1), hexagon (2), octagon (3).
 //     Deep techs (depth >= 4 / >= 7 in the prerequisite graph) gain one / two inner frame rings.
@@ -42,7 +42,11 @@ public static class TechIcons
         Wormhole, Fling, Lane, Reactor, Pylon, Flame, Sensor, Drone, Atom, Flask, Chip, Collider, Burst, Pickaxe,
         Ingot, Gear, Dock, Station, Wrench, Reach, Chevrons, Network, Road, Crate, Trade, Civic, City, Planet,
         Droplet, Leaf, Thermometer, Sun, Magnet, Rotation, Moon, Strata, Comet, Shell, Mirror, Desert, Helix,
-        Banner, Rune, Cloak, Crystal, None
+        Banner, Rune, Cloak, Crystal,
+        // 2026-12-10 (tech tree v2, phase A6): the FTL-tier field, the species emblems (Terran Sol, Aquarii
+        // Wave, Pyrothian Magma, Cryithn Snowflake, Sylvan Tree), the mystery "?" and the precursor Sigil.
+        Ftl, Wave, Magma, Snowflake, Tree, Sol, Question, Sigil,
+        None
     }
 
     // One signature colour per glyph, in enum order.
@@ -53,23 +57,48 @@ public static class TechIcons
         "C9A2FF", "7FE3FF", "C9A2FF", "FFB04A", "D7A46A", "C8D2DC", "FF9A4A", "FFB86A", "9CD3FF", "D0DAE4", "FFC35A",
         "FFC35A", "6EE29A", "9EDB7A", "D3A066", "FFD27A", "FFA6CF", "FFA6CF", "74DB5A", "52B8FF", "7EE05A", "FF8A6A",
         "FFD24A", "7FB8FF", "8FD8FF", "D8DEE8", "D2A070", "9FE8FF", "A8C8FF", "FFE58A", "E8B070", "8AF0B0", "FF6A6A",
-        "EACB6E", "B07CFF", "D98CFF", "FFFFFF"
+        "EACB6E", "B07CFF", "D98CFF",
+        "B58CFF", "3FD8E8", "FF6A2E", "CFEFFF", "4FCB6A", "FFC94A", "E8E0FF", "FFE9A8",
+        "FFFFFF"
     };
 
     // Keyword -> glyph, matched against the lower-case NAME in this order (first hit wins).
+    // 2026-12-10 (phase A6): FTL and precursor rules now come BEFORE " drive" (Jump / Warp Drive and Precursor
+    // Drives are no longer rocket nozzles), and rules for the v2 techs, the planned civ techs (§2.4, A4) and
+    // secret techs (§2.3, A5) are in place, so those get the right icon the moment they are added.
     static readonly (string k, Glyph g)[] Rules =
     {
-        ("hangar", Glyph.Hangar), ("fleet logistics", Glyph.Fleet),
-        ("armor", Glyph.Armor), ("armour", Glyph.Armor), ("plating", Glyph.Armor),
+        ("leviathan", Glyph.Hangar), ("flight-deck", Glyph.Hangar), ("hangar", Glyph.Hangar), ("fleet logistics", Glyph.Fleet),
+        ("grown hull", Glyph.Tree), ("self-sufficient", Glyph.Leaf), ("lumen", Glyph.Shield),
+        ("armor", Glyph.Armor), ("armour", Glyph.Armor), ("plating", Glyph.Armor), ("carapace", Glyph.Armor),
         ("point-defen", Glyph.Reticle), ("point defen", Glyph.Reticle), ("flak", Glyph.Reticle), ("tracking", Glyph.Reticle),
-        ("shield", Glyph.Shield), ("deflector", Glyph.Shield),
+        ("shield", Glyph.Shield), ("deflector", Glyph.Shield), ("barrier", Glyph.Shield),
         ("planetcracker", Glyph.PlanetCrack), ("bombard", Glyph.PlanetCrack),
-        ("missile", Glyph.Missile), ("torpedo", Glyph.Missile), ("warhead", Glyph.Missile),
-        ("laser", Glyph.Beam), ("ion cannon", Glyph.Beam),
-        ("autocannon", Glyph.Kinetic), ("ballistic", Glyph.Kinetic), ("railgun", Glyph.Kinetic), ("penetrator", Glyph.Kinetic),
+        ("missile", Glyph.Missile), ("torpedo", Glyph.Missile), ("warhead", Glyph.Missile), ("seed-pod", Glyph.Missile),
+        ("laser", Glyph.Beam), ("ion cannon", Glyph.Beam), ("plasma cannon", Glyph.Beam), ("resonance cannon", Glyph.Beam),
+        ("xeno-derived", Glyph.Beam),
+        ("gauss", Glyph.Kinetic), ("coilgun", Glyph.Kinetic), ("autocannon", Glyph.Kinetic), ("ballistic", Glyph.Kinetic),
+        ("railgun", Glyph.Kinetic), ("penetrator", Glyph.Kinetic), ("depleted", Glyph.Kinetic),
         ("hull", Glyph.Hull),
-        ("thruster", Glyph.Thruster), ("rocket", Glyph.Thruster), (" drive", Glyph.Thruster),
-        ("jump", Glyph.Jump), ("wormhole", Glyph.Wormhole), ("fling", Glyph.Fling), ("hyperlane", Glyph.Lane), ("warp", Glyph.Warp),
+        ("thruster", Glyph.Thruster), ("rocket", Glyph.Thruster), ("photon sail", Glyph.Thruster),
+        ("ftl", Glyph.Ftl), ("warp field", Glyph.Ftl), ("miniaturis", Glyph.Ftl), ("jump coil", Glyph.Ftl), ("threshold", Glyph.Ftl),
+        ("jump", Glyph.Jump), ("wormhole", Glyph.Wormhole), ("event horizon", Glyph.Wormhole), ("fling", Glyph.Fling),
+        ("hyperlane", Glyph.Lane), ("long dark", Glyph.Lane), ("warp", Glyph.Warp),
+        ("precursor", Glyph.Rune),
+        (" drive", Glyph.Thruster),
+        ("heart of the vael", Glyph.Sigil), ("vael glass", Glyph.Sensor), ("silent running", Glyph.Cloak),
+        ("sunken choir", Glyph.Wave), ("tidal", Glyph.Wave), ("ashen court", Glyph.Magma), ("forge rite", Glyph.Magma),
+        ("pale synod", Glyph.Snowflake), ("lattice", Glyph.Crystal), ("automata", Glyph.Gear), ("toolkit", Glyph.Wrench),
+        ("monolith resonance", Glyph.Rune), ("signal", Glyph.Sensor), ("bloom", Glyph.Leaf), ("seismic", Glyph.Strata),
+        ("buried architecture", Glyph.Gear),
+        ("canopy", Glyph.Tree), ("root network", Glyph.Network), ("spore", Glyph.Leaf), ("gaian", Glyph.Planet),
+        ("kelp", Glyph.Leaf), ("echo-location", Glyph.Sensor), ("pelagic", Glyph.Droplet), ("brood", Glyph.Helix),
+        ("reclamation", Glyph.Droplet), ("dome", Glyph.Shell), ("scientific method", Glyph.Flask), ("vertical cit", Glyph.City),
+        ("command", Glyph.Fleet), ("directorate", Glyph.Civic), ("vent mining", Glyph.Flame), ("habitat", Glyph.Planet),
+        ("crystal lens", Glyph.Sensor), ("lens", Glyph.Sensor), ("burrow", Glyph.Strata), ("memory", Glyph.Civic),
+        ("long count", Glyph.Chip), ("elder lore", Glyph.Rune), ("superconduct", Glyph.Reactor),
+        ("census", Glyph.City), ("broadcast", Glyph.Sensor), ("freight", Glyph.Trade), ("containment", Glyph.Reactor),
+        ("cartograph", Glyph.Sensor), ("science module", Glyph.Sensor),
         ("transmission", Glyph.Pylon), ("switchyard", Glyph.Pylon),
         ("reactor", Glyph.Reactor), ("fission", Glyph.Reactor), ("fusion", Glyph.Reactor), ("zero point", Glyph.Reactor),
         ("survey drone", Glyph.Drone), ("sensor", Glyph.Sensor), ("scanner", Glyph.Sensor), ("array", Glyph.Sensor),
@@ -79,10 +108,10 @@ public static class TechIcons
         ("xeno-adapt", Glyph.Helix), ("cargo", Glyph.Trade), ("trade", Glyph.Trade), ("stellar", Glyph.Sun), ("solar", Glyph.Mirror),
         ("magnetospher", Glyph.Magnet), ("rotational", Glyph.Rotation), ("moon", Glyph.Moon), ("crust", Glyph.Strata),
         ("deep core", Glyph.Strata), ("shellworld", Glyph.Shell), ("atmospher", Glyph.Planet), ("remodel", Glyph.Planet),
-        ("worldshaping", Glyph.Planet),
+        ("worldshaping", Glyph.Banner),
         ("doctrine", Glyph.Banner), ("mobilization", Glyph.Banner), ("unified theory", Glyph.Banner), ("frontier", Glyph.Banner),
         ("post-scarcity", Glyph.Banner),
-        ("precursor", Glyph.Rune), ("xenoarch", Glyph.Rune), ("cloak", Glyph.Cloak),
+        ("xenoarch", Glyph.Rune), ("cloak", Glyph.Cloak),
         ("accelerator", Glyph.Collider), ("proving", Glyph.Burst),
         ("computing", Glyph.Chip), ("cognition", Glyph.Chip), ("think-tank", Glyph.Chip),
         ("exotic", Glyph.Atom), ("laborator", Glyph.Flask), ("research", Glyph.Flask), ("science", Glyph.Flask),
@@ -96,6 +125,64 @@ public static class TechIcons
         ("urban", Glyph.City),
         ("crystal", Glyph.Crystal), ("xeno", Glyph.Helix),
     };
+
+    // Named badges (2026-12-10, phase A6): checked after Tech.badge and BEFORE the species emblem and the
+    // prerequisite echo, so twins that would otherwise look alike differ, and each doctrine wears its own
+    // emblem (War = shells, Science = flask, Exploration = sensor, Expansion = planet, Prosperity = trade).
+    static readonly (string k, Glyph g)[] BadgeRules =
+    {
+        ("war doctrine", Glyph.Kinetic), ("total-war", Glyph.Kinetic), ("science doctrine", Glyph.Flask),
+        ("unified theory", Glyph.Flask), ("exploration doctrine", Glyph.Sensor), ("boundless frontier", Glyph.Sensor),
+        ("expansion doctrine", Glyph.Planet), ("worldshaping", Glyph.Planet), ("prosperity doctrine", Glyph.Trade),
+        ("post-scarcity", Glyph.Trade),
+        ("railgun", Glyph.Magnet), ("gauss", Glyph.Magnet), ("penetrator", Glyph.Armor), ("depleted", Glyph.Atom),
+        ("swarm missile", Glyph.Fleet), ("assembly swarm", Glyph.Drone), ("nanofab", Glyph.Chip),
+        ("flak", Glyph.Burst), ("defense cannon", Glyph.Kinetic),
+        ("ion cannon", Glyph.Reactor), ("x-ray", Glyph.Atom), ("plasma", Glyph.Flame), ("xeno-derived", Glyph.Rune),
+        ("hardened plating", Glyph.Ingot), ("phased sensor", Glyph.Chip), ("deep space array", Glyph.Planet),
+        ("nuclear thermal", Glyph.Atom), ("long-haul", Glyph.Comet), ("self-sufficient", Glyph.Hull),
+        ("stellar cartograph", Glyph.Sun), ("containment", Glyph.Magnet), ("science module", Glyph.Flask),
+        ("research wing", Glyph.Civic), ("institute", Glyph.Flask), ("administration", Glyph.Planet),
+        ("census", Glyph.Chip), ("broadcast", Glyph.City),
+        ("precursor alloy", Glyph.Ingot), ("precursor drive", Glyph.Thruster), ("precursor ecoforming", Glyph.Leaf),
+        ("ascendancy", Glyph.Sigil),
+        ("crystal lens", Glyph.Crystal), ("resonance cannon", Glyph.Crystal), ("photon sail", Glyph.Sun), ("seed-pod", Glyph.Leaf),
+        ("heart of the vael", Glyph.Reactor), ("vael", Glyph.Sigil), ("threshold", Glyph.Sigil), ("sunken choir", Glyph.Sigil),
+        ("ashen court", Glyph.Sigil), ("pale synod", Glyph.Sigil), ("lattice kings", Glyph.Sigil), ("iron prophets", Glyph.Sigil),
+        ("first builders", Glyph.Sigil), ("event horizon", Glyph.Moon), ("corona", Glyph.Sun), ("silent running", Glyph.Hull),
+        ("long dark", Glyph.Moon), ("signal", Glyph.Planet), ("bloom", Glyph.Helix), ("cometary chem", Glyph.Flask),
+        ("seismic", Glyph.Sensor), ("buried architecture", Glyph.Strata),
+    };
+
+    /// The species emblem a civ tech (Tech.species, §2.4) wears as its badge: SpeciesDatabase order.
+    public static Glyph SpeciesGlyph(int species)
+    {
+        switch (species)
+        {
+            case 0: return Glyph.Sol;
+            case 1: return Glyph.Wave;
+            case 2: return Glyph.Magma;
+            case 3: return Glyph.Snowflake;
+            case 4: return Glyph.Tree;
+            default: return Glyph.None;
+        }
+    }
+
+    /// Tech.icon / Tech.badge: a Glyph name (case-insensitive). Unknown or empty = no override.
+    static bool TryGlyph(string name, out Glyph g)
+    {
+        g = Glyph.None;
+        if (string.IsNullOrEmpty(name)) return false;
+        return System.Enum.TryParse(name, true, out g) && System.Enum.IsDefined(typeof(Glyph), g);
+    }
+
+    /// Node-data helper: `.WithIcon("Magma")`, `.WithIcon("Beam", "Rune")`, `.WithIcon(null, "None")` (no badge).
+    public static Tech WithIcon(this Tech t, string glyph, string badge = null)
+    {
+        if (t == null) return t;
+        t.icon = glyph; t.badge = badge;
+        return t;
+    }
 
     // Badge modifiers, used when no differently-themed prerequisite supplies a badge.
     static readonly (string k, Glyph g)[] Modifiers =
@@ -145,10 +232,14 @@ public static class TechIcons
     {
         if (t == null) return Glyph.None;
         if (glyphMemo.TryGetValue(t.id, out var known)) return known;
-        string n = (t.name ?? "").ToLowerInvariant();
-        Glyph found = Fallback(t.branch);
-        foreach (var r in Rules)
-            if (n.Contains(r.k)) { found = r.g; break; }
+        Glyph found;
+        if (!TryGlyph(t.icon, out found) || found == Glyph.None)
+        {
+            string n = (t.name ?? "").ToLowerInvariant();
+            found = Fallback(t.branch);
+            foreach (var r in Rules)
+                if (n.Contains(r.k)) { found = r.g; break; }
+        }
         glyphMemo[t.id] = found;
         return found;
     }
@@ -173,14 +264,15 @@ public static class TechIcons
         return 0;
     }
 
-    /// Position in its chain: a Roman suffix, else 1 + the deepest same-glyph prerequisite's level.
+    /// Position in its chain: Tech.level if set (FTL II..V), else a Roman suffix, else 1 + the deepest
+    /// same-glyph prerequisite's level.
     public static int LevelOf(Tech t) => LevelOf(t, 0);
 
     static int LevelOf(Tech t, int guard)
     {
         if (t == null) return 1;
         if (levelMemo.TryGetValue(t.id, out var known)) return known;
-        int lv = RomanSuffix(t.name);
+        int lv = t.level > 0 ? t.level : RomanSuffix(t.name);
         if (lv == 0)
         {
             lv = 1;
@@ -214,11 +306,18 @@ public static class TechIcons
         return d;
     }
 
-    /// The small top-right badge: the first differently-themed prerequisite's glyph, else a modifier.
+    /// The small top-right badge. In order: Tech.badge ("None" = no badge), a named BadgeRule, the species
+    /// emblem of a civ tech, the first differently-themed prerequisite's glyph, else a keyword modifier.
     public static Glyph BadgeOf(Tech t)
     {
         if (t == null) return Glyph.None;
         var g = GlyphOf(t);
+        if (TryGlyph(t.badge, out var forced)) return forced == g ? Glyph.None : forced;
+        string low = (t.name ?? "").ToLowerInvariant();
+        foreach (var br in BadgeRules)
+            if (br.g != g && low.Contains(br.k)) return br.g;
+        var sp = SpeciesGlyph(t.species);
+        if (sp != Glyph.None && sp != g) return sp;
         if (t.prereqs != null)
             foreach (var p in t.prereqs)
             {
@@ -468,7 +567,7 @@ public static class TechIcons
     // ---------------------------------------------------------------------------------------------
     const float W = 0.17f;
 
-    static void DrawGlyph(Glyph g, Shape s, Shape acc, int level)
+    static void DrawGlyph(Glyph g, Shape s, Shape acc, int level, Glyph emblem = Glyph.None)
     {
         switch (g)
         {
@@ -840,7 +939,7 @@ public static class TechIcons
             case Glyph.Banner:
                 s.Seg(-0.6f, -0.9f, -0.6f, 0.85f, 0.12f);
                 s.Poly(-0.55f, 0.8f, 0.8f, 0.8f, 0.5f, 0.35f, 0.8f, -0.1f, -0.55f, -0.1f);
-                acc.Ngon(0.06f, 0.35f, 0.22f, 5, 0f);
+                if (emblem == Glyph.None) acc.Ngon(0.06f, 0.35f, 0.22f, 5, 0f);   // else Make paints the emblem there
                 break;
             case Glyph.Rune:
                 s.PolyS(W * 0.8f, 0f, 0.85f, 0.85f, -0.68f, -0.85f, -0.68f);
@@ -856,6 +955,86 @@ public static class TechIcons
             case Glyph.Crystal:
                 s.Poly(0f, 0.9f, 0.5f, 0.35f, 0.32f, -0.7f, 0f, -0.9f, -0.32f, -0.7f, -0.5f, 0.35f);
                 acc.Poly(0f, 0.9f, 0.18f, 0.3f, 0f, -0.9f, -0.18f, 0.3f);
+                break;
+            case Glyph.Ftl:
+            {
+                // A ship inside its drive-field bubble, with speed streaks behind it (the FTL tiers).
+                s.Ellipse(0.22f, 0f, 0.7f, 0.52f, 0f, W * 0.8f);
+                acc.Poly(0.62f, 0f, -0.02f, 0.3f, 0.1f, 0f, -0.02f, -0.3f);
+                s.Seg(-0.98f, 0.3f, -0.62f, 0.3f, 0.09f); s.Seg(-1.0f, 0f, -0.56f, 0f, 0.09f); s.Seg(-0.98f, -0.3f, -0.62f, -0.3f, 0.09f);
+                break;
+            }
+            case Glyph.Wave:
+            {
+                for (int row = 0; row < 3; row++)
+                {
+                    float wy = 0.48f - row * 0.48f, amp = row == 0 ? 0.17f : 0.13f;
+                    for (int j = 0; j < 12; j++)
+                    {
+                        float wx0 = -0.85f + j * (1.7f / 12f), wx1 = wx0 + 1.7f / 12f;
+                        (row == 1 ? acc : s).Seg(wx0, wy + Mathf.Sin(wx0 * 4.6f) * amp, wx1, wy + Mathf.Sin(wx1 * 4.6f) * amp, row == 1 ? 0.12f : W * 0.9f);
+                    }
+                }
+                break;
+            }
+            case Glyph.Magma:
+                s.Poly(-0.92f, -0.82f, 0.92f, -0.82f, 0.34f, 0.3f, 0.14f, 0.2f, -0.1f, 0.32f, -0.34f, 0.3f);
+                acc.Poly(-0.12f, 0.28f, 0.12f, 0.24f, 0.2f, -0.1f, 0.06f, -0.42f, 0.14f, -0.82f, -0.14f, -0.82f, -0.08f, -0.4f, -0.18f, -0.05f);
+                acc.Circle(0.02f, 0.6f, 0.12f); acc.Circle(-0.32f, 0.78f, 0.08f); acc.Circle(0.36f, 0.76f, 0.08f);
+                break;
+            case Glyph.Snowflake:
+            {
+                for (int arm = 0; arm < 6; arm++)
+                {
+                    float sa = (90f + arm * 60f) * Mathf.Deg2Rad;
+                    float bxp = Mathf.Cos(sa) * 0.5f, byp = Mathf.Sin(sa) * 0.5f;
+                    s.Seg(0f, 0f, Mathf.Cos(sa) * 0.9f, Mathf.Sin(sa) * 0.9f, 0.13f);
+                    s.Seg(bxp, byp, bxp + Mathf.Cos(sa + 0.75f) * 0.3f, byp + Mathf.Sin(sa + 0.75f) * 0.3f, 0.1f);
+                    s.Seg(bxp, byp, bxp + Mathf.Cos(sa - 0.75f) * 0.3f, byp + Mathf.Sin(sa - 0.75f) * 0.3f, 0.1f);
+                }
+                acc.Circle(0f, 0f, 0.17f);
+                break;
+            }
+            case Glyph.Tree:
+                s.Box(0f, -0.55f, 0.11f, 0.33f);
+                s.Seg(-0.4f, -0.88f, 0.4f, -0.88f, 0.1f);
+                s.Circle(0f, 0.3f, 0.44f); s.Circle(-0.4f, 0.02f, 0.32f); s.Circle(0.4f, 0.02f, 0.32f);
+                acc.Seg(0f, -0.25f, 0f, 0.42f, 0.09f); acc.Seg(0f, 0.04f, -0.3f, 0.2f, 0.07f); acc.Seg(0f, 0.16f, 0.28f, 0.32f, 0.07f);
+                break;
+            case Glyph.Sol:
+            {
+                // The sun sign (a ring and its centre) in a laurel: Terran.
+                s.Circle(0f, 0.12f, 0.4f, W);
+                acc.Circle(0f, 0.12f, 0.15f);
+                s.Arc(0f, 0.12f, 0.76f, 200f, 340f, W * 0.7f);
+                for (int lf = 0; lf < 3; lf++)
+                {
+                    float la = (205f + lf * 22f) * Mathf.Deg2Rad, ra = (335f - lf * 22f) * Mathf.Deg2Rad;
+                    s.Box(Mathf.Cos(la) * 0.76f, 0.12f + Mathf.Sin(la) * 0.76f, 0.15f, 0.06f, 205f + lf * 22f + 60f, 0.05f);
+                    s.Box(Mathf.Cos(ra) * 0.76f, 0.12f + Mathf.Sin(ra) * 0.76f, 0.15f, 0.06f, 335f - lf * 22f - 60f, 0.05f);
+                }
+                for (int ry = 0; ry < 3; ry++)
+                {
+                    float ya = (60f + ry * 30f) * Mathf.Deg2Rad;
+                    acc.Seg(Mathf.Cos(ya) * 0.6f, 0.12f + Mathf.Sin(ya) * 0.6f, Mathf.Cos(ya) * 0.84f, 0.12f + Mathf.Sin(ya) * 0.84f, 0.09f);
+                }
+                break;
+            }
+            case Glyph.Question:
+            {
+                float qa = -60f * Mathf.Deg2Rad;
+                s.Arc(0f, 0.36f, 0.4f, -60f, 180f, W * 1.15f);
+                s.Seg(Mathf.Cos(qa) * 0.4f, 0.36f + Mathf.Sin(qa) * 0.4f, 0f, -0.25f, W * 1.15f);
+                acc.Circle(0f, -0.66f, 0.15f);
+                break;
+            }
+            case Glyph.Sigil:
+                // The Vael sigil: a ring open at top and bottom, a stave through it, a crossbar, a cup and a lit eye.
+                s.Arc(0f, 0f, 0.8f, 115f, 245f, W * 0.8f); s.Arc(0f, 0f, 0.8f, -65f, 65f, W * 0.8f);
+                s.Seg(0f, -0.95f, 0f, 0.95f, W * 0.8f);
+                s.Seg(-0.36f, 0.56f, 0.36f, 0.56f, 0.11f);
+                s.Seg(-0.42f, -0.18f, 0f, -0.58f, 0.11f); s.Seg(0.42f, -0.18f, 0f, -0.58f, 0.11f);
+                acc.Ngon(0f, 0.12f, 0.24f, 4, 0f);
                 break;
             default:
                 s.Circle(0f, 0f, 0.5f);
@@ -909,6 +1088,10 @@ public static class TechIcons
 
         var glyph = GlyphOf(t);
         var badge = BadgeOf(t);
+        // A doctrine (Banner) carries its badge as the EMBLEM on its flag instead (2026-12-10, phase A6), so the
+        // nine doctrines read apart at a glance; the corner badge is then dropped.
+        var emblem = glyph == Glyph.Banner ? badge : Glyph.None;
+        if (emblem != Glyph.None) badge = Glyph.None;
         int tier = Mathf.Clamp(t.tier, 1, 3);
         int lvl = Mathf.Max(1, LevelOf(t));
         int depth = DepthOf(t);
@@ -923,7 +1106,13 @@ public static class TechIcons
         var main = new Shape(); var acc = new Shape();
         float gs = 0.56f * (1f + Mathf.Min(lvl - 1, 5) * 0.012f);
         main.At(0f, 0.02f, gs); acc.At(0f, 0.02f, gs);
-        DrawGlyph(glyph, main, acc, lvl);
+        DrawGlyph(glyph, main, acc, lvl, emblem);
+        Shape emb = null;
+        if (emblem != Glyph.None)
+        {
+            emb = new Shape().At(0.1f * gs, 0.02f + 0.36f * gs, 0.4f * gs);
+            DrawGlyph(emblem, emb, emb, 1);
+        }
 
         var pipShape = new Shape();
         int pips = Mathf.Min(lvl - 1, 6);
@@ -989,6 +1178,7 @@ public static class TechIcons
             float bevel = Mathf.Clamp01(-dm / 0.07f);
             Over(i, Color.Lerp(gBot, gTop, vy) * (0.78f + 0.22f * bevel), AA(dm, px));
             Over(i, aCol, AA(da, px));
+            if (emb != null && rc < 0.82f) Over(i, Color.Lerp(dark, gc, 0.12f), 0.92f * AA(emb.Sd(u, v), px));   // engraved
 
             float lit = Mathf.Clamp01((v - u * 0.25f + 0.6f) / 1.4f);
             lit = lit * lit * (3f - 2f * lit);
