@@ -960,7 +960,7 @@ public partial class ShipDesign
 // ============================================================================================
 // LIVE STATS — everything the designer's stats panel shows, from hull + role + components.
 // ============================================================================================
-public class WeaponClusterStats
+public partial class WeaponClusterStats
 {
     public string id, name;
     public WeaponFamily family;
@@ -982,7 +982,7 @@ public class PdSystemStats
     public bool exposed;
 }
 
-public class ShipDesignStats
+public partial class ShipDesignStats
 {
     public float powerUse, powerGen, powerFactor = 1f;
     public float sensor, hp, armor, shield, shieldRegen, speed, evasion, supply;
@@ -1099,6 +1099,9 @@ public class ShipDesignStats
             }
         }
         s.selfRepair = Mathf.Min(0.05f, s.selfRepair);
+        // Layout facts (ShipPerformance.cs, 2026-12-10): thrust line, reactor feed, fire control, shield tap,
+        // fabrication line, handling, armour coverage — where the blocks sit, not only how many.
+        var lay = ShipLayout.Analyse(d, systems);
         if (armorWeight > 0f) { s.vsKinetic = vsK / armorWeight; s.vsEnergy = vsE / armorWeight; s.vsExplosive = vsX / armorWeight; }
 
         // An underpowered ship runs its weapons, shields and drives at the share it can feed.
@@ -1117,7 +1120,7 @@ public class ShipDesignStats
         s.hp *= 1f + r.hp;
         s.armor *= 1f + r.armor;
         s.shield *= (1f + r.shields) * s.powerFactor;
-        s.shieldRegen *= (1f + r.shieldRegen) * s.powerFactor;
+        s.shieldRegen *= (1f + r.shieldRegen) * s.powerFactor * (1f + lay.shieldTap);   // Shield Tap
         // NOT x TechEffects.SensorRangeMult: the fog (Visibility.PlayerSensorsSee) applies the Sensors techs
         // to every ship at run time, so baking them in here counted them twice for a designed ship.
         s.sensor *= 1f + r.sensors;
@@ -1125,12 +1128,13 @@ public class ShipDesignStats
         // helps but never doubles twice. With no tiles the mass is size × 1.5, the old formula exactly.
         float massPerSize = Mathf.Max(0.01f, DesignBalance.Current.hullMassPerSize);
         s.mass = Mathf.Max(0.1f, s.mass);
-        s.thrust = thrust * s.powerFactor;
+        s.thrust = thrust * s.powerFactor * lay.thrustAlign;   // drives off the centre of mass push less
         s.acceleration = s.thrust / s.mass;
         s.speed = h.baseSpeed * (1f + Mathf.Sqrt(s.acceleration)) * (1f + r.speed);
         s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(s.mass / massPerSize)) * (1f + r.evasion), 0f, 0.75f);
         s.hangar *= 1f + r.hangar;
         s.command *= 1f + r.command;
+        s.labor *= 1f + lay.fabrication;   // Fabrication Line: construction bay beside a mining bay
         float pdMult = 1f + r.pointDefense;
         s.pdTracking *= pdMult; s.pdFlak *= pdMult; s.pdPdc *= pdMult;
         foreach (var pds in s.pdSystems) pds.value *= pdMult;
@@ -1149,12 +1153,21 @@ public class ShipDesignStats
             float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy)
                 + (c.family == WeaponFamily.Energy ? s.energyAccuracy : 0f)) * controlMult;   // Crystal Lens Array
             if (c.family == WeaponFamily.Energy) acc = Mathf.Min(acc, 0.98f);   // very high, never perfect
+            // REACTOR FEED and FIRE CONTROL (ShipLayout): a gun touching a reactor cycles (energy) or hits
+            // (kinetic) harder; one near a sensor tracks better; a ship with no sensor tracks worse.
+            int feed = lay.feedOf.TryGetValue(cl[0].group, out int fd) ? fd : 0;
+            float feedBonus = 0f;
+            if (feed > 0 && c.family == WeaponFamily.Energy) { feedBonus = Mathf.Min(ShipLayout.FeedRateCap, ShipLayout.FeedRatePerContact * feed); rate *= 1f + feedBonus; }
+            else if (feed > 0 && c.family == WeaponFamily.Kinetic) { feedBonus = Mathf.Min(ShipLayout.FeedDamageCap, ShipLayout.FeedDamagePerContact * feed); dmg *= 1f + feedBonus; }
+            bool fireControl = lay.fireControl.Contains(cl[0].group);
+            float tracking = Mathf.Clamp01(c.tracking + r.tracking + (fireControl ? ShipLayout.FireControlTracking : 0f) - (lay.hasSensor || h.squadron ? 0f : ShipLayout.BlindTracking));
             bool exposed = d.SystemExposed(cl);
             var w = new WeaponClusterStats
             {
                 id = c.id, name = c.name, family = c.family, count = n, group = cl[0].group, damage = dmg, fireRate = rate,
-                accuracy = acc, tracking = Mathf.Clamp01(c.tracking + r.tracking), range = c.range * (1f + r.range),
-                exposed = exposed, facing = d.FacingOf(cl), arc = ShipDesign.ArcOf(c)
+                accuracy = acc, tracking = tracking, range = c.range * (1f + r.range),
+                exposed = exposed, facing = d.FacingOf(cl), arc = ShipDesign.ArcOf(c),
+                feed = feed, feedBonus = feedBonus, fireControl = fireControl
             };
             // Planet weapons are not ship guns: a Planetcracker and a Bombardment Battery hit worlds
             // (Bombardment), not hulls, so neither adds to the ship's attack. (The battery used to count, and
@@ -1166,6 +1179,7 @@ public class ShipDesignStats
             if (!c.ionizes && w.perDay > 0f) { vsShW += w.perDay; vsShSum += w.perDay * c.vsShields; }
         }
         if (vsShW > 0f) s.vsShields = vsShSum / vsShW;
+        s.FinishPerformance(d, h, lay);
 
         AddBonus(s, "damage", r.damage); AddBonus(s, "accuracy", r.accuracy); AddBonus(s, "evasion", r.evasion);
         AddBonus(s, "speed", r.speed); AddBonus(s, "sensors", r.sensors); AddBonus(s, "hull", r.hp);

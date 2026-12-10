@@ -265,6 +265,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         powerFill = powerFillImg.rectTransform;
         powerFill.anchorMin = Vector2.zero; powerFill.anchorMax = new Vector2(0f, 1f); powerFill.offsetMin = powerFill.offsetMax = Vector2.zero;
         statsText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
+        BuildPerformanceText(statsCol);   // derived performance with "why" tooltips (ShipDesignerWindow.Performance.cs)
         hoverText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
         problemsText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Warn);
 
@@ -295,6 +296,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     void Update()
     {
         TickView3D();
+        UpdatePerformanceHover();
         if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
         ShipBlockArt.SetDisplaySize(cellSize * zoom);   // crisp when near size, smooth when zoomed far out
         // The window can be resized by its grip: keep the board in view when the area really changes,
@@ -1456,7 +1458,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         head.Append($"<b>{working.name}</b>\n<color=#9FB4C8>{(h != null ? h.name : working.hull)} · {(r != null ? r.name : "no role")} · size {working.size}</color>\n");
         if (r != null && !string.IsNullOrEmpty(r.blurb)) head.Append($"<i>{r.blurb}</i>\n");
         head.Append($"\n{L(ResourceIcons.Tag(ResourceKind.Energy), "Power")}<color=#{pc}>{s.powerUse:0.#} used / {s.powerGen:0.#} max</color>");
-        if (s.powerFactor < 0.999f) head.Append($"\n<color=#FF6659>Underpowered: weapons, shields and drives run at {s.powerFactor * 100f:0}%</color>");
+        if (s.powerFactor < 0.999f) head.Append($"\n<color=#FF6659>Power: {s.powerFactor * 100f:0}% — weapons, shields and drives throttled</color>");
         powerText.text = head.ToString();
         float ratio = s.powerGen > 0.01f ? Mathf.Clamp01(s.powerUse / s.powerGen) : (s.powerUse > 0f ? 1f : 0f);
         powerFill.anchorMax = new Vector2(ratio, 1f);
@@ -1562,6 +1564,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
             if (can.Count > 0) sb.Append($"\n<b>As a ship</b>\n<color=#9FB4C8>Flies as a {fi.name}:</color> {string.Join("; ", can)}\n");
         }
         statsText.text = sb.ToString();
+        BuildPerformance(s);
 
         var problems = working.Problems();
         // Another race's exclusive blocks (designed in Dev Mode): fine in Dev Mode, unbuildable outside it.

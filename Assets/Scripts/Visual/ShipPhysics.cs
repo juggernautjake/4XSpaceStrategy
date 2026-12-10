@@ -80,12 +80,14 @@ public static class ShipPhysics
         var i = u?.Info;
         if (i == null) return 60f;
         float speed = Mathf.Max(1, i.speed);
-        return Mathf.Clamp(220f * speed / (10f * Mathf.Sqrt(Mass(u))), 7f, 190f);
+        // x ShipPerformance.TurnMult (2026-12-10): a design turns by its own agility (thrust / mass) and handling
+        // (how compact its mass is), less what its shot-away drives cost. 1 for catalogue ships.
+        return Mathf.Clamp(220f * speed / (10f * Mathf.Sqrt(Mass(u))) * ShipPerformance.TurnMult(u), 7f, 190f);
     }
 
     /// Seconds from rest to full speed.
     public static float SpoolTime(Unit u)
-        => Mathf.Clamp(0.8f * Mathf.Sqrt(Mass(u)), 0.9f, 15f);
+        => Mathf.Clamp(0.8f * Mathf.Sqrt(Mass(u)) * ShipPerformance.SpoolMult(u), 0.9f, 15f);   // design agility (1 = catalogue)
 
     /// World units per second per second.
     public static float Acceleration(Unit u, float topSpeed)

@@ -1898,6 +1898,67 @@ Every queued surface job's site looks like what is being built, in the owner's r
   its own rasterizer) writes per-race category × stage sheets, power variants, a race comparison, motion frames and
   the events. `ONLY=terran,events` limits it. Keep it in step with the C#.
 
+### Surface traffic  *(Systems/SurfaceTrafficRoutes.cs, Visual/SurfaceTraffic.cs, Visual/SurfaceTrafficArt.cs — 2026-12-10)*
+Little haulers, shuttles, lifters and crawlers going about a world's business on the Planet View.
+- **Where:** `SurfaceTraffic.Attach(fx)` (one line in `SurfaceFx.Create`) adds a "SurfaceTraffic" layer, kept as the
+  last sibling of the SurfaceFx root, so craft fly over buildings, pieces and construction. One `MaskableGraphic`
+  (`SurfaceTrafficGraphic`), one 256×128 atlas (`SurfaceTrafficArt.Atlas`), so one batched draw, with seam twins
+  emitted at `WrapSide · mapWidth` when the map wraps.
+- **Plan (`SurfaceTrafficRoutes.Build(body)`):** buildings become `TrafficNode`s and the trips between them become
+  `TrafficLane`s (max 120), each with a weight, a craft, a ground/air flag and a path. It is rebuilt only when
+  `Signature(body)` changes (buildings, jobs, population/10, `TradeRoutes.Version`, `OrbitalStructures.Version`) or
+  `SurfaceBuildQueue.OnChanged` fires.
+  - Freight follows real chains: Ore Mine → Refinery (else storage); Refined metal Refinery → Factory; Parts
+    Factory → Spaceport; Harvest Farm → nearest housing; Fresh water Desalination → housing; Fuel Mine/storage →
+    Combustion plant; Fuel cells storage → Fusion reactor (by lifter). Freight is a round trip: out loaded, unload,
+    back empty.
+  - Data couriers go from labs to the Research Center (or the seat).
+  - Commuters go from housing to the two nearest workplaces; their weight scales with that housing's share of
+    the population.
+  - Officials go from the seat to city centres.
+  - Repair crews go from the nearest storage to any building under 97 % health. They hover over it with sparks.
+  - Orbital shuttles take off from every Spaceport (weight grows with √pop and trade routes), or from the seat if
+    there is no port. They land anywhere on the port's footprint.
+  - Construction convoys come from `SurfaceBuildQueue` jobs (not Road jobs, since ConstructionFx paves those), up
+    to the setting's convoy cap. Crawlers (1 + tiles/3, max 3) and a lifter for big jobs or Cryithn/Sylvan leave the
+    nearest `MaterialDelivery` storage point. They are timed to arrive as `deliveryLeft` runs out, then park round
+    the site and work (nudging, sparks, a girder on a cable) while it builds. They go home when the job leaves the
+    queue. With no storage point, the crew drops from orbit.
+  - Ground craft use road BFS when both ends are within 2.6 tiles of the same road network. Otherwise they go
+    straight, but never over water unless the craft skims; if a ground route is impossible, a lifter flies instead.
+- **Density:** `D = 1.4·√pop + 1.1·√(goods/day) + 0.45·structures + 0.05·road tiles`, where
+  structures = Σ max(1, tiles/4). D is the number of craft aloft, spawned per lane by Little's law
+  (rate = D·weight share / trip time). A fresh colony gets ~7 craft and a developed capital ~45.
+- **Races** (`BuildingArt.SpeciesOf(body)`; a rival's world shows its owner's race):
+  - Terran: boxy wheeled haulers, VTOL shuttles, red/green nav lights.
+  - Aquarii: hover-skimmers that cross water with wake streaks, mist trails.
+  - Pyrothian: heavy tracked crawlers, ember exhaust, slower.
+  - Cryithn: crystal gliders with glint trails; the hauler skims.
+  - Sylvan: seed-pod flyers (the hauler flies too), leaf-wing lifters, falling-leaf trails.
+- **Motion:** takeoff/landing phases with downwash dust, rings and a flashing landing light. Craft bank into
+  turns, and flyers grow and cast offset shadows by altitude. Orbit climbs and descents have contrails. Ground
+  craft keep right on roads and kick up crawler dust. At night (`RotationRules`-driven terminator) there are
+  headlights, beams, tail lights and a light pool.
+- **Hover:** the nearest craft within max(0.45 tile, 11 px) gets a ring, its route dots and a tooltip such as
+  "Ore: Mine → Refinery (returning empty)" or "Construction crew → Factory (hauling materials from Storage
+  Facility, ~3 days)". Hover is off while a building is held.
+- **Budget:** setting "Surface traffic" (Settings → SHIPS, beside Combat effects; PlayerPrefs `Graphics.SurfaceTraffic`, default High). The caps are:
+
+  | Setting | Craft | Particles | Convoys |
+  |---------|-------|-----------|---------|
+  | High    | 140   | 420       | 10      |
+  | Medium  | 80    | 240       | 6       |
+  | Low     | 36    | 100       | 3       |
+  | Off     | 0     | 0         | 0       |
+
+  Only the viewed world is simulated. Everything is pooled and the frame allocates nothing. No draw happens below
+  5 px per tile, and no particles below 9 px. Traffic runs on game time (`√timeScale`, so 5x does not look frantic)
+  and stops when paused.
+- **Preview without Unity:** `node tools/surface-traffic-preview.mjs <outDir>`. It uses `tools/surface-traffic-lib.mjs`,
+  a JS port of the plan, sim and emit code that parses the sprite grids from SurfaceTrafficArt.cs. It writes per-race
+  capital, close-up, night and colony sheets plus the atlas, and prints craft census and hover lines. Keep it in step
+  with the C#.
+
 ### InspectorWindow.cs + InspectorBodyTabs / InspectorUnitTabs / InspectorFacilityTabs / InspectorStarTabs
 **One tabbed window for everything you can click on.** `partial class InspectorWindow`.
 - `InspectorTarget` — a tagged union: Body · Unit · Fleet · City · Shipyard · ResearchCenter · Structure · Star.
@@ -2735,6 +2796,38 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   Old saves: a STANDARD design over budget is regenerated under its own name in `Import` (built ships read "out of
   date"); a sandbox `ship-defaults.json` design over budget is passed over; player designs load and show "interior
   space … over" (blocks save/build) until trimmed.
+
+### Design → performance *(Data/ShipPerformance.cs, Systems/ShipDamage.cs, UI/ShipDesignerWindow.Performance.cs — 2026-12-10)*
+- **Layout facts** (`ShipLayout.Analyse`, called once in `ShipDesignStats.Of`): reactor contacts per system, fire
+  control (a system within 3 tiles of a Sensor tile, BFS through the hull), centre of mass + moment of inertia,
+  thrust line, armour coverage per face (bow / starboard / stern / port = share of outline rows/columns whose
+  outermost tile is plate). Folded into Of: thrust x thrust line (-6%/tile past 0.5, cap -30%); energy guns touching
+  a reactor +3% fire rate per contact (cap 9%), kinetic +2% damage (cap 6%); fire control +0.12 tracking, no sensor
+  at all -0.10 (not squadrons); shield touching a reactor +15% regen per contact (cap 30%); construction bay touching a
+  mining bay +25% labour. `FinishPerformance`: agility = sqrt(accel / RefAccel(hull: 2.3 size 1, 1.3, 0.7 size 28+))
+  0.6..1.5, handling = sqrt(slab inertia / inertia) 0.8..1.2, turnMult = agility x handling (0.5..1.6), spoolMult =
+  1/agility, researchCrew = 16 x survey, miningRate = 0.45 x mining, spareControl.
+- **Run-time readers** (`ShipPerformance`, all neutral for catalogue ships): `ShipPhysics.BaseTurnRate` x TurnMult,
+  `SpoolTime` x SpoolMult; `Unit.Speed` x SpeedMult (drives left); `CombatManager.ResolveHit` — GrazeMult (evasion
+  x family weight x (1.3 - mount tracking), whenever a design is on either side; catalogue evasion estimated from
+  size), SizeMult (role damageVsSmall / damageVsLarge), CoverMult (armour x lerp(0.85, 1.15, cover of the face hit,
+  from the target's combat heading)); at-rest arc turn x TurnMult. `Shields.MaxFor` x ShieldMult, in-combat trickle
+  CombatRegen; `Magazines` CapacitorMax / MagazineScale from the design's own attack/HP (+ reactor headroom),
+  IsSupplier = a design with cargo or a hangar (no longer every Battleship); `Survey` deep term uses ResearchCrew;
+  `StationEffects` adds MiningOf; `SquadronAI.NearestHostile` reaches the best member's sensor; `FleetLogistics`
+  adds CommandAura (spare control, +1%/point, cap 5%).
+- **Weapon mounts tuned per design** (`Weaponry.TunedDesignLoadout`, cached per snapshot+layout, never mutated):
+  range x design/reference block (0.75..1.4), dispersion x (1-acc)/(1-ref), crossing x (1-tracking)/(1-ref), guided turn
+  x tracking; PD flak +30% reach, PDC -25% cooldown by share. `WeaponInfo.designTracking / designGroup` (copied in
+  Clone). v2 blocks map by family (gauss/coil -> Railgun, plasma -> Plasma, resonance -> Beam, swarm/seed -> Missiles,
+  AM torpedo -> Torpedo); every Hangar-family deck sets `hangar`.
+- **Block damage** (`ShipDamage`, runtime only): (1 - hull fraction) x 0.5 of the tiles knocked out, picked from the
+  surface toward the shooter; repairs restore last-lost first; rebuilt from HP after a load. Drives -> speed / turn,
+  gun systems -> MountMult (lerp 0.25..1, 0 when gone), shields -> capacity, reactors -> capacitor. Visible ships fling
+  a plate per loss; `StatusLine` in the Inspector "Systems" row and the unit panel.
+- **Designer**: a Performance block under the totals — each line a TMP `<link>` with a "why" tooltip
+  (`UpdatePerformanceHover`), plus warnings (power %, no sensors, guns can't track fighters, thrust off-centre,
+  sluggish, FTL drive too small, a bare face). Mirror + balance table: scratch `designaudit/` (stats.mjs, balance.mjs).
 
 ### Surface: city limits (capital range + power reach), cities, roads, toolbox
 - **CapitalRange = CITY LIMITS = POWER REACH** (build range and power grid merged 2026-12-09). Each seat carries a

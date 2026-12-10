@@ -436,6 +436,9 @@ public class UnitInfoPanel : MonoBehaviour
 
         // Ionized by an Ion Cannon (2026-12-09): what it costs, and when the FTL drive is back.
         string ionLine = Ionization.Ionized(u) ? "\n" + Ionization.StatusLine(u) : "";
+        // Blocks knocked out by damage (ShipDamage, 2026-12-10): "Damaged: drives 60% · 2 gun blocks out".
+        string blockLine = ShipDamage.StatusLine(u);
+        if (blockLine.Length > 0) ionLine += "\n" + blockLine;
         // FTL (2026-12-10, FtlRules): each method the empire has, and how well this ship's drive serves it.
         string ftlLine = "\n<color=#8FD0FF>FTL:</color> " + FtlRules.StatusLine(u);
 

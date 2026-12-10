@@ -376,6 +376,9 @@ public class SquadronAI : MonoBehaviour
         if (members.Count == 0) return null;
 
         var probe = members[0];
+        // The squadron sees as far as its best sensor suite (a design's Sensor Arrays), never less than the default.
+        float reach = SensorRange;
+        foreach (var m in members) if (m != null && m.FromDesign) reach = Mathf.Max(reach, m.SensorRange);
         foreach (var o in um.Units)
         {
             if (o == null || o.IsDestroyed) continue;
@@ -383,7 +386,7 @@ public class SquadronAI : MonoBehaviour
             if (!CombatManager.AreHostile(probe, o)) continue;
 
             float d = Vector3.Distance(centre, um.UnitPos(o));
-            if (d > SensorRange * TechHooks.DetectMult(o) || d >= range) continue;   // Phase Cloak: half the reach
+            if (d > reach * TechHooks.DetectMult(o) || d >= range) continue;   // Phase Cloak: half the reach
             range = d; best = o;
         }
         return best;

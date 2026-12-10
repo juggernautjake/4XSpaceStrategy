@@ -37,6 +37,7 @@ public static class StationEffects
             if (!Deployed(u)) continue;
             var info = u.Info;
             if (info.mineBonus > 0f && u.location != null) metal += info.mineBonus;   // mining barges work a world
+            else if (u.location != null) metal += ShipPerformance.MiningOf(u);    // a design's Mining Bays (0.45 each; 0 for catalogue)
             if (info.supplyBonus > 0f)
             {
                 // A designed Cargo Ship hauls by its Cargo Bays (ShipBays.CargoFactor; catalogue ships x1).

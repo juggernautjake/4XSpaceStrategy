@@ -54,6 +54,7 @@ public class SurfaceFx : MonoBehaviour
         fx.flowLayer = fx.Layer("PowerFlow");
         fx.animLayer = fx.Layer("Animations");
         BuildingAnimator.Attach(fx);   // every class's working animation but the farms' (UI/BuildingAnimator.cs)
+        SurfaceTraffic.Attach(fx);     // haulers, shuttles and construction convoys (Visual/SurfaceTraffic.cs)
         return fx;
     }
 

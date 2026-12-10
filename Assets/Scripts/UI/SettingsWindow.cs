@@ -79,6 +79,15 @@ public class SettingsWindow : MonoBehaviour
         damageT = UIFactory.Toggle(col, "Battle damage smoke & fire", ShipLights.DamageEffects, on => { if (!suppress) ShipFxPrefs.SetDamage(on); });
         // Combat effects High / Medium / Low (CombatFx: beams, debris, wrecks, fires, voices).
         combatFxB = UIFactory.Button(col, CombatFx.Label, () => { if (suppress) return; CombatFx.Cycle(); SyncCombatFx(); }, 26);
+        // Surface traffic High / Medium / Low / Off (Visual/SurfaceTraffic.cs: craft on the Planet View).
+        Button trafficB = null;
+        trafficB = UIFactory.Button(col, SurfaceTrafficSettings.Label, () =>
+        {
+            if (suppress) return;
+            SurfaceTrafficSettings.Cycle();
+            var trafficLabel = trafficB != null ? trafficB.GetComponentInChildren<TMPro.TMP_Text>() : null;
+            if (trafficLabel != null) trafficLabel.text = SurfaceTrafficSettings.Label;
+        }, 26);
         // Designed ship looks: Generated (from the design's own layout, ShipModelGen) / Class art (off).
         genLooksT = UIFactory.Toggle(col, "Designed ship looks: generated (off = class art)", ShipModelGen.Generated, on => { if (!suppress) ShipModelGen.SetGenerated(on); });
 

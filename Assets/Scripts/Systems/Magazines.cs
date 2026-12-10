@@ -89,7 +89,8 @@ public static class Magazines
     {
         var i = u?.Info;
         if (i == null) return 40f;
-        return 40f + i.attack * 2.2f + i.health * 0.05f;
+        // A design: its own guns and hull, x reactor headroom, x reactors left (ShipPerformance; 2026-12-10).
+        return ShipPerformance.CapacitorMax(u, 40f + i.attack * 2.2f + i.health * 0.05f);
     }
 
     /// Charge returned per second.
@@ -104,7 +105,7 @@ public static class Magazines
     {
         var i = u?.Info;
         if (i == null) return 1f;
-        return Mathf.Clamp(0.5f + i.health / 500f, 0.5f, 4f);
+        return ShipPerformance.MagazineScale(u, Mathf.Clamp(0.5f + i.health / 500f, 0.5f, 4f));   // a design's own hull
     }
 
     // ============================================================================================
@@ -351,7 +352,8 @@ public static class Magazines
         var i = s.Info;
         if (i == null) return false;
         if (i.isStation) return true;
-        return s.type == UnitType.Carrier;
+        // A design supplies when it carries Cargo Bays or a hangar — not every Battleship for flying the Carrier model.
+        return ShipPerformance.IsSupplier(s, s.type == UnitType.Carrier);
     }
 
     /// Is this hull somewhere it can be rearmed?

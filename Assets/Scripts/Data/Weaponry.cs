@@ -266,6 +266,12 @@ public class WeaponInfo
     /// and sound only: the door opens and the launch lamps strobe (ShipCombatFx), the launch is heard.
     public bool hangar = false;
 
+    /// 2026-12-10 design performance: a designed ship's mount carries its weapon system's tracking (0..1;
+    /// -1 = a catalogue mount) and the system's group in the layout (0 = none). ShipPerformance.GrazeMult reads
+    /// the tracking; ShipDamage the group (a knocked-out gun system stops firing).
+    public float designTracking = -1f;
+    public int designGroup = 0;
+
     // ---- Appearance. The renderer reads these and holds no table of its own. ----
     public Color colour = new Color(1.00f, 0.35f, 0.30f);
     public float width = 0.14f;          // world units
@@ -554,7 +560,35 @@ public static class Weaponry
             case "ion": case "spinal_lance": return Beam;
             case "missile": case "hangar": return Missiles;
             case "torpedo": return Torpedo;
+        }
+        // 2026-12-10: the v2 blocks all flew the Pulse mount. By what they are instead: heavy slugs ride the
+        // railgun, a plasma cannon its own mount, beams the beam, launchers the rack or the tube, decks the rack.
+        var c = ShipComponents.Get(componentId);
+        if (c == null) return Pulse;
+        switch (c.family)
+        {
+            case WeaponFamily.Kinetic: return c.fireRate >= 6f ? Autocannon : Railgun;
+            case WeaponFamily.Energy:
+                if (componentId.Contains("plasma")) return Plasma;
+                return c.fireRate <= 2f ? Beam : Pulse;
+            case WeaponFamily.Explosive: return c.damage >= 40f ? Torpedo : Missiles;
+            case WeaponFamily.Hangar: return Missiles;
             default: return Pulse;
+        }
+    }
+
+    /// The component a template is tuned for: a design's mount is scaled by its own block against this one.
+    static ComponentDef ReferenceFor(WeaponClass cls)
+    {
+        switch (cls)
+        {
+            case WeaponClass.Autocannon: return ShipComponents.Get("autocannon");
+            case WeaponClass.Railgun: return ShipComponents.Get("railgun");
+            case WeaponClass.BeamLaser: return ShipComponents.Get("ion");
+            case WeaponClass.PlasmaCannon: return ShipComponents.Get("plasma_cannon");
+            case WeaponClass.Missile: return ShipComponents.Get("missile");
+            case WeaponClass.Torpedo: return ShipComponents.Get("torpedo");
+            default: return ShipComponents.Get("laser");
         }
     }
 
@@ -576,7 +610,7 @@ public static class Weaponry
             if (v <= 0f) continue;
             var comp = ShipComponents.Get(id);
             guns.Add((TemplateFor(id), v, comp != null && comp.ionizes));
-            if (id == "hangar") hangarIdx.Add(guns.Count - 1);
+            if (id == "hangar" || (comp != null && comp.family == WeaponFamily.Hangar)) hangarIdx.Add(guns.Count - 1);   // every flight deck, not only the first
             total += v;
         }
         var list = new System.Collections.Generic.List<WeaponInfo>();
@@ -595,13 +629,91 @@ public static class Weaponry
         return arr;
     }
 
+    // ============================================================================================
+    // A DESIGN'S MOUNTS TUNED BY ITS BLOCKS (2026-12-10)
+    //
+    // The shared template mounts are cloned per built layout and scaled by the design's own clusters, so the
+    // numbers the designer shows are the numbers combat flies with:
+    //   range        x design range / the template's reference block's (0.75..1.4)
+    //   dispersion   x (1 - accuracy) / (1 - the reference's) (0.35..2) — the control penalty and accuracy
+    //                roles widen / tighten the cone
+    //   crossing     x (1 - tracking) / (1 - the reference's) (0.3..2) — a heavy gun misses a small fast hull
+    //   guided turn  x 1 + 1.5 (tracking - the reference's) (0.6..1.5)
+    //   point defence: flak share +30% reach, PDC share up to -25% cooldown
+    // Mount k matches the k-th exposed cluster of its id, exactly as FiringArcs.ForMounts pairs them.
+    // Cached per (weapons snapshot, layout); never mutated after it is built.
+    // ============================================================================================
+    // Keyed by a value tuple, not a joined string: For(u) is asked often and must not allocate per call.
+    static readonly System.Collections.Generic.Dictionary<(string, string, string), WeaponInfo[]> tunedLoadouts =
+        new System.Collections.Generic.Dictionary<(string, string, string), WeaponInfo[]>();
+
+    static WeaponInfo[] TunedDesignLoadout(Unit u)
+    {
+        var shared = ParseDesignLoadout(u.designWeapons);
+        var key = (u.designWeapons, u.designLayout, u.designName);
+        if (tunedLoadouts.TryGetValue(key, out var hit)) return hit;
+        var st = u.BuiltStats;
+        if (st == null || shared.Length == 0) { tunedLoadouts[key] = shared; return shared; }
+
+        var gunIds = new System.Collections.Generic.List<string>();
+        foreach (var entry in u.designWeapons.Split(';'))
+        {
+            int colon = entry.IndexOf(':');
+            if (colon <= 0) continue;
+            string id = entry.Substring(0, colon);
+            if (id == "pd") continue;
+            if (!float.TryParse(entry.Substring(colon + 1), System.Globalization.NumberStyles.Float,
+                                System.Globalization.CultureInfo.InvariantCulture, out float v) || v <= 0f) continue;
+            gunIds.Add(id);
+        }
+        var arr = new WeaponInfo[shared.Length];
+        var used = new System.Collections.Generic.HashSet<WeaponClusterStats>();
+        for (int k = 0; k < shared.Length; k++)
+        {
+            var src = shared[k];
+            if (src == null) continue;
+            var m = Clone(src, src.attackShare);
+            arr[k] = m;
+            if (k < gunIds.Count)
+            {
+                WeaponClusterStats cl = null;
+                foreach (var w in st.weapons)
+                    if (w.id == gunIds[k] && w.exposed && !used.Contains(w)) { cl = w; break; }
+                if (cl == null) continue;
+                used.Add(cl);
+                var refC = ReferenceFor(src.cls);
+                m.designTracking = cl.tracking;
+                m.designGroup = cl.group;
+                if (refC != null)
+                {
+                    m.range = src.range * Mathf.Clamp(cl.range / Mathf.Max(1f, refC.range), 0.75f, 1.4f);
+                    m.spreadDeg = src.spreadDeg * Mathf.Clamp((1f - cl.accuracy) / Mathf.Max(0.02f, 1f - refC.accuracy), 0.35f, 2f);
+                    m.spreadCrossFactor = src.spreadCrossFactor * Mathf.Clamp((1f - cl.tracking) / Mathf.Max(0.02f, 1f - refC.tracking), 0.3f, 2f);
+                    if (m.IsGuided) m.lateralAccel = src.lateralAccel * Mathf.Clamp(1f + 1.5f * (cl.tracking - refC.tracking), 0.6f, 1.5f);
+                }
+            }
+            else if (src.cls == WeaponClass.PointDefence)
+            {
+                float total = st.pdTracking + st.pdFlak + st.pdPdc;
+                if (total > 0.01f)
+                {
+                    m.range = src.range * (1f + 0.3f * st.pdFlak / total);
+                    m.cooldown = src.cooldown * (1f - 0.25f * st.pdPdc / total);
+                }
+                m.designTracking = 1f;
+            }
+        }
+        tunedLoadouts[key] = arr;
+        return arr;
+    }
+
     /// The loadout THIS ship flies with: its design's guns if it was built from one, else its class's.
     public static WeaponInfo[] For(Unit u)
     {
         if (u == null) return System.Array.Empty<WeaponInfo>();
         if (u.FromDesign)
         {
-            if (!string.IsNullOrEmpty(u.designWeapons)) return ParseDesignLoadout(u.designWeapons);
+            if (!string.IsNullOrEmpty(u.designWeapons)) return TunedDesignLoadout(u);
             // Built before weapon snapshots existed: armed by its class until refitted.
             return u.designAttack > 0 ? For(u.type) : System.Array.Empty<WeaponInfo>();
         }
@@ -679,6 +791,7 @@ public static class Weaponry
         salvo = src.salvo, salvoSpacing = src.salvoSpacing,
 
         ionizes = src.ionizes, hangar = src.hangar,
+        designTracking = src.designTracking, designGroup = src.designGroup,
 
         colour = src.colour, width = src.width, length = src.length, glow = src.glow
     };

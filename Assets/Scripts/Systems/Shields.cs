@@ -49,7 +49,8 @@ public static class Shields
         var info = u?.Info;
         if (info == null || info.isProbe) return 0;
         // A ship built from a design carries exactly the shields its designer gave it (none = -1).
-        if (u.FromDesign && u.designShield != 0) return Mathf.Max(0, u.designShield);
+        // x ShipPerformance.ShieldMult: shield blocks knocked out (ShipDamage) shrink the screen.
+        if (u.FromDesign && u.designShield != 0) return Mathf.Max(0, Mathf.RoundToInt(u.designShield * ShipPerformance.ShieldMult(u)));
         float share = info.isStation ? StationShare
                     : (info.attack > 0 && !info.isWorker && !info.canColonize) ? WarshipShare
                     : CivilShare;
@@ -128,8 +129,13 @@ public static class Shields
             if (max <= 0) continue;
             float s = u.Shield;
             if (s >= max) continue;
-            if (Clock - u.shieldHitAt < RegenDelay) continue;
-            if (CombatManager.InCombat(u)) continue;
+            // Shield Capacitors keep a design's screen trickling back under fire (ShipPerformance.CombatRegen).
+            if (Clock - u.shieldHitAt < RegenDelay || CombatManager.InCombat(u))
+            {
+                float trickle = ShipPerformance.CombatRegen(u);
+                if (trickle > 0f) u.Shield = s + max * trickle * dt;
+                continue;
+            }
             u.Shield = s + max * RegenPerSecond * RegenMult(u) * dt;
         }
     }

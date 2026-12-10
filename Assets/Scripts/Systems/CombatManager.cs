@@ -178,6 +178,7 @@ public class CombatManager : MonoBehaviour
         engagedNext.Clear();
         Magazines.ResetAll();
         Ionization.ResetAll();
+        ShipDamage.Reset();   // knocked-out blocks, keyed on the same Units
         CombatOrders.ResetAll();
         ProjectileRenderer.Instance?.ClearAll();
         ExplosionRenderer.Instance?.ClearAll();
@@ -280,6 +281,7 @@ public class CombatManager : MonoBehaviour
                 if (w == null || w.attackShare <= 0f) continue;      // point defence fires elsewhere
                 if (m.cooldown[k] > 0f) continue;
                 if (m.salvoLeft[k] > 0) continue;                    // still emptying the last pull
+                if (ShipDamage.MountMult(u, w) <= 0f) continue;      // its gun system has been shot away
                 if (Vector3.Distance(from, to) > w.range) continue;
                 // Out of this mount's arc: it holds, spending nothing, ready the moment the hull turns.
                 if (headed && !FiringArcs.Covers(m.arcs[k], bearing)) continue;
@@ -384,7 +386,7 @@ public class CombatManager : MonoBehaviour
                 aim = muzzle + Ballistics.ApplyDispersion(dir / reach, spread) * reach;
         }
 
-        ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w));
+        ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.
         if (rig != null) rig.Recoil(aim - muzzle, RecoilFor(w));
@@ -548,7 +550,7 @@ public class CombatManager : MonoBehaviour
         else if (wantedLast)
         {
             goal = m.wantBow;
-            turnRate = DesignBalance.Current.arcTurnDegPerDay;
+            turnRate = DesignBalance.Current.arcTurnDegPerDay * ShipPerformance.TurnMult(u);   // agile designs swing batteries round faster
         }
         goal.y = 0f;
 
@@ -708,10 +710,17 @@ public class CombatManager : MonoBehaviour
             // A designed hull's own defences (2026-12-09: the designer showed them; combat ignored them):
             // its EVASION turns some hits into grazes, and its ARMOUR TYPE is stronger against one family.
             DesignDefence(target, w.cls, out float evadeMult, out float armourMult);
-            raw *= evadeMult;
+            // Design performance (2026-12-10, ShipPerformance): evasion against the mount's own tracking
+            // whenever a design is on either side, the shooter's role vs bigger / smaller hulls, and the
+            // armour on the face the round arrives on.
+            evadeMult = ShipPerformance.GrazeMult(shooter, target, w);
+            raw *= evadeMult * ShipPerformance.SizeMult(shooter, target);
+            if (target.FromDesign && mounts.TryGetValue(target, out var tm) && tm != null && tm.headed)
+                armourMult *= ShipPerformance.CoverMult(target, ShipPerformance.FaceOf(tm.bow, tm.starboard, PosOf(target), from));
             float armour = target.Armor * armourMult * TechHooks.ArmourMult(target) / Mathf.Max(0.05f, w.penetration);
             dealt = Mathf.Max(raw * 0.1f, raw - armour);   // never fully absorbed; a hit is a hit
             target.Health -= dealt;
+            ShipDamage.OnHit(target, from, at);   // blocks knocked out as the hull is hurt (drives, guns, shields)
         }
 
         // Keyed on the TARGET, not the shooter (system fog of war): a visible ship hit by one the player

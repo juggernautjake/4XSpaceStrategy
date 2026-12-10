@@ -229,7 +229,8 @@ public static class Survey
         // array reads faster; a catalogue ship is exactly where it was.
         rate *= ScanRate(u) / ClassScanRate(u);
         // A better research suite and crew read the indexes faster, on the tuned shallow curve.
-        if (deep && u != null) rate *= 1f + u.EffectiveResearch / 24f;
+        // A design's crew is its Science Labs (ShipPerformance.ResearchCrew, 16 per survey point); catalogue: its class.
+        if (deep && u != null) rate *= 1f + ShipPerformance.ResearchCrew(u) / 24f;
         float per = SecondsPerCell * (deep ? DeepSecondsPerCellScale : 1f);
         return Mathf.Max(0.01f, ChargedCells(b) * per * Hostility(b, 2.2f) / rate);
     }

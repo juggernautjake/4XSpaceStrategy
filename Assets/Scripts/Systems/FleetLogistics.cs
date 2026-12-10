@@ -81,6 +81,8 @@ public static class FleetLogistics
                 // command blocks add their tracking to the fleet aura (2026-12-10; it was summed by nothing).
                 var leadStats = lead.BuiltStats;
                 if (leadStats != null) c.aura += leadStats.fleetTracking;
+                // Spare control capacity on the commander (2026-12-10): +1% per unused point, at most +5%.
+                c.aura += ShipPerformance.CommandAura(lead);
             }
             // 2. Everyone else: support, or a flagship that can't serve as one yet.
             var redundant = new List<Unit>();

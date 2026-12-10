@@ -37,7 +37,13 @@ public partial class InspectorWindow
         if (GameMode.DevMode)
             Stat(card, "Dev", () => UnitModelRenderer.ModelSourceLine(u) ?? "Model: (renderer not running)");
         // Ionized by an Ion Cannon (2026-12-09): slower energy weapons and drives, FTL offline (Ionization).
-        Stat(card, ResourceIcons.Tag(StatIcon.Ion) + "Systems", () => Ionization.Ionized(u) ? Ionization.StatusLine(u) : "<color=#9FB4C8>nominal</color>");
+        Stat(card, ResourceIcons.Tag(StatIcon.Ion) + "Systems", () =>
+        {
+            // Ion debuff and blocks knocked out by damage (ShipDamage, 2026-12-10).
+            string ion = Ionization.Ionized(u) ? Ionization.StatusLine(u) : "", hurt = ShipDamage.StatusLine(u);
+            if (ion.Length == 0 && hurt.Length == 0) return "<color=#9FB4C8>nominal</color>";
+            return ion.Length > 0 && hurt.Length > 0 ? ion + "\n" + hurt : ion + hurt;
+        });
         Stat(card, ResourceIcons.Tag(StatIcon.Rank) + "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");
 
         // REFIT (2026-12-09): upgrade this ship to the newest version of its design, or another design of
