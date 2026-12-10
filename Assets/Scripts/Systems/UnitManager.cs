@@ -974,7 +974,7 @@ public class UnitManager : MonoBehaviour
         if (u == null) return Vector3.zero;
         if (u.location != null) return WorldPos(u.location);
         if (u.status == UnitStatus.Traveling)
-            return Vector3.Lerp(u.travelFrom, u.travelTo, FlightEase(u.TravelProgress));
+            return FtlTravel.TravelPoint(u, FlightEase(u.TravelProgress));   // follows a hyperlane's curve (2026-12-10)
         if (u.inSpace) return u.parkPosition;
         return Vector3.zero;
     }
@@ -1279,7 +1279,7 @@ public class UnitManager : MonoBehaviour
     {
         if (u.status == UnitStatus.Traveling && u.location == null)
         {
-            u.parkPosition = Vector3.Lerp(u.travelFrom, u.travelTo, u.TravelProgress);
+            u.parkPosition = FtlTravel.TravelPoint(u, u.TravelProgress);
             u.inSpace = true;
             if (u.ftlPhase == FtlTravel.PhaseTransit) FtlVisuals.Flash(u.parkPosition, FtlVisuals.WarpColour, u);   // dropped out
         }
@@ -1718,6 +1718,7 @@ public class UnitManager : MonoBehaviour
 
         // Charts the sites, names the ores and pays the research points.
         DoDeepResearch(u, b);
+        TechDiscovery.OnDeepSurvey(u, b);   // secret-tech clues (deep:<BodyType>, deep:scope)
 
         // The Vael fragment surfaces on the last thing a world has to give. A no-op on a world with no
         // fragment or one already recovered.

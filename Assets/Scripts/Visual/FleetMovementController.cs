@@ -410,15 +410,23 @@ public class FleetMovementController : MonoBehaviour
     }
 
     /// One line per way across (sublight and every FTL method the empire has): ETA, how many ships can, or
-    /// why none can. Only for a fresh (not queued) order between the stars.
-    static void AddMethodOptions(List<ContextMenu.Option> opts, List<Unit> group, Vector3 to, System.Action<FtlMethod> send)
+    /// why none can. Only for a fresh (not queued) order between the stars. When the hyperlane route needs
+    /// lanes the player hasn't charted (RouteResearch, 2026-12-10), "Research route" comes first — the ships
+    /// wait and set off by hyperlane once it is charted — beside "Go sublight (slow)".
+    static void AddMethodOptions(List<ContextMenu.Option> opts, List<Unit> group, Vector3 to, CelestialBody body, bool dock, System.Action<FtlMethod> send)
     {
         var toSys = ShipRoster.SystemAt(to);
         bool far = false;
         for (int i = 0; i < group.Count; i++) if (group[i] != null && FtlTravel.IsInterstellar(group[i], toSys)) { far = true; break; }
         if (!far) return;
+        AddRouteOptions(opts, group, to, body, dock);
         foreach (var ch in FtlTravel.Choices(group, to))
         {
+            if (ch.method == FtlMethod.Sublight && ch.able > 0)
+            {
+                opts.Add(new ContextMenu.Option("      Go sublight (slow) — " + GameCalendar.Duration(ch.days), () => send(FtlMethod.Sublight)));
+                continue;
+            }
             if (ch.able == 0)
             {
                 opts.Add(new ContextMenu.Option($"      <color=#8A94A0>by {FtlRules.Name(ch.method)} — {ch.why}</color>", () => { }, false));
@@ -429,6 +437,29 @@ public class FleetMovementController : MonoBehaviour
             var pick = ch.method;
             opts.Add(new ContextMenu.Option(label, () => send(pick)));
         }
+    }
+
+    /// "Research route" lines for an order whose hyperlane route isn't charted (RouteResearch.OfferFor).
+    static void AddRouteOptions(List<ContextMenu.Option> opts, List<Unit> group, Vector3 to, CelestialBody body, bool dock)
+    {
+        var offer = RouteResearch.OfferFor(group, to);
+        if (offer == null) return;
+        string research = ResourceIcons.Tag(ResourceKind.Research);
+        if (offer.tooFar)
+        {
+            opts.Add(new ContextMenu.Option($"      <color=#8A94A0>Research route — {offer.lanes.Count} uncharted lanes to {offer.to.name}; chart nearer routes first (at most {RouteResearch.MaxLanesPerOrder})</color>", () => { }, false));
+            return;
+        }
+        string what = offer.newLanes > 0 ? $"{offer.cost:0} RP, about {GameCalendar.Duration(offer.etaDays)}" : $"already being charted, about {GameCalendar.Duration(offer.etaDays)}";
+        var go = new List<Unit>(group);
+        if (offer.anyDrive)
+            opts.Add(new ContextMenu.Option($"      {research}Research route: {offer.Name} — {what}; ships wait, then go",
+                () => RouteResearch.Request(offer, go, body, to, dock, true)));
+        else
+            opts.Add(new ContextMenu.Option($"      <color=#8A94A0>Research route: no ship here has a Hyper Drive to use it</color>", () => { }, false));
+        if (offer.newLanes > 0)
+            opts.Add(new ContextMenu.Option($"      {research}Research route only: {offer.Name} — {what}",
+                () => RouteResearch.Request(offer, go, body, to, dock, false)));
     }
 
     // Right-click a body or empty space with ships selected -> confirm sending them there.
@@ -487,7 +518,7 @@ public class FleetMovementController : MonoBehaviour
             {
                 Vector3 bodyAt = mgr != null ? mgr.WorldPos(body) : BodyPos(body);
                 options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}{AutoSuffix(group, bodyAt)}", () => mgr?.IssueMove(group, body, queue)));
-                if (!queue && mgr != null) AddMethodOptions(options, group, bodyAt, m => mgr.IssueMoveVia(group, body, m));
+                if (!queue && mgr != null) AddMethodOptions(options, group, bodyAt, body, false, m => mgr.IssueMoveVia(group, body, m));
             }
             else
             {
@@ -539,7 +570,7 @@ public class FleetMovementController : MonoBehaviour
                 if (mgr.CanReach(group, edge, out jumpWhy, out jumpNoFtl))
                 {
                     opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: go to {sysName}{AutoSuffix(group, edge)}", () => mgr.IssueMovePoint(group, edge, queue, false)));
-                    if (!queue) AddMethodOptions(opts, group, edge, m => mgr.IssueMovePointVia(group, edge, false, m));
+                    if (!queue) AddMethodOptions(opts, group, edge, null, false, m => mgr.IssueMovePointVia(group, edge, false, m));
                 }
                 else
                 {
@@ -556,7 +587,7 @@ public class FleetMovementController : MonoBehaviour
                 string where = orbitOf != null ? $"move into {orbitOf.name}'s orbit" : "move here (deep space)";
                 opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}{AutoSuffix(group, pt)}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
                 if (!queue && mgr != null && (ptSys == null || ptSys == fleetSys || ZoomFieldRules.HostAt(pt) != null))
-                    AddMethodOptions(opts, group, pt, m => mgr.IssueMovePointVia(group, pt, true, m));
+                    AddMethodOptions(opts, group, pt, null, true, m => mgr.IssueMovePointVia(group, pt, true, m));
             }
             else
             {
@@ -613,7 +644,7 @@ public class FleetMovementController : MonoBehaviour
         // Mid-transit: where the lead ship actually IS, easing included — otherwise the dashed path
         // starts off the ship's nose by however far the burn/coast/brake curve has pulled ahead of a
         // straight lerp, which is most of the way through the crossing.
-        return Vector3.Lerp(lead.travelFrom, lead.travelTo, UnitManager.FlightEase(lead.TravelProgress));
+        return FtlTravel.TravelPoint(lead, UnitManager.FlightEase(lead.TravelProgress));
     }
 
     static Vector3 BodyPos(CelestialBody b)

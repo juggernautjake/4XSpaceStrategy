@@ -11,16 +11,21 @@ using UnityEngine;
 // exists, at most 4, never longer than 2.2x the star's nearest neighbour, never crossing another lane.
 // Lanes are identified by Key(a, b) over system indices (galaxy.systems order, which saves preserve).
 //
-// DISCOVERY (the player's, saved in CoreSystemsDTO.lanesFound). Lanes are invisible until charted, and
-// nothing is charted without Hyperlane Navigation (PH_FTL_LANE):
-//   SCAN    a ship with Survey Scopes (catalogue research ships count as one) inside a system: "Scan for
-//           Hyperlanes" (UnitInfoPanel) takes laneScanDays / (1 + laneScanPerScope x (scopes - 1)) days
-//           and charts every lane out of that system. Moving or leaving the system cancels it.
-//   PASSIVE each day, every uncharted lane touching a system you own (laneOwnedChancePerDay) or have
-//           visited (laneVisitedChancePerDay) may be charted.
-// TRAVEL (FtlTravel): a Hyper Drive flies only charted lanes; Route() is a shortest-path search over them.
-// Rivals don't fly between systems (RivalFleets garrisons), so their routes would use every lane.
-// Drawn by Visual/FtlVisuals.cs.
+// DISCOVERY (route research, 2026-12-10 rev 2). Nothing is charted at the start — not even a Hyperlane
+// start's home lanes. Without Hyperlane Navigation (PH_FTL_LANE) lanes are invisible and unusable. With it,
+// every lane out of a system the player KNOWS (home, visited, or owned) shows as UNCHARTED (dashed, "?")
+// and can't be travelled until it is charted, two ways:
+//   RESEARCH  a route-research project (Systems/RouteResearch.cs) — ordered from a move order along an
+//             uncharted lane, or by clicking the lane's "?". Paid with a share of research income.
+//   SCAN      a ship with Survey Scopes (catalogue research ships count as one) inside a system: "Scan for
+//             Hyperlanes" (UnitInfoPanel) takes laneScanDays / (1 + laneScanPerScope x (scopes - 1)) days
+//             and charts every lane out of that system — finishing any route projects on those lanes.
+//             Moving or leaving the system cancels it.
+// (The old passive "lanes found over time" chance and the silent home-lane charting are gone.)
+// RIVALS keep their own charted sets (rivalFound, per faction id) and research routes the same way, with
+// their own research (RouteResearch.TickRivals).
+// TRAVEL (FtlTravel): a Hyper Drive flies only lanes its OWNER has charted; Route() is a shortest-path
+// search over them. Drawn by Visual/FtlVisuals.cs; "?" markers and the route panel: UI/HyperlaneRouteUI.cs.
 // ============================================================================================
 
 [System.Serializable]
@@ -41,11 +46,18 @@ public static class Hyperlanes
     static readonly List<Lane> lanes = new List<Lane>();
     static readonly List<List<int>> adj = new List<List<int>>();
     static readonly HashSet<int> found = new HashSet<int>();
-    /// Set by Reset / Import: on the first frame with a galaxy, chart the home system's lanes (ChartHomeIfBlind).
-    static bool homePending;
+    /// Rival factions' charted lanes, by Faction.id (RouteResearch charts them; saved there).
+    static readonly Dictionary<int, HashSet<int>> rivalFound = new Dictionary<int, HashSet<int>>();
+    /// Lane key -> lane index (rebuilt with the graph).
+    static readonly Dictionary<int, int> byKey = new Dictionary<int, int>();
+
+    /// How the player sees a lane (FtlVisuals, HyperlaneRouteUI).
+    public enum LaneState { Hidden, Uncharted, Researching, Charted }
 
     /// Bumps whenever the graph is rebuilt or a lane is charted (the renderer rebuilds off it).
     public static int Version { get; private set; }
+    /// Bumps only when the lane graph / curves are rebuilt (FtlVisuals rebuilds its meshes off it).
+    public static int GraphVersion { get; private set; }
 
     public static int Key(int a, int b) => a < b ? a * 1000 + b : b * 1000 + a;
 
@@ -54,24 +66,14 @@ public static class Hyperlanes
     public static void Reset()
     {
         found.Clear();
+        rivalFound.Clear();
         scans.Clear();
         builtFor = null; builtCount = -1;
-        lanes.Clear(); adj.Clear();
-        homePending = true;
+        lanes.Clear(); adj.Clear(); byKey.Clear(); ctrl.Clear();
+        knownSig = -1;
+        GraphVersion++;
+        RouteResearch.Reset();
         Version++;
-    }
-
-    /// A Hyperlane start isn't blind: at a new game, or on loading a save with nothing charted, an empire with
-    /// Hyperlane Navigation knows the lanes out of its HOME system (silently). CoreSystemsTicker calls this every
-    /// frame once generation is done; it acts once per Reset / Import, when the galaxy (and research) exist.
-    public static void ChartHomeIfBlind()
-    {
-        if (!homePending) return;
-        var g = SystemContext.Galaxy;
-        if (g == null || g.systems == null || g.systems.Count == 0) return;
-        homePending = false;
-        if (found.Count > 0 || !FtlRules.PlayerOwns(FtlMethod.Hyperlane)) return;
-        RevealSystem(IndexOf(g.Home), false);
     }
 
     // ---- The graph ------------------------------------------------------------------------------
@@ -81,19 +83,21 @@ public static class Hyperlanes
         var g = SystemContext.Galaxy;
         if (g == null || g.systems == null)
         {
-            if (lanes.Count > 0 || builtFor != null) { lanes.Clear(); adj.Clear(); builtFor = null; builtCount = -1; Version++; }
+            if (lanes.Count > 0 || builtFor != null) { lanes.Clear(); adj.Clear(); byKey.Clear(); ctrl.Clear(); builtFor = null; builtCount = -1; Version++; GraphVersion++; }
             return;
         }
         int n = g.systems.Count;
         if (ReferenceEquals(g, builtFor) && n == builtCount && g.visualSeed == builtSeed) return;
         Build(g);
+        BuildGeometry(g);
+        GraphVersion++;
         builtFor = g; builtCount = n; builtSeed = g.visualSeed;
         Version++;
     }
 
     static void Build(Galaxy g)
     {
-        lanes.Clear(); adj.Clear();
+        lanes.Clear(); adj.Clear(); byKey.Clear();
         int n = g.systems.Count;
         for (int i = 0; i < n; i++) adj.Add(new List<int>());
         if (n < 2) return;
@@ -153,6 +157,7 @@ public static class Hyperlanes
         var sa = g.systems[a]; var sb = g.systems[b];
         float len = sa != null && sb != null ? Vector3.Distance(sa.galaxyPosition, sb.galaxyPosition) : 0f;
         lanes.Add(new Lane { a = Mathf.Min(a, b), b = Mathf.Max(a, b), length = len });
+        byKey[Key(a, b)] = lanes.Count - 1;
         adj[a].Add(lanes.Count - 1);
         adj[b].Add(lanes.Count - 1);
     }
@@ -182,6 +187,215 @@ public static class Hyperlanes
         return ((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f)) && ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f));
     }
 
+    // ---- Geometry: anchors and curves (2026-12-10 look pass) --------------------------------------
+    //
+    // ANCHOR  each lane ends at its own anchor on a circle just OUTSIDE the system's outermost orbit ring
+    //         (RingOuter x AnchorRingMult + AnchorPad, never past 97% of the detection radius, so a ship parked
+    //         there is still inside the system). Its angle starts toward the other star; the lanes out of one
+    //         system are then relaxed apart to at least MinSpreadDeg so no two anchors overlap.
+    // CURVE   a cubic bezier leaving each anchor RADIALLY (so it never cuts back into its own rings), handles
+    //         CurveHandle x the chord. Where it passes through a third system's ring disc (RingOuter x
+    //         DiscMult + AnchorPad) the handles are pushed away from that disc, a few rounds. If that fails or
+    //         the bend makes the lane over MaxDetour x the chord, the plain curve is kept and the drawing FADES
+    //         it under the disc (DiscFade). Travel (FtlTravel.TravelPoint) flies the same curve; leg TIMES stay
+    //         the straight anchor-to-anchor distance (no knock-on to ETAs or route costs).
+    // Built once per graph build, from galaxyPosition (system pivots sit there). No allocation in queries.
+    const float AnchorRingMult = 1.12f, AnchorPad = 6f, DiscMult = 1.1f, MinSpreadDeg = 24f, CurveHandle = 0.33f, MaxDetour = 1.4f;
+    const int AvoidSamples = 20, AvoidRounds = 6;
+
+    static float[] ringR = new float[0], anchorR = new float[0];
+    static Vector3[] centre = new Vector3[0];
+    static readonly List<Vector3> ctrl = new List<Vector3>();   // 4 per lane: P0 (at a), P1, P2, P3 (at b)
+    static readonly List<float> angA = new List<float>(), angB = new List<float>();
+    static readonly List<bool> fadeUnder = new List<bool>();
+    static readonly List<int> spreadScratch = new List<int>();
+
+    /// Radius of a system's outermost orbit ring (apoapsis; a moon adds its own orbit), 0 when it has no bodies.
+    public static float RingOuter(StarSystemData s)
+    {
+        float far = 0f;
+        if (s == null || s.bodies == null) return 0f;
+        for (int i = 0; i < s.bodies.Count; i++)
+        {
+            var b = s.bodies[i];
+            if (b == null) continue;
+            float r = b.orbitRadius * (1f + Mathf.Clamp(b.eccentricity, 0f, 0.95f));
+            if (b.parentBody != null) r = b.parentBody.orbitRadius * (1f + Mathf.Clamp(b.parentBody.eccentricity, 0f, 0.95f)) + b.orbitRadius;
+            far = Mathf.Max(far, r);
+        }
+        return far;
+    }
+
+    /// The disc a lane should not cross for system index i (0 = none).
+    public static float DiscRadius(int i) => i >= 0 && i < ringR.Length && ringR[i] > 0f ? ringR[i] * DiscMult + AnchorPad : 0f;
+
+    static Vector3 Dir(float ang) => new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+
+    static void BuildGeometry(Galaxy g)
+    {
+        int n = g.systems.Count;
+        ringR = new float[n]; anchorR = new float[n]; centre = new Vector3[n];
+        for (int i = 0; i < n; i++)
+        {
+            var s = g.systems[i];
+            if (s == null) continue;
+            centre[i] = s.galaxyPosition;
+            float outer = RingOuter(s), det = SystemPresence.DetectionRadius(s);
+            ringR[i] = outer;
+            anchorR[i] = outer > 0f ? Mathf.Min(outer * AnchorRingMult + AnchorPad, det * 0.97f) : det * 0.6f;
+        }
+        angA.Clear(); angB.Clear(); ctrl.Clear(); fadeUnder.Clear();
+        for (int li = 0; li < lanes.Count; li++)
+        {
+            var l = lanes[li];
+            Vector3 d = centre[l.b] - centre[l.a];
+            float ang = Mathf.Atan2(d.z, d.x);
+            angA.Add(ang); angB.Add(ang + Mathf.PI);
+        }
+        // Spread the anchors of each system apart.
+        float minSep = MinSpreadDeg * Mathf.Deg2Rad;
+        for (int i = 0; i < n; i++)
+        {
+            var list = adj[i];
+            int m = list.Count;
+            if (m < 2) continue;
+            spreadScratch.Clear();
+            spreadScratch.AddRange(list);
+            // by angle (insertion sort: at most four)
+            for (int x = 1; x < m; x++)
+                for (int y = x; y > 0 && EndAngle(spreadScratch[y], i) < EndAngle(spreadScratch[y - 1], i); y--)
+                { int t = spreadScratch[y]; spreadScratch[y] = spreadScratch[y - 1]; spreadScratch[y - 1] = t; }
+            for (int pass = 0; pass < 12; pass++)
+            {
+                bool moved = false;
+                for (int k = 0; k < m; k++)
+                {
+                    int la = spreadScratch[k], lb = spreadScratch[(k + 1) % m];
+                    float a0 = EndAngle(la, i), a1 = EndAngle(lb, i);
+                    float gap = Mathf.Repeat(a1 - a0, Mathf.PI * 2f);
+                    if (gap >= minSep) continue;
+                    float push = (minSep - gap) * 0.5f;
+                    SetEndAngle(la, i, a0 - push);
+                    SetEndAngle(lb, i, a1 + push);
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+        }
+        for (int li = 0; li < lanes.Count; li++) BuildCurve(li);
+    }
+
+    static float EndAngle(int lane, int sys) => lanes[lane].a == sys ? angA[lane] : angB[lane];
+    static void SetEndAngle(int lane, int sys, float v) { if (lanes[lane].a == sys) angA[lane] = v; else angB[lane] = v; }
+
+    static void BuildCurve(int li)
+    {
+        var l = lanes[li];
+        Vector3 da = Dir(angA[li]), db = Dir(angB[li]);
+        Vector3 p0 = centre[l.a] + da * anchorR[l.a];
+        Vector3 p3 = centre[l.b] + db * anchorR[l.b];
+        float chord = Vector3.Distance(p0, p3);
+        Vector3 p1 = p0 + da * chord * CurveHandle, p2 = p3 + db * chord * CurveHandle;
+        Vector3 b1 = p1, b2 = p2;
+        bool clear = true;
+        for (int round = 0; round < AvoidRounds; round++)
+        {
+            clear = true;
+            for (int j = 0; j < centre.Length; j++)
+            {
+                if (j == l.a || j == l.b) continue;
+                float disc = DiscRadius(j);
+                if (disc <= 0f) continue;
+                // Cheap reject: the disc is nowhere near the control hull.
+                float reach = chord + disc;
+                if ((centre[j] - p0).sqrMagnitude > reach * reach && (centre[j] - p3).sqrMagnitude > reach * reach) continue;
+                float best = float.MaxValue, bestT = 0.5f; Vector3 bestP = p0;
+                for (int k = 1; k < AvoidSamples; k++)
+                {
+                    float t = k / (float)AvoidSamples;
+                    Vector3 q = Bez(p0, p1, p2, p3, t);
+                    float dd = Flat(q - centre[j]).magnitude;
+                    if (dd < best) { best = dd; bestT = t; bestP = q; }
+                }
+                if (best >= disc) continue;
+                clear = false;
+                Vector3 away = Flat(bestP - centre[j]);
+                if (away.sqrMagnitude < 1e-4f) { Vector3 c = Flat(p3 - p0); away = new Vector3(-c.z, 0f, c.x); }
+                away.Normalize();
+                float need = (disc - best + AnchorPad) * 1.6f;
+                p1 += away * need * (1f - bestT) * 2f;
+                p2 += away * need * bestT * 2f;
+            }
+            if (clear) break;
+        }
+        if (!clear || CurveLength(p0, p1, p2, p3) > MaxDetour * Mathf.Max(1f, chord))
+        { p1 = b1; p2 = b2; fadeUnder.Add(true); }
+        else fadeUnder.Add(false);
+        ctrl.Add(p0); ctrl.Add(p1); ctrl.Add(p2); ctrl.Add(p3);
+    }
+
+    static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
+
+    static Vector3 Bez(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, float t)
+    {
+        float u = 1f - t;
+        return u * u * u * p0 + 3f * u * u * t * p1 + 3f * u * t * t * p2 + t * t * t * p3;
+    }
+
+    static float CurveLength(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3)
+    {
+        float len = 0f; Vector3 prev = p0;
+        for (int k = 1; k <= 24; k++) { Vector3 q = Bez(p0, p1, p2, p3, k / 24f); len += Vector3.Distance(prev, q); prev = q; }
+        return len;
+    }
+
+    /// A point on lane i's drawn curve, t 0 at end a .. 1 at end b.
+    public static Vector3 Curve(int lane, float t)
+    {
+        Ensure();
+        if (lane < 0 || lane * 4 + 3 >= ctrl.Count) return Vector3.zero;
+        int o = lane * 4;
+        return Bez(ctrl[o], ctrl[o + 1], ctrl[o + 2], ctrl[o + 3], Mathf.Clamp01(t));
+    }
+
+    /// The same, flown from system index `fromSys` (either end).
+    public static Vector3 LanePoint(int lane, int fromSys, float t)
+        => lane >= 0 && lane < lanes.Count && lanes[lane].a == fromSys ? Curve(lane, t) : Curve(lane, 1f - t);
+
+    /// Lane i's anchor at system index `sys` (one of its ends).
+    public static Vector3 Anchor(int lane, int sys)
+    {
+        Ensure();
+        if (lane < 0 || lane * 4 + 3 >= ctrl.Count) return Vector3.zero;
+        return lanes[lane].a == sys ? ctrl[lane * 4] : ctrl[lane * 4 + 3];
+    }
+
+    /// The outward direction at lane i's anchor in system `sys` (the gate glyph faces it).
+    public static Vector3 AnchorDir(int lane, int sys)
+    {
+        Ensure();
+        if (lane < 0 || lane >= angA.Count) return Vector3.forward;
+        return Dir(lanes[lane].a == sys ? angA[lane] : angB[lane]);
+    }
+
+    /// 1 where the lane is in the clear, down to 0.15 under a third system's ring disc (only for a lane that
+    /// couldn't bend around it; the others never pass under one).
+    public static float DiscFade(int lane, Vector3 p)
+    {
+        if (lane < 0 || lane >= fadeUnder.Count || !fadeUnder[lane]) return 1f;
+        var l = lanes[lane];
+        float f = 1f;
+        for (int j = 0; j < centre.Length; j++)
+        {
+            if (j == l.a || j == l.b) continue;
+            float disc = DiscRadius(j);
+            if (disc <= 0f) continue;
+            float d = Flat(p - centre[j]).magnitude;
+            if (d < disc * 1.25f) f = Mathf.Min(f, Mathf.Lerp(0.15f, 1f, Mathf.InverseLerp(disc * 0.9f, disc * 1.25f, d)));
+        }
+        return f;
+    }
+
     // ---- Queries ----------------------------------------------------------------------------------
 
     public static int Count { get { Ensure(); return lanes.Count; } }
@@ -192,6 +406,52 @@ public static class Hyperlanes
     {
         Ensure();
         return i >= 0 && i < lanes.Count && found.Contains(Key(lanes[i].a, lanes[i].b));
+    }
+
+    public static int KeyOf(int i) { Ensure(); return i >= 0 && i < lanes.Count ? Key(lanes[i].a, lanes[i].b) : -1; }
+
+    /// The lane with this key, or -1.
+    public static int IndexOfKey(int key) { Ensure(); return byKey.TryGetValue(key, out int i) ? i : -1; }
+
+    /// The lane between two systems, or -1.
+    public static int LaneBetween(int a, int b) => a < 0 || b < 0 || a == b ? -1 : IndexOfKey(Key(a, b));
+
+    public static bool ChartedKey(int key) => found.Contains(key);
+
+    /// Has this owner charted the lane (key)? Player: its own set. A rival: its own set. No owner: every lane.
+    public static bool ChartedBy(Faction f, int key)
+    {
+        if (f == null) return true;
+        if (f == FactionManager.Player) return found.Contains(key);
+        return rivalFound.TryGetValue(f.id, out var set) && set.Contains(key);
+    }
+
+    /// "Sol – Vega" (allocates: menus, tooltips, notifications).
+    public static string LaneName(int i)
+    {
+        if (i < 0 || i >= Count) return "?";
+        var l = lanes[i];
+        var sa = SystemAtIndex(l.a); var sb = SystemAtIndex(l.b);
+        return (sa != null ? sa.name : "?") + " – " + (sb != null ? sb.name : "?");
+    }
+
+    /// A system the player knows: home, visited, or holding a world of theirs.
+    public static bool SystemKnown(StarSystemData s)
+        => s != null && (s.isHome || s.visited || OwnedByPlayer(s));
+
+    /// How the player sees lane i: Hidden without Hyperlane Navigation (or when either end is a hidden system,
+    /// or neither end is known), else Charted / Researching (a route project, RouteResearch) / Uncharted.
+    public static LaneState PlayerState(int i)
+    {
+        Ensure();
+        if (i < 0 || i >= lanes.Count || !FtlRules.PlayerOwns(FtlMethod.Hyperlane)) return LaneState.Hidden;
+        var l = lanes[i];
+        var sa = SystemAtIndex(l.a); var sb = SystemAtIndex(l.b);
+        if (sa == null || sb == null || sa.hideReason != HideReason.None || sb.hideReason != HideReason.None) return LaneState.Hidden;
+        int key = Key(l.a, l.b);
+        if (found.Contains(key)) return LaneState.Charted;
+        if (RouteResearch.IsQueued(key)) return LaneState.Researching;
+        return SystemKnown(sa) || SystemKnown(sb) ? LaneState.Uncharted : LaneState.Hidden;
     }
 
     public static int IndexOf(StarSystemData s)
@@ -209,10 +469,13 @@ public static class Hyperlanes
     public static Vector3 Centre(StarSystemData s)
         => s == null ? Vector3.zero : (s.pivot != null ? s.pivot.position : s.galaxyPosition);
 
-    /// Where a lane from `s` toward `toward` meets s: on the line between the stars, laneGateFrac of the way
-    /// out to s's detection edge.
+    /// Where a lane from `s` toward `toward` meets s: the lane's ANCHOR just outside s's outermost orbit ring
+    /// (Anchor; the lanes out of one system spread apart). Two systems with no lane between them: on the line
+    /// between the stars, laneGateFrac of the way out to s's detection edge (the old rule).
     public static Vector3 Gate(StarSystemData s, StarSystemData toward)
     {
+        int si = IndexOf(s), lane = LaneBetween(si, IndexOf(toward));
+        if (lane >= 0) return Anchor(lane, si);
         Vector3 c = Centre(s);
         Vector3 dir = Centre(toward) - c; dir.y = 0f;
         if (dir.sqrMagnitude < 1e-6f) dir = Vector3.forward;
@@ -220,9 +483,11 @@ public static class Hyperlanes
         return c + dir.normalized * (SystemPresence.DetectionRadius(s) * frac);
     }
 
-    /// Where a lane leaves the edge of `s` (drawing): the detection circle, toward `toward`.
+    /// Where a lane leaves `s` (drawing): its anchor, or with no lane the detection circle toward `toward`.
     public static Vector3 Edge(StarSystemData s, StarSystemData toward)
     {
+        int si = IndexOf(s), lane = LaneBetween(si, IndexOf(toward));
+        if (lane >= 0) return Anchor(lane, si);
         Vector3 c = Centre(s);
         Vector3 dir = Centre(toward) - c; dir.y = 0f;
         if (dir.sqrMagnitude < 1e-6f) dir = Vector3.forward;
@@ -248,6 +513,19 @@ public static class Hyperlanes
     /// The shortest route from system `a` to `b` over lanes the player has charted (or every lane, `all`):
     /// the systems after `a`, ending with `b`, into `route` (cleared). False when there is none.
     public static bool Route(int a, int b, bool all, List<int> route)
+        => RouteOver(a, b, all ? null : found, route);
+
+    /// The same over the lanes `owner` has charted (FtlTravel): the player's, a rival's own; no owner = every lane.
+    public static bool Route(int a, int b, Faction owner, List<int> route)
+    {
+        if (owner == null) return RouteOver(a, b, null, route);
+        if (owner == FactionManager.Player) return RouteOver(a, b, found, route);
+        if (!rivalFound.TryGetValue(owner.id, out var set)) { if (route != null) route.Clear(); return false; }
+        return RouteOver(a, b, set, route);
+    }
+
+    /// Dijkstra over the lanes in `allowed` (null = every lane).
+    static bool RouteOver(int a, int b, HashSet<int> allowed, List<int> route)
     {
         if (route != null) route.Clear();
         Ensure();
@@ -266,7 +544,7 @@ public static class Hyperlanes
             for (int e = 0; e < list.Count; e++)
             {
                 var l = lanes[list[e]];
-                if (!all && !found.Contains(Key(l.a, l.b))) continue;
+                if (allowed != null && !allowed.Contains(Key(l.a, l.b))) continue;
                 int other = l.a == cur ? l.b : l.a;
                 float nd = cd + l.length;
                 if (nd < dist[other]) { dist[other] = nd; prev[other] = cur; }
@@ -287,6 +565,7 @@ public static class Hyperlanes
         var l = lanes[lane];
         if (!found.Add(Key(l.a, l.b))) return false;
         Version++;
+        RouteResearch.OnCharted(Key(l.a, l.b), false);
         if (notify)
         {
             var sa = SystemAtIndex(l.a); var sb = SystemAtIndex(l.b);
@@ -309,6 +588,7 @@ public static class Hyperlanes
             var l = lanes[li];
             if (!found.Add(Key(l.a, l.b))) continue;
             added++;
+            RouteResearch.OnCharted(Key(l.a, l.b), true);
             var other = SystemAtIndex(l.a == sys ? l.b : l.a);
             if (other != null) names.Add(other.name);
         }
@@ -322,6 +602,16 @@ public static class Hyperlanes
                 null, NotifKind.Discovery);
         return added;
     }
+
+    /// A rival faction charts a lane (RouteResearch.TickRivals, or a save).
+    public static void ChartRival(int factionId, int key)
+    {
+        if (!rivalFound.TryGetValue(factionId, out var set)) { set = new HashSet<int>(); rivalFound[factionId] = set; }
+        set.Add(key);
+    }
+
+    /// A rival's charted lanes (null when none). Read-only use.
+    public static HashSet<int> RivalSet(int factionId) => rivalFound.TryGetValue(factionId, out var set) ? set : null;
 
     // ---- Scanning ------------------------------------------------------------------------------------
 
@@ -407,8 +697,6 @@ public static class Hyperlanes
 
     // ---- Daily ----------------------------------------------------------------------------------------
 
-    static float[] presence = new float[0];
-
     /// CoreSystemsTicker, every frame with the game days that passed.
     public static void Tick(float dtDays)
     {
@@ -432,29 +720,25 @@ public static class Hyperlanes
                 RevealSystem(s.sys, true);
             }
         }
-        Passive(dtDays);
+        RouteResearch.Tick(dtDays);
+        CheckKnown();
     }
 
-    static void Passive(float dtDays)
+    // The set of systems the player knows (visited / owned) changes without a lane being charted; the lane
+    // drawing keys off Version, so bump it when the count of known systems (or the tech) changes. Once a
+    // second of real time; no allocation.
+    static int knownSig = -1;
+    static float knownAt;
+
+    static void CheckKnown()
     {
-        if (lanes.Count == 0 || !FtlRules.PlayerOwns(FtlMethod.Hyperlane)) return;
+        if (Time.unscaledTime < knownAt) return;
+        knownAt = Time.unscaledTime + 1f;
         var g = SystemContext.Galaxy;
-        int n = g.systems.Count;
-        if (presence.Length < n) presence = new float[n];
-        var b = DesignBalance.Current;
-        for (int i = 0; i < n; i++)
-        {
-            var s = g.systems[i];
-            presence[i] = s == null ? 0f : OwnedByPlayer(s) ? b.laneOwnedChancePerDay : s.visited ? b.laneVisitedChancePerDay : 0f;
-        }
-        for (int i = 0; i < lanes.Count; i++)
-        {
-            var l = lanes[i];
-            if (l.a >= n || l.b >= n) continue;
-            float c = Mathf.Max(presence[l.a], presence[l.b]);
-            if (c <= 0f || found.Contains(Key(l.a, l.b))) continue;
-            if (Random.value < c * dtDays) Discover(i, true);
-        }
+        if (g == null || g.systems == null) return;
+        int sig = FtlRules.PlayerOwns(FtlMethod.Hyperlane) ? 1 : 0;
+        for (int i = 0; i < g.systems.Count; i++) if (SystemKnown(g.systems[i])) sig += 2 + i;
+        if (sig != knownSig) { knownSig = sig; Version++; }
     }
 
     static bool OwnedByPlayer(StarSystemData s)
@@ -477,7 +761,8 @@ public static class Hyperlanes
     }
 
     /// After the galaxy and the units are restored (CoreSystems.Apply). An older save has neither list: no
-    /// lanes are charted, and the graph is built from its galaxy on first use.
+    /// lanes are charted, and the graph is built from its galaxy on first use. An older save that charted
+    /// lanes keeps them. Route projects and rivals' lanes come after this (RouteResearch.Import).
     public static void Import(List<int> keys, List<LaneScanDTO> scanList)
     {
         Reset();

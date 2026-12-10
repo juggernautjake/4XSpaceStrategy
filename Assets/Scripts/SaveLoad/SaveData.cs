@@ -120,6 +120,9 @@ public class SaveGame
     /// 2026-12-08 core systems: research pools and focus, hidden techs, ship designs, planet HP, debris,
     /// rival research, empire-creation choices. An older save lacks it and loads with `present == false`.
     public CoreSystemsDTO core = new CoreSystemsDTO();
+    /// 2026-12-10 secret techs v2 (TechDiscovery): per-faction discovery stages, clue hits, met species.
+    /// An older save lacks it and loads empty; the first poll then catches up silently.
+    public SecretDiscoveryDTO secretDiscovery = new SecretDiscoveryDTO();
 
     // Space background settings (kept constant per map).
     public int bgSeed = 12345;

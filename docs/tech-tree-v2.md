@@ -463,6 +463,89 @@ Plus two new keys for the remaining hooks:
   - **Deferred.** It adds a cross-species gate; ship it only after the civ techs are in.
 - **Re-survey finds:** `AnomalyResurvey.AddFind` fires `resurvey:find`. Three finds reveal **SEC_BURIED "Buried Architecture"** (Hidden, Industry, Engineering 220, buildTimeCut +0.05).
 
+### Secret techs v2: discovery
+
+*(2026-12-10, phase A5. Supersedes the "Reveal" column of the §2.3 table where they differ: a secret is no longer one event, it is a short investigation. Code: `Systems/TechContentSecrets.cs` (the routes), `Systems/TechDiscovery.cs` (the state), `UI/ResearchWindowSecrets.cs` (the "?" nodes and Dev view).)*
+
+The owner asked for secrets that show up as question marks or only once found "in the unique way they are meant to be discovered", with clues that hint at what the tech does and what it needs. So each secret is **discovered in stages**, and every stage tells you a little more.
+
+**Stages** (per faction, saved, never go backwards):
+
+| Stage | Reached at | The player sees |
+|---|---|---|
+| Unknown | 0 points | Nothing. |
+| Rumour | 1 point | A violet "?" node (Mystery mode only), named "Unknown", with a cryptic line ("The ruins hum when the tide is in.") and a lead pointing at the next clue. |
+| Fragment | `fragmentAt` points | The "?" gains a badge showing the real tech's glyph, the node is named "Unknown survey technology", and the card says what kind of tech it is and **one** thing it still needs. |
+| Understood | `understoodAt` points **and** every step met | The real node. A **Research** secret is revealed and researched normally (its prerequisites are ordinary techs, so it hangs off the normal tree). An **Instant** secret is granted on the spot: it is standalone, and the discovery was the research. |
+
+Hidden-mode secrets skip the "?" entirely. Nothing shows and nothing is announced until they are understood, and then they arrive as a surprise ("Secret technology mastered").
+
+**Clues and steps.**
+- A clue is an event key with points and a maximum number of hits. Some keys are fired by the game: `ruins:synod`, `derelict:BlackHole`, `deep:IcePlanet`, `kill:species:3`, `quake:Major`, `comet:Technology`, `poi:Monolith`. Others are polled states: `tech:PH_SENS3`, `species:3`, `contact:1`, `colony:VolcanicPlanet`, `building:MagmaForge`, `stage:SEC_VAEL_GLASS:3`.
+- A step is "any one of these clues, completed". Points get a secret to Fragment; steps are the specific deeds it insists on. That is how a route becomes a chain ("find the Vael voice, *and* understand the glass, *and* stand at a door").
+- Every clue has its own journal line when it lands, plus a hint shown before it lands. A secret's card keeps the journal ("Clues found: …") and up to three leads.
+
+**Two kinds.**
+- *Prerequisite secrets* (Research): understood in the field, then researched in the lab once their ordinary prerequisites are done. Examples: SEC_SYNOD after SO_INSTITUTE, SEC_THRESHOLD after PH_FTL_JUMP.
+- *Standalone secrets* (Instant): SEC_VAEL_HEART, SEC_LONGDARK, SEC_MONOLITH, SEC_COMET, SEC_QUAKE, SEC_BURIED. These have no prerequisites and unlock the moment they are understood.
+
+**Making the routes distinct.** No two secrets ask for the same thing:
+- **Chains:** Vael Glass, then the Threshold Engine, then the Heart of the Vael. Bloom Biology feeds Living Armor, and Silent Running feeds Phase Cloaking.
+- **Places:**
+  - The black-hole derelict or any black-hole system (Event Horizon).
+  - The star-hugging derelict (Corona) and the dead-space derelict (Silence).
+  - Lonely asteroids (Long Dark), ocean worlds (Choir) and frozen worlds (Synod).
+- **Combinations of systems:**
+  - Earthquakes plus a Magma Forge (Ashen Court).
+  - Terraforming plus ruins (First Builders).
+  - A Signal or Probe POI plus first contact (The Signal).
+- **Combat and wrecks:**
+  - Destroying ancient hulls (Silence, Iron Prophets).
+  - Studying battle debris (Iron Prophets, Alien Weaponry).
+  - Destroying Cryithn ships (Synod).
+  - Salvage from any rival who knows a secret.
+
+**Race interactions.**
+- Most ruin and anomaly secrets have a *native* species, the people most like the vanished civilisation:
+  - Aquarii: the Sunken Choir and comets.
+  - Pyrothians: the Ashen Court, corona and quakes.
+  - Cryithn: the Pale Synod, Vael Glass and buried architecture.
+  - Sylvans: the Bloom.
+  - Terrans: the First Builders.
+- The native species:
+  - earns **double points** from every clue;
+  - gets its own Rumour line ("…in a key your own people still sing to their young");
+  - usually has a `species:N` shortcut through one step.
+- Civ techs from TechContentSpecies (CR_LENS, AQ_SONAR, PY_FORGE, TR_ARCO …) are extra clues, never the only route.
+- **Pale Synod Cryostasis** is the showcase:
+  - A Cryithn understands it from one Synod ruin (or three frozen-world deep surveys) plus who they are.
+  - Every other race needs the ruin, **three** frozen-world deep surveys, *and* something learned from the Cryithn themselves: meet them, destroy two of their ships, or recover two schematics.
+- Rivals study the secrets of their own people slowly (every 20 game days, a 12% chance of +1 point). When they understand one, they are granted it once they hold its prerequisites.
+- After that the player can pick it up second-hand:
+  - `rival:<id>`: a rumour, once you have met that people.
+  - `salvage:<id>`: wreckage of their ships carries a working piece.
+
+**Constraints kept.**
+- Ores are off, so no route needs an ore. Every step has a landable key for every species without rival help (the audit checks this).
+- Effects are modest, real `Tech` fields read by existing systems:
+  - `ftlChargeCut` (FtlRules)
+  - `quakeDamageCut` (EarthquakeManager)
+  - `buildingBoost`, `popGrowth`, `waterNeedCut`
+  - sensors, range, survey, build cuts
+- Ids and clue keys are saved, so they are append-only. The save stores hits by clue **key**, so adding clues later never shifts a count.
+- The seven older HID techs join the same stages. Their old reveal rules still work: the `revealed:<id>` clue follows `TechManager.IsRevealed`. They gain rumours and, where the doc asked, a field route:
+  - HID_CRYSTAL: an Unidentified Ore anomaly.
+  - HID_LIVING: Bloom Biology.
+  - HID_STEALTH: Silent Running.
+
+**No leaks.**
+- A "?" never shows its name, effect or prerequisites: it draws no links, its tooltip is the rumour and leads only, and it cannot be queued or planned.
+- A tech whose prerequisite is unrevealed still says "an undiscovered technology".
+
+**Dev Mode** (top-right of the research tree, view only; your species never changes):
+- **Tree as: <race>** cycles the five species' civ techs onto the tree, following the ship designer's "Design as". Dev Mode already lets you queue anything on the tree, so researching one there is a dev-only grant to your own empire.
+- **Secrets: shown in full / as discovered.** "Shown" (the default, and the old Dev behaviour) puts every secret on the tree. Its card then shows the whole route (every clue key, its points and hits, every step) and a **Dev: advance discovery one stage** button. "As discovered" shows exactly what a player would see.
+
 ### 2.4 Civ-specific techs
 
 **Data:** `Tech.species` (int, −1 = everyone, else the SpeciesDatabase index). Gates:
@@ -758,7 +841,7 @@ Prerequisites:
 | **A2 Tree cleanup** | Twin merges (§2.6), W2/W5 rework, renames, unlock-text fixes, `CatalogueTechFor` additions (Explorer, Miner, Hauler), doctrine exclusive group, thin descriptions rewritten, the new general techs of §2.5, constellation tags. | Systems/TechContent.cs, Systems/Tech.cs (node data only) | Rival AI score shifts; rerun `tools/check-*.mjs`; recheck `build-placement-audit.mjs` (reads TechContent ids). |
 | **A3 Effect wiring** | New hooks: building boost (SurfaceOutput), PopGrowthMult (Population / CityGrowth), AffinityBonus (Habitability.Rate), WaterNeedCut (WaterSupply), FtlChargeCut (FtlRules: **after** the FTL reviewer), QuakeDamageCut (EarthquakeManager), ion vsShields (CombatManager / Shields), stealth → Visibility, W4 PD vs squadrons. | Systems/SurfaceBuildManager or WorldEconomy, Population, Habitability, WaterSupply, FtlRules, EarthquakeManager, CombatManager, Shields, Visibility | Each hook is one multiply in one place. Habitability affects colonisation balance, so cap affinity bonuses at +0.2. |
 | **A4 Civ techs** | `Systems/TechContentSpecies.cs` (39 techs) and the one-line call from TechContent.AddTo. | new file, TechContent.cs (1 line) | Rivals by species; test each species start. |
-| **A5 Secret techs** | `Systems/TechContentSecrets.cs` (18 + re-keyed HID_*). `Systems/TechDiscovery.cs` (Fire / Count, saved). One-line calls in: AnomalyWindow.StudyDerelict, ResearchTaskManager.Complete, AncientClues.RevealIndex, CometManager.Study, UnitManager.CompleteDeep, AnomalyResurvey.AddFind, EarthquakeManager.Strike, DebrisManager.Complete. `PointOfInterest.civ` + POIGenerator + load fallback from the title. SaveData: TechDiscovery counts. | new files, plus 8 one-liners, Data/PointOfInterest.cs, Generation/POIGenerator.cs, SaveLoad/SaveData.cs | SaveData.cs is in the modified list: merge carefully. The leak checks of §2.3 are the acceptance test. |
+| **A5 Secret techs** (done 2026-12-10: staged discovery, see "Secret techs v2: discovery"; 19 SEC + 7 HID routes, 7 event hooks, the poll in CoreSystemsTicker, `SaveGame.secretDiscovery`, "?" nodes and the Dev "Tree as" / "Secrets" switches in UI/ResearchWindowSecrets.cs. The civ name is parsed from the ruin title, so `PointOfInterest.civ` was not needed) | `Systems/TechContentSecrets.cs` (18 + re-keyed HID_*). `Systems/TechDiscovery.cs` (Fire / Count, saved). One-line calls in: AnomalyWindow.StudyDerelict, ResearchTaskManager.Complete, AncientClues.RevealIndex, CometManager.Study, UnitManager.CompleteDeep, AnomalyResurvey.AddFind, EarthquakeManager.Strike, DebrisManager.Complete. `PointOfInterest.civ` + POIGenerator + load fallback from the title. SaveData: TechDiscovery counts. | new files, plus 8 one-liners, Data/PointOfInterest.cs, Generation/POIGenerator.cs, SaveLoad/SaveData.cs | SaveData.cs is in the modified list: merge carefully. The leak checks of §2.3 are the acceptance test. |
 | **A6 Icons** | Rule reorder (FTL and precursor before " drive"), new rules (freight, ftl, self-sufficient, lumen), `Tech.icon` / `badge` overrides, new glyphs (Wave, Magma, Snowflake, Tree, Sol, Question, Sigil), doctrine badges. Mirror everything in the JS preview; render the contact sheet and review it. | UI/TechIcons.cs, tools/tech-icons-preview.mjs | Keep the C# and JS in lockstep (same order). |
 | **A7 Layout v2** | Constellation-cluster layout (§2.1), sector sizing, anchors, semantic zoom, fit-all, MinZoom 0.35, cluster titles. | UI/ResearchWindow.cs | Build on the Research Plan's dashed path and badges (they read node positions). Performance: the layout runs on rebuild only. |
 | **A8 States + why panel + secrets UI** | §2.2 visuals (check mark, padlock, coin, mystery "?"), why block with jump chips, mystery click panel, reveal animation, "requirement met" ping. | UI/ResearchWindow.cs, UI/TechIcons.cs (check, padlock, coin sprites) | No leaks (§2.3). |

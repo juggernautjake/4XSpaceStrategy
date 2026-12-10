@@ -194,6 +194,7 @@ public static class DebrisManager
             body = $"+{bal.debrisResearchPoints} {pool} research from technology we already know.";
         }
         NotificationManager.Instance?.Push($"Debris studied: {f.source}", body, null, NotifKind.Research);
+        TechDiscovery.OnDebrisStudied(f);   // secret-tech clues (debris:<techId>)
         if (f.visual != null) Object.Destroy(f.visual);
         fields.Remove(f);
     }

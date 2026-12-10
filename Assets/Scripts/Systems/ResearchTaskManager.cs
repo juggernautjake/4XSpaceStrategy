@@ -100,6 +100,7 @@ public class ResearchTaskManager : MonoBehaviour
         var poi = t.poi;
         var body = t.body;
         poi.explored = true;
+        TechDiscovery.OnSiteStudied(poi, body);   // secret-tech clues (ruins:<civ>, poi:<Kind>)
 
         string extra = "";
         if (poi.relatedOre != OreType.None)

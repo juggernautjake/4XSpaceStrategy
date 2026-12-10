@@ -27,6 +27,7 @@ public static class CoreSystems
         FogOwnerRings.Reset();
         OrbitalStructures.Reset();    // placed structures and construction sites (2026-12-10)
         Hyperlanes.Reset();           // charted hyperlanes and lane scans (2026-12-10, FTL)
+        TechDiscovery.Reset();        // secret-tech discovery stages and clues (2026-12-10, tech tree v2 A5)
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -48,6 +49,7 @@ public static class CoreSystems
             orbital = OrbitalStructures.Export(),
             lanesFound = Hyperlanes.ExportFound(),
             laneScans = Hyperlanes.ExportScans(),
+            routes = RouteResearch.Export(),
         };
         foreach (var v in ResearchManager.ExportPools()) d.researchPools.Add(v);
         foreach (var v in ResearchManager.ExportFocus()) d.researchFocus.Add(v);
@@ -71,6 +73,8 @@ public static class CoreSystems
         // Charted hyperlanes (2026-12-10). Older saves: none charted; the lane graph itself is rebuilt
         // from the galaxy seed, so every save has one.
         Hyperlanes.Import(d != null ? d.lanesFound : null, d != null ? d.laneScans : null);
+        // Route research under way and rivals' charted lanes (2026-12-10). Older saves: none.
+        RouteResearch.Import(d != null ? d.routes : null);
         if (d == null || !d.present)
         {
             // A save from before the core systems: forget the last session's hidden-tech state and choices,
@@ -146,6 +150,8 @@ public class CoreSystemsDTO
     /// 2026-12-10 FTL: the player's charted hyperlanes (Hyperlanes.Key) and lane scans under way. Empty in older saves.
     public List<int> lanesFound = new List<int>();
     public List<LaneScanDTO> laneScans = new List<LaneScanDTO>();
+    /// 2026-12-10 route research (RouteResearch): projects, waiting orders, rivals' lanes. Empty in older saves.
+    public RouteResearchDTO routes = new RouteResearchDTO();
 }
 
 // ============================================================================================
@@ -227,7 +233,7 @@ public class CoreSystemsTicker : MonoBehaviour
     {
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
         FtlVisuals.Ensure();   // hyperlanes, charge rings, jump flashes (2026-12-10)
-        Hyperlanes.ChartHomeIfBlind();   // a Hyperlane start knows its home system's lanes (once per new game / load)
+        HyperlaneRouteUI.Ensure();   // "?" lane markers + the route-research panel (2026-12-10)
         double now = GameCalendar.TotalDays;
         if (lastDay < 0 || now < lastDay) { lastDay = now; return; }
         float dt = Mathf.Min((float)(now - lastDay), MaxStepDays);
@@ -236,6 +242,8 @@ public class CoreSystemsTicker : MonoBehaviour
         // Reveals are cheap lambdas, but there are a dozen of them: four times a second is plenty.
         revealIn -= Time.unscaledDeltaTime;
         if (revealIn <= 0f) { revealIn = 0.25f; TechManager.CheckReveals(); }
+        // Secret-tech discovery: polled clues every two real seconds (also while paused), rival study by days.
+        TechDiscovery.Tick(dt);
 
         if (dt <= 0f) return;
         PlanetHealth.Tick(dt);

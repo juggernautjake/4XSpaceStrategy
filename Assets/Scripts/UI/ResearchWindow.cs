@@ -18,7 +18,7 @@ using TMPro;
 // It is a pannable (drag) / zoomable (wheel) canvas. Nodes are built once per open and again only when the
 // tree's shape or colours change (researched set, reveals, Dev Mode); everything that ticks — availability,
 // queue position, progress, "how long at current income" — is refreshed in place four times a second.
-public class ResearchWindow : MonoBehaviour
+public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets.cs (secret techs, Dev tree view)
 {
     public static ResearchWindow Instance;
 
@@ -54,7 +54,7 @@ public class ResearchWindow : MonoBehaviour
     string selectedId;
     string lastClickId; float lastClickTime;
 
-    enum NodeState { None, Locked, Reachable, Available, Queued, Researching, Done }
+    enum NodeState { None, Locked, Reachable, Available, Queued, Researching, Done, Mystery }
 
     // One technology placed on the tree, and the bits of its node that change without a rebuild.
     class TreeNode
@@ -80,6 +80,11 @@ public class ResearchWindow : MonoBehaviour
         public ResearchOrder order;           // set by RefreshNodes while queued / researching
         public float scale = 1f, scaleTarget = 1f, alphaTarget = 1f;
         public bool iconReady;                // false while TechIcons is still drawing its emblem
+        // Secret techs v2 (ResearchWindowSecrets): a "?" node — a secret at Rumour / Fragment. It wears iconTech's
+        // emblem (a "?"), shows no links, and can only be selected. minDepth = the ring a parentless secret sits on.
+        public bool mystery;
+        public Tech iconTech;
+        public int minDepth = 1;
     }
 
     // A prerequisite link (src null = from the Starting Tech circle): a thin line, and over it a
@@ -283,6 +288,8 @@ public class ResearchWindow : MonoBehaviour
         var rrt = recentre.GetComponent<RectTransform>();
         rrt.anchorMin = rrt.anchorMax = new Vector2(1, 1); rrt.pivot = new Vector2(1, 1);
         rrt.sizeDelta = new Vector2(110f, 26f); rrt.anchoredPosition = new Vector2(-8f, -8f);
+
+        BuildDevOverlay(bg.transform);   // Dev Mode: "Tree as: <race>" and "Secrets: shown" (ResearchWindowSecrets)
     }
 
     // 2026-12-09 ("Research page does not open upon clicking it"): if the window failed to build, or its
@@ -348,6 +355,7 @@ public class ResearchWindow : MonoBehaviour
         var sb = new System.Text.StringBuilder();
         sb.Append(GameMode.DevMode ? 'D' : '-').Append(AncientsUnlocked() ? 'A' : '-')
           .Append(TechManager.RevealedCount).Append('|');
+        AppendSecretSignature(sb);   // discovery stages, the Dev "Tree as" race and "show secrets" switch
         foreach (var t in TechDatabase.All) if (TechManager.IsResearched(t.id)) sb.Append(t.id).Append(',');
         return sb.ToString();
     }
@@ -365,6 +373,7 @@ public class ResearchWindow : MonoBehaviour
         sb.Append(EmpireTech.Level).Append('|').Append(AncientLore.SchematicsFound).Append('|');
         sb.Append(TechManager.TotalCapacity).Append('|');
         sb.Append(TechManager.RevealedCount).Append('|');
+        AppendSecretSignature(sb);
         foreach (ResearchPool rp in System.Enum.GetValues(typeof(ResearchPool)))
             sb.Append(Mathf.RoundToInt(ResearchManager.Focus(rp) * 100f)).Append(',');
         sb.Append('|');
@@ -462,6 +471,7 @@ public class ResearchWindow : MonoBehaviour
 
             UpdateQueueRows();
             UpdateActiveBar();
+            UpdateDevOverlay();
         }
 
         Animate();
@@ -525,9 +535,11 @@ public class ResearchWindow : MonoBehaviour
         var map = new Dictionary<string, TreeNode>();
         foreach (var t in TechDatabase.All)
         {
-            if (!TechManager.IsVisible(t)) continue;
+            // Secret techs v2 / Dev "Tree as": InView replaces TechManager.IsVisible (ResearchWindowSecrets).
+            if (!InView(t, out bool mystery)) continue;
             if (t.branch == TechBranch.Ancients && !ancients) continue;
-            var n = new TreeNode { tech = t };
+            var n = new TreeNode { tech = t, mystery = mystery, minDepth = SecretRing(t) };
+            if (mystery) n.iconTech = MysteryIcon(t);
             nodes.Add(n); map[t.id] = n;
         }
         foreach (var n in nodes)
@@ -602,13 +614,15 @@ public class ResearchWindow : MonoBehaviour
             prevR = r;
         }
         treeRadius = Mathf.Max(400f, prevR);
+        // A "?" sits where its prerequisites put it, but must not point at them: no links in, none out.
+        foreach (var n in nodes) if (n.mystery) n.parents.Clear();
     }
 
     static int DepthOf(TreeNode n, HashSet<TreeNode> visiting)
     {
         if (n.depth > 0) return n.depth;
         if (!visiting.Add(n)) return 1;   // a prerequisite cycle would be a data bug; don't recurse forever
-        int d = 1;
+        int d = n.parents.Count == 0 ? Mathf.Max(1, n.minDepth) : 1;
         foreach (var p in n.parents) d = Mathf.Max(d, DepthOf(p, visiting) + 1);
         visiting.Remove(n);
         n.depth = d;
@@ -739,6 +753,7 @@ public class ResearchWindow : MonoBehaviour
             foreach (var n in nodes) if (n.done && !lastDone.Contains(n.tech.id)) SpawnBurst(n);
         lastDone.Clear();
         foreach (var n in nodes) if (n.done) lastDone.Add(n.tech.id);
+        SecretBursts();   // a secret that just appeared (or became understood) flares once
         burstReady = true;
 
         RefreshNodes();
@@ -918,13 +933,14 @@ public class ResearchWindow : MonoBehaviour
         {
             var pc = PoolColor(n.tech.Pool);
             bool done = TechManager.IsResearched(n.tech.id);
+            if (n.mystery) continue;          // a "?" has no visible links
             if (n.parents.Count == 0)
             {
                 AddLink(layer, flowLayer, null, n, n.pos.normalized * (CenterRadius + 14f), true, done, pc);
                 continue;
             }
             foreach (var p in n.parents)
-                AddLink(layer, flowLayer, p, n, p.pos, TechManager.IsResearched(p.tech.id), done, pc);
+                if (!p.mystery) AddLink(layer, flowLayer, p, n, p.pos, TechManager.IsResearched(p.tech.id), done, pc);
         }
     }
 
@@ -993,7 +1009,7 @@ public class ResearchWindow : MonoBehaviour
         n.select = Img(h, "Selected", TechIcons.Ring, new Color(1f, 1f, 1f, 0.85f), RingSize + 12f);
         n.select.enabled = false;
 
-        var sp = TechIcons.Get(t);
+        var sp = TechIcons.Get(n.mystery ? n.iconTech : t);
         n.iconReady = sp != null;
         n.icon = Img(h, "Icon", n.iconReady ? sp : TechIcons.Disc, n.iconReady ? Color.white : IconWaiting, IconSize);
         if (!n.iconReady) waitingIcons.Add(n);
@@ -1006,7 +1022,8 @@ public class ResearchWindow : MonoBehaviour
         btn.onClick.AddListener(() => OnNodeClicked(id));
         var tip = n.icon.gameObject.AddComponent<LiveHoverTip>();
         var tipTech = t;
-        tip.text = () => NodeTooltip(tipTech);
+        if (n.mystery) tip.text = () => MysteryTooltip(tipTech);
+        else tip.text = () => NodeTooltip(tipTech);
         var hov = n.icon.gameObject.AddComponent<TreeNodeHover>();
         var node = n;
         hov.onEnter = () => SetHovered(node, true);
@@ -1033,7 +1050,7 @@ public class ResearchWindow : MonoBehaviour
         n.planBadge.gameObject.SetActive(false);
         n.planPos = -1;
 
-        n.nameText = UIFactory.Text(h, t.name, 11, NodeGreyText, TextAlignmentOptions.Top);
+        n.nameText = UIFactory.Text(h, n.mystery ? MysteryName(t) : t.name, 11, NodeGreyText, TextAlignmentOptions.Top);
         n.nameText.enableAutoSizing = true; n.nameText.fontSizeMin = 8; n.nameText.fontSizeMax = 11;
         n.nameText.overflowMode = TextOverflowModes.Ellipsis;
         var nrt = n.nameText.rectTransform;
@@ -1168,6 +1185,7 @@ public class ResearchWindow : MonoBehaviour
         {
             if (n.holder == null) continue;
             var t = n.tech;
+            if (n.mystery) { RefreshMystery(n); continue; }
             var order = n.done ? null : TechManager.Find(t.id);
             n.order = order;
             NodeState st;
@@ -1224,6 +1242,7 @@ public class ResearchWindow : MonoBehaviour
     void ApplyState(TreeNode n, NodeState st)
     {
         n.state = st;
+        if (st == NodeState.Mystery) { ApplyMystery(n); return; }
         var pc = PoolColor(n.tech.Pool);
 
         bool glowOn = st == NodeState.Available || st == NodeState.Researching || st == NodeState.Done || st == NodeState.Queued;
@@ -1392,11 +1411,11 @@ public class ResearchWindow : MonoBehaviour
             {
                 var wn = waitingIcons[i];
                 if (wn.icon == null) { waitingIcons.RemoveAt(i); continue; }
-                var wsp = TechIcons.Get(wn.tech);
+                var wsp = TechIcons.Get(wn.mystery ? wn.iconTech : wn.tech);
                 if (wsp == null) continue;
                 wn.icon.sprite = wsp;
                 wn.iconReady = true;
-                wn.icon.color = IconTint(wn.state);
+                wn.icon.color = wn.state == NodeState.Mystery ? MysteryTint : IconTint(wn.state);
                 waitingIcons.RemoveAt(i);
             }
         }
@@ -1753,6 +1772,7 @@ public class ResearchWindow : MonoBehaviour
     // (with its missing prerequisite path). A second use takes it back off the queue or the plan.
     void ToggleQueue(string id)
     {
+        if (IsMysteryNode(id)) return;   // a "?" can be looked at, not bought or planned
         var tq = TechDatabase.Get(id);
         string qmsg = null;
         if (TechManager.IsQueued(id)) TechManager.RemoveFromQueue(TechManager.QueuePosition(id));
@@ -1767,6 +1787,7 @@ public class ResearchWindow : MonoBehaviour
     // Shift+click: the plan only — add it (with its path) or take it off.
     void TogglePlan(string id)
     {
+        if (IsMysteryNode(id)) return;
         string pmsg;
         if (TechManager.IsPlanned(id)) TechManager.RemovePlanned(id, out pmsg);
         else if (TechManager.IsQueued(id)) pmsg = "Already in the research queue.";
@@ -1796,7 +1817,9 @@ public class ResearchWindow : MonoBehaviour
         var fit = card.gameObject.AddComponent<ContentSizeFitter>(); fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         var t = TechDatabase.Get(selectedId);
-        if (t == null || !TechManager.IsVisible(t))
+        bool shown = InView(t, out bool selMystery);
+        if (shown && selMystery) { BuildMysteryCard(card.transform, t); return; }
+        if (t == null || !shown)
         {
             UIFactory.WrapText(card.transform, "<b>SELECTED TECHNOLOGY</b>", UITheme.SmallSize, UITheme.Accent);
             UIFactory.WrapText(card.transform,
@@ -1831,9 +1854,10 @@ public class ResearchWindow : MonoBehaviour
         string eff = EffectSummary(t);
         if (!string.IsNullOrEmpty(eff)) UIFactory.WrapText(card.transform, $"<color=#8FD0FF>Effects:</color> {eff}", UITheme.SmallSize, UITheme.Text);
         if (!string.IsNullOrEmpty(t.unlockNote)) UIFactory.WrapText(card.transform, $"<color=#C9A94D>{t.unlockNote}</color>", UITheme.SmallSize, UITheme.SubText);
-        if (t.hidden)
+        if (t.hidden && !TechDiscovery.IsTracked(t.id))
             UIFactory.WrapText(card.transform, "<color=#D58CFF>Rare discovery</color>" +
                 (string.IsNullOrEmpty(t.revealHint) ? "" : " — " + t.revealHint), UITheme.SmallSize, UITheme.SubText);
+        BuildSecretBlock(card.transform, t);   // secret techs v2: how it was discovered (and, in Dev, the route)
 
         var twin = TechDatabase.Get(TechContent.TwinOf(t.id));
         if (twin != null)
@@ -2455,6 +2479,14 @@ public class ResearchWindow : MonoBehaviour
         if (t.shareBonus != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{t.shareBonus * 100f:F0}% shared between connected cities");
         if (t.sensorRange != 0f) p.Add($"{phy}+{t.sensorRange * 100f:F0}% sensor range");
         if (t.fleetLogistics != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+Fleet Logistics level");
+        // Tech tree v2 effects (A3 / A4 / A5).
+        if (t.popGrowth != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Population)}+{t.popGrowth * 100f:F0}% population growth");
+        if (t.satisfaction != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Population)}+{t.satisfaction * 100f:F0} satisfaction");
+        if (t.waterNeedCut != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Water)}-{t.waterNeedCut * 100f:F0}% drinking-water need");
+        if (t.ftlChargeCut != 0f) p.Add($"{phy}-{t.ftlChargeCut * 100f:F0}% FTL charge time");
+        if (t.quakeDamageCut != 0f) p.Add($"{ind}-{t.quakeDamageCut * 100f:F0}% earthquake damage");
+        if (t.buildingBoost.mult > 0f && t.buildingBoost.mult != 1f)
+            p.Add($"{ind}{SurfaceBuildingName(t.buildingBoost.type)} +{(t.buildingBoost.mult - 1f) * 100f:F0}% output");
         string ftlTier = FtlRules.TechSummary(t);   // "FTL II · jump range 4,500 · transit ×2" (2026-12-10)
         if (ftlTier != null) p.Add($"{phy}{ftlTier}");
         return string.Join(" · ", p);

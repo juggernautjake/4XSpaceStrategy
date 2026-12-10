@@ -162,6 +162,7 @@ public class CometManager : MonoBehaviour
     {
         if (c == null || c.studied) return;
         c.studied = true;
+        TechDiscovery.OnCometStudied(c);   // secret-tech clues (comet:<Payload>)
 
         switch (c.payload)
         {

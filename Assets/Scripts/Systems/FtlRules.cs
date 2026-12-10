@@ -10,7 +10,8 @@ using UnityEngine;
 // drastically slower outside a system (FtlTravel.SublightDays). FTL methods are faster ways across:
 //
 //   Hyperlane  (PH_FTL_LANE)  — a HYPER DRIVE along charted hyperlanes only (Hyperlanes.cs: a fixed lane
-//                               graph between nearby stars, hidden until scanned or found over time)
+//                               graph between nearby stars; each route must be researched (RouteResearch)
+//                               or scanned by Survey Scopes before it can be used)
 //   Jump       (PH_FTL_JUMP)  — a JUMP DRIVE: charge, then teleport to any point within jump range
 //   Warp       (PH_FTL_WARP)  — WARP COILS: charge (bigger cores charge faster), then a very fast straight
 //                               line that cannot change course until it drops out
@@ -458,7 +459,7 @@ public static class FtlRules
             return $"{TierName(lvl)} · drive rating x{RatingMult(lvl):0.##} · jump reach {RangeText(BaseRange(lvl))} · charge x{ChargeMult(lvl):0.##} · lane / warp speed x{SpeedMult(lvl):0.##}";
         switch (MethodOfTech(t.id))
         {
-            case FtlMethod.Hyperlane: return $"Hyperlanes: {b.laneSpeed:0} units/day along charted lanes · scan for lanes with Survey Scopes";
+            case FtlMethod.Hyperlane: return $"Hyperlanes: {b.laneSpeed:0} units/day along charted lanes · research each route (or scan with Survey Scopes) before using it";
             case FtlMethod.Jump: return $"Jump: charge {b.jumpChargeDays:0.#} days, teleport up to {RangeText(BaseRange(1))} units";
             case FtlMethod.Warp: return $"Warp: charge {b.warpChargeDays:0.#} days (less with bigger cores), {b.warpSpeed:0} units/day straight line";
             case FtlMethod.Wormhole: return "Wormholes: instant between your Wormhole Gates (built by Construction Ships)";
@@ -498,7 +499,7 @@ public static class FtlRules
             return;
         }
         var m = MethodOfTech(t.id);
-        string how = m == FtlMethod.Hyperlane ? "Ships with a Hyper Drive travel charted hyperlanes. Science Ships with Survey Scopes can scan a system for its lanes; your systems reveal theirs over time."
+        string how = m == FtlMethod.Hyperlane ? "Lanes out of the systems you know now show as uncharted (?). Research a route before using it: order ships along it, or click its ?. Science Ships with Survey Scopes chart a system's lanes faster. Ships with a Hyper Drive travel charted hyperlanes."
                    : m == FtlMethod.Jump ? "Ships with a Jump Drive charge, then teleport to any point within range."
                    : m == FtlMethod.Warp ? "Ships with Warp Coils charge, then cross in a fast straight line. Bigger coil cores charge faster."
                    : m == FtlMethod.Wormhole ? "Construction Ships can build Wormhole Gates."

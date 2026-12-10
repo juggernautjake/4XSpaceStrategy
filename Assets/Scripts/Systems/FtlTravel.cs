@@ -119,10 +119,10 @@ public static class FtlTravel
                 if (fromSys == null) { if (explain) why = "hyperlanes start at a star — this ship is in open space"; return false; }
                 if (toSys == null) { if (explain) why = "hyperlanes end at a star — that is open space"; return false; }
                 if (fromSys == toSys) { if (explain) why = "already in that system"; return false; }
-                bool all = u.owner != FactionManager.Player;
-                if (!Hyperlanes.Route(Hyperlanes.IndexOf(fromSys), Hyperlanes.IndexOf(toSys), all, scratchRoute))
+                // Only lanes the OWNER has charted (route research or a Survey Scope scan; rivals their own).
+                if (!Hyperlanes.Route(Hyperlanes.IndexOf(fromSys), Hyperlanes.IndexOf(toSys), u.owner, scratchRoute))
                 {
-                    if (explain) why = $"no charted hyperlane route to {toSys.name} — scan for lanes with Survey Scopes";
+                    if (explain) why = $"no charted hyperlane route to {toSys.name} — research the route, or scan with Survey Scopes";
                     return false;
                 }
                 days = LaneRouteDays(u, eff, speed, from, to, fromSys, scratchRoute);
@@ -400,7 +400,7 @@ public static class FtlTravel
         var fromSys = ShipRoster.SystemAt(from);
         var toSys = ShipRoster.SystemAt(to);
         if (fromSys == null || toSys == null) return false;
-        if (!Hyperlanes.Route(Hyperlanes.IndexOf(fromSys), Hyperlanes.IndexOf(toSys), u.owner != FactionManager.Player, u.ftlRoute) || u.ftlRoute.Count == 0)
+        if (!Hyperlanes.Route(Hyperlanes.IndexOf(fromSys), Hyperlanes.IndexOf(toSys), u.owner, u.ftlRoute) || u.ftlRoute.Count == 0)
         { u.ftlRoute.Clear(); return false; }
         var next = Hyperlanes.SystemAtIndex(u.ftlRoute[0]);
         Vector3 gate = Hyperlanes.Gate(fromSys, next);
@@ -410,7 +410,26 @@ public static class FtlTravel
         u.ftlDest = to;
         u.ftlFromSys = Hyperlanes.IndexOf(fromSys);
         u.ftlDropOut = false;
+        FtlVisuals.RouteOrdered(u);   // a soft highlight sweeps along the route, lane by lane
         return true;
+    }
+
+    /// Where a travelling ship is at eased progress `t` of its current leg: on the lane's drawn CURVE while in a
+    /// hyperlane (Hyperlanes.LanePoint — the leg runs anchor to anchor, the curve's own ends), else the straight
+    /// line. The leg's duration stays the straight distance, so ETAs and costs are unchanged.
+    public static Vector3 TravelPoint(Unit u, float t)
+    {
+        if (u.ftlPhase == PhaseTransit && u.ftlMode == (int)FtlMethod.Hyperlane && u.ftlRoute.Count > 0)
+        {
+            int lane = Hyperlanes.LaneBetween(u.ftlFromSys, u.ftlRoute[0]);
+            if (lane >= 0)
+            {
+                // A save from before the curves may have a leg that doesn't start on this lane's anchor: straight.
+                Vector3 a = Hyperlanes.LanePoint(lane, u.ftlFromSys, 0f);
+                if ((a - u.travelFrom).sqrMagnitude < 1f) return Hyperlanes.LanePoint(lane, u.ftlFromSys, t);
+            }
+        }
+        return Vector3.Lerp(u.travelFrom, u.travelTo, t);
     }
 
     // ---- Legs ending ----------------------------------------------------------------------------------
@@ -472,14 +491,14 @@ public static class FtlTravel
         {
             // At the departure gate: into the lane (committed until the far end).
             Vector3 arrive = Hyperlanes.Gate(next, cur);
-            FtlVisuals.Flash(here, FtlVisuals.LaneColour, u);
+            FtlVisuals.Flare(here, FtlVisuals.LaneColour, u);
             StartLeg(u, here, arrive, Vector3.Distance(here, arrive) / lv, PhaseTransit);
             return LegContinue;
         }
         // Out of the lane, inside `next`.
         u.ftlRoute.RemoveAt(0);
         u.ftlFromSys = Hyperlanes.IndexOf(next);
-        FtlVisuals.Flash(here, FtlVisuals.LaneColour, u);
+        FtlVisuals.Flare(here, FtlVisuals.LaneColour, u);   // a tiny flare at the exit gate; the comet fades
         if (u.ftlDropOut || u.ftlRoute.Count == 0) { Clear(u); return LegPark; }
         // Through this system's junction to the next departure gate, at lane speed.
         var after = Hyperlanes.SystemAtIndex(u.ftlRoute[0]);

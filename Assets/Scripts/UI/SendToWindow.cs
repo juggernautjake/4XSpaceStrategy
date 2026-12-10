@@ -200,7 +200,10 @@ public class SendToWindow : MonoBehaviour
         List<FtlTravel.Choice> ways = null;
         if (UnitManager.Instance != null && Interstellar(pending))
             ways = FtlTravel.Choices(fleet, UnitManager.Instance.WorldPos(pending));
-        int extra = ways != null ? ways.Count * 30 + 22 : 0;
+        // An uncharted hyperlane route can be researched from here too (RouteResearch, 2026-12-10).
+        var routeOffer = ways != null ? RouteResearch.OfferFor(fleet, UnitManager.Instance.WorldPos(pending)) : null;
+        bool routeBtn = routeOffer != null && !routeOffer.tooFar && routeOffer.anyDrive;
+        int extra = ways != null ? ways.Count * 30 + 22 + (routeBtn ? 30 : 0) : 0;
         UIFactory.AddLayout(card.gameObject, 108 + extra, 108 + extra);
         confirmRow = card.gameObject;
 
@@ -222,6 +225,18 @@ public class SendToWindow : MonoBehaviour
         if (ways == null) return;
         var waysHead = UIFactory.Text(card.transform, "Or choose how to cross:", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
         UIFactory.AddLayout(waysHead.gameObject, 18);
+        if (routeBtn)
+        {
+            var offer = routeOffer;
+            var target = pending;
+            string what = offer.newLanes > 0 ? $"{offer.cost:0} RP, about {GameCalendar.Duration(offer.etaDays)}" : $"under way, about {GameCalendar.Duration(offer.etaDays)}";
+            UIFactory.Button(card.transform, $"Research route ({what}); ships wait, then go", () =>
+            {
+                if (UnitManager.Instance != null && target != null)
+                    RouteResearch.Request(offer, new List<Unit>(fleet), target, UnitManager.Instance.WorldPos(target), false, true);
+                Hide();
+            }, 26);
+        }
         foreach (var w in ways)
         {
             if (w.able == 0)

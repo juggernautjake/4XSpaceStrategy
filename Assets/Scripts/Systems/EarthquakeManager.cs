@@ -199,6 +199,7 @@ public class EarthquakeManager : MonoBehaviour
 
     void Strike(CelestialBody b, Severity severity)
     {
+        TechDiscovery.OnQuake(b, severity.ToString());   // secret-tech clues (quake:<Severity>), player worlds only
         int w = b.surface.width, h = b.surface.height;
 
         // ---- THE EPICENTRE: the most dangerous ground someone has built on ----

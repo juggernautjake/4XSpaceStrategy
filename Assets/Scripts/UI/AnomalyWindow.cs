@@ -163,6 +163,7 @@ public class AnomalyWindow : MonoBehaviour
         var d = _derelict;
         if (d == null || d.studied || EmpireTech.Level < DerelictStudyLevel) return;
         d.studied = true;
+        TechDiscovery.OnDerelictStudied(d);   // secret-tech clues (derelict:<Orbit>, derelict:vael)
 
         if (d.clueIndex >= 0)
         {

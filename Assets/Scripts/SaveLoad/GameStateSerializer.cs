@@ -77,6 +77,7 @@ public static class GameStateSerializer
         game.squadronOrders = Squadrons.Export();
         game.fleets = Fleets.Export();
         game.factionAI = FactionAI.ToDTOs();   // rival civilisations' races + personalities (their worlds save via body ownerId)
+        game.secretDiscovery = TechDiscovery.Export();   // secret-tech discovery stages (tech tree v2 A5)
         game.core = CoreSystems.Capture();     // 2026-12-08 core systems (see CoreSystems.cs)
 
         int bodyCount = 0;
@@ -495,6 +496,7 @@ public static class GameStateSerializer
         TechManager.ImportQueue(game.researchQueue, game.researchPaused);
         // After research, the galaxy and the units: hidden techs, designs, planet HP, debris, rivals' research.
         CoreSystems.Apply(game.core);
+        TechDiscovery.Import(game.secretDiscovery);   // after rivals' research and the hidden-tech reveals
         // The research plan last: its pruning reads the researched set, the queue, reveals and schematics.
         TechManager.ImportPlan(game.researchPlan);
         GameConfig.SetOrganicCityGrowth(game.organicCityGrowth);

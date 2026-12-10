@@ -1860,7 +1860,28 @@ Replaced the old per-Farm `Kind.Mover` (a bounding-box ping-pong that ran off no
   longest visible prerequisite chain (no prereq = ring 1, joined to the centre); ring by ring each node wants the
   circular mean angle of its parents; ring radius = max(last + `RingGap`, room for the most crowded wedge at
   `NodeSpacing`); prereqs from exactly two pools → the node sits on that boundary line (`SlotOf`); wedge nodes are
-  spread by a cluster-merge pass (`Spread`). Hidden techs/Ancients filtered exactly as before.
+  spread by a cluster-merge pass (`Spread`). Ancients filtered as before; visibility is `InView`
+  (UI/ResearchWindowSecrets.cs, a `partial` of this class) instead of `TechManager.IsVisible`.
+- **Secret techs and the Dev tree view (2026-12-10, A5; `UI/ResearchWindowSecrets.cs`).**
+  - **"?" nodes:**
+    - A Mystery secret at Rumour or Fragment is a `TreeNode.mystery` node with `NodeState.Mystery`: a violet hexagon,
+      italic "Unknown" / "Unknown <kind>".
+    - Its emblem `iconTech` is a stand-in Tech (icon Question; at Fragment the badge is the real glyph), cached per
+      pool, tier and badge.
+    - It is laid out by its real parents, which are then cleared: no links in or out.
+    - Parentless secrets sit on `SecretDef.ring` (`TreeNode.minDepth`).
+    - Clicking only selects it; `ToggleQueue` and `TogglePlan` refuse.
+    - The tooltip shows the rumour and leads. The card (`BuildMysteryCard`) shows the stage and points, the rumour, the
+      kind and one requirement (Fragment), the clue journal and the leads.
+  - **Understood secrets:** the normal card plus `BuildSecretBlock` (unlock type, lore, "How it was found").
+  - **Dev Mode overlay** (top-right under Recentre, shown and hidden with the mode; view only):
+    - "Tree as: <race>" `<` `>` cycles `devViewSpecies`. -1 = yours, like the designer's "Design as". Other species'
+      civ techs are hidden in Dev unless they are the viewed race.
+    - "Secrets: shown in full / as discovered" is `devShowSecrets` (default shown = the old Dev behaviour). Shown adds
+      `TechDiscovery.Route` (every key, points and hits, steps) and a "Dev: advance discovery one stage" button.
+  - **Rebuilds:** both signatures append `TechDiscovery.Version`, the view race, the switch and your species.
+  - **Effects:** `EffectSummary` now also lists popGrowth, satisfaction, water need, FTL charge, quake damage and
+    building boosts.
 - **Nodes (2026-12-09 overhaul):** each tech is its `TechIcons` emblem (56px) inside a state shape — locked = dim
   hexagon outline, reachable-but-unaffordable = dim pool ring, **available = bright ring + pulsing glow**, queued =
   blue ring + numbered badge, researching = radial progress ring (`Image.Type.Filled`) + a spinning comet arc,
@@ -2170,6 +2191,57 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   SY_SEEDPOD +Tree) where a named badge rule or the emblem-as-glyph would hide the species. Audit: scratchpad
   `techaudit/audit.mjs` "A4 SPECIES AUDIT" (explicit species, prefix, foreign prereqs, per-species reachability, block
   species = tech species, TechHooks ids, per-tech table).
+- **Secret techs v2: staged discovery (2026-12-10, tech tree v2 phase A5; docs/tech-tree-v2.md "Secret techs v2:
+  discovery").**
+  - **Files:**
+    - `Systems/TechContentSecrets.cs` holds:
+      - the 19 SEC_ nodes (`TechBranch.Hidden`, `Tech.hiddenMode` Mystery or Hidden, registered by one
+        `TechContentSecrets.AddTo(_all)` line after `TechContent.AddTo` in `TechDatabase.Build`);
+      - a `SecretDef` route per secret plus the 7 HID_ techs. A route has an unlock (`SecretUnlock.Research`: revealed when
+        understood, then researched normally after its ordinary prerequisites; or `Instant`: standalone, granted on the spot),
+        a show mode (Mystery = "?" at Rumour/Fragment; Hidden = nothing until Understood), fragmentAt / understoodAt points,
+        a native species, the kind, rumour, nativeRumour and lore texts, clues `.Clue(key, points, times, found, hint)`,
+        steps `.Step(label, anyOf keys)` and an optional on-research `.Insight(id, amount)`.
+    - `Systems/TechDiscovery.cs` holds the per-faction state: hits per clue, stage, rival bonus, done.
+  - **Stages** (never lowered):
+    - Rumour: 1 point.
+    - Fragment: fragmentAt.
+    - Understood: understoodAt AND every step (a step is any one of its keys completed).
+    - The native species scores ×2. `species:N` clues are worth 0 points but satisfy steps.
+    - Understood calls `TechManager.Reveal` (Research) or `Grant` (Instant).
+  - **Event hooks**, one line each:
+    - `AnomalyWindow.StudyDerelict` → `OnDerelictStudied` (derelict:<Orbit>, derelict:vael).
+    - `ResearchTaskManager.Complete` → `OnSiteStudied` (ruins:<civ parsed from the "Ruins of …" title>[@BodyType], ruins:any,
+      poi:<Mystery kind>[@BodyType]; "Re-survey find" included).
+    - `CometManager.Study` → comet:<Payload>/any.
+    - `UnitManager.CompleteDeep` → deep:<BodyType>/any, deep:scope (ShipBays.IsScience).
+    - `EarthquakeManager.Strike` → quake:<Severity>/any (player worlds).
+    - `DebrisManager.Complete` → debris:<tech>/any.
+    - `CombatManager.Destroy` → kill:any/station/ownerless/alien/species:N (player kills), salvage:<id> for every secret
+      the victim's faction understands.
+  - **Polled every 2 s unscaled** (`TechDiscovery.Tick` from CoreSystemsTicker, before the dt gate; world facts are gathered
+    only when a pending clue needs them):
+    - species, tech (`TechContent.Has`), civtechs, colony/colonies, building (`PlayerHasBuilding`), terraform,
+      insys:blackhole, gate, own:<UnitType>;
+    - contact:<species|any>: met = a rival ship or world in a system where the player has one; sticky and saved;
+    - vael/vaelcount (`AncientClues`), schematics, level, stage:<id>:<n>, revealed:<id> (keeps the old HID reveal rules
+      working), rival:<id> (a met people understands it).
+  - **Rivals:** every 20 game days, 12% per native secret: +1 point. When understood, the tech is added to their
+    `FactionResearchState.researched` once they hold its prereqs (+ `TechHooks.MarkDirty`).
+  - **Notifications** (click → `ResearchWindow.ShowTech(id)`):
+    - only Mystery secrets announce clues and stages;
+    - Instant secrets announce "Secret technology mastered";
+    - the first poll after Reset/Import is silent;
+    - a "Grant every technology" Dev grant never promotes stages, and an understood secret that lost its unlock is
+      re-unlocked.
+  - **Save:** `SaveGame.secretDiscovery` (`SecretDiscoveryDTO`: met species + `SecretStateDTO` per faction and secret, hits
+    by clue KEY). Exported before `core`, imported right after `CoreSystems.Apply`. `CoreSystems.NewGame` calls
+    `TechDiscovery.Reset`.
+  - **Append-only:** ids and clue keys.
+  - **Audit:** scratchpad `techaudit/audit.mjs`, "A5 SECRETS AUDIT". It checks:
+    - nodes ↔ routes, dangling prereqs, effect fields, modes;
+    - every key valid against the C# enums, POI kinds and civ slugs, and all hooks present;
+    - per-species reachability with ores off and no rival help, and no ore keys.
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
   Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
   unrevealed hidden techs, has focus buttons in its side panel.
@@ -2195,7 +2267,7 @@ Window 780x700 (fits the 1920x1080-reference canvas at any 16:9 size). Scroll co
   as ResearchWindow); selected = strong wash, white rim, bold white label. Tech ids from `EmpireStart.WeaponTech/FtlTech`.
 - Difficulty and everything below unchanged (only wider).
 
-### FTL methods, drives and interstellar travel *(Systems/FtlRules.cs, FtlTravel.cs, Hyperlanes.cs, Visual/FtlVisuals.cs; 2026-12-10, replaces the ac212df class ladder)*
+### FTL methods, drives and interstellar travel *(Systems/FtlRules.cs, FtlTravel.cs, Hyperlanes.cs, RouteResearch.cs, Visual/FtlVisuals.cs, UI/HyperlaneRouteUI.cs, Resources/Shaders/HyperlaneConduit.shader; 2026-12-10, replaces the ac212df class ladder)*
 **Nothing is stranded.** Any ship may leave its system at **sublight**, which is much slower between the stars. FTL methods are faster ways across. A trip is **interstellar** when the destination's system differs from the ship's (`FtlTravel.Interstellar`: `ShipRoster.SystemOf(u)` ≠ `SystemAt(dest)`; open space between stars counts). Range (`CanReach`) limits only moves inside a system; an interstellar move is always reachable.
 - **Methods** (`enum FtlMethod { Sublight, Hyperlane, Jump, Warp, Wormhole, Fling }`, append-only, saved as int). Techs (TechContent, Propulsion → Physics, ids kept):
   - `PH_FTL_LANE` Hyperlane Navigation: T2, 240, needs Sensors II.
@@ -2231,30 +2303,42 @@ Window 780x700 (fits the 1920x1080-reference canvas at any 16:9 size). Scroll co
   - **Sublight**: `SublightDays` = (length inside the start and end detection circles) / (speed × 6) + the rest / max(`sublightInterstellarFloor` 16, speed × 6 × `sublightInterstellarMult` 0.4), clamped 3..`sublightMaxDays` 3650. Example: 2,500 units at speed 9 ≈ 116 days.
   - **Jump**: a charge leg of `jumpChargeDays` 5 × ChargeMult / eff (the ship holds still), then a teleport (`FtlVisuals.Flash` at both ends) if within `JumpRange` = ftlJumpRange[level] × eff × `ShipUpgrades.RangeMult`.
   - **Warp**: a charge leg of `warpChargeDays` 8 × ChargeMult / (1 + `warpChargePerTile` 0.35 × (core − 1)) / eff, then a committed transit at `warpSpeed` 420 × SpeedMult × eff, aimed at the intercept point. Reach = jump reach × `warpRangeMult` 1.6.
-  - **Hyperlane**: a sublight approach to the departure gate (`Hyperlanes.Gate`, at `laneGateFrac` 0.8 of the detection radius toward the next star), a committed lane transit at `laneSpeed` 260 × SpeedMult × eff, junction crossings at lane speed, then Park at the final arrival gate. The order continues in-system from there. Only charted lanes are used (`Hyperlanes.Route`, Dijkstra).
+  - **Hyperlane**: a sublight approach to the departure gate (`Hyperlanes.Gate`, at `laneGateFrac` 0.8 of the detection radius toward the next star), a committed lane transit at `laneSpeed` 260 × SpeedMult × eff, junction crossings at lane speed, then Park at the final arrival gate. The order continues in-system from there. Only lanes the ship's OWNER has charted are used (`Hyperlanes.Route(a, b, Faction, route)`, Dijkstra; player = its set, a rival = its own set, no owner = every lane).
   - **Wormhole**: needs the owner's completed gates (`FtlStructures.HasGate`) in both systems. A sublight approach to the local gate, then the ship steps out of the far gate (Park; re-plans if a gate is gone).
   - **Fling**: needs the owner's beacon in the ship's system. A sublight approach to the beacon, which then charges `FlingCost` = `FtlStructures.FlingEnergyCost(dist,1)` × `flingEnergyMult` Energy (player only; refused up front with the cost when you can't pay). The ship is then thrown on a committed transit at `flingSpeed` 320 × SpeedMult, any distance.
   - **Ionized** at the end of a charge or approach leg (`OnLegDone`): the plan is dropped and the ship parks, then re-plans (sublight).
   - **Committed** (`ftlPhase` 2: warp, lane, fling): a fresh order replaces the queue but waits (`MarkDropOut`; Park at the end of the leg). **Stop All** (`StopActivity` → `FtlTravel.Clear`) drops out on the spot.
 - **Hyperlanes** (`Hyperlanes.cs`):
   - The graph is derived, never saved. It comes from `Galaxy.visualSeed` plus star positions: a Prim MST (connected, no crossings) plus nearest-neighbour extras (2–4 per star, ≤ 2.2 × the nearest distance, non-crossing).
-  - Lane key = a×1000+b. **Discovery** (player only, needs `PH_FTL_LANE`) happens two ways:
-    - **Scan for Hyperlanes**: a UnitInfoPanel button on ships with Survey Scopes (`science_lab` tiles; catalogue research ships count as 1). It must be idle inside a system and takes `laneScanDays` 16 / (1 + 0.5 × (scopes − 1)). It charts every lane out of the system; moving cancels it.
-    - **Passive**: each day, per uncharted lane touching an owned system (`laneOwnedChancePerDay` 0.03) or a visited one (0.006).
-    - **Home**: at a new game, or loading a save with nothing charted, an empire with `PH_FTL_LANE` silently charts the lanes out of its home system (`ChartHomeIfBlind`, once per Reset / Import, from `CoreSystemsTicker`).
-  - Drawn by `FtlVisuals` (charted lanes edge to edge, plus charge rings and flashes; created by `CoreSystemsTicker`).
+  - Lane key = a×1000+b (`KeyOf`, `IndexOfKey`, `LaneBetween`, `LaneName` "A – B"). **Nothing is charted at the start** (2026-12-10 rev 2: the home-lane charting `ChartHomeIfBlind` and the passive daily chance are gone; `laneOwnedChancePerDay` / `laneVisitedChancePerDay` are no longer read). A Hyperlane start gets `PH_FTL_LANE` (EmpireStart) and no routes.
+  - **What the player sees** (`Hyperlanes.PlayerState(i)` → `LaneState` Hidden / Uncharted / Researching / Charted): nothing without `PH_FTL_LANE` (or Dev Mode); with it, every lane with an end in a system the player KNOWS (`SystemKnown`: home, visited, or owning a world there) and no hidden end. Uncharted lanes can't be travelled. `CheckKnown` (1 s real time) bumps `Version` when the known set or the tech changes.
+  - **Charting**, two ways:
+    - **Route research** (`Systems/RouteResearch.cs`, below).
+    - **Scan for Hyperlanes**: a UnitInfoPanel button on ships with Survey Scopes (`science_lab` tiles; catalogue research ships count as 1). It must be idle inside a system and takes `laneScanDays` 16 / (1 + 0.5 × (scopes − 1)). It charts every lane out of the system and COMPLETES any route project on those lanes (`RouteResearch.OnCharted(key, byScan)`; points already spent aren't refunded). Moving cancels it.
+  - **Rivals** chart into their own sets (`rivalFound` by `Faction.id`; `ChartRival`, `RivalSet`, `ChartedBy(f, key)`).
+  - **Geometry** (`BuildGeometry`, once per graph build, `GraphVersion`): each lane ends at an ANCHOR just outside the system's outermost orbit ring (`RingOuter` = max apoapsis, moons add their orbit; radius × 1.12 + 6, ≤ 97% of the detection radius so a parked ship is still in the system). Anchors start toward the other star and are relaxed apart to ≥ 24° per system. The lane is a cubic bezier leaving both anchors radially (handles 0.33 × chord); where it passes through a third system's ring disc (ring × 1.1 + 6) the handles are pushed away (6 rounds). If that fails or the lane grows past 1.4 × the chord it stays unbent and the drawing fades it under the disc (`DiscFade`). API: `Curve(lane, t)`, `LanePoint(lane, fromSys, t)`, `Anchor`, `AnchorDir`, `RingOuter`, `DiscRadius`. `Gate(s, toward)` and `Edge` now return the anchor when a lane joins the two systems.
+  - **Ships follow the curve**: `FtlTravel.TravelPoint(u, t)` (used by `UnitManager.UnitPos`, `StopActivity`, FleetMovementController's lead position) puts a ship in a lane transit on the lane's curve; the leg TIME stays the straight anchor-to-anchor distance (no change to ETAs or route costs). A leg from an older save that doesn't start on the anchor flies straight. (`UnitTokenRenderer`'s own lerp, owned by another workstream, still draws the token on the chord.)
+  - **Drawn** by `FtlVisuals` (created by `CoreSystemsTicker`): one mesh per lane (ribbon of 64 samples + two gate-glyph quads), built when the graph is built; `Resources/Shaders/HyperlaneConduit.shader` ("FX/HyperlaneConduit", URP, additive, ZWrite off, queue Transparent-20) widens it to a constant SCREEN width in the vertex shader and draws a Gaussian core + haze (no hard edge, so no aliasing; lanes never overlap ring discs, so no z-fight) with flowing pulses. A MaterialPropertyBlock per lane (set every frame, no allocation): `_Color` (owner of both ends tinted 55% into the lane blue, else neutral; stronger by your systems; research amber), `_Params` (state 0 charted / 1 uncharted dashes / 2 researching shimmer filling to the progress with a bright front, progress, in use, seed), `_Sweep`, `_Ship`, `_ShipCol`, `_Len`. Globals `_LaneTime` (real time, frozen while `TimeControl.IsPaused`) and `_LaneWpp` (world per pixel at the camera focus: dash / pulse spacing).
+  - **Highlights**: `FtlVisuals.RouteOrdered(u)` (from `FtlTravel.StartLanes`) sweeps a soft highlight along each lane of the route in sequence (0.75 s per lane, one sweep per lane for a fleet); the remaining route stays gently LIT while the ship is approaching a gate. A ship in a lane gets a small COMET at its rendered position (`UnitVisuals.TransformOf`, projected onto the lane in LateUpdate) with a short tail, the lane ahead faintly brighter and its pulses faster (in use); it fades over 0.45 s after the ship leaves; lane entry / exit gates get a small `FtlVisuals.Flare`. Max 12 comets, one per lane; output clamped under the bloom threshold. Offline mirror (geometry + shader look, before/after PNGs): scratchpad `lanes/lanes-mirror.mjs`.
+  - Charge rings and flashes as before (`Flash`; `Flare` = 0.4 size, 60% alpha).
+- **Route research** (`Systems/RouteResearch.cs`, 2026-12-10):
+  - A project "Chart route: A – B" per lane (`Start(lane, notify)`, `Cancel(key)`, `Prioritise(key)`, `Projects`, `IsQueued`, `QueueIndex`, `Progress01`, `EtaDays`, `RatePerDay`, `WaitingShips`). Cost = `CostBase` 40 + `CostPer1000` 20 × length / 1000 RP (lanes run ~2,100–6,000 units: ~82–160 RP). Projects QUEUE; only the front one advances. Dev Mode charts at once.
+  - **Rate** per game day = `FloorPerDay` 0.25 (free) + `Share` 0.30 × `ResearchManager.IncomePerSecond()`. The share is SPENT from the bank (`ResearchManager.SpendFrom(Physics)`, else `SpendAny`, partial if short; an unpaid remainder waits, capped at 3 RP) — the existing spend API, so **no hook in Tech.cs or ResearchManager**. Tech research is unaffected (paid up front, own clock); the bank grows at 70% of income while a route is being charted. Early game (~0.8 RP/day income) ≈ 0.5 RP/day → the first ~82 RP lane ≈ 160 days ≈ 2.5 min at 1×.
+  - **Orders**: `OfferFor(group, to)` (player, tech owned, group[0] in a system, target in another, no charted route): the uncharted lanes on the shortest all-lane route (≤ `MaxLanesPerOrder` 4, else "too far"), new-lane cost, ETA (whole queue), whether any ship can use a Hyper Drive. `Request(offer, group, body, pt, dock, wait)` queues the lanes; with `wait` the ships hold and, when every lane is charted (`CheckWaits`), the ones still in that system, idle and order-free set off by `IssueMoveVia` / `IssueMovePointVia(…, Hyperlane)`. Cancelling a lane drops orders waiting on it.
+  - **Rivals** (`TickRivals`, once a game day): a rival with `PH_FTL_LANE` (FactionResearch) researches the shortest uncharted lane out of a system it owns or has reached by lane, at `FloorPerDay` + `Share` × its income (1 + pop/50 per world), drawn from its own Physics pool (`FactionResearchState.pools`; no FactionResearch edit).
+- **UI** for lanes (`UI/HyperlaneRouteUI.cs`, created by `CoreSystemsTicker`; canvas order 43): at galaxy zoom a marker mid-lane per visible lane — "?" uncharted, amber percent researching, small dot charted — with a `LiveHoverTip` (state, length, cost / progress / ETA / ships waiting) and a click menu (Research route; work on it first; cancel). A "HYPERLANE ROUTES" panel under the HUD's Research button lists the queue (bar, %, ETA, waiting ships, Top / X) while any project exists. Rows rebuild on `RouteResearch.Version`; numbers refresh twice a second; markers are pooled. ResearchWindow is untouched.
 - **UI**:
-  - The right-click menu shows the main line with its auto method and ETA, then one line per method (ETA, ships able, or the greyed reason). Fresh orders only.
+  - The right-click menu shows the main line with its auto method and ETA, then (when the hyperlane route isn't charted) "Research route: A – B — N RP, about T; ships wait, then go" and "Research route only", then one line per method (ETA, ships able, or the greyed reason; sublight reads "Go sublight (slow) — T"). Fresh orders only. SendToWindow's confirm card has a "Research route" button too.
   - The path is coloured by method (amber = sublight). `UnitManager.TripDays` gives the preview and SendTo ETA.
   - SendToWindow rows show method and ETA, and the confirm card has one button per method.
   - `FtlTravel.TaskText` / `StatusWord` ("Charging", "In warp", "In hyperlane", "Flung", "To gate"…) and `FtlRules.StatusLine` (per-method efficiency, reach, charge).
   - `TechSummary` / `UnlocksFor` feed the research cards.
 - **Saves**:
   - `UnitDTO.ftlMode/ftlPhase/ftlDestX..Z/ftlRoute/ftlFromSys/ftlDropOut` and `OrderDTO.ftl/ftlCharge` (older saves load 0 / -1, so in-flight ships arrive as before).
-  - `CoreSystemsDTO.lanesFound/laneScans` (older saves: nothing charted).
+  - `CoreSystemsDTO.lanesFound/laneScans` (older saves: nothing charted; a save that charted lanes keeps them) and `CoreSystemsDTO.routes` (`RouteResearchDTO`: projects key/progress/cost, waiting orders with unit ids / lanes / from-to system / body id or point, rivals' charted lanes + project; absent = nothing under way).
   - DesignBalance v6 resets `ftlDrivePerSize`, `ftlJumpRange` and `ftlSpeedMult`.
   - `UnitDTO.ftl` → `ftlGrandfathered` is unchanged.
-- **AI**: rivals don't fly between systems (RivalFleets garrisons stay docked). Any rival move that does go interstellar uses the same rules, with every lane known to them.
+- **AI**: rivals don't fly between systems (RivalFleets garrisons stay docked). Any rival move that does go interstellar uses the same rules, over the lanes that rival has charted (RouteResearch.TickRivals).
 
 ### Orbital structures, construction ships, Wormhole Gates & Fling Beacons *(2026-12-10)*
 Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/FtlStructures.cs` (read API for the FTL rules),

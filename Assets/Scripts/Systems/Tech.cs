@@ -548,6 +548,8 @@ public static class TechDatabase
         // The 2026-12-08 core-systems tree: logistics, hulls, weapons, defenses, propulsion, power,
         // sensors and the hidden rare technologies (TechContent.cs).
         TechContent.AddTo(_all);
+        // Secret technologies discovered in stages (tech tree v2 A5, TechContentSecrets / TechDiscovery).
+        TechContentSecrets.AddTo(_all);
 
         _byId = new Dictionary<string, Tech>();
         foreach (var t in _all) _byId[t.id] = t;
