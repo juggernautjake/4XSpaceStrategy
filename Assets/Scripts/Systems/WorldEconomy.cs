@@ -10,7 +10,8 @@ using UnityEngine;
 //   Metal    — mines and refineries: SurfaceOutput.Metal (siting x size x tech x condition x power x
 //              synergy x ore-yield research). Upkeep: the factories' metal while something is building
 //              (Industry.MetalDemand), plus terraforming.
-//   Water    — farms and the like.
+//   Water    — the Desalination Plants and Hydro Pumps (SurfaceOutput.Water). Upkeep: what the people
+//              drink (WaterSupply.Demand — Terrans, population x waterPerPop), plus terraforming.
 //   Energy   — production is every generator's output (switchyard synergy included, as the grid
 //              computes it); upkeep is every on-grid consumer's draw (PowerGrid.DrawOf(b, p): size-scaled, transmission loss included).
 //   Research — labs, before the empire's research-rate research.
@@ -25,6 +26,7 @@ public static class WorldEconomy
         public float metal, water, research;
         public float energyMade, energyUsed;
         public float metalUpkeep, waterUpkeep;
+        public float waterDrunk;        // the drinking part of waterUpkeep (WaterSupply), for the readouts
         public float foodMade, foodEaten;
         public float industry, buildSpeed;
         public int mines, refineries, factories;
@@ -67,6 +69,10 @@ public static class WorldEconomy
             k.metalUpkeep += gain * 2f;
         }
 
+        // Drinking water (2026-12-09): the people's daily upkeep, part of the water bill like terraforming.
+        k.waterDrunk = WaterSupply.Demand(b);
+        k.waterUpkeep += k.waterDrunk;
+
         if (b.settled)
         {
             k.foodMade = Carrying.FoodSupply(b);
@@ -99,7 +105,7 @@ public static class WorldEconomy
                 n++;
                 t.metal += k.metal; t.water += k.water; t.research += k.research;
                 t.energyMade += k.energyMade; t.energyUsed += k.energyUsed;
-                t.metalUpkeep += k.metalUpkeep; t.waterUpkeep += k.waterUpkeep;
+                t.metalUpkeep += k.metalUpkeep; t.waterUpkeep += k.waterUpkeep; t.waterDrunk += k.waterDrunk;
                 t.foodMade += k.foodMade; t.foodEaten += k.foodEaten;
                 t.industry += k.industry;
                 t.mines += k.mines; t.refineries += k.refineries; t.factories += k.factories;

@@ -104,6 +104,8 @@ Enum `OreType` (None + 14 ores from Ferralite → Xenocryst).
   attributes (`iq, longevity, fertility, durability, adaptability`), `idealTemp`, `tolerance`,
   per-body-type `Affinity`. `AttributeLine()` formats the stats.
 - **`SpeciesDatabase.All` / `Get(index)`** — the 5 species (Terrans, Aquarii, Pyrothians, Cryithn, Sylvans).
+- **`waterNeed`** (2026-12-09, Terrans 1, everyone else 0) — the species DRINKS from the empire's water stockpile
+  (× `DesignBalance.waterPerPop` per population unit per day) and must found cities near water. See WaterSupply.cs.
 - **`aquatic`** (2026-10-11, Aquarii only) — the species builds on water: `SurfaceBuildManager.WaterAllowed` lets
   every class flagged `SurfaceBuildingInfo.aquaticWater` (capitol, housing and grown settlements, depots, labs,
   factory/refinery, spaceport/shipyard, grid relays/banks/reactors, steam turbine, geothermal, farm) stand on water
@@ -322,6 +324,27 @@ WASD pan + mouse-wheel height, fixed 55° pitch, ignores input over UI.
   `Focus` and `FocusAndZoom` (follow: the zoom lock's `lockBlend` glide at `FocusGlideRate`) all use them. WASD
   eases a velocity (`panVel`; Shift = 2x, diagonals normalised). The wheel is read only on frames it moves, and
   never zooms the map over a `UIFactory.Window` (`UIScroll.PointerOverWindow`) or a scroller.
+- **LOCAL GRAVITY (2026-12-09)** — one mechanic replacing the old planet zoom lock (`TryAutoLock`), the explicit
+  body follow and ViewPlanet's non-follow framing. Region = a planet's gravity well (`ZoomFieldRules.Radius`); a moon
+  has its own smaller one (`ZoomFieldRules.LocalRadius`: 6 moon radii, ≤ half the gap to its planet, ≥ 2 radii).
+  **Enter** at height above the body ≤ `EnterHeightPerRadius` (2.5) × region radius with the look point inside it:
+  on a wheel notch in (`TryEnterGravityOnZoom`, tested at the zoom's DESTINATION look point; a moon under the cursor
+  at its own enter height takes it directly), every 0.2 s while free and settled (`UpdateLocalGravityTransitions`,
+  screen-centre look point), on F / Focus / Follow / ViewPlanet on any world (`FocusAndZoom` follow:true), and on a
+  left click on a closed well (`FlyIntoLocalGravity`, frames the well at 1.1 R). Entering never moves the camera
+  (pan offset + height solved from the current pose); the body's motion is blended in over 0.4 s (`RideGravity`).
+  **While riding**: the follow placement puts the camera at `body + gravityPan`, `smoothHeight` above the body's
+  plane; WASD moves `gravityPan` (pan keeps riding); the wheel zooms to the cursor in the body's frame
+  (`SetGravityCursorAnchor`, exact at every height). Riding a planet, a moon captures the ride when the look point
+  enters its region at its enter height; leaving a moon hands back to the planet (`TrySwitchGravity`, camera held
+  exactly, velocity blended). **Exit**: zoom out past enter × `ExitHeightFactor` (1.6, the hysteresis) — wheel or
+  zoom buttons (`GravityWheel`) — or pan the look point past `PanExitFrac` (1.02) × the region radius
+  (`CheckGravityPanExit`). The pose is kept and the camera drifts on with the body at a fading weight for 0.4 s
+  (`RideOut`) — no snap. A body just left is not re-captured by the periodic check until the look point is 1.5 R
+  clear (`gravitySuppress`). `ClearFocus` / a new focus exit without drift; an empty-space click does NOT
+  (`ReleaseFocus`). Static `LocalGravity`, `LocalGravityPlanet`, `EnterHeightFor(b)`. Indicator: the ridden well is
+  drawn brighter (`ZoomFieldRenderer`) and a small "Local Gravity: <name>" label sits under the top bar
+  (`MapPickerDriver`). Loose ships OUTSIDE every well keep the old ship zoom lock (`TryAutoLockShip`).
 
 ---
 
@@ -351,8 +374,22 @@ Mine → 2 housing TILES (City blocks under the capitol; `Have` counts painted b
 species-aware and cached, so an Aquarii kelp farm on water counts; on a world with no mineral ground the power step
 asks for the first plant that fits — steam turbine, geothermal, wind, solar, hydro — instead of the Combustion
 Plant, and a step nothing can satisfy is skipped). Runtime-only; `BlocksSaving` gates
-`SaveLoadMenu` until the capitol is down. UI in `HomeworldOnboardingUI.cs` (banner, "Are you sure?", naming
-window), `AlertMarker` (the flashing "!" on the Build category tab and structure card) and `OnHideHook`.
+`SaveLoadMenu` until the capitol is down. UI in `HomeworldOnboardingUI.cs` (banner, naming window, `Pick` /
+`Settle` / `KeepLooking` / `Browse`), `AlertMarker` (the flashing "!" on the Build category tab and structure card)
+and `OnHideHook`.
+**Choosing in the surface view** (2026-12-09, no "Are you sure?" dialog any more): clicking a green-ringed world
+(`PlanetClick.Select` → `HomeworldOnboardingUI.Pick`) flies the camera into its local gravity
+(`CameraController.FlyIntoLocalGravity`) and opens Planet View on it. While `Choosing`, `PlanetViewWindow.Rebuild`
+skips the tab strip and builds the **choosing card** instead of any tab panel (`UI/PlanetViewChooseWorld.cs`,
+`ChoosingPreview` / `BuildChoosePanel`): name, kind, habitability for the species, size, atmosphere, moons, water
+(species that drink only: sea / lakes, no seat site), indexes present (best % only where already unlocked), the
+`Eligible` refusal if any, then **Settle here** (`Settle` → the naming window → `Claim`, unchanged; the step change
+is in the signature, so the normal panel rebuilds), **Keep looking** (`KeepLooking` → `PlanetViewWindow.ClosePreview`
++ `CameraController.ViewSystem`) and, with 2+ options, **Previous / Next world** (`Browse`, orbit order, via
+`PlanetClick.Select`). **Esc = Keep looking** (`EscKeepsLooking`, part of `HomeworldOnboardingUI.SwallowsEscape`;
+yields to the naming dialog, context menu, a closable window, the pause menu and Planet View's own pane-restore).
+The card has no state of its own: `Reset` (load / new galaxy) and `BeginNewGame` close the view, and an open
+naming dialog is dropped once `Choosing` ends.
 **Closing the surface view mid-step is safe** (2026-12-09 soft-lock fix): `PlanetViewWindow` hangs an `OnHideHook`
 on its root, so every hide path (the X's bare SetActive(false), the HUD toggle, click-away) runs `ResetOnHide`
 (held piece, confirm, draw/paint/pan gestures, BuildPlacement/BuildDemolition, ghost, tooltips, UI focus); the
@@ -625,8 +662,8 @@ no Unity API besides `Mathf`, own xorshift RNG, every buffer allocated in `Awake
 
 ### ZoomField.cs  *(a planet's own space, 2026-10-09)*
 `ZoomFieldRules` — every planet (not moons, not belt rocks) has a flat disc a bit wider than its outermost
-moon's orbit (`Radius`). It is the camera's zoom-lock zone (`CameraController.TryAutoLock`, which also
-locks onto the player's undocked ships), the planet's orbit (`ParkedIn` adds parked ships to the Orbit
+moon's orbit (`Radius`). It is the planet's LOCAL GRAVITY region (CameraController — moons get a smaller region
+of their own, `LocalRadius`), the planet's single click target at solar-system zoom (`MapPicker`), the planet's orbit (`ParkedIn` adds parked ships to the Orbit
 tabs), and where new hulls wait (`BuildOrder.yardBodyId` / `UnitManager.YardFor`). `ZoomFieldRenderer`
 draws it (circle + grid, 50% alpha) for every planet while the **Gravity Wells** switch is on (`MapGrids.Show`,
 default on, PlayerPrefs — this replaced "always in Dev Mode"), and otherwise from the Orbit tab toggle or for
@@ -653,7 +690,32 @@ Bordered name plates over every surveyed body and every discovered system (ancho
 barycentre), with the player's crest or a rival's colour swatch on the left. Screen-space, no raycasts.
 Plates **declutter** by priority (systems, selected world, planets, moons — `Claim`), and system plates sit above
 the galaxy-view proxy (`GalaxyLOD.ProxyStarRadius`). Also draws the map's **hover ring** (the world/sun a click
-would pick) and the **selection ring** round `PlanetUI.Selected` (`UpdateRings`).
+would pick) and the **selection ring** round `PlanetUI.Selected` (`UpdateRings`). Since 2026-12-09 the hover ring is
+`MapPicker.UnderCursor` — a closed gravity well is ringed round the whole well (`PlaceRing(..., wellRadius)`).
+
+### MapPicker.cs  *(Visual — the one tiered map picker, 2026-12-09)*
+One place decides what a left click / hover / right-click means in system view (`MapPicker.Owns` = `GalaxyLOD.SystemMode`;
+galaxy view keeps its proxy colliders). Screen space only, no physics; hover cached per frame and recomputed only when
+the mouse or camera moved (or 0.1 s passed); no allocations (reused well list, `StarInteraction.All` registry, ShipMarkers'
+own lists via `GetItem` / `GetHull`).
+- **Tiers, per well**: a well is OPEN when it is the camera's local-gravity planet or the camera is at/below its enter
+  height (`CameraController.EnterHeightFor`), else CLOSED. A **closed** well is one generous disc (its screen radius,
+  ≥ 16 px) and the ONLY target inside it — click = select the PLANET (`PlanetClick.Select`) and fly into its local
+  gravity; its moons, ships and stations are not individually pickable. In an **open** well everything shrinks to its
+  drawn footprint: bodies on their disc (≥ `MinPickPx` 7), ship markers 10 px × canvas scale, faded-marker hulls half
+  their on-screen size (≥ 7). Ships outside every well: 14 px markers. Stars: drawn radius ≥ 12 px. Belt rocks: drawn
+  disc. Fogged systems: nothing but the star.
+- **Overlaps**: lowest score wins, score = cursor distance + 0.25 × pick radius (nearest first; equally near → the smaller;
+  ships win exact ties).
+- **Consumers**: `MapPickerDriver` (execution order −100, where OnMouseDown used to run) dispatches left clicks
+  (`Dispatch`: `ShipSelect.Click` / `PlanetClick.Select` / `StarInteraction.Activate` / well fly-in). `PlanetClick`,
+  `StarInteraction` and `ShipMarkers.Update` stand down while it owns the map; ship hull/token OnMouseDowns reach
+  `ShipSelect.Click`, which ignores map clicks not dispatched by the picker. Hover ring (NameplateManager), ship hover
+  bracket + label (ShipMarkers.UpdateHover; a hovered faded hull gets a bracket-only item), `ClickPriority.UnitUnderCursor`
+  (right-click attack target, T), `FleetMovementController.RaycastBody` / `PassivePreview` / the object menu
+  (`ShowPickedObjectMenu`), box-select's "press began on something" and PlanetUI's click-away
+  (`ClickWouldHitSomething`, which also counts comet / derelict colliders) all read the same answer. Comets and
+  derelicts keep their own colliders and stand down when the picker has a target (`ClaimsClick`).
 
 ### Seeing, selecting and finding ships  *(2026-10-11)*
 - **`ShipMarkers`** (Visual/ShipMarkers.cs) — a screen-space marker for every ship `VisibilityService.ShownToPlayer`
@@ -664,7 +726,9 @@ would pick) and the **selection ring** round `PlanetUI.Selected` (`UpdateRings`)
   collapse where they are. Selected ships get pulsing corner brackets (around the hull once it is big). Hover
   shows name, class and status. No GraphicRaycaster: **`Pick(screen, out Hit)`** picks by distance (14 px, a 7 px
   "core"), so markers never count as UI to the click guards.
-- **Selection priority** (`ClickPriority`): a marker under the cursor wins first. Off the world's drawn disc, anywhere
+- **Selection priority** — in system view this is now `MapPicker` (tiers per gravity well, nearest-wins; see
+  MapPicker.cs). The `ClickPriority` rules below only apply where the picker does not own the map.
+  (`ClickPriority`): a marker under the cursor wins first. Off the world's drawn disc, anywhere
   in its 14 px radius wins; on the disc, only its 7 px core does. Then the old rule: the body's drawn disc beats a
   ship collider, and a ship collider in the inflated pick halo beats the body. `UnitUnderCursor` (right-click targets,
   T) asks the markers first too. `ShipMarkers.Update` handles marker clicks over open space; `BoxSelectController`
@@ -1060,6 +1124,8 @@ Drag a window by its title bar; brings it to front on click.
 - **`Show(star)`** — star attributes + a **Show Habitable Zone** toggle (disabled if the star has none).
 
 ### PlanetViewWindow.cs  *(HUD "Surface" — the world you develop)*
+While the opening is choosing a world, the side panel is the starting-world card instead of any tab and the tab
+strip is not built (`PlanetViewChooseWorld.cs`; see HomeworldOnboarding.cs).
 Seven tabs over one shared surface grid:
 - **Info** — name, type, size class, climate/weather prose, development density, survey state.
 - **Sites** — the points of interest on this world (what the retired detailed-map window used to hang).
@@ -1249,6 +1315,20 @@ they cost nothing to save and survive a reload untouched (the same guarantee ter
   built one refunds `DemolishRefund` = 85%, rounded up per resource (`RefundPart`, `RefundOfCut` — drawn
   buildings refund the marginal BuildScaling price of the cut tiles, fixed records their list price once).
   `BuildDemolition.AffectedJobs / RefundParts`; the demolition hover, banner and panel quote both.
+- **Water collectors** (2026-12-09, appended `DesalinationPlant`, `HydroPump`; Agriculture tab, no tech): Fixed 2x2
+  Desalination Plant (110/70, 20 days, 2.5 water/day at 100% Hydro, draws 1.2) must TOUCH the open sea; Fixed 1x1
+  Hydro Pump (45/20, 10 days, 1.0 water/day, draws 0.3) within `pumpLakeReach` (2) of a lake or river. Both read the
+  Hydro Index for output, are exempt from the Hydro survey gate (`CellBuildable`), and are sited by
+  `WaterSupply.SiteOk` in `CanPlace`. Art is code-drawn in BuildingArt (`DrawSite`; the pump's site is 16px).
+  **Farmland no longer makes water** (it was the only water income; 0.3/s removed).
+- **`FindSpot(b, t, …, SpotRule)`** — `SiteRules` (default: + WaterSupply.SiteOk, as the player's placement),
+  `Ground` (cells only), `NearWater` (a seat must be near liquid water whoever builds). **`FindSeatSpot`** = near
+  water if the world has any, else any ground (rivals' capitols, `EnsureColonySeat`).
+- **`EnsureColonySeat` never fails on load** (2026-12-09): near water → any clear ground → `ClearSeatSite`, which
+  takes the cheapest 2x2 (fewest tiles of DRAWN buildings or 1-tile pieces — roads, fields, housing, pylons — cut
+  with `DemolishCells`, no refund; open water a last choice, placed as a raw record if the cell rules refuse it).
+  Fixed multi-tile structures and queued ground are never cleared. Warns only when even that is impossible, and
+  says nothing for a rival's world.
 - **Housing follows the seat** (2026-12-09): `Habitat` ("Habitat", frontier) only while the world has no Planet
   Capitol; `CityBlock` ("City", Free, denser/dearer) only once it has one — `SurfaceBuildManager.OfferedOn` hides the
   other card, `CanPlaceType` refuses it; upgrading the Colony Ship Base (now an **Upgrade to** button in the
@@ -1600,6 +1680,30 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   reveal hidden techs, fog toggle, rival research readout.
 
 ---
+
+### WaterSupply.cs + UI/HydroAutoOverlay.cs  *(drinking water, 2026-12-09)*
+- **Upkeep**: `Demand(b)` = population × `waterPerPop` (0.05) × `Species.waterNeed`, player's settled worlds only.
+  `Tick(dt)` (ColonyManager, after every world's income) drinks from the pooled `ResourceType.Water` stock (storable,
+  same ceiling as metal/energy). `WorldEconomy.Books.waterDrunk` is the drinking part of `waterUpkeep`, so the
+  Planet View strip (WATER stored/made/used/net), its tooltip and the HUD totals include it; the HUD shows DRY.
+- **Shortage** (mirrors famine): `served` < 1 when the stock can't cover a tick → `Thirst(b)` = 1 − served on every
+  drinking world. Births stop (`Population.BirthRate`, `StallReason`), satisfaction falls ("Water shortage"/"Drought",
+  −8..−40; "Water rationing" −4 under `waterWarnDays` of reserve), and after `waterDeclineDelayDays` (10) dry days
+  `DehydrationRate` (pop × thirst × 0.006/day) joins starvation in ColonyManager. Notifications: "<world> is running
+  out of water" (<30 days left, every 60 days) and "<world> has run out of water" (once per drought).
+- **Siting** (`SiteOk`, from `CanPlace`/`FindSpot`): for a drinking species' world (player's or unowned), Planet
+  Capitol, Colony Ship landing, City Center and founded Town must have a footprint cell within `waterSiteRange` (3,
+  rounded like the Hydro rings) of LIQUID water. Sea = `Ocean`/`Reef`, lake = `Lake`/`River`, straight from the terrain
+  generator's flood fill (`PlanetTerrainGenerator.ApplyWaterAndShores`: a connected body ≥ 1/18 of the map is Ocean,
+  smaller is Lake); frozen sea doesn't count. Distances: a per-world chamfer field (cached, dropped by
+  `SurfaceIndex.InvalidateStats/InvalidateAll`). Waterless worlds: no city (claim stays as an outpost; the landing
+  refuses, a notification says so on arrival, the tray card warns); the species' own cradle is exempt.
+- **Onboarding**: a `Water` step after Farm (desal, else pump; either counts; skipped for non-drinkers or when
+  impossible). `Eligible` refuses a starting world with no near-water capitol site (except the cradle).
+- **Saves**: `SaveGame.waterUpkeepVersion` (0 in old saves) → `OnLoaded` tops the stock up to `waterGraceDays` (150)
+  of drinking (within storage) on the first tick, with a notification.
+- **HydroAutoOverlay**: holding a city seat in the Build tray switches the Hydro overlay on via `IndexToggles.Set`;
+  putting it down restores it unless `IndexToggles.Version` moved (the player changed overlays meanwhile).
 
 ## Save / Load (`Assets/Scripts/SaveLoad/`)
 

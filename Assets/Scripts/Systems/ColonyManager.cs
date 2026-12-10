@@ -168,6 +168,10 @@ public class ColonyManager : MonoBehaviour
             if (b.owner == FactionManager.Player) TickColony(b, step);
             if (b.terraforming) TickTerraform(b, step);
         }
+
+        // Drinking water (2026-12-09): after every world has paid its income this step, the people drink
+        // from the pooled stock — and the shortage it measures is what the next step's growth reads.
+        WaterSupply.Tick(step);
     }
 
     // ---- Construction ----
@@ -521,7 +525,9 @@ public class ColonyManager : MonoBehaviour
             // The same fractional accumulator as births, running the other way — one unit is 100,000
             // people, so rounding a sub-unit death toll up to 1 every tick would depopulate a world in
             // seconds regardless of how mild the shortage was.
-            float starve = Carrying.StarvationRate(b);
+            // ...and a world that has gone without WATER long enough loses people the same way
+            // (WaterSupply.DehydrationRate: nothing for the first waterDeclineDelayDays of a drought).
+            float starve = Carrying.StarvationRate(b) + WaterSupply.DehydrationRate(b);
             if (starve > 0f && b.population > 0)
             {
                 b.popAccum -= starve * dt;

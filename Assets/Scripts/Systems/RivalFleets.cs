@@ -69,7 +69,8 @@ public static class RivalFleets
             var built = SurfaceBuildManager.On(b);
             if (!CapitalRange.HasSeat(b))
             {
-                if (SurfaceBuildManager.FindSpot(b, SurfaceBuildingType.PlanetCapitol, out int cx, out int cy))
+                // Near a lake or coast when the world has one (2026-12-09) — cities are founded by water.
+                if (SurfaceBuildManager.FindSeatSpot(b, SurfaceBuildingType.PlanetCapitol, out int cx, out int cy))
                     SurfaceBuildManager.ForcePlace(b, SurfaceBuildingType.PlanetCapitol, cx, cy, 0);
                 continue;
             }

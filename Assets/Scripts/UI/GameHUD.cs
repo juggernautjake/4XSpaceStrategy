@@ -252,7 +252,9 @@ public class GameHUD : MonoBehaviour
         float cap = PlayerEconomy.Capacity(ResourceType.Metal);
         return $"{OneResource("Metal", ResourceType.Metal, cap, empMetalNet)}   " +
                $"{OneResource("Energy", ResourceType.Energy, cap, empEnergyNet)}   " +
-               $"{OneResource("Water", ResourceType.Water, cap, empWaterNet)}";
+               $"{OneResource("Water", ResourceType.Water, cap, empWaterNet)}" +
+               // Drinking water (WaterSupply): a dry stockpile is a crisis, so it says so on the bar.
+               (WaterSupply.Dry ? " <size=10><color=#FF6659><b>DRY</b></color></size>" : "");
     }
 
     /// "[icon] 812/3000 +1.2" — the resource's symbol (ResourceIcons) instead of its name; the hover
@@ -300,7 +302,8 @@ public class GameHUD : MonoBehaviour
         sb.Append($"\n\n<b>Empire economy</b> <color=#9FB4C8>— {worlds} world{(worlds == 1 ? "" : "s")} added together, per day</color>\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Metal)} Metal <color=#4DFF6E>+{e.metal:0.0}</color> <color=#FF6659>-{e.metalUpkeep:0.0}</color> = {WorldEconomy.Signed(e.metal - e.metalUpkeep)}\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Energy)} Energy <color=#4DFF6E>+{e.energyMade:0.0}</color> <color=#FF6659>-{e.energyUsed:0.0}</color> = {WorldEconomy.Signed(e.EnergyNet)}\n");
-        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}" +
+                  (e.waterDrunk > 0f ? $" <color=#9FB4C8>({e.waterDrunk:0.0} drunk by your people{(WaterSupply.Dry ? " — the reservoirs are DRY" : "")})</color>" : "") + "\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food: farms feed {e.foodMade:0}, people eat {e.foodEaten:0}\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Storage)} Storage: {PlayerEconomy.Capacity(ResourceType.Metal):0} per resource across all worlds");
         return sb.ToString();

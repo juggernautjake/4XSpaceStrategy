@@ -75,9 +75,9 @@ public class PlanetClick : MonoBehaviour
         }
         ui.Show(data);
 
-        // CHOOSING A STARTING WORLD: the click is the choice. The inspector still opens behind the
-        // confirmation so the player can read the world they are about to commit to; no double-click
-        // into the surface view, which would skip the naming step.
+        // CHOOSING A STARTING WORLD: one click opens the candidate's surface view, whose side panel is the
+        // confirmation card (Pick; PlanetViewChooseWorld.cs) — no double-click needed, and nothing is
+        // committed until "Settle here" and the naming step.
         if (HomeworldOnboarding.Choosing)
         {
             if (HomeworldOnboardingUI.Instance != null) HomeworldOnboardingUI.Instance.Pick(data);

@@ -82,6 +82,23 @@ public static class Satisfaction
             });
         }
 
+        // ---- Drinking water (2026-12-09) ----
+        // Only for a species that drinks from the stockpile (WaterSupply — Terrans). A dry empire is as
+        // bitter as a famine; a stock about to run out is felt as rationing before it bites.
+        if (WaterSupply.Demand(b) > 0f)
+        {
+            float thirst = WaterSupply.Thirst(b);
+            if (thirst > 0.001f)
+                list.Add(new SatisfactionFactor
+                {
+                    label = thirst > 0.4f ? "Drought" : "Water shortage",
+                    delta = -Mathf.Lerp(8f, 40f, thirst),
+                    detail = WaterSupply.Line(b)
+                });
+            else if (WaterSupply.DaysLeft() < DesignBalance.Current.waterWarnDays)
+                list.Add(new SatisfactionFactor { label = "Water rationing", delta = -4f, detail = WaterSupply.Line(b) });
+        }
+
         // ---- Power ----
         // Any generator counts: the abstract plant, or a solar array, wind farm, geothermal plant or
         // hydro plant placed on the surface. They're all the same answer to "are the lights on?".

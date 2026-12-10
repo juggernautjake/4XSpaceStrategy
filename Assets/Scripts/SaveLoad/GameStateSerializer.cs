@@ -65,6 +65,7 @@ public static class GameStateSerializer
         game.ecoMetal = PlayerEconomy.Get(ResourceType.Metal);
         game.ecoEnergy = PlayerEconomy.Get(ResourceType.Energy);
         game.ecoWater = PlayerEconomy.Get(ResourceType.Water);
+        game.waterUpkeepVersion = WaterSupply.SaveVersion;
         game.units = UnitManager.Instance != null ? UnitManager.Instance.ExportUnitDTOs() : new List<UnitDTO>();
         game.buildQueue = UnitManager.Instance != null ? UnitManager.Instance.ExportBuildQueue() : new List<BuildOrderDTO>();
         game.researchQueue = TechManager.ExportQueue();
@@ -475,6 +476,8 @@ public static class GameStateSerializer
             PlayerEconomy.NewGame(home, SpeciesManager.Current);   // older save without economy: seed a start
         else
             PlayerEconomy.Import(game.ecoMetal, game.ecoEnergy, game.ecoWater);
+        // A save from before drinking water gets a grace stockpile on the first tick (WaterSupply).
+        WaterSupply.OnLoaded(game.waterUpkeepVersion);
 
         AncientLore.Import(game.research != null ? game.research.schematics : 0);
         AncientClues.Import(game.research != null ? game.research.cluesFound : null);

@@ -51,6 +51,10 @@ public static class IndexToggles
     /// Fired whenever anything is toggled, so every open map can redraw without polling.
     public static System.Action OnChanged;
 
+    /// Bumped on every change (2026-12-09), so something that switched an overlay on for the player
+    /// (HydroAutoOverlay) can tell whether the player has touched the overlays since.
+    public static int Version { get; private set; }
+
     public static bool IsOn(CelestialBody b, SurfaceIndexKind k)
         => b != null && on.TryGetValue(b, out var set) && set.Contains(k);
 
@@ -59,6 +63,7 @@ public static class IndexToggles
         if (b == null || k == SurfaceIndexKind.None) return;
         if (!on.TryGetValue(b, out var set)) on[b] = set = new HashSet<SurfaceIndexKind>();
         if (!set.Remove(k)) set.Add(k);
+        Version++;
         OnChanged?.Invoke();
     }
 
@@ -78,7 +83,7 @@ public static class IndexToggles
         if (b == null || k == SurfaceIndexKind.None) return;
         if (!on.TryGetValue(b, out var set)) on[b] = set = new HashSet<SurfaceIndexKind>();
         bool changed = state ? set.Add(k) : set.Remove(k);
-        if (changed) OnChanged?.Invoke();
+        if (changed) { Version++; OnChanged?.Invoke(); }
     }
 
     /// Every index currently up on this world that is still legitimately available. Filtered on the
@@ -112,6 +117,7 @@ public static class IndexToggles
     public static void ResetAll()
     {
         on.Clear();
+        Version++;
         OnChanged?.Invoke();
     }
 }

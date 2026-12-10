@@ -1745,6 +1745,14 @@ public class UnitManager : MonoBehaviour
             () => PlanetViewWindow.Instance?.ShowFor(b, PlanetViewWindow.Tab.Build), NotifKind.Victory);
 
         PlanetViewWindow.Instance?.ShowFor(b, PlanetViewWindow.Tab.Build);
+
+        // A world with no lake or coast anywhere cannot take a city for a species that drinks
+        // (WaterSupply): say so now, rather than leave the player hunting for a site that does not exist.
+        // The claim stands — the world is an outpost — and Escape returns the ship to orbit.
+        if (WaterSupply.SeatRuleApplies(b) && !WaterSupply.AnySeatSite(b))
+            NotificationManager.Instance?.Push($"No water on {b.name}",
+                WaterSupply.SeatRefusal(b) + ". Press Escape to keep the colony ship in orbit and settle a wetter world.",
+                null, NotifKind.Danger);
     }
 
     /// The other half: the player chose a tile and the grounded hull is standing on it.

@@ -194,7 +194,8 @@ public static class BuildingArt
     public static Texture2D Site(SurfaceBuildingType t)
         => Get(t, "site", () =>
         {
-            int n = t == SurfaceBuildingType.SurfaceShipyard ? 48 : 32;
+            // A 1x1 fixed class's site is one 16px tile (the Hydro Pump), so its single cell shows all of it.
+            int n = t == SurfaceBuildingType.SurfaceShipyard ? 48 : t == SurfaceBuildingType.HydroPump ? 16 : 32;
             var c = new Px(n, n);
             DrawSite(t, c);
             return c;
@@ -563,6 +564,30 @@ public static class BuildingArt
                 Dome(c, 16, 14, 6, Green);
                 c.Rect(14, 23, 4, 5, DarkBrown);
                 c.Disc(3, 4, 2, DarkGreen); c.Disc(28, 4, 2, DarkGreen); c.Disc(3, 29, 2, DarkGreen); c.Disc(28, 29, 2, DarkGreen);
+                break;
+
+            // ---- Drinking water (2026-12-09), code-drawn until PNGs exist ----
+            case SurfaceBuildingType.DesalinationPlant:
+                // An intake pipe running off the seaward edge, two settling tanks, a membrane hall with
+                // its stack of filter racks, and the clean-water reservoir.
+                c.Fill(Concrete);
+                c.Rect(0, 26, 32, 6, GroundDark);
+                c.Rect(2, 27, 28, 3, Steel); c.HLine(2, 29, 27, PanelLight);            // the intake main
+                Tank(c, 7, 8, 5); c.Disc(7, 8, 3, Water); c.Disc(6, 7, 1, WaterLight);
+                Tank(c, 7, 19, 4); c.Disc(7, 19, 2, Water);
+                c.Rect(14, 3, 15, 14, LightGrey); c.Frame(14, 3, 15, 14, Dark); c.HLine(14, 28, 3, White);
+                for (int x = 16; x < 28; x += 3) c.VLine(x, 6, 14, Steel);           // membrane racks
+                c.Rect(15, 19, 13, 6, Water); c.Frame(15, 19, 13, 6, Dark); c.HLine(16, 26, 20, WaterLight);
+                c.Rect(12, 9, 2, 2, Orange); c.Rect(29, 21, 2, 2, Yellow);
+                break;
+
+            case SurfaceBuildingType.HydroPump:
+                // A pump house with its intake pipe and a round filter bed of clean water.
+                c.Fill(Ground);
+                c.Disc(10, 10, 4, LightGrey); c.Disc(10, 10, 3, Water); c.Set(9, 9, WaterLight);
+                c.Rect(1, 2, 7, 6, Cream); c.HLine(1, 7, 2, Red); c.Rect(3, 5, 2, 3, DarkBrown);
+                c.Rect(0, 12, 6, 2, Steel); c.Line(5, 12, 7, 11, Steel);
+                c.Set(14, 14, Yellow);
                 break;
 
             case SurfaceBuildingType.SurfaceShipyard:

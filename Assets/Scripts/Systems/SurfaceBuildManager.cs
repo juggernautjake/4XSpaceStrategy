@@ -106,7 +106,10 @@ public static class SurfaceBuildManager
             // A rival builds on its own world from its own knowledge of it (RivalFleets.Develop): the
             // survey gate is about what the PLAYER has read, so it only applies to the player's builds.
             bool rivalWorld = b.owner != null && b.owner != FactionManager.Player;
-            if (!rivalWorld && !SurfaceIndex.Unlocked(b, info.index))
+            // The water collectors are exempt (2026-12-09): where the sea and the lakes are is plain on the
+            // terrain map, and a new Terran colony must not die of thirst waiting for a science ship to
+            // reach the Hydro Index, the last one a survey reads. Their output still follows the index.
+            if (!rivalWorld && !SurfaceIndex.Unlocked(b, info.index) && !WaterSupply.IsCollector(info.type))
             {
                 why = $"{SurfaceIndex.ShortName(info.index)} not surveyed — {SurfaceIndex.LockReason(b, info.index)}";
                 return false;
@@ -379,12 +382,18 @@ public static class SurfaceBuildManager
         // itself. The player would have watched a build run to 100% and then evaporate.
         var pending = SurfaceBuildQueue.PendingCells(b);
 
-        foreach (var c in SurfaceBuildingDatabase.Footprint(t, x, y, rotation))
+        var foot = SurfaceBuildingDatabase.Footprint(t, x, y, rotation);
+        foreach (var c in foot)
         {
             if (!CellBuildable(b, info, c.x, c.y, out why)) return false;
             if (occupied.Contains(c)) { why = "something is already built here"; return false; }
             if (pending.Contains(c)) { why = "another project is already going up here"; return false; }
         }
+
+        // WATER (2026-12-09, WaterSupply): a drinking species' city seats must stand near a lake or coast,
+        // a Desalination Plant must touch the open sea, a Hydro Pump must be near a lake or river. About the
+        // footprint's NEIGHBOURS, so here rather than in the per-cell test.
+        if (!GameMode.DevMode && !WaterSupply.SiteOk(b, t, foot, founding, out why)) return false;
 
         // SITING REQUIREMENT, and it is now a BACKSTOP rather than the gate. CellBuildable above already
         // refused every cell that is not on highlighted ground, and the highlight floor (70%) is above
@@ -990,6 +999,26 @@ public static class SurfaceBuildManager
     /// Find somewhere a footprint fits, scanning outward from the middle of the map. Used to ground a
     /// colony ship somewhere sensible without asking the player to place it.
     public static bool FindSpot(CelestialBody b, SurfaceBuildingType t, out int fx, out int fy)
+        => FindSpot(b, t, out fx, out fy, SpotRule.SiteRules);
+
+    /// What FindSpot asks of a candidate beyond "dry, clear, legal ground" (2026-12-09).
+    public enum SpotRule
+    {
+        Ground,        // only the per-cell rules — no water siting at all (the last-resort fallback)
+        SiteRules,     // + WaterSupply.SiteOk, exactly as the player's own placement (the default)
+        NearWater      // + a city seat must be near liquid water whoever is building (rivals' preference)
+    }
+
+    /// A seat of government for a world the GAME is settling (an old save's missing capitol, a founded
+    /// city, a rival's capital): near water if the world has any, anywhere it fits if not — a settled
+    /// world without a seat has no power at all (see EnsureColonySeat), which is worse than a dry one.
+    public static bool FindSeatSpot(CelestialBody b, SurfaceBuildingType t, out int fx, out int fy)
+    {
+        if (WaterSupply.AnySeatSite(b) && FindSpot(b, t, out fx, out fy, SpotRule.NearWater)) return true;
+        return FindSpot(b, t, out fx, out fy, SpotRule.Ground);
+    }
+
+    public static bool FindSpot(CelestialBody b, SurfaceBuildingType t, out int fx, out int fy, SpotRule rule)
     {
         fx = fy = -1;
         if (b?.surface == null) return false;
@@ -1006,10 +1035,13 @@ public static class SurfaceBuildManager
                     if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;   // ring only
                     int x = cx + dx, y = cy + dy;
                     bool ok = true;
-                    foreach (var c in SurfaceBuildingDatabase.Footprint(t, x, y, 0))
+                    var cells = SurfaceBuildingDatabase.Footprint(t, x, y, 0);
+                    foreach (var c in cells)
                     {
                         if (!CellBuildable(b, info, c.x, c.y, out _) || occupied.Contains(c)) { ok = false; break; }
                     }
+                    if (ok && rule == SpotRule.SiteRules && !GameMode.DevMode && !WaterSupply.SiteOk(b, t, cells, false, out _)) ok = false;
+                    if (ok && rule == SpotRule.NearWater && WaterSupply.IsSeat(t) && !WaterSupply.SeatNearWater(b, cells)) ok = false;
                     if (ok) { fx = x; fy = y; return true; }
                 }
         return false;
@@ -1037,16 +1069,98 @@ public static class SurfaceBuildManager
         if (b?.surface == null || !b.settled) return false;
         if (CountOf(b, SurfaceBuildingType.PlanetCapitol) > 0) return false;
         if (CountOf(b, SurfaceBuildingType.ColonyShipBase) > 0) return false;
-        if (!FindSpot(b, SurfaceBuildingType.PlanetCapitol, out int x, out int y))
+        // 1) Near water if this world has any (WaterSupply), 2) on any clear dry ground if not — see
+        // FindSeatSpot. The water rule is a PREFERENCE here, never a reason to fail: this runs on load.
+        if (FindSeatSpot(b, SurfaceBuildingType.PlanetCapitol, out int x, out int y)
+            && ForcePlace(b, SurfaceBuildingType.PlanetCapitol, x, y, 0)) return true;
+
+        // 3) No clear ground at all — a world built out to the waterline, or an all-ocean world. Make room
+        // rather than leave a settled world with no seat and so no founding reactor (2026-12-09).
+        if (ClearSeatSite(b, SurfaceBuildingType.PlanetCapitol)) return true;
+
+        // A rival's world is RivalFleets' to develop, and it retries on its own clock: nothing to report.
+        if (b.owner != null && b.owner != FactionManager.Player) return false;
+
+        // Truly impossible: not one 2x2 of map anywhere that is not held by a fixed structure or a job.
+        Debug.LogWarning($"EnsureColonySeat: no room for a capitol on {b.name} even after clearing roads, fields and " +
+                         $"housing — it will have no founding reactor, so its industry runs at the unpowered floor until a plant is built.");
+        return false;
+    }
+
+    /// The last resort for a settled world that must have a seat (2026-12-09). Picks the 2x2 that costs
+    /// least to take — fewest tiles of DRAWN buildings (fields, housing, mines: they lose only those
+    /// tiles, via DemolishCells, so a big farm shrinks rather than vanishing) or single-tile pieces (roads,
+    /// pylons, storage yards) in the way, with open water a last choice — clears it without refund (this is
+    /// a repair, run on load before the stockpile is restored) and puts the seat down. Fixed structures
+    /// (yards, labs, the seats themselves) and ground a queued job holds are never touched. On water, or on
+    /// ground the per-cell rules would refuse, the record is placed directly: a seat standing in the
+    /// shallows is a better answer than a colony with no power.
+    static bool ClearSeatSite(CelestialBody b, SurfaceBuildingType t)
+    {
+        if (b?.surface == null || b.surface.tiles == null) return false;
+        int w = b.surface.width, h = b.surface.height;
+        var shape = SurfaceBuildingDatabase.CellsOf(t, 0);
+        var owners = new Dictionary<Vector2Int, PlacedBuilding>();
+        foreach (var p in On(b))
+            foreach (var fc in SurfaceBuildingDatabase.Footprint(p)) owners[fc] = p;
+        var pending = SurfaceBuildQueue.PendingCells(b);
+        bool aquatic = AquaticBuilder(b);
+
+        int bestCost = int.MaxValue, bx = -1, by = -1;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int cost = 0;
+                bool ok = true;
+                foreach (var o in shape)
+                {
+                    int cx = x + o.x, cy = y + o.y;
+                    if (cx >= w || cy >= h) { ok = false; break; }
+                    var tile = b.surface.tiles[cx, cy];
+                    if (tile == null) { ok = false; break; }
+                    var cell = new Vector2Int(cx, cy);
+                    if (pending.Contains(cell)) { ok = false; break; }
+                    if (owners.TryGetValue(cell, out var occ))
+                    {
+                        if (!ClearableForSeat(occ)) { ok = false; break; }
+                        cost += 1;
+                    }
+                    if (!aquatic && PlanetTerrainGenerator.IsWater(tile.type)) cost += 100;
+                }
+                if (ok && cost < bestCost) { bestCost = cost; bx = x; by = y; }
+            }
+        if (bx < 0) return false;
+
+        var clear = new HashSet<Vector2Int>();
+        foreach (var o in shape)
         {
-            // Nowhere dry and clear to put it — an all-ocean world, or one built out to the waterline.
-            // Say so: silently returning false would leave a settled world at the unpowered floor with
-            // no capitol, no explanation, and nothing in the Power tab pointing at the cause.
-            Debug.LogWarning($"EnsureColonySeat: no room for a capitol on {b.name} — it will have no " +
-                             $"founding reactor, so its industry runs at the unpowered floor until a plant is built.");
-            return false;
+            var at = new Vector2Int(bx + o.x, by + o.y);
+            if (owners.ContainsKey(at)) clear.Add(at);
         }
-        return ForcePlace(b, SurfaceBuildingType.PlanetCapitol, x, y, 0);
+        if (clear.Count > 0) DemolishCells(b, clear, refund: false);
+
+        bool placed = ForcePlace(b, t, bx, by, 0);
+        if (!placed)
+        {
+            if (b.placedBuildings == null) b.placedBuildings = new List<PlacedBuilding>();
+            b.placedBuildings.Add(new PlacedBuilding { type = (int)t, x = bx, y = by, rotation = 0, efficiency = 1f });
+            foreach (var o in shape) b.surface.tiles[bx + o.x, by + o.y].occupied = true;
+            PowerGrid.Invalidate();
+            SyncFacilityTiers(b);
+        }
+        Debug.Log($"EnsureColonySeat: {b.name} had no clear ground for its capitol; placed it at ({bx},{by})" +
+                  (clear.Count > 0 ? $", clearing {clear.Count} tile(s) of roads/fields/housing" : "") +
+                  (placed ? "." : " on ground the build rules would refuse (open water), so the colony keeps its power."));
+        return true;
+    }
+
+    /// May the seat repair clear this building's tiles? Drawn classes (they lose only the tiles) and
+    /// single-tile pieces; never a fixed multi-tile structure or another city seat.
+    static bool ClearableForSeat(PlacedBuilding p)
+    {
+        var info = p?.Info;
+        if (info == null || WaterSupply.IsSeat(p.Type)) return false;
+        return info.drawMode != BuildDrawMode.Fixed || p.TileCount <= 1;
     }
 
     // ============================================================================================

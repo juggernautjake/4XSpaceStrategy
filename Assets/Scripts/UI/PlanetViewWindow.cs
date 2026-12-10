@@ -570,7 +570,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         float bank = PowerGrid.TotalStorage(body);
         if (bank > 0f) sb.Append($" · batteries {PowerGrid.TotalStored(body):0}/{bank:0}");
         sb.Append("\n");
-        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water: <color=#4DFF6E>+{k.water:0.00}</color> · <color=#FF6659>-{k.waterUpkeep:0.00}</color> terraforming\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water: <color=#4DFF6E>+{k.water:0.00}</color> from desalination and pumps · " +
+                  $"<color=#FF6659>-{k.waterDrunk:0.00}</color> drunk · <color=#FF6659>-{k.waterUpkeep - k.waterDrunk:0.00}</color> terraforming\n");
+        if (k.waterDrunk > 0f) sb.Append($"   <color=#9FB4C8>{WaterSupply.Line(body)}</color>\n");
         if (body.settled) sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food: farms feed {k.foodMade:0}, people eat {k.foodEaten:0}\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Research)} Research: <color=#4DFF6E>+{k.research * TechEffects.ResearchRateMult:0.00}</color> from labs\n");
         if (k.factories > 0) sb.Append($"{ResourceIcons.Tag(ResourceKind.Industry)} Industry: {k.industry:0.0} from {k.factories} factor{(k.factories == 1 ? "y" : "ies")} · builds at x{k.buildSpeed:0.00}\n");
@@ -2251,6 +2253,9 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     void Update()
     {
+        // Hydro overlay with a city seat in hand (2026-12-09) — before the early-out, so closing the window
+        // or leaving the Build tab puts the overlay back too.
+        HydroAutoOverlay.Sync(root != null && root.activeSelf && tab == Tab.Build ? body : null, selected);
         if (root == null || !root.activeSelf) return;
         if (body == null) { root.SetActive(false); return; }
 
@@ -3042,9 +3047,14 @@ public partial class PlanetViewWindow : MonoBehaviour
         for (int i = sidePanel.childCount - 1; i >= 0; i--) Destroy(sidePanel.GetChild(i).gameObject);
         for (int i = tabStrip.childCount - 1; i >= 0; i--) Destroy(tabStrip.GetChild(i).gameObject);
 
-        BuildTabStrip();
+        // Choosing a starting world: no tabs and no populated data, just the confirmation card
+        // (PlanetViewChooseWorld.cs). Claim moves the step on, which is in the signature, so the normal
+        // panel is built on the next frame.
+        bool choosingCard = ChoosingPreview;
+        if (!choosingCard) BuildTabStrip();
         if (modifierBadges != null) modifierBadges.SetBody(body);
-        switch (tab)
+        if (choosingCard) BuildChoosePanel();
+        else switch (tab)
         {
             case Tab.Overview: BuildOverviewPanel(); break;
             case Tab.Build: BuildBuildPanel(); break;
@@ -4244,12 +4254,21 @@ public partial class PlanetViewWindow : MonoBehaviour
             }
             if (info.index != SurfaceIndexKind.None && !GameMode.DevMode)
             {
-                if (!SurfaceIndex.Unlocked(body, info.index))
+                // The water collectors need no survey (SurfaceBuildManager.CellBuildable exempts them).
+                if (!SurfaceIndex.Unlocked(body, info.index) && !WaterSupply.IsCollector(t))
                     return $"{line}\n<color=#{warn}>{SurfaceIndex.Name(info.index)} not surveyed yet — {SurfaceIndex.LockReason(body, info.index)}</color>";
                 float best = SurfaceIndex.Best(body, info.index), floor = SurfaceIndex.Floor(info.index);
                 if (best < floor)
                     return $"{line}\n<color=#{warn}>This world's best {SurfaceIndex.Name(info.index)} is {best * 100f:F0}% — nowhere here qualifies</color>";
             }
+            // Water siting that no spot on this world can meet (2026-12-09, WaterSupply).
+            if (!GameMode.DevMode && WaterSupply.IsSeat(t) && WaterSupply.SeatRuleApplies(body) && !WaterSupply.AnySeatSite(body)
+                && !(free && body == HomeworldOnboarding.Cradle))
+                return $"{line}\n<color=#{warn}>{WaterSupply.SeatRefusal(body)}</color>";
+            if (!GameMode.DevMode && t == SurfaceBuildingType.DesalinationPlant && !WaterSupply.HasSea(body))
+                return $"{line}\n<color=#{warn}>No open sea on this world{(WaterSupply.HasFresh(body) ? " — use a Hydro Pump" : "")}</color>";
+            if (!GameMode.DevMode && t == SurfaceBuildingType.HydroPump && !WaterSupply.HasFresh(body))
+                return $"{line}\n<color=#{warn}>No lakes or rivers on this world{(WaterSupply.HasSea(body) ? " — use a Desalination Plant" : "")}</color>";
             return line;
         });
 

@@ -68,6 +68,14 @@ public class Species
     /// ground. A flag on the species rather than a name comparison, for the same reason as solHomeStar.
     public bool aquatic = false;
 
+    /// How much drinking water this species needs, as a multiple of DesignBalance.waterPerPop per
+    /// population unit per day. 0 = it does not drink from the empire's stockpile at all (2026-12-09).
+    ///
+    /// Terrans only, for now (1): their colonies draw water as UPKEEP, run dry without it, and must found
+    /// their cities near a lake or coast (WaterSupply). A field rather than a name check so another species
+    /// opts in by setting a number — the Sylvans or Aquarii could drink at 0.5 or 1.5 later.
+    public float waterNeed = 0f;
+
     /// How well this world's air suits this species: 1 inside the band, falling off outside it.
     ///
     /// The falloff is scaled by `tolerance`, so the adaptable Sylvans and the armoured Pyrothians are
@@ -155,7 +163,9 @@ public static class SpeciesDatabase
             minAtmospheres = 1f, maxAtmospheres = 4f,
             // Earth, around Sol. The anchor the whole mass scale — and the star catalogue — is
             // calibrated against, so neither gets a variance roll.
-            cradleMass = 1f, solHomeStar = true
+            cradleMass = 1f, solHomeStar = true,
+            // Liquid-water metabolism: Terran populations drink from the stockpile (WaterSupply).
+            waterNeed = 1f
         };
         SetAff(terrans, rocky: 1.0f, ocean: 0.9f, ice: 0.4f, volcanic: 0.25f, barren: 0.35f, gas: 0.15f, moon: 0.5f, ast: 0.2f);
 

@@ -117,6 +117,9 @@ public static class Population
         // real populations behave, and it gives you a chance to notice and plant more farms.
         float ratio = Carrying.FoodRatio(b);
         if (ratio < 1f) return 0f;                       // already short: nobody is planning a family
+        // Water, the same way (2026-12-09): a world whose people drink (WaterSupply — Terrans) has no
+        // births at all while the empire's reservoirs cannot cover what it drinks.
+        if (WaterSupply.Thirst(b) > 0.001f) return 0f;
         float foodFactor = Mathf.Clamp01(Mathf.InverseLerp(1f, 1.35f, ratio));
 
         // Crowding: growth tails off smoothly as the world fills, rather than slamming into a wall.
@@ -145,6 +148,8 @@ public static class Population
             return $"the colony is too unhappy to have children ({Satisfaction.For(b):F0}% satisfaction)";
         if (Carrying.FoodRatio(b) < 1f)
             return $"there isn't enough food — {Carrying.FoodLine(b)}";
+        if (WaterSupply.Thirst(b) > 0.001f)
+            return $"there isn't enough water — {WaterSupply.Line(b)}";
 
         int cap = Carrying.Limit(b, out PopLimit bound);
         if (b.population >= cap)

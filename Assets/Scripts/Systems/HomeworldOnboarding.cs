@@ -11,7 +11,9 @@ using UnityEngine;
 //   ChooseWorld   — the home system is framed with the species' habitable zone on, and only the
 //                   starting OPTIONS are ringed: the CRADLE (at the difficulty's floor — Easy 95+,
 //                   Medium 80+, Hard 70+) plus, on Easy/Medium, sometimes a second world (Options).
-//                   The game is paused. "Are you sure you want <name>?", then the naming window.
+//                   The game is paused. A click opens the world's surface view with a confirmation
+//                   card as its side panel (PlanetViewChooseWorld.cs) — "Settle here" opens the naming
+//                   window, "Keep looking" goes back to the system — so the player sees the ground first.
 //   PlaceCapitol  — the world is claimed and fully surveyed (level 2, every index), and its Surface Map
 //                   opens with the Planetary Capitol in hand. The capitol is never in the build menu; it
 //                   is placed here, free, and placing it is what settles the world.
@@ -25,7 +27,9 @@ using UnityEngine;
 // treats the first player world in the home system as the capital. After the capitol the remaining
 // steps are only advice, and losing them to a save/load costs nothing.
 // ============================================================================================
-public enum OnboardingStep { None, ChooseWorld, PlaceCapitol, Farm, Combustion, Mine, Housing, Shipyard, Done }
+// Water (2026-12-09) sits after Farm: a species that drinks (WaterSupply) is asked for its first collector;
+// for every other species the step is skipped at once (Tick). Runtime-only, so inserting it is save-safe.
+public enum OnboardingStep { None, ChooseWorld, PlaceCapitol, Farm, Water, Combustion, Mine, Housing, Shipyard, Done }
 
 public static class HomeworldOnboarding
 {
@@ -62,6 +66,7 @@ public static class HomeworldOnboarding
     /// Called once a new galaxy is generated and the intro has handed the camera back.
     public static void BeginNewGame(StarSystemData home)
     {
+        ClosePreview();   // a surface view still open from the last game shows a world that is gone
         World = null;
         Step = OnboardingStep.ChooseWorld;
 
@@ -84,6 +89,13 @@ public static class HomeworldOnboarding
     }
 
     static bool needsFraming;
+
+    /// Close the surface view if it is open (PlanetViewWindow.ClosePreview: drops the selection with it).
+    static void ClosePreview()
+    {
+        var pv = PlanetViewWindow.Instance;
+        if (pv != null && pv.IsOpen) pv.ClosePreview();
+    }
 
     /// Frame the home system and switch the species band on, once the genesis sequence has handed the
     /// camera back. Polled by the onboarding UI; does nothing after the first time.
@@ -117,11 +129,19 @@ public static class HomeworldOnboarding
         // asks CellBuildable, which is SPECIES-AWARE: an aquatic species may put the capitol on water
         // (SurfaceBuildManager.WaterAllowed), so for the Aquarii an ocean world qualifies and for everyone
         // else it still takes dry land.
+        //
+        // FindSpot also asks the WATER rule (WaterSupply, 2026-12-09): a Terran capitol must stand within
+        // reach of a lake or coast. The cradle is exempt when it has no such ground at all (CanPlace lets the
+        // founding capitol stand there too), so the species' own world can never refuse its capital.
         if (!SurfaceBuildManager.FindSpot(b, SurfaceBuildingType.PlanetCapitol, out _, out _))
         {
-            why = SurfaceBuildManager.AquaticBuilder(b)
-                ? "there is no open ground or water big enough for a capitol"
-                : "there is no dry ground big enough for a capitol";
+            bool groundOnly = SurfaceBuildManager.FindSpot(b, SurfaceBuildingType.PlanetCapitol, out _, out _,
+                                                           SurfaceBuildManager.SpotRule.Ground);
+            if (groundOnly && b == Cradle && !WaterSupply.AnySeatSite(b)) return true;
+            why = groundOnly ? WaterSupply.SeatRefusal(b)
+                : SurfaceBuildManager.AquaticBuilder(b)
+                    ? "there is no open ground or water big enough for a capitol"
+                    : "there is no dry ground big enough for a capitol";
             return false;
         }
         return true;
@@ -214,6 +234,7 @@ public static class HomeworldOnboarding
             {
                 case OnboardingStep.PlaceCapitol: return SurfaceBuildingType.PlanetCapitol;
                 case OnboardingStep.Farm: return SurfaceBuildingType.Farm;
+                case OnboardingStep.Water: return WaterStepType(World);
                 case OnboardingStep.Combustion: return PowerStepType(World);
                 case OnboardingStep.Mine: return SurfaceBuildingType.Mine;
                 case OnboardingStep.Housing: return HousingType(World);
@@ -236,19 +257,27 @@ public static class HomeworldOnboarding
     static bool IsHousing(SurfaceBuildingType t)
         => t == SurfaceBuildingType.Habitat || t == SurfaceBuildingType.CityBlock;
 
+    /// The water step asks for a Desalination Plant where the coast allows one, else a Hydro Pump; either
+    /// collector satisfies it (Have).
+    static SurfaceBuildingType WaterStepType(CelestialBody b)
+        => b == null || Possible(b, SurfaceBuildingType.DesalinationPlant) || !Possible(b, SurfaceBuildingType.HydroPump)
+            ? SurfaceBuildingType.DesalinationPlant : SurfaceBuildingType.HydroPump;
+
     /// Built or on the build queue — counted in UNITS: a painted building counts its TILES (four habitat
     /// tiles painted in one go are one PlacedBuilding, and must satisfy "build 2"), a fixed one counts once.
     /// The housing step accepts either kind of housing, so a world that changed seat mid-step still counts.
     static int Have(CelestialBody b, SurfaceBuildingType t)
     {
         bool housing = IsHousing(t);
+        bool water = WaterSupply.IsCollector(t);
         int n = 0;
         foreach (var p in SurfaceBuildManager.On(b))
-            if (p != null && (p.Type == t || (housing && IsHousing(p.Type)))) n += ColonyFacilities.Units(p);
+            if (p != null && (p.Type == t || (housing && IsHousing(p.Type)) || (water && WaterSupply.IsCollector(p.Type))))
+                n += ColonyFacilities.Units(p);
         var jobs = SurfaceBuildQueue.Peek(b);
         if (jobs != null)
             foreach (var j in jobs)
-                if (j != null && (j.type == t || (housing && IsHousing(j.type))))
+                if (j != null && (j.type == t || (housing && IsHousing(j.type)) || (water && WaterSupply.IsCollector(j.type))))
                     n += j.fixedFootprint || j.cells == null ? 1 : Mathf.Max(1, j.cells.Count);
         // A world that already HAS a yard (shipyardLevel, from any path) cannot place a second one —
         // SurfaceBuildManager.CanPlaceType refuses it — so without this the Shipyard step could never be
@@ -336,6 +365,8 @@ public static class HomeworldOnboarding
         var before = Step;
         while (Step >= OnboardingStep.Farm && Step < OnboardingStep.Done)
         {
+            // A species that does not drink skips the water step outright.
+            if (Step == OnboardingStep.Water && !WaterSupply.PlayerNeeds) { Step++; continue; }
             var t = Target;
             if (!t.HasValue) break;
             int want = Step == OnboardingStep.Housing ? HousingWanted : 1;
@@ -366,8 +397,8 @@ public static class HomeworldOnboarding
         {
             case OnboardingStep.ChooseWorld:
                 return Options.Count > 1
-                    ? $"Choose your starting world: click one of the {Options.Count} worlds with a green ring."
-                    : "Your starting world has a green ring: click it to begin.";
+                    ? $"Choose your starting world: click one of the {Options.Count} worlds with a green ring to look it over."
+                    : "Your starting world has a green ring: click it to look it over, then settle it.";
             case OnboardingStep.PlaceCapitol:
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
                     ? $"Choose where to place your capital on {w}: pick the Planet Capitol from the Civil tab. " +
@@ -377,6 +408,10 @@ public static class HomeworldOnboarding
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
                     ? "Place a Farm (Agriculture tab) — paint as many tiles as you like. On water it is a kelp bed."
                     : "Place a Farm (Agriculture tab) — paint as many tiles as you like.";
+            case OnboardingStep.Water:
+                return WaterStepType(World) == SurfaceBuildingType.HydroPump
+                    ? $"Your people drink water every day. Place a Hydro Pump (Agriculture tab) within {DesignBalance.Current.pumpLakeReach} tiles of a lake or river."
+                    : "Your people drink water every day. Place a Desalination Plant (Agriculture tab) on the coast, with a tile beside the sea.";
             case OnboardingStep.Combustion:
             {
                 var plant = PowerStepType(World);
@@ -406,6 +441,8 @@ public static class HomeworldOnboarding
     public static void Reset()
     {
         possibleCache.Clear();
+        // A surface view left open on a candidate is showing the choosing card; the choice is over.
+        if (Step == OnboardingStep.ChooseWorld) ClosePreview();
         Step = OnboardingStep.None;
         World = null;
         needsFraming = false;

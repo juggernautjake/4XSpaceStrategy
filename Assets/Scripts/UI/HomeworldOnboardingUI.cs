@@ -1,22 +1,63 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-// The opening's screens (see HomeworldOnboarding): the instruction banner across the top of the screen,
-// "Are you sure you want <world>?", and the naming window. Built in code like every other window.
+// The opening's screens (see HomeworldOnboarding): the instruction banner across the bottom of the screen
+// and the naming window. Choosing a world no longer pops an "Are you sure?" dialog (2026-12-09): a click
+// opens the world's surface view, whose side panel is the confirmation card (PlanetViewChooseWorld.cs) —
+// "Settle here" opens the naming window (the old dialog's Yes), "Keep looking" (or Esc) goes back to the
+// system. Built in code like every other window.
 public class HomeworldOnboardingUI : MonoBehaviour
 {
     public static HomeworldOnboardingUI Instance;
 
-    /// True while either dialog is up, so hotkeys and the camera's wheel know a text box may be live.
-    public static bool DialogOpen => Instance != null &&
-        ((Instance.confirmRoot != null && Instance.confirmRoot.activeSelf) ||
-         (Instance.nameRoot != null && Instance.nameRoot.activeSelf));
+    /// True while the naming dialog is up, so hotkeys and the camera's wheel know a text box may be live.
+    public static bool DialogOpen => Instance != null && Instance.nameRoot != null && Instance.nameRoot.activeSelf;
 
     /// Open, or closed on this very frame — so the Escape that closes a dialog does not also open the
-    /// pause menu. Same reason as NamePrompt.SwallowsEscape.
-    public static bool SwallowsEscape => Instance != null && (DialogOpen || Instance.closedOnFrame == Time.frameCount);
+    /// pause menu. Same reason as NamePrompt.SwallowsEscape. Also the Escape that means "Keep looking"
+    /// while a candidate's surface view is up (EscKeepsLooking).
+    public static bool SwallowsEscape => Instance != null &&
+        (DialogOpen || Instance.closedOnFrame == Time.frameCount || EscKeepsLooking);
     int closedOnFrame = -1;
+
+    /// The surface view is open on a candidate while the opening is choosing (PlanetViewChooseWorld.cs).
+    static bool PreviewOpen
+    {
+        get
+        {
+            var pv = PlanetViewWindow.Instance;
+            return HomeworldOnboarding.Choosing && pv != null && pv.ChoosingPreview;
+        }
+    }
+
+    /// Escape this frame means "Keep looking": the preview is up, and nothing above it on the Escape ladder
+    /// wants the key — the naming dialog, a context menu, a window Escape would close, the pause menu, or
+    /// the surface view's own pane restore. Input is tested first, so this costs nothing on other frames.
+    /// Decided ONCE per frame, at the first ask: if EscapeMenu's Update runs first and spends the key (closes
+    /// the pause menu, a context menu or a window), re-asking afterwards would see nothing above the preview
+    /// and "keep looking" on the same press.
+    static bool EscKeepsLooking
+    {
+        get
+        {
+            if (!Input.GetKeyDown(KeyCode.Escape)) return false;
+            if (escDecidedOnFrame != Time.frameCount)
+            {
+                escDecidedOnFrame = Time.frameCount;
+                escKeepsLooking = PreviewOpen && !DialogOpen
+                    && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen)
+                    && !(ContextMenu.Instance != null && ContextMenu.Instance.IsOpen)
+                    && !NamePrompt.SwallowsEscape
+                    && !PlanetViewWindow.SwallowsEscape
+                    && WindowChrome.Topmost(float.NegativeInfinity) == null;
+            }
+            return escKeepsLooking;
+        }
+    }
+    static int escDecidedOnFrame = -1;
+    static bool escKeepsLooking;
 
     Transform canvas;
     GameObject banner;
@@ -25,8 +66,6 @@ public class HomeworldOnboardingUI : MonoBehaviour
     TMP_Text bannerButtonText;
 
     GameObject catcher;
-    GameObject confirmRoot;
-    TMP_Text confirmTitle, confirmBody;
 
     GameObject nameRoot;
     TMP_InputField nameField;
@@ -85,16 +124,7 @@ public class HomeworldOnboardingUI : MonoBehaviour
         UIFactory.Stretch(catcher.GetComponent<RectTransform>());
         catcher.SetActive(false);
 
-        // ---- "Are you sure?" ----
-        var c = UIFactory.Window(parent, "Starting World", new Vector2(420, 210), out confirmRoot, out _, closeButton: false);
-        Centre(confirmRoot);
-        UIFactory.VerticalLayout(c, 8);
-        confirmTitle = UIFactory.WrapText(c, "", UITheme.SmallSize + 3, UITheme.Text);
-        confirmBody = UIFactory.WrapText(c, "", UITheme.SmallSize, UITheme.SubText);
-        var crow = ButtonRow(c);
-        UIFactory.HoverTint(UIFactory.Button(crow, "No", CancelConfirm, 28f));
-        UIFactory.HoverTint(UIFactory.Button(crow, "Yes", AcceptConfirm, 28f));
-        confirmRoot.SetActive(false);
+        // (The "Are you sure?" dialog is gone, 2026-12-09: the surface view's side panel asks instead.)
 
         // ---- Naming ----
         var n = UIFactory.Window(parent, "Name Your Home World", new Vector2(420, 210), out nameRoot, out _, closeButton: false);
@@ -130,7 +160,9 @@ public class HomeworldOnboardingUI : MonoBehaviour
 
     // ---- Picking ----
 
-    /// A world was clicked while the opening is asking for one.
+    /// A world was clicked while the opening is asking for one. Not a confirmation any more: the camera
+    /// flies into the world's local gravity and its surface view opens, with the confirmation card as
+    /// the side panel (PlanetViewChooseWorld.cs).
     public void Pick(CelestialBody b)
     {
         if (!HomeworldOnboarding.Choosing || DialogOpen) return;
@@ -139,18 +171,61 @@ public class HomeworldOnboardingUI : MonoBehaviour
             NotificationManager.Instance?.Push("Not that one", $"{b?.name}: {why}.", null, NotifKind.Info);
             return;
         }
-        pending = b;
-        confirmTitle.text = $"Are you sure you want <b>{b.name}</b>?";
-        string hex = Habitability.ScoreColorHex(b.habitability);
-        string kind = b.parentBody != null ? $"a moon of {b.parentBody.name}" : TerraformDiagnosis.Pretty(b);
-        confirmBody.text = $"{kind} · {MassRules.Format(b.mass)} Earths · {b.atmospheres:0.#} atm\n" +
-                           $"Habitability for {SpeciesManager.Current.name}: <color={hex}><b>{b.habitability:F0}%</b></color>";
-        Show(confirmRoot);
+        pending = null;
+        var cam = CameraController.Instance;
+        if (cam != null) cam.FlyIntoLocalGravity(b);
+        var pv = PlanetViewWindow.Instance;
+        if (pv != null && !(pv.IsOpen && pv.Body == b)) pv.ShowFor(b, PlanetViewWindow.Tab.Overview);
     }
 
-    void AcceptConfirm()
+    /// The card's "Settle here": what the old dialog's Yes did — the naming window, then Claim.
+    public void Settle(CelestialBody b)
     {
-        Hide(confirmRoot);
+        if (!HomeworldOnboarding.Choosing || DialogOpen || b == null) return;
+        if (!HomeworldOnboarding.Eligible(b, out string why))
+        {
+            var nm = NotificationManager.Instance;
+            if (nm != null) nm.Push("Not that one", $"{b.name}: {why}.", null, NotifKind.Info);
+            return;
+        }
+        pending = b;
+        OpenNaming();
+    }
+
+    /// The card's "Keep looking" (and Esc): close the surface view and frame the home system again.
+    public void KeepLooking()
+    {
+        pending = null;
+        closedOnFrame = Time.frameCount;
+        var pv = PlanetViewWindow.Instance;
+        if (pv != null) pv.ClosePreview();
+        if (!HomeworldOnboarding.Choosing) return;
+        var cam = CameraController.Instance;
+        if (cam != null) cam.ViewSystem();
+    }
+
+    static readonly List<CelestialBody> browseList = new List<CelestialBody>();
+
+    /// The card's Previous / Next: the candidates in orbit order, wrapping.
+    public void Browse(CelestialBody from, int dir)
+    {
+        if (!HomeworldOnboarding.Choosing || DialogOpen) return;
+        browseList.Clear();
+        var home = SystemContext.Galaxy != null ? SystemContext.Galaxy.Home : null;
+        if (home != null)
+            foreach (var o in home.AllBodies())
+                if (HomeworldOnboarding.IsOption(o)) browseList.Add(o);
+        int n = browseList.Count;
+        if (n < 2) return;
+        int at = browseList.IndexOf(from);
+        if (at < 0) at = dir > 0 ? -1 : 0;
+        var next = browseList[((at + dir) % n + n) % n];
+        // Through the ordinary click, so the selection, the camera and the view all follow.
+        PlanetClick.Select(next);
+    }
+
+    void OpenNaming()
+    {
         if (pending == null) return;
         nameField.text = pending.name;
         Show(nameRoot);
@@ -159,8 +234,6 @@ public class HomeworldOnboardingUI : MonoBehaviour
         nameField.selectionAnchorPosition = 0;
         nameField.selectionFocusPosition = nameField.text.Length;
     }
-
-    void CancelConfirm() { Hide(confirmRoot); pending = null; }
 
     void BackToChoosing() { if (nameField != null) nameField.DeactivateInputField(); Hide(nameRoot); pending = null; }
 
@@ -228,14 +301,15 @@ public class HomeworldOnboardingUI : MonoBehaviour
             if (canOpen && bannerButtonText != null) bannerButtonText.text = $"Open {HomeworldOnboarding.World.name}";
         }
 
+        // A load or a new game mid-naming ends the choice; the dialog must not outlive it.
+        if (DialogOpen && !HomeworldOnboarding.Choosing) BackToChoosing();
+
         if (DialogOpen)
         {
-            if (nameRoot.activeSelf && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))) ConfirmName();
-            else if (Input.GetKeyDown(KeyCode.Escape))
-            {
-                if (nameRoot.activeSelf) BackToChoosing(); else CancelConfirm();
-            }
+            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) ConfirmName();
+            else if (Input.GetKeyDown(KeyCode.Escape)) BackToChoosing();
         }
+        else if (EscKeepsLooking) KeepLooking();
     }
 }
 

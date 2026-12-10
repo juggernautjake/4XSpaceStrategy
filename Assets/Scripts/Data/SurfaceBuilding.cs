@@ -33,7 +33,10 @@ public enum SurfaceBuildingType
     // 2026-12-09: the developed-world housing that replaces the Habitat once a world's seat is a Planet
     // Capitol (the Habitat stays as frontier housing under a Colony Ship Base), and the City Center — a
     // placeable secondary seat (its tech), which is also what a player-founded Town upgrades into.
-    CityBlock, CityCenter
+    CityBlock, CityCenter,
+    // 2026-12-09: drinking water (WaterSupply). The Desalination Plant stands on a coast and draws from
+    // the open sea; the Hydro Pump stands by a lake or river. Both read the Hydro Index for their output.
+    DesalinationPlant, HydroPump
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -97,7 +100,7 @@ public static class SurfaceBuildingCategoryStyle
         {
             case SurfaceBuildingCategory.Civil:       return "Where people live, govern and store what they have.";
             case SurfaceBuildingCategory.Electrical:  return "Everything that makes power, and everything that carries it.";
-            case SurfaceBuildingCategory.Agriculture: return "Growing food on the ground you have made liveable.";
+            case SurfaceBuildingCategory.Agriculture: return "Food and drinking water for the people on the ground you have made liveable.";
             case SurfaceBuildingCategory.Science:     return "Study of the world itself.";
             case SurfaceBuildingCategory.Industry:    return "Digging things up and turning them into other things.";
             case SurfaceBuildingCategory.Military:    return "Defence, and the yards that put ships into the sky.";
@@ -418,7 +421,10 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.Farm] = new SurfaceBuildingInfo(SurfaceBuildingType.Farm, SurfaceBuildingCategory.Agriculture, "Farmland",
             "Feeds the colony and grows its population. Wants the greenest ground you can find — check the Fertile Index. Irrigation and processing need a modest amount of power, so keep it in reach of the grid.",
             S(0, 0, 1, 0, 0, 1, 1, 1, 0, 2, 1, 2), SurfaceIndexKind.Fertile, 45, 25, 14f, new Color(0.35f, 0.80f, 0.30f))
-        { waterPerSec = 0.3f, popGrowthPerSec = 1.8f };
+        { popGrowthPerSec = 1.8f };
+        // NO WATER since 2026-12-09. Farmland used to "make" 0.3 water/s, and it was the only water income
+        // in the game. Water is now drunk (WaterSupply) and collected by the Desalination Plant and the Hydro
+        // Pump; a field that also filled the reservoirs would have made both of them optional.
 
         // O-tetromino — a compact 2x2 plant.
         _all[(int)SurfaceBuildingType.GeothermalPlant] = new SurfaceBuildingInfo(SurfaceBuildingType.GeothermalPlant, SurfaceBuildingCategory.Electrical, "Geothermal Plant",
@@ -968,6 +974,7 @@ public static class SurfaceBuildingDatabase
         Drawn(SurfaceBuildingType.CulturalInstitute, BuildDrawMode.Fixed, 4);
 
         BuildCities(bal);
+        BuildWater(bal);
 
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
@@ -1017,6 +1024,48 @@ public static class SurfaceBuildingDatabase
 
         Drawn(SurfaceBuildingType.CityBlock, BuildDrawMode.Free, 1);
         Drawn(SurfaceBuildingType.CityCenter, BuildDrawMode.Fixed, 4);
+    }
+
+    // ============================================================================================
+    // DRINKING WATER (2026-12-09, WaterSupply)
+    //
+    // Two collectors, both FIXED footprints (a plant you site, not a district you paint) so their siting
+    // rule — which is about the footprint's NEIGHBOURS, not its own tiles — is checked once, in CanPlace,
+    // through WaterSupply.SiteOk. Both read the Hydro Index (absolute: 94-98 on the first tile of shore),
+    // so output scales with how close to the water they stand, and both draw power like the comparable
+    // Steam Turbine / Farm classes. Unlocked from the start: a new Terran colony has to be able to drink.
+    //
+    //   DESALINATION PLANT — 2x2, on the COAST: a tile of it must touch the open sea (Ocean or Reef, the
+    //                        terrain generator's large connected water bodies). The big one.
+    //   HYDRO PUMP         — 1x1, within DesignBalance.pumpLakeReach tiles of a LAKE or RIVER (the
+    //                        generator's small enclosed water bodies). Cheaper, smaller output.
+    //
+    // Neither needs the Hydro Index SURVEYED (SurfaceBuildManager.CellBuildable exempts them): where the
+    // sea and the lakes are is plain on the terrain map, and a colony must not die of thirst waiting for
+    // a science ship.
+    // ============================================================================================
+    static void BuildWater(DesignBalanceData bal)
+    {
+        var desal = new SurfaceBuildingInfo(SurfaceBuildingType.DesalinationPlant, SurfaceBuildingCategory.Agriculture,
+            "Desalination Plant",
+            "Draws sea water and boils the salt out of it: drinking water for the colony. Must stand on the coast — at least one tile beside the open sea — and its output follows the Hydro Index under it. Needs power to run.",
+            S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.Water, 110, 70, 20f, new Color(0.30f, 0.70f, 0.95f));
+        desal.waterPerSec = bal.desalWaterPerDay;
+        desal.powerDraw = 1.2f;            // whole fixed structure (the Steam Turbine's plant scale)
+        desal.siteRequirement = "Must touch the open sea: at least one tile of it beside an ocean tile. No sea here? A Hydro Pump draws from lakes and rivers.";
+        _all[(int)SurfaceBuildingType.DesalinationPlant] = desal;
+
+        var pump = new SurfaceBuildingInfo(SurfaceBuildingType.HydroPump, SurfaceBuildingCategory.Agriculture,
+            "Hydro Pump",
+            $"A pump house and filter beds on a lake or river: a little clean water, cheaply. Must stand within {bal.pumpLakeReach} tiles of a lake or river (not the sea — that needs a Desalination Plant), and its output follows the Hydro Index under it.",
+            S(0, 0), SurfaceIndexKind.Water, 45, 20, 10f, new Color(0.45f, 0.80f, 0.90f));
+        pump.waterPerSec = bal.pumpWaterPerDay;
+        pump.powerDraw = 0.3f;
+        pump.siteRequirement = $"Must stand within {bal.pumpLakeReach} tiles of a lake or river. Only the sea nearby? Build a Desalination Plant on the coast.";
+        _all[(int)SurfaceBuildingType.HydroPump] = pump;
+
+        Drawn(SurfaceBuildingType.DesalinationPlant, BuildDrawMode.Fixed, 4);
+        Drawn(SurfaceBuildingType.HydroPump, BuildDrawMode.Fixed, 1);
     }
 
     /// How this class is drawn, and the fewest tiles it may be built with. See BuildShapeRules.

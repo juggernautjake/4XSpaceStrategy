@@ -93,6 +93,9 @@ public class SaveGame
 
     // Player stockpile and fleet (ships + deployed stations).
     public float ecoMetal, ecoEnergy, ecoWater;
+    // Drinking water (2026-12-09, WaterSupply.SaveVersion). 0 in every older save, which is what gives
+    // an existing empire its grace stockpile on load instead of dying of thirst.
+    public int waterUpkeepVersion;
     public List<UnitDTO> units = new List<UnitDTO>();
 
     // In-progress work: hulls on the stocks and technologies under study, with their progress, order

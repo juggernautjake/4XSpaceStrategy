@@ -137,6 +137,20 @@ public class DesignBalanceData
     public float bombardHpFactor = 0.02f;        // bombardment's share of damage that reaches planet HP
     public float deepCoreMinePerDay = 0.6f;      // World Material a Deep Core Mine lifts per day (→ metal)
 
+    // ---- Drinking water (2026-12-09, WaterSupply) ------------------------------------------------
+    // Species with Species.waterNeed > 0 (Terrans) drink from the empire's water stockpile: each world's
+    // upkeep is population units x waterPerPop x waterNeed per day. A sandbox file saved before these
+    // existed leaves them at these defaults (FromJsonOverwrite only sets fields it names).
+    public float waterPerPop = 0.05f;            // water per population unit per day (10 units = 0.5/day)
+    public int waterSiteRange = 3;               // a Terran city seat must stand within this many tiles of a lake or coast
+    public int pumpLakeReach = 2;                // a Hydro Pump must stand within this many tiles of a lake or river
+    public float waterDeclineDelayDays = 10f;    // days the taps may run dry before people start to die (growth stops at once)
+    public float dehydrationScale = 0.006f;      // population lost per day per unit, x the shortfall (famine is 0.004)
+    public float waterWarnDays = 30f;            // warn when the stockpile covers fewer days than this of the deficit
+    public float waterGraceDays = 150f;          // an old save is topped up to this many days of drinking water on load
+    public float desalWaterPerDay = 2.5f;        // a Desalination Plant at 100% Hydro Index, fully powered
+    public float pumpWaterPerDay = 1.0f;         // a Hydro Pump at 100% Hydro Index, fully powered
+
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys

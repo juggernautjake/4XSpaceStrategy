@@ -1424,6 +1424,8 @@ public static class SurfaceIndex
         if (b == null) return;
         foreach (var k in All) { statsCache.Remove((b, k)); bands.Remove((b, k)); }
         waterFields.Remove(b);
+        // ...and the drinking-water siting field (WaterSupply), built from the same wet tiles.
+        WaterSupply.Invalidate(b);
         // The storm zones are built from which tiles are wet and how high they stand — both things a
         // terraform changes.
         stormFields.Remove(b);
@@ -1448,6 +1450,7 @@ public static class SurfaceIndex
     {
         statsCache.Clear();
         waterFields.Clear();
+        WaterSupply.InvalidateAll();
         stormFields.Clear();
         highest.Clear();
         waterPresence.Clear();
