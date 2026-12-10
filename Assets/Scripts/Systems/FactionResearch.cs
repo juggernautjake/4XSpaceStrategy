@@ -50,6 +50,9 @@ public static class FactionResearch
 {
     static readonly Dictionary<int, FactionResearchState> states = new Dictionary<int, FactionResearchState>();
     static readonly string[] Roles = { "Screen", "Hunter", "Assault", "Carrier", "Saturation", "Firepower", "LineCombatant", "ScoutRaider" };
+    /// Score multiplier for the rival's own species' civ techs (tech tree v2 A4): only its own are ever offered
+    /// (Choose's species filter), and it leans toward them.
+    public const float CivPreference = 1.5f;
 
     public static void Reset() { states.Clear(); TechHooks.Reset(); }
 
@@ -149,7 +152,8 @@ public static class FactionResearch
                 bool ok = true;
                 foreach (var p in t.prereqs) if (!s.researched.Contains(p)) { ok = false; break; }
                 if (!ok || t.reqSchematics > 0) continue;
-                float score = Match(s.personality, t) / Mathf.Max(20f, t.cost);
+                // Its own species' civ techs (TechContentSpecies) are what make it that species: preferred.
+                float score = Match(s.personality, t) * (t.species >= 0 ? CivPreference : 1f) / Mathf.Max(20f, t.cost);
                 if (score > bestScore) { bestScore = score; best = t; }
             }
             if (best != null) { chosen = pool; break; }
@@ -199,15 +203,33 @@ public static class FactionResearch
         return n;
     }
 
+    /// Its researched civ techs (Tech.species >= 0) that `pick` accepts — tech tree v2 A4: a civ tech counts
+    /// toward the same rival effect as the general techs it resembles.
+    static int CivCount(Faction f, System.Func<Tech, bool> pick)
+    {
+        if (f == null || !states.TryGetValue(f.id, out var s)) return 0;
+        int n = 0;
+        foreach (var id in s.researched)
+        {
+            var t = TechDatabase.Get(id);
+            if (t != null && t.species >= 0 && !t.deprecated && pick(t)) n++;
+        }
+        return n;
+    }
+
     /// Power Transmission techs (ids SO_CIVIC*, once Civic Planning) this rival has researched — its city
-    /// limits and transmission loss, as for the player.
-    public static int CivicPlanning(Faction f) => CountOf(f, "SO_CIVIC");
-    /// Power Transmission and Logistics Networks let it hold more worlds (+1 each).
-    public static int ExtraWorlds(Faction f) => CountOf(f, "SO_CIVIC") + CountOf(f, "SO_LOGI");
+    /// limits and transmission loss, as for the player — plus civ techs with city limits (United Directorate).
+    public static int CivicPlanning(Faction f) => CountOf(f, "SO_CIVIC") + CivCount(f, t => t.capitalRange > 0);
+    /// Power Transmission and Logistics Networks let it hold more worlds (+1 each); so do civ techs with city
+    /// limits or sharing (United Directorate, Root Networks).
+    public static int ExtraWorlds(Faction f) => CountOf(f, "SO_CIVIC") + CountOf(f, "SO_LOGI")
+        + CivCount(f, t => t.capitalRange > 0 || t.shareBonus > 0f);
     /// Drives and FTL make it expand sooner (+10% per propulsion tech, up to +60%).
     public static float ExpansionSpeed(Faction f) => 1f + Mathf.Min(0.6f, 0.1f * (CountOf(f, "PH_FTL") + CountOf(f, "PH_THR")));
-    /// Terraforming and agriculture grow its people faster (+5% per Expansion tech, up to +50%).
-    public static float GrowthMult(Faction f) => 1f + Mathf.Min(0.5f, 0.05f * (CountOf(f, "X") + CountOf(f, "SO_STORAGE")));
+    /// Terraforming and agriculture grow its people faster (+5% per Expansion tech, up to +50%), and so do civ
+    /// techs that grow people or open worlds (growth, world affinity, terraforming, building boosts).
+    public static float GrowthMult(Faction f) => 1f + Mathf.Min(0.5f, 0.05f * (CountOf(f, "X") + CountOf(f, "SO_STORAGE")
+        + CivCount(f, t => t.popGrowth > 0f || t.affinity != null || t.terraSpeed > 0f || t.buildingBoost.mult > 0f)));
 
     public static string Summary(Faction f)
     {

@@ -418,6 +418,9 @@ public static class TechContent
         Hidden(all, "HID_ALIEN", "Xeno-Derived Components", ResearchPool.Engineering,
             "Parts reverse-engineered from another species' wreckage.",
             "Designer: Xeno Weapon Mount.", "Studied from alien debris.", null);
+
+        // ================= CIV (SPECIES) TECHS (tech tree v2 §2.4, phase A4): Systems/TechContentSpecies.cs =================
+        TechContentSpecies.AddTo(all);
     }
 
     static void Hidden(List<Tech> all, string id, string name, ResearchPool pool, string desc, string unlock,

@@ -68,6 +68,9 @@ public class ComponentDef
     public int mark = 1;
     /// -1 = every species; else the SpeciesDatabase index (0 Terrans, 1 Aquarii, 2 Pyrothians, 3 Cryithn,
     /// 4 Sylvans) whose civ tech unlocks it. Other species never see it (ShipComponents.UnlockedFor).
+    /// The civ techs (phase A4, Systems/TechContentSpecies.cs) carry the same species; a block's species must
+    /// equal its tech's Tech.species. Later civ techs bring bigger blocks (Slag Plating mark 1 -> Thermal
+    /// Carapace mark 3, Crystal Lenses -> Cryo-Focused Laser, Canopy -> Grown Hull / Seed-Pod ...).
     public int species = -1;
     /// In-place upgrade chain whose researched techs raise the drawn tier (ShipComponents.UpgradeTechs):
     /// "kinetic", "energy", "explosive", "plating", "reactor", "sensor", "ftl"; null = none.

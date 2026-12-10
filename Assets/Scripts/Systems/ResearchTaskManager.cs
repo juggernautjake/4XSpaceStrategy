@@ -123,6 +123,13 @@ public class ResearchTaskManager : MonoBehaviour
             AncientLore.Recover(1);
             extra += $"  <color=#4DE8D8>Recovered an ancient schematic ({AncientLore.SchematicsFound} total)</color> — precursor technology is opening up.";
         }
+        // Elder Lore (CR_ELDERS, tech tree v2 A4): any of the player's ruin digs may turn up an extra schematic
+        // (a second one at a major site, the only one at a minor site, which yields none on its own).
+        if (poi.type == POIType.AncientRuins && TechEffects.RuinSchematicChance > 0f && Random.value < TechEffects.RuinSchematicChance)
+        {
+            AncientLore.Recover(1);
+            extra += $"  <color=#4DE8D8>Your elders read {(poi.yieldsSchematic ? "a second" : "a")} schematic out of the ruins ({AncientLore.SchematicsFound} total).</color>";
+        }
 
         string title = poi.type == POIType.Mystery
             ? (string.IsNullOrEmpty(poi.revealTitle) ? "Anomaly" : poi.revealTitle)

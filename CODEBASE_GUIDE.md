@@ -2070,6 +2070,42 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   Audit: the scratchpad `techaudit/audit.mjs` "A3 EFFECT AUDIT" section greps every TechEffects field and ComponentDef
   stat for readers and writes where-applied.tsv. HID_CRYSTAL reveals on Xenocryst while ores are on (`OreGateActive`),
   else once EN_ARMOR3 Ablative Armor + PH_SHIELD2 Shield Harmonics are both researched.
+- **Civ (species) techs (2026-12-10, tech tree v2 §2.4, phase A4; `Systems/TechContentSpecies.cs`).** 39 techs, one
+  `TechContentSpecies.AddTo(all)` call at the end of `TechContent.AddTo`. Each sets `Tech.species` EXPLICITLY
+  (`.Civ(species: n)`, 0 Terrans · 1 Aquarii · 2 Pyrothians · 3 Cryithn · 4 Sylvans; the TR_/AQ_/PY_/CR_/SY_ prefix is
+  naming only) and its pool (`.InPool`); helpers `.Boost(type, mult)` (buildingBoost), `.Affinity((type, add), …)`,
+  `.Fx(named effects)` — never `Tech.With`. Gates are the A1 ones: `IsVisible`/`SpeciesMet`/`OtherGatesMet` (player),
+  `FactionResearch.Choose` (`t.species == profile.speciesIndex`; own civ techs score ×`CivPreference` 1.5). Prereqs are
+  general techs or the same species' only (audit-checked), so each is reachable by its species. Constellation: Species.
+  Effects (all through existing hooks; one new): Terrans TR_MODULAR (block arm_tr_modular), TR_RECLAIM (water −30%),
+  TR_DOMES (Barren/Moon +0.10), TR_COILGUN (rail_tr_coil), TR_METHOD (+8% research, +10% survey), TR_ARCO (Arcology
+  ×1.35), TR_COMMAND (+1 Fleet Logistics, command_tr_cic), TR_DIRECTORATE (capitalRange 1 + shareBonus = one Power
+  Transmission + one Logistics Networks tech). Aquarii AQ_KELP (Farm ×1.15), AQ_SONAR (sensor_aq_sonar, +5% survey),
+  AQ_HYDRAULICS (arm_aq_hydraulic), AQ_TIDES (TidalGenerator ×1.30), AQ_BROOD (SpawningReef ×1.25, +5% growth), AQ_FILM
+  (shield_aq_film), AQ_PELAGIC (Ice +0.10, Ocean +0.05, terraform +10%), AQ_LEVIATHAN (hangar_aq_brood). Pyrothians
+  PY_VENT (GeothermalPlant ×1.20, ore +5%), PY_SLAG (arm_py_slag), PY_FORGE (MagmaForge ×1.30), PY_HARMONICS
+  (ResonanceSpire ×1.30), PY_MAGMA (pwr_py_magma), PY_PRESSURE (Rocky/Barren +0.10), PY_RESONANCE (py_resonance),
+  PY_CARAPACE (arm_py_carapace). Cryithn CR_VAULT (CryoVault ×1.25), CR_LENS (sensor_cr_lens), CR_BURROW
+  (Barren/Moon/Asteroid +0.10), CR_MEMORY (DeepArchive ×1.30), CR_ICELASER (laser_cr_ice), CR_ELDERS (**new**
+  `Tech.ruinSchematicChance` 0.2 → `TechEffects.RuinSchematicChance` → `ResearchTaskManager.Complete`: an AncientRuins
+  dig, major or minor, may recover an extra schematic), CR_LONGCOUNT (+1 research capacity), CR_SUPERCOOL (pwr_cr_supercool). Sylvans
+  SY_CANOPY (SunGrove ×1.25), SY_SAIL (thr_sy_sail), SY_ROOTS (shareBonus, MotherTree ×1.20), SY_BARK (arm_sy_bark),
+  SY_SEEDPOD (sy_seedpod), SY_SPORES (Ice +0.10, terraform +15%), SY_GAIA (terraform ceiling +10, speed +20%, growth +5%).
+  Block lines by tech (prereqs chain the species' blocks): Slag (mark 1) → Thermal Carapace (3); Crystal Lenses →
+  Cryo-Focused Laser / Superconducting Core; Bio-Hydraulic → Water-Film Shield; Brood Currents → Leviathan Broods;
+  Vent Mining → Magma Reactor; Canopy → Grown Hulls / Seed-Pods; Spore Colonies → Gaian Accord. Deviations from the
+  doc table: AQ_SONAR +5% survey instead of sensorRange (sensorRange counts as a whole Sensors tier, +20%); TR_METHOD
+  +10% survey instead of the scopes' anomaly stat (read nowhere); CR_ELDERS costs 240 (its prereq S3 is 220) and the
+  "SEC_ mystery hints" part waits for A5. **Rivals:** `TechHooks` gives CATALOGUE ships (all rival fleets; also the
+  player's) a +5% (`CivStep`) stand-in per civ block tech of the owner's OWN species, in combat only (`HitMult`,
+  `ArmourMult`; designs have the block instead): kinetic TR_COILGUN; energy CR_ICELASER, PY_RESONANCE; explosive
+  SY_SEEDPOD; plating TR_MODULAR, AQ_HYDRAULICS, PY_SLAG, PY_CARAPACE, SY_BARK. `FactionResearch.CivicPlanning /
+  ExtraWorlds / GrowthMult` also count civ techs with capitalRange / shareBonus / growth-affinity-terraform-building
+  effects. Icons: keyword glyph + species emblem badge; eight nodes override with `.WithIcon` (AQ_TIDES Pylon+Wave,
+  PY_FORGE Ingot+Magma, PY_RESONANCE +Magma, CR_LENS +Snowflake, SY_CANOPY Sun+Tree, SY_SAIL +Tree, SY_BARK Armor+Tree,
+  SY_SEEDPOD +Tree) where a named badge rule or the emblem-as-glyph would hide the species. Audit: scratchpad
+  `techaudit/audit.mjs` "A4 SPECIES AUDIT" (explicit species, prefix, foreign prereqs, per-species reachability, block
+  species = tech species, TechHooks ids, per-tech table).
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
   Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
   unrevealed hidden techs, has focus buttons in its side panel.
@@ -2216,7 +2252,7 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   `Unlocked(c)` = `UnlockedFor(c, null)` (player); `UnlockedFor(c, Faction owner)` — player: TechContent.Has or Dev Mode
   + `SpeciesManager.CurrentIndex`; rival: FactionResearch (twins count) + `FactionAI.ProfileFor(f).speciesIndex`. **A tech
   id not in TechDatabase = locked outside Dev Mode** (`TechExists`; Dev Mode unlocks it since 2026-12-10 "Design as"), so blocks name future techs (EN_GAUSS, TR_*, ...)
-  and stay hidden until track A adds them. `LockReason(c, owner)` (used by UnitManager.CanBuildDesign), `OwnerHas`,
+  and stay hidden until track A adds them (the civ blocks' techs exist since A4). `LockReason(c, owner)` (used by UnitManager.CanBuildDesign), `OwnerHas`,
   `SpeciesIndexOf`, `IsPlayer` (null = player). In-place upgrades: `UpgradeTechs(family)` (kinetic EN_KINETIC2/3; energy
   PH_LASER2/3 + HID_LUMEN; explosive EN_WARHEAD2 + W5; plating EN_ARMOR_HARD1/2; reactor PH_PWR_CONTAIN; sensor PH_SENS2 +
   PH_SENS4 (I and III are block gates); ftl PH_FTLD2..5), `UpgradesFor(c, owner)`, `DrawnTier(mark, ups)` = clamp 1..`MaxTier` 5.

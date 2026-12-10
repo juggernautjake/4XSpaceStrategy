@@ -126,6 +126,9 @@ public class Tech
     /// Fraction off earthquake damage to the player's buildings (TechEffects.QuakeDamageCut, read in
     /// EarthquakeManager.Strike) — §2.3 SEC_QUAKE.
     public float quakeDamageCut;
+    /// Chance (0..1) that excavating precursor ruins recovers an EXTRA ancient schematic (TechEffects.RuinSchematicChance,
+    /// read in ResearchTaskManager.Complete) — §2.4 CR_ELDERS Elder Lore (phase A4).
+    public float ruinSchematicChance;
 
     // Research capacity this project occupies while it is being studied — the research-side twin of a
     // hull's build power. Derived from its point cost, so a cheap node is something a single small lab
@@ -167,7 +170,8 @@ public static class TechEffects
     // ---- Tech tree v2 hooks (2026-12-10, phase A1; READ since A3, one place each): PopGrowthMult ->
     // Population.BirthRate; WaterNeedCut -> WaterSupply.Demand; SatisfactionBonus -> Satisfaction.Breakdown;
     // BuildingTechMult -> PlacedBuilding.OutputMult + SurfaceOutput.Storage; AffinityBonus -> Habitability.Rate
-    // + Colony.TerraformCeiling; FtlChargeCut -> FtlRules.ChargeDays; QuakeDamageCut -> EarthquakeManager.Strike. ----
+    // + Colony.TerraformCeiling; FtlChargeCut -> FtlRules.ChargeDays; QuakeDamageCut -> EarthquakeManager.Strike;
+    // RuinSchematicChance (A4, Elder Lore) -> ResearchTaskManager.Complete. ----
     /// Population growth multiplier (Population / CityGrowth growth step).
     public static float PopGrowthMult = 1f;
     /// Fraction off the player species' water need (WaterSupply: waterNeed × (1 − cut)). 0..0.9.
@@ -178,6 +182,8 @@ public static class TechEffects
     public static float FtlChargeCut = 0f;
     /// Fraction off earthquake damage on the player's worlds (EarthquakeManager.Strike). 0..0.9.
     public static float QuakeDamageCut = 0f;
+    /// Chance of an extra schematic from the player's precursor-ruin excavations (ResearchTaskManager.Complete). 0..1.
+    public static float RuinSchematicChance = 0f;
     /// Per world type, at most this much habitability ceiling from techs (tech-tree-v2 A3 risk note).
     public const float AffinityCap = 0.2f;
 
@@ -220,6 +226,7 @@ public static class TechEffects
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
         CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
         PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f; FtlChargeCut = 0f; QuakeDamageCut = 0f;
+        RuinSchematicChance = 0f;
         // Sized once (enum lengths never shrink: both enums are append-only), then refilled in place.
         if (buildingMult == null) buildingMult = new float[System.Enum.GetValues(typeof(SurfaceBuildingType)).Length];
         if (affinityAdd == null) affinityAdd = new float[System.Enum.GetValues(typeof(CelestialBodyType)).Length];
@@ -1734,14 +1741,14 @@ public static class TechManager
         int sp = 0, rc = 0;
         int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
         float ftlBest = 0f;
-        float pg = 0f, wc = 0f, sat = 0f, fcc = 0f, qdc = 0f;
+        float pg = 0f, wc = 0f, sat = 0f, fcc = 0f, qdc = 0f, rsc = 0f;
         foreach (var id in researched)
         {
             var t = TechDatabase.Get(id); if (t == null) continue;
             // A merged id rides along with its survivor (SyncMerged), and the survivor carries its effects,
             // so counting it too would double them (tech tree v2 §2.6).
             if (t.deprecated) continue;
-            pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction; fcc += t.ftlChargeCut; qdc += t.quakeDamageCut;
+            pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction; fcc += t.ftlChargeCut; qdc += t.quakeDamageCut; rsc += t.ruinSchematicChance;
             if (t.buildingBoost.mult > 0f) TechEffects.MulBuilding(t.buildingBoost.type, t.buildingBoost.mult);
             if (t.affinity != null) foreach (var a in t.affinity) TechEffects.AddAffinity(a.type, a.add);
             rr += t.researchRate; bc += t.buildCostCut; bt += t.buildTimeCut;
@@ -1771,6 +1778,7 @@ public static class TechManager
         TechEffects.SatisfactionBonus = sat;
         TechEffects.FtlChargeCut = Mathf.Clamp(fcc, 0f, 0.75f);
         TechEffects.QuakeDamageCut = Mathf.Clamp(qdc, 0f, 0.9f);
+        TechEffects.RuinSchematicChance = Mathf.Clamp01(rsc);
         TechEffects.ResearchCapacityBonus = rc;
         TechEffects.ResearchRateMult = 1f + rr;
         TechEffects.BuildCostMult = Mathf.Clamp(1f - bc, 0.4f, 1f);

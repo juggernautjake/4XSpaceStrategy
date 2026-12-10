@@ -18,6 +18,13 @@ using UnityEngine;
 //              1/1.25 of the damage strike craft (fighters, bombers) deal it — "+25% PD vs squadrons"
 // (These mirror the families of ShipComponents.UpgradeTechs, which only decide the drawn tier.)
 //
+// CIV BLOCK TECHS on CATALOGUE ships (2026-12-10, tech tree v2 A4). A species' block techs (TechContentSpecies)
+// give a DESIGN their block; a catalogue ship — every rival fleet — can't carry blocks, so it gets a small
+// stand-in instead, +5% per tech, only in combat (HitMult / ArmourMult) and only for the owner's OWN species:
+//   Kinetic    TR_COILGUN            Energy    CR_ICELASER, PY_RESONANCE     Explosive  SY_SEEDPOD
+//   Plating    TR_MODULAR, AQ_HYDRAULICS, PY_SLAG, PY_CARAPACE, SY_BARK
+// Designs never get it (they have the block itself), so nothing counts twice.
+//
 // WHERE THEY APPLY. A DESIGNED ship's stats are a snapshot from the day it was laid down (UnitManager's
 // refit comment): ShipDesignStats.Of(d, owner) bakes weapons, plating, reactors in, and Outdated() offers a
 // refit when research improves them. A CATALOGUE ship has no snapshot, so its upgrades apply live in combat:
@@ -35,18 +42,27 @@ public static class TechHooks
     public const float PdVsCraftTaken = 0.8f;
     /// Sensor / targeting reach against a cloaked hull: x(1 - StealthCut x stealth), stealth clamped 0..1.
     public const float StealthCut = 0.5f;
+    /// Catalogue-ship stand-in per researched civ block tech of the owner's own species (see the header).
+    public const float CivStep = 0.05f;
+    static readonly string[] CivKinetic = { "TR_COILGUN" };
+    static readonly string[] CivEnergy = { "CR_ICELASER", "PY_RESONANCE" };
+    static readonly string[] CivExplosive = { "SY_SEEDPOD" };
+    static readonly string[] CivPlating = { "TR_MODULAR", "AQ_HYDRAULICS", "PY_SLAG", "PY_CARAPACE", "SY_BARK" };
 
     struct Ups
     {
         public int ver;
         public float kinetic, energy, explosive, plating, reactor;
         public bool fieldRepair, pdVsCraft;
+        // Catalogue ships only (civ block techs): HitMult / ArmourMult, never the design stats.
+        public float civKinetic, civEnergy, civExplosive, civPlating;
     }
 
     static int version;
     static Ups player = new Ups { ver = -1 };
     static readonly Dictionary<int, Ups> rivals = new Dictionary<int, Ups>();
-    static readonly Ups Neutral = new Ups { ver = -1, kinetic = 1f, energy = 1f, explosive = 1f, plating = 1f, reactor = 1f };
+    static readonly Ups Neutral = new Ups { ver = -1, kinetic = 1f, energy = 1f, explosive = 1f, plating = 1f, reactor = 1f,
+        civKinetic = 1f, civEnergy = 1f, civExplosive = 1f, civPlating = 1f };
 
     /// Research changed somewhere (the player's or a rival's): every owner's upgrades are re-read on next use.
     public static void MarkDirty() { version++; }
@@ -65,8 +81,30 @@ public static class TechHooks
         u.reactor = Has(isPlayer, f, "PH_PWR_CONTAIN") ? 1f + ReactorStep : 1f;
         u.fieldRepair = Has(isPlayer, f, "W6");
         u.pdVsCraft = Has(isPlayer, f, "PH_PD");
+        int sp = ShipComponents.SpeciesIndexOf(isPlayer ? null : f);
+        u.civKinetic = 1f + CivStep * CivCount(isPlayer, f, sp, CivKinetic);
+        u.civEnergy = 1f + CivStep * CivCount(isPlayer, f, sp, CivEnergy);
+        u.civExplosive = 1f + CivStep * CivCount(isPlayer, f, sp, CivExplosive);
+        u.civPlating = 1f + CivStep * CivCount(isPlayer, f, sp, CivPlating);
         return u;
     }
+
+    /// Researched civ techs among `ids` that belong to species `sp` (a Dev Mode player holding another race's
+    /// techs gets nothing from them here).
+    static int CivCount(bool isPlayer, Faction f, int sp, string[] ids)
+    {
+        if (sp < 0) return 0;
+        int n = 0;
+        foreach (var id in ids)
+        {
+            var t = TechDatabase.Get(id);
+            if (t != null && t.species == sp && Has(isPlayer, f, id)) n++;
+        }
+        return n;
+    }
+
+    static float CivByKind(Ups u, DamageKind k)
+        => k == DamageKind.Energy ? u.civEnergy : k == DamageKind.Explosive ? u.civExplosive : u.civKinetic;
 
     /// nullIsPlayer: the designer's convention (a design with no owner is the player's). Combat passes false,
     /// so an ownerless hull gets nobody's research.
@@ -112,16 +150,25 @@ public static class TechHooks
     {
         float m = 1f;
         if (shooter != null && w != null && !shooter.FromDesign)
-            m *= ByKind(For(shooter.owner, false), CombatManager.KindOf(w.cls));
+        {
+            var su = For(shooter.owner, false);
+            var kind = CombatManager.KindOf(w.cls);
+            m *= ByKind(su, kind) * CivByKind(su, kind);   // + the owner's civ weapon techs (catalogue stand-in)
+        }
         if (shooter != null && target != null && IsStrikeCraft(shooter.type)
             && For(target.owner, false).pdVsCraft && CarriesPd(target))
             m *= PdVsCraftTaken;
         return m;
     }
 
-    /// x on a catalogue target's armour (Hardened Plating; a designed hull has it in its snapshot).
+    /// x on a catalogue target's armour (Hardened Plating, and its owner's civ plating techs; a designed hull has
+    /// the first in its snapshot and its civ plates as blocks).
     public static float ArmourMult(Unit target)
-        => target == null || target.FromDesign ? 1f : For(target.owner, false).plating;
+    {
+        if (target == null || target.FromDesign) return 1f;
+        var u = For(target.owner, false);
+        return u.plating * u.civPlating;
+    }
 
     /// x on the reach at which a hostile can pick this ship out (CombatManager.PickTarget, SquadronAI): a
     /// design carrying a Phase Cloak (HID_STEALTH) is only acquired at half range. 1 for everything else.
