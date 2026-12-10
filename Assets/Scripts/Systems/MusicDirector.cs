@@ -649,6 +649,20 @@ public class MusicDirector : MonoBehaviour
     {
         float dt = Time.unscaledDeltaTime;
 
+        // Script reload in Play mode wipes the static tables and the non-serialized DSP state while
+        // `ready` survives: rebuild them here on the main thread and restart the current song.
+        if (bands == null || revLines == null)
+        {
+            ready = false;
+            Instance = this;
+            LoadPrefs();
+            BuildTables();
+            BuildSongInfo();
+            AllocateDsp();
+            curSerial = reqSerial > 0 ? reqSerial - 1 : reqSerial;
+            ready = true;
+        }
+
         DevKeys();
         PlayerKeys();
         TickIntensity(dt);
@@ -1088,7 +1102,10 @@ public class MusicDirector : MonoBehaviour
 
     void OnAudioFilterRead(float[] data, int channels)
     {
-        if (!ready || channels < 1) return;
+        // bands is null after a script reload in Play mode (the bool survives, the DSP state does not);
+        // stay silent until Update rebuilds it.
+        var bs = bands;
+        if (!ready || channels < 1 || bs == null || bs[0] == null || bs[1] == null || revLines == null) return;
 
         float target = outTarget;
         if (target <= 0f && outGain < 0.00001f) { outGain = 0f; return; }   // muted: no work at all

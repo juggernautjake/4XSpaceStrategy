@@ -202,6 +202,7 @@ public class DiscBeaming : MonoBehaviour
 
     void LateUpdate()
     {
+        if (ck == null || ak == null || grad == null || lr == null) Awake();   // script reload in Play mode
         if (lr == null) return;
         if (cam == null) { cam = Camera.main; if (cam == null) return; }
 
