@@ -94,7 +94,15 @@ public class UnitManager : MonoBehaviour
     /// How long a fleet at this speed takes to cross this distance — the single definition of that,
     /// shared by the order itself and by the preview that quotes it.
     public static float TravelTime(float distance, int slowestSpeed)
-        => Mathf.Clamp(distance / (Mathf.Max(1, slowestSpeed) * EffSpeedScale()), MinTravelSeconds, MaxTravelSeconds);
+        => TravelTime(distance, slowestSpeed, 1f);
+
+    /// The same, quickened by `speedMult` — an FTL trip's transit multiplier (FtlRules.TripSpeedMult; 1 inside
+    /// a system). The order and every ETA preview pass the same multiplier, so the quote matches the trip.
+    public static float TravelTime(float distance, int slowestSpeed, float speedMult)
+        => Mathf.Clamp(distance / (Mathf.Max(1, slowestSpeed) * EffSpeedScale() * Mathf.Max(1f, speedMult)), MinTravelSeconds, MaxTravelSeconds);
+
+    /// Transit multiplier for this group going to this point: the owner's FTL speed when it is a jump.
+    public float TripSpeedMult(List<Unit> group, Vector3 to) => FtlRules.TripSpeedMult(group, ShipRoster.SystemAt(to));
 
     /// However short the hop, a crossing takes this long — and however long, never longer than this.
     public const float MinTravelSeconds = 3f, MaxTravelSeconds = 120f;
@@ -727,17 +735,30 @@ public class UnitManager : MonoBehaviour
 
         Vector3 from = UnitPos(group[0]);
 
+        // FTL (2026-12-10, FtlRules): a trip out of the system needs every ship to be able to jump. A
+        // system-bound ship's order is dropped (it parks where it is) and the player is told what unlocks it.
+        var toSystem = Ionization.SystemOfBody(target);
+        if (FtlRules.Blocks(group, toSystem, out string ftlWhy))
+        {
+            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }
+            FtlRules.Notify(group, ftlWhy);
+            OnUnitsChanged?.Invoke();
+            return;
+        }
+        // A jump crosses at the empire's FTL transit speed (1 inside a system).
+        float ftlMult = FtlRules.TripSpeedMult(group, toSystem);
+
         // Intercept trajectory: solve for where a moving target will be when the fleet arrives, so the
         // ships fly a straight line to that predicted point rather than chasing the live position.
         var oc = target.visualObject != null ? target.visualObject.GetComponent<OrbitController>() : null;
         Vector3 to; float duration;
         if (oc != null)
         {
-            float t = TravelTime(Vector3.Distance(from, WorldPos(target)), slow);
+            float t = TravelTime(Vector3.Distance(from, WorldPos(target)), slow, ftlMult);
             for (int i = 0; i < 4; i++)
             {
                 Vector3 p = oc.PredictWorldPosition(t);
-                t = TravelTime(Vector3.Distance(from, p), slow);
+                t = TravelTime(Vector3.Distance(from, p), slow, ftlMult);
             }
             to = oc.PredictWorldPosition(t);
             duration = t;
@@ -745,7 +766,7 @@ public class UnitManager : MonoBehaviour
         else
         {
             to = WorldPos(target);
-            duration = TravelTime(Vector3.Distance(from, to), slow);
+            duration = TravelTime(Vector3.Distance(from, to), slow, ftlMult);
         }
 
         if (!CanReach(group, to, out string reason))
@@ -949,7 +970,17 @@ public class UnitManager : MonoBehaviour
         int slow = int.MaxValue;
         foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
         Vector3 from = UnitPos(group[0]);
-        float duration = TravelTime(Vector3.Distance(from, worldPos), slow);
+
+        // FTL (2026-12-10): see SendUnits. Deep space between stars counts as leaving the system.
+        var toSystem = ShipRoster.SystemAt(worldPos);
+        if (FtlRules.Blocks(group, toSystem, out string ftlWhy))
+        {
+            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }
+            FtlRules.Notify(group, ftlWhy);
+            OnUnitsChanged?.Invoke();
+            return;
+        }
+        float duration = TravelTime(Vector3.Distance(from, worldPos), slow, FtlRules.TripSpeedMult(group, toSystem));
 
         if (!CanReach(group, worldPos, out string reason))
         {
@@ -1005,15 +1036,51 @@ public class UnitManager : MonoBehaviour
     }
 
     public bool CanReach(List<Unit> group, Vector3 targetPos, out string reason)
+        => CanReachCore(group, targetPos, true, out reason, out _);
+
+    /// The same answer, and whether it was FTL that said no (a system-bound ship asked to jump).
+    public bool CanReach(List<Unit> group, Vector3 targetPos, out string reason, out bool noFtl)
+        => CanReachCore(group, targetPos, true, out reason, out noFtl);
+
+    /// For per-frame previews: builds no reason string.
+    public bool CanReachQuiet(List<Unit> group, Vector3 targetPos)
+        => CanReachCore(group, targetPos, false, out _, out _);
+
+    // 2026-12-10 FTL progression: a move that leaves the system is an FTL JUMP. Every ship must be able to
+    // jump (FtlRules.CanJump), and the reach is the empire's FTL jump range (FtlRules.JumpRange: per FTL
+    // tier, x the same drive / Empire Tech / relay multiplier as sublight range) instead of the fleet's
+    // sublight range, which still limits moves inside a system.
+    bool CanReachCore(List<Unit> group, Vector3 targetPos, bool explain, out string reason, out bool noFtl)
     {
-        reason = null;
+        reason = null; noFtl = false;
         if (group == null || group.Count == 0) return true;
+        var toSys = ShipRoster.SystemAt(targetPos);
+        bool jump = false;
+        for (int i = 0; i < group.Count; i++)
+        {
+            var gu = group[i];
+            if (gu == null || !FtlRules.IsJump(gu, toSys)) continue;
+            jump = true;
+            if (!FtlRules.CanJump(gu, explain, out string jwhy)) { reason = jwhy; noFtl = true; return false; }
+        }
+        float dist = Vector3.Distance(UnitPos(group[0]), targetPos);
+        if (jump)
+        {
+            float jr = FtlRules.JumpRange(group[0].owner);
+            if (dist > jr)
+            {
+                if (explain)
+                    reason = $"{dist:F0} units away · FTL jump range {jr:F0} ({FtlRules.TierName(FtlRules.LevelOf(group[0].owner))}). " +
+                             "Research the next FTL tier, upgrade drives or build relays to jump further.";
+                return false;
+            }
+            return true;
+        }
         float range = GroupRange(group);
         if (range >= float.MaxValue) return true;              // all-unlimited (e.g. probes)
-        float dist = Vector3.Distance(UnitPos(group[0]), targetPos);
         if (dist > range)
         {
-            reason = $"{dist:F0} units away · fleet range {range:F0}. Upgrade drives or build a relay to reach it.";
+            if (explain) reason = $"{dist:F0} units away · fleet range {range:F0}. Upgrade drives or build a relay to reach it.";
             return false;
         }
         return true;
@@ -1076,6 +1143,20 @@ public class UnitManager : MonoBehaviour
     void Issue(List<Unit> group, System.Func<ShipOrder> make, bool queue)
     {
         if (group == null) return;
+
+        // FTL (2026-12-10): a fresh order that leaves the system splits the group — the ships that can't jump
+        // keep what they were doing (a hold-position included: the split comes before ReleaseHold) and one
+        // message says what unlocks them; the rest go. (A queued order is checked when it starts: by then the
+        // ship may be somewhere else.)
+        if (!queue)
+        {
+            var probeOrder = make();
+            if (probeOrder != null && (probeOrder.isPoint || probeOrder.target != null))
+            {
+                var toSys = probeOrder.isPoint ? ShipRoster.SystemAt(probeOrder.point) : Ionization.SystemOfBody(probeOrder.target);
+                group = FtlRules.SplitForOrder(group, toSys);
+            }
+        }
 
         // Any explicit order releases a hold-position. Here rather than at every button that could
         // issue one: a player who has just told a ship where to go has unambiguously changed their
@@ -1868,7 +1949,8 @@ public class UnitManager : MonoBehaviour
                 researchTimer = u.researchTimer,
                 designName = u.designName ?? "", designWeapons = u.designWeapons ?? "", designLayout = u.designLayout ?? "",
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
-                designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield
+                designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield,
+                ftl = u.ftlGrandfathered ? 1 : 0
             };
             if (u.location == null) { var p = UnitPos(u); d.inSpace = true; d.px = p.x; d.py = p.y; d.pz = p.z; }
             foreach (var s in u.samples) d.samples.Add(s);
@@ -2010,6 +2092,8 @@ public class UnitManager : MonoBehaviour
                 u.designLayout = d.designLayout ?? "";
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
+                // 2026-12-10 FTL progression: -1 = a save from before it, when every ship could jump — keep FTL.
+                u.ftlGrandfathered = d.ftl != 0;
                 // 2026-12-09 squadron split: a Fighter built to a Fighter + Strike design is a Bomber now (its
                 // layout reads back on the Bomber hull, ShipDesign.MigrateHull), so it flies as that class and
                 // still matches its design for Outdated / refit (DesignModelType compares the class).

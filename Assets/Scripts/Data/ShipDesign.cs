@@ -977,6 +977,7 @@ public class ShipDesignStats
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
+    public float ftlDrive;       // FTL Drive rating (2026-12-10, FtlRules.DriveNeeded / CanJump)
     /// Control (2026-12-09): does the hull need a Control Room (not a squadron), how many tiles count as one,
     /// the capacity they give, what the systems use, and the accuracy / fire-rate penalty for the excess.
     public bool needsControl;
@@ -1029,6 +1030,7 @@ public class ShipDesignStats
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
+                s.ftlDrive += c.ftlDrive;
                 if (c.control > 0f) { s.controlRooms++; s.controlCap += c.control * DesignBalance.Current.controlPerRoom; }
                 // A buried point-defence turret has no field of fire, so it screens nothing.
                 bool screens = c.kind != ComponentKind.PointDefense || facing;
@@ -1378,7 +1380,8 @@ public static class ShipDesignLibrary
             // there is room (FitControlRoom), else it is passed over for a generated design.
             if (saved != null)
                 foreach (var s in saved)
-                    if (s.hull == h.id && WeaponsUnlocked(s) && (!s.MissingControlRoom || FitControlRoom(s))) { FitToLimit(s); pick = s; break; }
+                    if (s.hull == h.id && WeaponsUnlocked(s) && (!s.MissingControlRoom || FitControlRoom(s))
+                        && s.InteriorUsed <= s.InteriorBudget) { FitToLimit(s); pick = s; break; }   // 2026-12-10: not one over a cut interior budget
             designs.Add(pick ?? (CivilianPayload(h.id, out _, out _) ? GenerateCivilian(h) : Generate(h)));
         }
         Changed();
@@ -1484,6 +1487,7 @@ public static class ShipDesignLibrary
         for (; fi < free.Count; fi++) PutAt(free[fi].x, free[fi].y, fi < enclosed ? ShipDesign.FrameId : "arm_composite");
         // Every same-component run becomes one system, with its primary on the right tile.
         d.Normalize();
+        if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);   // 2026-12-10: the hull may jump now: carry the drive
         return d;
     }
 
@@ -1524,6 +1528,62 @@ public static class ShipDesignLibrary
         return !d.MissingControlRoom;
     }
 
+    /// 2026-12-10 FTL progression (FtlRules): give a STANDARD design the FTL Drive rating its hull needs, in
+    /// place — Hull Frame tiles (enclosed first), then armour, become drives (the Compact FTL Drive once it is
+    /// researched), and one more becomes a fission reactor if that leaves it underpowered. The shape, and so
+    /// every facing, is unchanged. Each needs a free interior tile. True if the design now has its rating.
+    public static bool FitFtlDrive(ShipDesign d)
+    {
+        if (d == null || d.Hull == null) return false;
+        int need = FtlRules.DriveNeeded(d.size);
+        var compact = ShipComponents.Get(FtlRules.CompactDriveId);
+        var basic = ShipComponents.Get(FtlRules.DriveId);
+        var drive = compact != null && ShipComponents.Unlocked(compact) ? compact : basic;
+        if (drive == null || drive.ftlDrive <= 0f) return false;
+        bool changed = false;
+        for (int guard = 0; guard < 8 && ShipDesignStats.Of(d).ftlDrive + 0.001f < need; guard++)
+        {
+            if (!ConvertArmourTile(d, drive.id)) break;
+            changed = true;
+        }
+        if (changed)
+        {
+            var st = ShipDesignStats.Of(d);
+            if (st.powerUse > st.powerGen + 0.01f) ConvertArmourTile(d, "pwr_fission");
+        }
+        return ShipDesignStats.Of(d).ftlDrive + 0.001f >= need;
+    }
+
+    static bool ConvertArmourTile(ShipDesign d, string id)
+    {
+        if (d.InteriorUsed + 1 > d.InteriorBudget) return false;
+        ShipDesignPart pick = null;
+        int bestScore = int.MaxValue;
+        foreach (var p in d.parts)
+        {
+            var pc = ShipComponents.Get(p.id);
+            if (pc == null || !ShipDesign.IsArmour(pc)) continue;
+            int score = (p.id == ShipDesign.FrameId ? 0 : 2) + (d.Exterior(p.x, p.y) ? 1 : 0);
+            if (score < bestScore) { bestScore = score; pick = p; }
+        }
+        if (pick == null) return false;
+        pick.id = id;
+        pick.group = 0; pick.primary = false; pick.facing = 0;
+        d.Normalize();
+        return true;
+    }
+
+    /// Fit drives to every standard design whose hull may now jump with one (FtlRules.OnResearched). The
+    /// player's own designs are left alone: the designer's FTL line says what they need.
+    public static int FitStandardFtlDrives()
+    {
+        int n = 0;
+        foreach (var d in designs)
+            if (d != null && d.isDefault && FtlRules.DesignWantsDrive(d) && FitFtlDrive(d)) n++;
+        if (n > 0) Changed();
+        return n;
+    }
+
     /// A hull's first researched role (else its first role): what a new or generated design starts as.
     public static string DefaultRole(string hull)
     {
@@ -1537,15 +1597,61 @@ public static class ShipDesignLibrary
     }
 
     /// Civilian hulls (2026-12-09) and the equipment their default design carries.
+    /// 2026-12-10: the Science Ship carries two Survey Scopes (id science_lab) when researched — a starting
+    /// tech, so normally — else two Sensor Suites; the Scout hull two Sensor Suites. All within 10 interior.
     public static bool CivilianPayload(string hull, out string bay, out int count)
     {
         switch (hull)
         {
-            case "Science": bay = "sensor"; count = 2; return true;
+            case "Science": bay = ScopesReady() ? "science_lab" : "sensor"; count = 2; return true;
             case "Construction": bay = "bay_construction"; count = 2; return true;
             case "Cargo": bay = "bay_cargo"; count = 2; return true;
+            case "Scout": bay = "sensor"; count = 2; return true;
             default: bay = null; count = 0; return false;
         }
+    }
+
+    /// A civilian hull's second item (2026-12-10): the Science Ship's Sensor Suite beside its Survey Scopes.
+    public static bool CivilianExtra(string hull, out string extra, out int count)
+    {
+        if (hull == "Science" && ScopesReady()) { extra = "sensor"; count = 1; return true; }
+        extra = null; count = 0; return false;
+    }
+
+    static bool ScopesReady()
+    {
+        var scopes = ShipComponents.Get("science_lab");
+        return scopes != null && ShipComponents.Unlocked(scopes);
+    }
+
+    /// 2026-12-10: the STANDARD Science design of an older campaign (two Sensor Suites, no Survey Scopes)
+    /// once Survey Scopes are researched — it is generated afresh (Regenerate) so it carries them.
+    static bool ScienceWantsScopes(ShipDesign d)
+    {
+        if (d == null || !d.isDefault || d.hull != "Science" || d.Hull == null || !ScopesReady()) return false;
+        foreach (var p in d.parts) if (p != null && p.id == "science_lab") return false;
+        return true;
+    }
+
+    /// A standard design generated afresh under the same name (still a default). Ships built to the old one
+    /// read "out of date" until refitted.
+    static ShipDesign Regenerate(ShipDesign d)
+    {
+        var fresh = CivilianPayload(d.hull, out _, out _) ? GenerateCivilian(d.Hull) : Generate(d.Hull);
+        fresh.name = d.name;
+        fresh.isDefault = true;
+        return fresh;
+    }
+
+    /// TechManager.MarkResearched (PH_SCIENCE): the standard Science design gains its Survey Scopes, the same
+    /// way Import regenerates one on load. The player's own designs are left alone. Returns how many changed.
+    public static int RefreshStandardScience()
+    {
+        int n = 0;
+        for (int i = 0; i < designs.Count; i++)
+            if (ScienceWantsScopes(designs[i])) { designs[i] = Regenerate(designs[i]); n++; }
+        if (n > 0) Changed();
+        return n;
     }
 
     /// The default design of a civilian hull: the same solid hull as Generate, drives on the stern column,
@@ -1569,6 +1675,9 @@ public static class ShipDesignLibrary
         int CR = ShipDesign.HullNeedsControl(h) && ctrlDef != null ? 1 : 0;
         float draw = T * (thr != null ? Mathf.Max(0f, thr.power) : 0f) + bays * (bayDef != null ? Mathf.Max(0f, bayDef.power) : 0f)
                    + CR * (ctrlDef != null ? Mathf.Max(0f, ctrlDef.power) : 0f);
+        CivilianExtra(h.id, out string extra, out int extras);
+        var extraDef = ShipComponents.Get(extra);
+        draw += extras * (extraDef != null ? Mathf.Max(0f, extraDef.power) : 0f);
         int R = Mathf.Max(1, Mathf.CeilToInt(draw / perReactor - 0.001f));
         int ox = (ShipDesign.CanvasW - len) / 2, oy = (ShipDesign.CanvasH - ht) / 2;
         var taken = new HashSet<int>();
@@ -1594,8 +1703,10 @@ public static class ShipDesignLibrary
         for (int i = 0; i < R && ci < cellsFree.Count; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, "pwr_fission");
         if (CR > 0 && ci < cellsFree.Count) { PutCiv(cellsFree[ci].x, cellsFree[ci].y, ShipDesign.ControlRoomId); ci++; }
         for (int i = 0; i < bays && ci < cellsFree.Count && bay != null; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, bay);
+        for (int i = 0; i < extras && ci < cellsFree.Count && extraDef != null; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, extra);
         for (; ci < cellsFree.Count; ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, ci < inner ? ShipDesign.FrameId : "arm_composite");
         d.Normalize();
+        if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);   // 2026-12-10 (FtlRules)
         return d;
     }
 
@@ -1639,6 +1750,16 @@ public static class ShipDesignLibrary
                 // build its basics; ships built to them read "out of date" until refitted. The player's own
                 // designs are left as they were: they show "needs a Control Room" and won't build until fixed.
                 if (d.isDefault) FitControlRoom(d);
+                // 2026-12-10 FTL progression: a standard design whose hull may already jump gets its FTL Drive.
+                if (d.isDefault && FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);
+                // 2026-12-10: a STANDARD design over its hull's interior budget (Science / Construction cut to 10)
+                // is generated afresh under the same name, so the campaign can still build its basics; ships
+                // built to the old one read "out of date". The player's own designs load as they are and show
+                // "interior space … over", which blocks saving and building until trimmed.
+                // Same for the standard Science design from before Survey Scopes once they are known
+                // (ScienceWantsScopes; PH_SCIENCE is granted as a starting tech before this runs).
+                if (d.isDefault && d.Hull != null && (d.InteriorUsed > d.InteriorBudget || ScienceWantsScopes(d)))
+                    d = Regenerate(d);
                 designs.Add(d);
             }
         EnsureDefaults();

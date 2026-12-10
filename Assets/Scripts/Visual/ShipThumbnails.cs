@@ -161,6 +161,8 @@ public static class ShipThumbnails
             s += $"\n<size=10><color=#9FB4C8>Design: {u.designName}</color></size>";
         if (u.owner != FactionManager.Player)
             s += $"\n<size=10><color=#9FB4C8>{CivName(CivOf(u))} hull</color></size>";
+        string ftl = FtlRules.ShortLine(u);   // 2026-12-10: "FTL: yes" / "FTL: no (unlocks with FTL III)"
+        if (ftl.Length > 0) s += $"\n<size=10>{ftl}</size>";
         return s;
     }
 

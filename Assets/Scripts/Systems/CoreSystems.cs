@@ -235,7 +235,7 @@ public class CoreSystemsTicker : MonoBehaviour
 // ============================================================================================
 // WHAT A DESIGNED SHIP'S BAYS DO IN THE WORLD (2026-12-08 outline §8, role extras)
 //   Construction / Factory Bays: Labor on the world the ship is docked at (SurfaceLabor.Max).
-//   Science Lab / Deep Sensor Array: the ship counts as a science ship for debris study (DebrisManager).
+//   Survey Scopes (id science_lab) / Deep Sensor Array: the ship counts as a science ship for debris study (DebrisManager).
 // Read from the design the ship was BUILT to (Unit.BuiltDesign — editing the design changes the next
 // ship, not this one), cached on the ship (Unit.BuiltStats).
 // ============================================================================================

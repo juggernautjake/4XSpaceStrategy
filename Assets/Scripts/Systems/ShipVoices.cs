@@ -83,6 +83,7 @@ public static class ShipVoices
             case "Fighter": return d.role == "Strike" ? ShipVoice.Bomber : ShipVoice.Fighter;
             case "Bomber": return ShipVoice.Bomber;
             case "Corvette": return ShipVoice.Corvette;
+            case "Scout": return ShipVoice.Scout;   // 2026-12-10: the designer's Scout hull
             case "MissileBoat": return ShipVoice.MissileBoat;
             case "Gunship": return ShipVoice.Gunship;
             case "Destroyer": return ShipVoice.Destroyer;

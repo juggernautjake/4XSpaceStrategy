@@ -179,6 +179,10 @@ public class Unit
     public string designLayout = "";
     public bool FromDesign => !string.IsNullOrEmpty(designName);
 
+    /// 2026-12-10 FTL progression (FtlRules): a ship from a save written before the rules existed keeps FTL
+    /// for good — every ship could cross between stars then, so none is stranded. Saved (UnitDTO.ftl).
+    public bool ftlGrandfathered;
+
     string builtLayoutKey; ShipDesign builtDesign;
     /// The design this ship was BUILT to (parsed from designLayout, cached), or the live design of that
     /// name for an older ship without a layout. Null for a catalogue ship.

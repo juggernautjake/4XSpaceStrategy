@@ -1075,6 +1075,9 @@ public class ResearchWindow : MonoBehaviour
             sb.Append("\n<color=#").Append(EmpireTech.Level >= t.minEmpireLevel ? "4DFF6E" : "FF6659").Append(">Empire Tech Level ")
               .Append(t.minEmpireLevel).Append("</color>");
         if (!string.IsNullOrEmpty(t.unlockNote)) sb.Append("\n<color=#C9A94D>Unlocks:</color> ").Append(t.unlockNote);
+        // 2026-12-10 FTL progression: exactly which classes this tier lets jump between stars (FtlRules).
+        string ftlFor = FtlRules.UnlocksFor(t);
+        if (!string.IsNullOrEmpty(ftlFor)) sb.Append("\n<color=#8FD0FF>Unlocks FTL for:</color> ").Append(ftlFor);
         string eff = EffectSummary(t);
         if (!string.IsNullOrEmpty(eff)) sb.Append("\n<color=#8FD0FF>Effects:</color> ").Append(eff);
         int leads = 0;
@@ -2056,6 +2059,8 @@ public class ResearchWindow : MonoBehaviour
         if (t.shareBonus != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{t.shareBonus * 100f:F0}% shared between connected cities");
         if (t.sensorRange != 0f) p.Add($"{phy}+{t.sensorRange * 100f:F0}% sensor range");
         if (t.fleetLogistics != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+Fleet Logistics level");
+        string ftlTier = FtlRules.TechSummary(t);   // "FTL II · jump range 4,500 · transit ×2" (2026-12-10)
+        if (ftlTier != null) p.Add($"{phy}{ftlTier}");
         return string.Join(" · ", p);
     }
 

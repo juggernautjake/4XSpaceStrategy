@@ -53,6 +53,9 @@ public class ComponentDef
     public float control;
     /// 2026-12-09: hits leave the target Ionized (Systems/Ionization.cs) — the Ion Cannon.
     public bool ionizes;
+    /// 2026-12-10: FTL Drive rating per tile (FtlRules): a hull that needs a drive may jump between stars once
+    /// its design's total (ShipDesignStats.ftlDrive) reaches FtlRules.DriveNeeded(size). 0 = not a drive.
+    public float ftlDrive;
 
     public bool IsWeapon => kind == ComponentKind.Weapon;
     public DamageKind Damage => family == WeaponFamily.Energy ? DamageKind.Energy
@@ -80,6 +83,7 @@ public static class ShipComponents
         if (c.hangarOnly && !h.hangarAllowed) { why = "hangar bays fit capital and carrier hulls only"; return false; }
         if (c.flagshipOnly && !h.flagship) { why = "fleet-command components fit flagship hulls only"; return false; }
         if (c.spinal && h.size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
+        if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (Squadron Jump Coils give squadrons FTL)"; return false; }
         return true;
     }
 
@@ -197,6 +201,16 @@ public static class ShipComponents
         shc.shield = 15f; shc.shieldRegen = 6f;
         var lumen = C("shield_lumen", "Lumen Emitter", ComponentKind.Shield, "HID_LUMEN", 40, 40, 4f, "Shield emitters built into the hull.");
         lumen.shield = 80f; lumen.shieldRegen = 5f;
+        // ---- FTL drives (2026-12-10, Systems/FtlRules.cs) ----
+        // The interstellar drive a hull that needs one must carry (capital hulls from FTL I, medium warships from
+        // FTL II, civilian hulls and corvettes from FTL III). Always offered: every empire starts with an FTL
+        // method. The compact drive (FTL III) counts double. From FTL IV drives are built into every hull.
+        var ftlDrive = C(FtlRules.DriveId, "FTL Drive", ComponentKind.Special, "", 30, 20, 2f,
+            "The interstellar drive: lets a hull that needs one jump between stars (rating 1 per tile).");
+        ftlDrive.ftlDrive = 1f; ftlDrive.supply = 0.1f;
+        var ftlCompact = C(FtlRules.CompactDriveId, "Compact FTL Drive", ComponentKind.Special, "PH_FTLD3", 24, 18, 1.5f,
+            "A miniaturised interstellar drive: rating 2 per tile, so small hulls can carry one.");
+        ftlCompact.ftlDrive = 2f; ftlCompact.supply = 0.1f;
         var cloak = C("phase_cloak", "Phase Cloak", ComponentKind.Special, "HID_STEALTH", 50, 60, 6f, "Hard to see, harder to hit.");
         cloak.stealth = 1f; cloak.evasion = 0.10f;
 
@@ -205,7 +219,10 @@ public static class ShipComponents
         sen.sensor = 30f;
         var sen2 = C("sensor_deep", "Deep Sensor Array", ComponentKind.Sensor, "PH_SENS3", 22, 18, 2f, "Long-range survey sensors.");
         sen2.sensor = 70f; sen2.survey = 0.15f;
-        var lab = C("science_lab", "Science Lab", ComponentKind.Bay, "PH_SCIENCE", 16, 14, 1.5f, "Survey speed and anomaly discovery.");
+        // Survey Scopes (2026-12-10; was the "Science Lab", a Bay): a receiver dish / telescope, so it sits on the
+        // designer's Sensors tab. The id stays "science_lab" so saved layouts load. Still a science module:
+        // ShipBays.IsScience reads its survey / anomaly, not its kind. No sensor range of its own.
+        var lab = C("science_lab", "Survey Scopes", ComponentKind.Sensor, "PH_SCIENCE", 16, 14, 1.5f, "Receiver dishes and survey telescopes: faster surveys and a better chance of finding anomalies.");
         lab.survey = 0.25f; lab.anomaly = 0.05f;
 
         // ---- Bays ----

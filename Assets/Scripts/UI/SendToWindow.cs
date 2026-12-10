@@ -138,12 +138,18 @@ public class SendToWindow : MonoBehaviour
                 string kind = target.parentBody != null ? $"moon of {target.parentBody.name}" : target.type.ToString();
                 string owner = target.owner != null ? $" · {FactionManager.OwnerLabel(target.owner)}" : "";
 
+                // Can this fleet get there (sublight range in its own system; FTL and jump range in another —
+                // 2026-12-10, FtlRules)? Still listed when it can't, marked, so the player sees what is missing.
+                bool noFtl = false;
+                bool canGo = UnitManager.Instance == null || UnitManager.Instance.CanReach(fleet, UnitManager.Instance.WorldPos(target), out _, out noFtl);
+                string gate = canGo ? "" : noFtl ? " · <color=#FFB070>no FTL</color>" : " · <color=#FFB070>out of range</color>";
+
                 var b2 = UIFactory.Button(list, "", () => Choose(target), 30);
                 var lbl = b2.GetComponentInChildren<TMP_Text>();
                 if (lbl != null)
                 {
                     lbl.alignment = TextAlignmentOptions.Left;
-                    lbl.text = $"  {target.name}   <size=10><color=#9FB4C8>{kind}{owner} · {dist:F0} away</color></size>";
+                    lbl.text = $"  {target.name}   <size=10><color=#9FB4C8>{kind}{owner} · {dist:F0} away</color>{gate}</size>";
                 }
             }
         }
@@ -200,22 +206,34 @@ public class SendToWindow : MonoBehaviour
     {
         if (pending == null || UnitManager.Instance == null || fleet.Count == 0) return "";
 
-        Vector3 from = UnitManager.Instance.UnitPos(fleet[0]);
-        float dist = Vector3.Distance(from, UnitManager.Instance.WorldPos(pending));
+        var um = UnitManager.Instance;
+        Vector3 from = um.UnitPos(fleet[0]);
+        Vector3 dest = um.WorldPos(pending);
+        float dist = Vector3.Distance(from, dest);
 
-        // The SLOWEST ship sets the pace, matching UnitManager.SendUnits — a fleet arrives together.
+        // Can't go: say why (no FTL for another system, or out of range) instead of an ETA.
+        if (!um.CanReach(fleet, dest, out string why, out bool noFtl))
+            return $"<color=#FFB070>{(noFtl ? "No FTL" : "Out of range")}:</color> {why}";
+
+        // The SLOWEST ship sets the pace, matching UnitManager.SendUnits — a fleet arrives together. The same
+        // clock as the order (UnitManager.TravelTime, with the FTL transit multiplier on a jump); this used to
+        // divide distance by speed alone, which ignored the speed scale, relays and the 3-120 day clamp.
         int slow = int.MaxValue;
         foreach (var u in fleet) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
-
-        float seconds = dist / Mathf.Max(1, slow);
-        return $"{dist:F0} units away · about {GameCalendar.Duration(seconds)} at the fleet's slowest speed";
+        float mult = um.TripSpeedMult(fleet, dest);
+        float seconds = UnitManager.TravelTime(dist, slow, mult);
+        return $"{dist:F0} units away · about {GameCalendar.Duration(seconds)}" + (mult > 1.001f ? $" (FTL jump, transit ×{mult:0.#})" : " at the fleet's slowest speed");
     }
 
     void Confirm()
     {
         if (pending == null || fleet.Count == 0) { Hide(); return; }
 
-        UnitManager.Instance?.SendUnits(new List<Unit>(fleet), pending);
+        // Through the order queue (IssueMove), like a map order: it replaces what the ships were doing, splits
+        // off ships that can't make an FTL jump (FtlRules.SplitForOrder), and the move is saved with the game.
+        // SendUnits directly left any old order at the front of the queue, and a refused send dropped it.
+        var umc = UnitManager.Instance;
+        if (umc != null) umc.IssueMove(new List<Unit>(fleet), pending, false);
 
         // Keep watching whatever the player was watching. If the camera is following one of these ships,
         // it follows it to the destination — which is the whole point of asking for a send from a list

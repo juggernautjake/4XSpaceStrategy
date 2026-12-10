@@ -54,6 +54,11 @@ public class HullBalance
     // file saved before this field existed reads as.
     public int interior;
     public bool hangarAllowed;      // hangar bays: capital and carrier hulls only
+    // 2026-12-10 FTL progression (Systems/FtlRules.cs): the empire FTL level (1-5) from which this hull may jump
+    // between stars, and whether it must carry FTL Drive parts to do so below ftlIntegratedLevel. ftlLevel 0 =
+    // the built-in table (FtlRules.DefaultHullLevel / DefaultHullDrive), which is what an older file reads as.
+    public int ftlLevel;
+    public bool ftlDrive;
     public string modelType = "Scout";   // existing UnitType whose model draws this hull
 }
 
@@ -82,6 +87,8 @@ public class DesignBalanceData
     //   1 (2026-12-09): capital range 6 + 2 soft band -> 6 total (softBand 0), capitalRangeCap 10.
     //   2 (2026-12-09): every hull / role unlockTech reset to the defaults (hull gates).
     //   3 (2026-12-09): Fighter / Bomber squadron split — hull squadron + unlockAnyOf, Fighter name, Strike role's hull.
+    //   4 (2026-12-10): Science / Construction interior 20 / 24 -> 10; new Scout hull + Explorer role (RestoreMissing).
+    //   5 (2026-12-10): FTL progression — every hull's ftlLevel / ftlDrive from the defaults.
     public int balanceVersion = DesignBalance.Version;
 
     // ---- City limits / power reach (outline §2; build range and power grid merged 2026-12-09) ---------
@@ -225,6 +232,17 @@ public class DesignBalanceData
     public float ionBaseSusceptibility = 0.35f;
     public float ionShieldDependence = 0.15f;
 
+    // ---- FTL progression (2026-12-10, Systems/FtlRules.cs) ------------------------------------------
+    // Who may jump between stars is per hull (HullBalance.ftlLevel / ftlDrive) and per catalogue class
+    // (UnitInfo.ftlLevel). From ftlIntegratedLevel no hull needs FTL Drive parts. A hull that needs them must
+    // carry drive rating >= max(1, ceil(size x ftlDrivePerSize)). Per empire FTL level (index 0..5): the jump
+    // range in world units (x ShipUpgrades.RangeMult; 0 = unlimited) that replaces sublight range on FTL trips,
+    // and the transit-speed multiplier on FTL trips. Neighbouring stars are ~2,100-3,000 units apart.
+    public int ftlIntegratedLevel = 4;
+    public float ftlDrivePerSize = 0.1f;
+    public List<float> ftlJumpRange = new List<float> { 0f, 3000f, 4500f, 6500f, 9500f, 0f };
+    public List<float> ftlSpeedMult = new List<float> { 1f, 1.5f, 2f, 2.5f, 3.5f, 4.5f };
+
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
 }
@@ -233,7 +251,7 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 3;
+    public const int Version = 5;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -264,8 +282,10 @@ public static class DesignBalance
             case "Fighter": return 12;
             case "Bomber": return 14;
             case "Corvette": return 20;
-            case "Science": return 20;
-            case "Construction": return 24;
+            // 2026-12-10: the small civilian hulls carry 10 (Control Room, their equipment, drives, a reactor).
+            case "Scout": return 10;
+            case "Science": return 10;
+            case "Construction": return 10;
             case "Cargo": return 24;
             case "MissileBoat": return 30;
             case "Gunship": return 30;
@@ -369,6 +389,23 @@ public static class DesignBalance
                 if (rb3.id == "Strike")
                     foreach (var dr3 in def.roles) if (dr3.id == rb3.id) { rb3.hull = dr3.hull; rb3.blurb = dr3.blurb; break; }
         }
+        if (from < 4)
+        {
+            // 2026-12-10: Science and Construction Ships carry 10 interior (a file saved before wrote 20 / 24).
+            // The new Scout hull and its Explorer role are missing from such a file and come back from the
+            // defaults (RestoreMissing, after this), interior 10 included.
+            foreach (var hb4 in d.hulls)
+                if (hb4.id == "Science" || hb4.id == "Construction" || hb4.id == "Scout")
+                    foreach (var db4 in def.hulls) if (db4.id == hb4.id) { hb4.interior = db4.interior; break; }
+        }
+        if (from < 5)
+        {
+            // 2026-12-10 FTL progression: hull fields an older file reads as 0 / false (the built-in table
+            // already applies to 0, this just writes the defaults back so the sandbox shows them).
+            foreach (var hb5 in d.hulls)
+                foreach (var db5 in def.hulls)
+                    if (db5.id == hb5.id) { hb5.ftlLevel = db5.ftlLevel; hb5.ftlDrive = db5.ftlDrive; break; }
+        }
         d.balanceVersion = Version;
     }
 
@@ -440,6 +477,12 @@ public static class DesignBalance
         d.hulls.Add(bomberHull);
         d.hulls.Add(H("Corvette", "Corvette", 2, 2, 3, flagship: false, support: true,
             evasion: 0.25f, speed: 10f, components: 3, model: "Scout", unlock: "EN_HULL1"));
+        // 2026-12-10: a dedicated Scout — smaller, faster and more evasive than the Corvette (which stays the
+        // starting warship, roles unchanged), little hull, 10 interior. Flies as a catalogue Scout (surveys).
+        var scoutHull = H("Scout", "Scout", 1, 1, 2, flagship: false, support: true,
+            evasion: 0.32f, speed: 12f, components: 2, model: "Scout", unlock: "EN_HULL1");
+        scoutHull.baseHp = 40f; scoutHull.hpPerSize = 50f;
+        d.hulls.Add(scoutHull);
         // Civilian hulls (2026-12-09). They fly as the catalogue class that already has the ability:
         // a Science Ship surveys and deep-surveys as a Research Ship; a Construction Ship is its own
         // (design-only) class whose Construction Bays lend Labor where it docks (ShipBays.LaborAt); a
@@ -466,6 +509,8 @@ public static class DesignBalance
             evasion: 0.02f, speed: 3.5f, components: 15, model: "Dreadnought", unlock: "EN_HULL7"));
         foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
         foreach (var h in d.hulls) h.interior = DefaultInterior(h.id, h.size);
+        // 2026-12-10 FTL progression: who jumps from which level, and who needs a drive part (FtlRules).
+        foreach (var h in d.hulls) { h.ftlLevel = FtlRules.DefaultHullLevel(h.id); h.ftlDrive = FtlRules.DefaultHullDrive(h.id); }
 
         // Fighter / Bomber squadrons (2026-12-09: the Strike role moved to the Bomber hull, same id)
         d.roles.Add(R("Interceptor", "Fighter", "Dogfighter: dodges and hits small craft.", evasion: 0.10f, accuracyVsSmall: 0.10f));
@@ -495,6 +540,7 @@ public static class DesignBalance
         d.roles.Add(R("HeavyAssault", "Dreadnought", "Overwhelming damage and staying power.", damage: 0.12f, hp: 0.12f, armor: 0.05f));
         d.roles.Add(R("SiegeCommand", "Titan", "Out-ranges everything; steadies the whole fleet.", range: 0.12f, damage: 0.10f, fleetAura: 0.05f, command: 0.15f));
         // Civilian hulls (one role each)
+        d.roles.Add(R("Explorer", "Scout", "Runs ahead of the fleet: sees further, moves faster, slips away.", sensors: 0.15f, speed: 0.10f, evasion: 0.05f));
         d.roles.Add(R("Surveyor", "Science", "Surveys and deep-surveys worlds; sees further.", sensors: 0.15f, speed: 0.05f));
         d.roles.Add(R("Constructor", "Construction", "Crews and fabricators: lends Labor to the world it docks at.", hp: 0.10f, armor: 0.05f));
         d.roles.Add(R("Freighter", "Cargo", "Parked at a colony it runs supply routes.", hp: 0.10f, speed: 0.05f));

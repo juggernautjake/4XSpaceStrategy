@@ -95,6 +95,10 @@ public class UnitInfo
     public float terraformAura = 0f;    // added terraform-speed contribution at the body it orbits
     public float relayBoost = 0f;       // hyper-relay: adds to fleet travel range & speed while active
 
+    // 2026-12-10 FTL progression (FtlRules): the empire FTL level from which this catalogue class may jump
+    // between stars (its drive is built in). 0 = exempt (probes). Set in UnitDatabase.Build (FtlCatalogue).
+    public int ftlLevel = 4;
+
     public UnitInfo(UnitType type, string name, string description, int cm, int ce, float buildTime,
                     int armor, int health, int speed, int research, int attack,
                     bool explore, bool doResearch, bool colonize, int iconShape, Color iconColor,
@@ -335,7 +339,23 @@ public static class UnitDatabase
         Rate(UnitType.ScienceVessel, 3.20f);
         Rate(UnitType.ColonyShip, 0.45f);      // it can look, but it isn't a survey ship
         Rate(UnitType.Terraformer, 0.60f);
+
+        // ---- FTL (2026-12-10, FtlRules): the level each catalogue class jumps from ----
+        // FTL I: pathfinders and the capital classes; II: medium warships; III: civilian workers;
+        // IV (integrated drives): the light Fighter and every station; V: the Bomber squadron. Probes: exempt.
+        foreach (var fi in _all) if (fi != null) fi.ftlLevel = 4;
+        foreach (var ft in new[] { UnitType.Scout, UnitType.ScoutII, UnitType.ScoutIII, UnitType.Explorer,
+                                   UnitType.ResearchShip, UnitType.ResearchShipII, UnitType.ResearchShipIII,
+                                   UnitType.ScienceVessel, UnitType.ColonyShip,
+                                   UnitType.Cruiser, UnitType.Carrier, UnitType.Dreadnought }) Ftl(ft, 1);
+        foreach (var ft in new[] { UnitType.Frigate, UnitType.FighterII, UnitType.FighterIII }) Ftl(ft, 2);
+        foreach (var ft in new[] { UnitType.Miner, UnitType.Transport, UnitType.Terraformer, UnitType.ConstructionShip }) Ftl(ft, 3);
+        Ftl(UnitType.Fighter, 4);
+        Ftl(UnitType.Bomber, 5);
+        Ftl(UnitType.Probe, 0);
     }
+
+    static void Ftl(UnitType t, int level) { if (_all[(int)t] != null) _all[(int)t].ftlLevel = level; }
 
     static void Rate(UnitType t, float r) { if (_all[(int)t] != null) _all[(int)t].surveyRate = r; }
 }

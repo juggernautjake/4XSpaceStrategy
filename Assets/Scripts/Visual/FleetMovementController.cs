@@ -94,7 +94,9 @@ public class FleetMovementController : MonoBehaviour
 
         Vector3 targetNow = BodyPos(hovered);
         float dist = Vector3.Distance(origin, targetNow);
-        float dur = UnitManager.TravelTime(dist, slow);
+        // An FTL jump crosses at the empire's FTL transit speed (FtlRules), the same multiplier the order uses.
+        float fm = UnitManager.Instance != null ? UnitManager.Instance.TripSpeedMult(fleet, targetNow) : 1f;
+        float dur = UnitManager.TravelTime(dist, slow, fm);
 
         bool predict = Input.GetKey(PredictKey);
         Vector3 endPoint = targetNow;
@@ -109,7 +111,7 @@ public class FleetMovementController : MonoBehaviour
                 for (int i = 0; i < 3; i++)
                 {
                     Vector3 p = oc.PredictWorldPosition(t);
-                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow);
+                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow, fm);
                 }
                 endPoint = oc.PredictWorldPosition(t);
                 dur = t;
@@ -119,8 +121,8 @@ public class FleetMovementController : MonoBehaviour
         }
         else marker.SetActive(false);
 
-        // Colour the path by whether the fleet can actually reach it (range gate).
-        bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReachBody(fleet, hovered, out _);
+        // Colour the path by whether the fleet can actually reach it (range gate, and FTL for another system).
+        bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReachQuiet(fleet, UnitManager.Instance.WorldPos(hovered));
         line.startColor = line.endColor = reach ? new Color(0.6f, 0.85f, 1f, 0.9f) : new Color(1f, 0.45f, 0.4f, 0.95f);
 
         line.SetPosition(0, origin);
@@ -132,8 +134,14 @@ public class FleetMovementController : MonoBehaviour
         {
             if (!reach)
             {
-                NotificationManager.Instance?.Push($"Out of range — {hovered.name}",
-                    "Your fleet can't reach it yet. Upgrade drives or build a relay to extend your range.", null, NotifKind.Danger);
+                string armedWhy = null;
+                bool armedNoFtl = false;
+                if (UnitManager.Instance != null) UnitManager.Instance.CanReach(fleet, UnitManager.Instance.WorldPos(hovered), out armedWhy, out armedNoFtl);
+                var nmA = NotificationManager.Instance;
+                if (nmA != null)
+                    nmA.Push(armedNoFtl ? $"No FTL — {hovered.name}" : $"Out of range — {hovered.name}",
+                        string.IsNullOrEmpty(armedWhy) ? "Your fleet can't reach it yet. Upgrade drives or build a relay to extend your range." : armedWhy,
+                        null, NotifKind.Danger);
                 return;
             }
             bool queue = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
@@ -194,7 +202,8 @@ public class FleetMovementController : MonoBehaviour
 
         int slow = int.MaxValue;
         foreach (var u in sel) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
-        float dur = UnitManager.TravelTime(Vector3.Distance(origin, targetNow), slow);
+        float fm = UnitManager.Instance != null ? UnitManager.Instance.TripSpeedMult(sel, targetNow) : 1f;   // FTL transit (FtlRules)
+        float dur = UnitManager.TravelTime(Vector3.Distance(origin, targetNow), slow, fm);
 
         bool predict = Input.GetKey(PredictKey);
         Vector3 endPoint = targetNow;
@@ -207,7 +216,7 @@ public class FleetMovementController : MonoBehaviour
                 for (int i = 0; i < 3; i++)
                 {
                     Vector3 p = oc.PredictWorldPosition(t);
-                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow);
+                    t = UnitManager.TravelTime(Vector3.Distance(origin, p), slow, fm);
                 }
                 endPoint = oc.PredictWorldPosition(t);
                 dur = t;
@@ -217,7 +226,7 @@ public class FleetMovementController : MonoBehaviour
         }
         else marker.SetActive(false);
 
-        bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReach(sel, endPoint, out _);
+        bool reach = UnitManager.Instance == null || UnitManager.Instance.CanReachQuiet(sel, endPoint);
         line.startColor = line.endColor = reach ? new Color(0.6f, 0.85f, 1f, 0.9f) : new Color(1f, 0.45f, 0.4f, 0.9f);
         line.enabled = true;
         line.SetPosition(0, origin);
@@ -411,14 +420,20 @@ public class FleetMovementController : MonoBehaviour
         {
             // Lock the pulsing indicator onto the body — it travels with it as it orbits.
             TargetIndicator.Instance?.ShowAtBody(body);
-            bool reach = mgr == null || mgr.CanReachBody(group, body, out _);
+            // Range, and FTL when the world is in another system (2026-12-10, FtlRules): the menu says which.
+            string bodyWhy = null;
+            bool bodyNoFtl = false;
+            bool reach = mgr == null || mgr.CanReach(group, mgr.WorldPos(body), out bodyWhy, out bodyNoFtl);
             var options = new List<ContextMenu.Option>();
             if (reach)
                 options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}", () => mgr?.IssueMove(group, body, queue)));
             else
-                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Reach)}Out of range — {body.name}",
-                    () => NotificationManager.Instance?.Push($"Out of range — {body.name}",
-                        "Your fleet can't reach it yet. Upgrade drives or build a relay to extend your range.", null, NotifKind.Danger)));
+            {
+                string bodyTitle = bodyNoFtl ? $"No FTL — {body.name}" : $"Out of range — {body.name}";
+                string bodyText = string.IsNullOrEmpty(bodyWhy) ? "Your fleet can't reach it yet. Upgrade drives or build a relay to extend your range." : bodyWhy;
+                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Reach)}{bodyTitle}",
+                    () => { var nmB = NotificationManager.Instance; if (nmB != null) nmB.Push(bodyTitle, bodyText, null, NotifKind.Danger); }));
+            }
             bool canSurvey = reach && !body.Surveyed && Any(group, u => u.Info.canExplore);
             // Any research hull may take an unmapped world too (it maps it first), but not a finished one.
             bool canResearch = reach && Any(group, u => Survey.CanDeepSurvey(body, u, out _));
@@ -440,8 +455,34 @@ public class FleetMovementController : MonoBehaviour
         {
             Vector3 pt = RaycastPlane();
             TargetIndicator.Instance?.ShowAtPoint(pt);
-            bool reach = mgr == null || mgr.CanReach(group, pt, out _);
+            string ptWhy = null;
+            bool ptNoFtl = false;
+            bool reach = mgr == null || mgr.CanReach(group, pt, out ptWhy, out ptNoFtl);
             var opts = new List<ContextMenu.Option>();
+            // ANOTHER STAR, picked from the galaxy map (2026-12-10): "jump there" arrives at the near edge of that
+            // system — not on top of its sun — and holds position, ready for the next order inside it.
+            var ptSys = ShipRoster.SystemAt(pt);
+            var fleetSys = group.Count > 0 ? ShipRoster.SystemOf(group[0]) : null;
+            if (mgr != null && ptSys != null && ptSys != fleetSys && ZoomFieldRules.HostAt(pt) == null)
+            {
+                Vector3 centre = ptSys.pivot != null ? ptSys.pivot.position : ptSys.galaxyPosition;
+                Vector3 fromPos = mgr.UnitPos(group[0]);
+                Vector3 dir = fromPos - centre; dir.y = 0f;
+                if (dir.sqrMagnitude < 0.01f) dir = Vector3.forward;
+                Vector3 edge = centre + dir.normalized * (SystemPresence.DetectionRadius(ptSys) * 0.6f);
+                string sysName = ptSys.name;
+                string jumpWhy = null;
+                bool jumpNoFtl = false;
+                if (mgr.CanReach(group, edge, out jumpWhy, out jumpNoFtl))
+                    opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: jump to {sysName}", () => mgr.IssueMovePoint(group, edge, queue, false)));
+                else
+                {
+                    string jumpTitle = jumpNoFtl ? $"No FTL — {sysName}" : $"Out of jump range — {sysName}";
+                    string jumpText = string.IsNullOrEmpty(jumpWhy) ? "Your fleet can't reach it yet." : jumpWhy;
+                    opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Reach) + jumpTitle,
+                        () => { var nmJ = NotificationManager.Instance; if (nmJ != null) nmJ.Push(jumpTitle, jumpText, null, NotifKind.Danger); }));
+                }
+            }
             if (reach)
             {
                 // Inside a planet's orbital field the point IS that planet's orbit, and the menu says so.
@@ -450,9 +491,12 @@ public class FleetMovementController : MonoBehaviour
                 opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
             }
             else
-                opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Reach) + "Out of range — deep space",
-                    () => NotificationManager.Instance?.Push("Out of range",
-                        "Your fleet can't reach that far yet. Upgrade drives or build a relay.", null, NotifKind.Danger)));
+            {
+                string ptTitle = ptNoFtl ? "No FTL — deep space" : "Out of range — deep space";
+                string ptText = string.IsNullOrEmpty(ptWhy) ? "Your fleet can't reach that far yet. Upgrade drives or build a relay." : ptWhy;
+                opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Reach) + ptTitle,
+                    () => { var nmP = NotificationManager.Instance; if (nmP != null) nmP.Push(ptTitle, ptText, null, NotifKind.Danger); }));
+            }
             opts.Add(new ContextMenu.Option("Cancel", () => TargetIndicator.Instance?.Hide()));
             ContextMenu.Instance?.Show(mp, opts);
         }

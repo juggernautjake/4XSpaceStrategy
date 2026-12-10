@@ -931,6 +931,8 @@ public static class TechManager
         SimpleAudio.Instance?.PlayNotify(NotifKind.Research);
         NotificationManager.Instance?.Push($"Researched: {t.name}",
             t.desc + (string.IsNullOrEmpty(t.unlockNote) ? "" : "  " + t.unlockNote), null, NotifKind.Research);
+        FtlRules.OnResearched(t);   // 2026-12-10: an FTL tier fits drives to the standard designs it frees
+        if (t.id == "PH_SCIENCE") ShipDesignLibrary.RefreshStandardScience();   // 2026-12-10: standard Science Ship gains Survey Scopes
         OnChanged?.Invoke();
     }
 

@@ -270,8 +270,8 @@ public enum SynScope { SystemA, SystemB, BothSystems, Ship }
 | S14 | **Flight Deck** | Adjacent: Hangar ↔ Magazine (new) | +15% hangar output per contact | ≤ +30% | Launch strobes faster |
 | S15 | **Ordnance Hoist** | Adjacent: Missile/Torpedo system ↔ Magazine | +25% magazine capacity, +10% fire rate | ≤ +50% / +20% per system | Feeds `Magazines.MagazineScale` |
 | S16 | **Supply Hold** | Cluster: cargo-flag tiles ≥ 4, Adjacent to Command | Ship becomes a resupply source at `CarrierSupplyRange` (14); +10% fleet supply range | Once | Integrates with hull-gating Cargo Bays |
-| S17 | **Research Wing** | Adjacent: Science Lab ↔ Sensor | +10% survey per contact, +2% anomaly | ≤ +40% survey | — |
-| S18 | **Deep Survey Array** | Adjacent: Deep Sensor Array ↔ Science Lab | +25% deep-survey speed | Once | Feeds `Survey.SweepSeconds` (deep branch) |
+| S17 | **Research Wing** | Adjacent: Survey Scopes (science_lab) ↔ Sensor | +10% survey per contact, +2% anomaly | ≤ +40% survey | — |
+| S18 | **Deep Survey Array** | Adjacent: Deep Sensor Array ↔ Survey Scopes | +25% deep-survey speed | Once | Feeds `Survey.SweepSeconds` (deep branch) |
 | S19 | **Fabrication Line** | Adjacent: Construction Bay ↔ Factory or Mining Bay | +25% labour (construction) or +20% mining (mining) | ≤ +50% | — |
 | S20 | **Interlocking Fire** | Sides: PD systems covering ≥ 3 of 4 quadrants | +15% PD value | Once | — |
 | S21 | **Broadside** | SameFacing: ≥ 2 systems of the same weapon component | +5% accuracy to each | ≤ +10% | — |

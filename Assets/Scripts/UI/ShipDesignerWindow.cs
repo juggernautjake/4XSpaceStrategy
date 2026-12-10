@@ -89,6 +89,7 @@ public class ShipDesignerWindow : MonoBehaviour
     // ---- grid views ----
     class CellView { public Image bg; public RawImage art; public Outline outline; public Image[] walls; }
     CellView[,] cells;
+    readonly ShipBlockArt.Board blockArt = new ShipBlockArt.Board();   // the cells' connected tile art (UI/ShipBlockArt.cs)
     int cellsW, cellsH;
     const float cellSize = 32f;          // board units per tile; the board's scale is the zoom
     Image cursor;
@@ -285,6 +286,7 @@ public class ShipDesignerWindow : MonoBehaviour
     void Update()
     {
         if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
+        ShipBlockArt.SetDisplaySize(cellSize * zoom);   // crisp when near size, smooth when zoomed far out
         // The window can be resized by its grip: keep the board in view when the area really changes,
         // and frame a newly loaded design once the viewport has its real size.
         var sz = gridHolder.rect.size;
@@ -820,6 +822,7 @@ public class ShipDesignerWindow : MonoBehaviour
             var ib = DesignBalance.Current;
             sb.Append($"\n{ResourceIcons.Tag(StatIcon.Ion)}<color=#9FCBFF>Ionizes</color> what it hits for {ib.ionDurationDays:0} days (each hit stacks, to {ib.ionMaxStacks}): energy weapons -{ib.ionFireRatePerStack * 100f:0}% fire rate per stack (to -{ib.ionFireRateCap * 100f:0}%), speed -{ib.ionSpeedPerStack * 100f:0}% (to -{ib.ionSpeedCap * 100f:0}%), FTL offline. Ships with few power-hungry systems suffer less.");
         }
+        if (c.ftlDrive > 0f) sb.Append("\n").Append(FtlRules.DriveTip(c));   // 2026-12-10 FTL drives
         if (c.flagshipOnly) sb.Append("\nFlagship hulls only.");
         if (c.hangarOnly) sb.Append("\nCapital and carrier hulls only.");
         if (ShipDesign.HasArc(c))
@@ -1051,6 +1054,7 @@ public class ShipDesignerWindow : MonoBehaviour
         var pocket = new Color(0.30f, 0.12f, 0.10f, 0.55f);
         var detached = new Color(1f, 0.80f, 0.35f, 1f);
         var open = working.OutsideMap();   // one shape check, not one per empty cell
+        blockArt.Refresh(working);         // connected tile art: re-keys only changed cells and their neighbours
 
         for (int y = 0; y < cellsH; y++)
             for (int x = 0; x < cellsW; x++)
@@ -1068,9 +1072,10 @@ public class ShipDesignerWindow : MonoBehaviour
                     continue;
                 }
                 EnsureWalls(v);
-                v.bg.color = Color.black;
+                v.bg.color = Color.clear;   // the connected art's chamfered hull corners show the board
                 v.art.enabled = true;
-                v.art.texture = part.primary ? ShipComponentArt.Primary(c) : ShipComponentArt.Filler(c);
+                var tile = blockArt.At(x, y);
+                v.art.texture = tile != null ? tile : ShipComponentArt.Primary(c);
                 bool ok = !facing.TryGetValue(part.group, out bool f) || f;
                 bool cutOff = split && !mainPiece.Contains(Key(x, y));
                 v.art.color = !ok ? new Color(1f, 0.55f, 0.55f, 1f) : cutOff ? detached : Color.white;
@@ -1080,7 +1085,8 @@ public class ShipDesignerWindow : MonoBehaviour
                 for (int s = 0; s < 4; s++)
                 {
                     map.TryGetValue(Key(x + Sides[s].x, y + Sides[s].y), out var n);
-                    bool on = n == null || n.group != part.group;
+                    // The art draws outlines and seams itself; walls only ring the hovered system.
+                    bool on = part.group == hoverGroup && (n == null || n.group != part.group);
                     v.walls[s].enabled = on;
                     if (!on) continue;
                     v.walls[s].color = part.group == hoverGroup ? HoverWall : n == null ? HullWall : n.id == part.id ? TwinWall : SysWall;
@@ -1449,6 +1455,7 @@ public class ShipDesignerWindow : MonoBehaviour
             if (s.controlPenalty > 0f)
                 sb.Append($"<size=10><color=#FFB070>  over capacity: weapons -{s.controlPenalty * 100f:0}% accuracy and fire rate</color></size>\n");
         }
+        sb.Append($"{L("FTL")}{FtlRules.DesignLine(working, s)}\n");   // 2026-12-10: jumps between stars under current research?
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Evasion), "Evasion")}{s.evasion * 100f:0}%\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");

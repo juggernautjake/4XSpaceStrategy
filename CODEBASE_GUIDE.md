@@ -1789,7 +1789,7 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
 - `TechContent.AddTo` — the outline's tree: Society (roads, storage, Power Transmission I–IV (ids SO_CIVIC1-4, once Civic Planning) = +1 city limits and −20% transmission loss each, hubs,
   Logistics Networks I–III, cargo, trade, Planetary Administration), Engineering (hulls corvette→titan, Fleet Logistics
   I–III, kinetic/explosive weapons, hangars, planetcracker, bombard, flak/PDC, armour line, bays, deep core mining,
-  Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, four FTL types, lasers/ion, shields, tracking PD, thruster
+  Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, four FTL types + FTL II–V (FtlRules), lasers/ion, shields, tracking PD, thruster
   line, power line, science modules), Hidden (crystalline, living, lumen, monolith, stealth, ZPE-link, xeno).
 - HUD: three coloured pool tags (`GameHUD.PoolTag`), total income; hover = `LiveHoverTip` breakdown, click opens
   Research. The research window draws the radial tree (one wedge per pool, see ResearchWindow.cs), hides
@@ -1798,6 +1798,47 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
 ### EmpireStart.cs
 `StartingWeapon` (Energy/Ballistic/Launcher) and `StartingFtl` (Hyperlane/JumpDrive/WormholeGenerators/FlingBeacons),
 chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two choices + default designs.
+
+### FTL progression *(Systems/FtlRules.cs, 2026-12-10)*
+"More and more ships get FTL with research, until all ships can." An **FTL trip** = any move that leaves the star
+system the ship is in (`ShipRoster.SystemOf(u) != ShipRoster.SystemAt(dest)`; deep space between stars counts; a ship
+already adrift between stars may always move). Moves inside a system are never gated: a ship without FTL is
+**system-bound**. Probes are exempt.
+- **Empire FTL level** (`FtlRules.PlayerLevel` / `LevelOf(faction)`): 0 none; **I** = any FTL method (`PH_FTL_LANE/JUMP/WORM/FLING`,
+  twins E4/E7 count via `TechContent.Has`; every empire starts with one); **II–V** = `PH_FTLD2..5` (each needs the one before).
+  Dev Mode = V. Rivals: their `FactionResearch`, floored at I.
+- **Techs** (TechContent, Propulsion → Physics pool): `PH_FTLD2` Compact Warp Cores (FTL II) T2 220, prereq Fusion Reactors;
+  `PH_FTLD3` Warp Miniaturisation (FTL III) T2 300, FTL II + Ion Thrusters, also the Compact FTL Drive part; `PH_FTLD4` Integrated
+  Warp Fields (FTL IV) T3 420, FTL III + Antimatter Reactors; `PH_FTLD5` Squadron Jump Coils (FTL V) T3 520, FTL IV + Hangar Bays.
+- **Who jumps** — designs: `HullBalance.ftlLevel` / `ftlDrive` (0 = built-in `FtlRules.DefaultHullLevel/DefaultHullDrive`);
+  catalogue: `UnitInfo.ftlLevel` (set at the end of `UnitDatabase.Build`, drive built in). I: Scout + Science hulls (no drive),
+  Cruiser/Battleship/Dreadnought/Titan with a drive; catalogue scouts, Explorer, research ships, Science Vessel, Colony Ship,
+  Cruiser, Carrier, Dreadnought. II: Missile Boat, Gunship, Destroyer with a drive; Frigate, Fighter Mk II/III. III: Corvette,
+  Construction, Cargo with a drive; Miner, Transport, Terraformer, Construction Ship. IV (`DesignBalance.ftlIntegratedLevel`):
+  no hull needs a drive part; catalogue Fighter and all stations. V: Fighter/Bomber squadrons.
+- **Drive parts** (ShipComponents, `ComponentKind.Special`, `ComponentDef.ftlDrive` = rating per tile): `ftl_drive` FTL Drive
+  (always offered, rating 1), `ftl_drive_compact` Compact FTL Drive (FTL III, rating 2). Needed rating
+  `DriveNeeded(size)` = max(1, ceil(size × `ftlDrivePerSize` 0.1)); `ShipDesignStats.ftlDrive`. Squadrons can't mount one (`AllowedOn`).
+  Standard designs get drives fitted (`ShipDesignLibrary.FitFtlDrive`: frame/armour tiles → drive, + a fission reactor if then
+  underpowered) when generated, on load (`Import`, isDefault only) and when an FTL tier is researched (`FtlRules.OnResearched`
+  from `TechManager.MarkResearched` → `FitStandardFtlDrives`, with a notification). Player designs are never changed.
+- **Better jumps**: `DesignBalance.ftlJumpRange[level]` (0, 3000, 4500, 6500, 9500, 0 = unlimited) × `ShipUpgrades.RangeMult` replaces
+  the fleet's sublight range on FTL trips (`UnitManager.CanReach`); `ftlSpeedMult[level]` (1, 1.5, 2, 2.5, 3.5, 4.5) quickens FTL trips
+  (`UnitManager.TravelTime(dist, slow, mult)`, `TripSpeedMult`; still clamped 3–120 days). Neighbouring stars are ~2,100–3,000 apart.
+- **Enforcement**: `UnitManager.Issue` (every map / list / squadron order) splits a fresh order — ships that can't jump keep their
+  orders, one throttled "No FTL" message names what unlocks them (`FtlRules.SplitForOrder`); `SendUnits` / `SendUnitsToPoint` refuse
+  a jump by any ship of the group (`FtlRules.Blocks`, order dropped, ship parks via StopActivity) — this also covers queued orders;
+  `CanReach(group, pos, out reason, out noFtl)` / `CanReachQuiet` (no strings, per-frame previews) colour the path red and label the
+  context menu "No FTL — X" vs "Out of range — X". Galaxy view: right-clicking inside another star's circle offers "jump to <system>"
+  (a point at 0.6 × its detection radius on the near side). SendToWindow marks rows "no FTL" / "out of range", its ETA uses the real
+  `TravelTime` (with FTL multiplier), and Confirm goes through `IssueMove` (was a direct `SendUnits`, which left the old order queued).
+- **Readouts**: `FtlRules.StatusLine(u)` (UnitInfoPanel, Inspector "FTL" row), `ShortLine` (ship thumbnail tooltip), `DesignLine`
+  (designer stats "FTL" row: yes/no, what to research or fit, jump range, transit), `DriveTip` (part tooltip), `TechSummary` +
+  `UnlocksFor` (research card effect and "Unlocks FTL for:" tooltip line).
+- **Saves**: `UnitDTO.ftl` (-1 in older saves) → `Unit.ftlGrandfathered`: every ship from before the rules keeps FTL for good.
+  DesignBalance version 5 copies hull ftl fields from the defaults. No tech is granted on load (every save already has a method).
+- **AI**: rivals follow their own research (`LevelOf`), but their garrisons never leave their worlds and expansion is abstract
+  (`FactionAI`), so nothing of theirs is gated in practice; `ExpansionSpeed` counts the new `PH_FTL*` techs.
 
 ### Ship designs *(ShipComponents.cs, ShipDesign.cs, UI/ShipDesignerWindow.cs)*
 - `ComponentDef` / `ShipComponents.All` — weapons (kinetic, energy, explosive, hangar, planet-buster, bombard, spinal),
@@ -1862,8 +1903,26 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   toggle/load, drawn as a gold line); strokes fold to their starting side (`StrokeTo`), `ApplyStroke` paints/erases
   the mirrored tile too (`MirrorPaint` joins the stroke's system where it touches). Ctrl+click = eyedropper. Hover
   is coalesced per frame (`hoverPending`; board re-coloured only when the hovered system changes); the cursor tint
-  and readout use `PaintVerdict` (includes the new-system primary rule). Art: **ShipComponentArt** (procedural 24px pixel art per component: `Primary(c)` main image,
-  `Filler(c)` sub-grid texture, `Colour(c)`; frame = duller grey).
+  and readout use `PaintVerdict` (includes the new-system primary rule). Art (2026-12-10, connected blocks): **`Data/ShipBlockStyle.cs`** is the single
+  source of truth for each block's look in 2D AND 3D — `ShipBlockStyle.For(def | id)` → `motif` (`BlockMotif`: Deck,
+  Conduit, Plates, Barrels, MissileCells, Torpedo, HangarDoor, Spinal, BallTurret, NozzleBell, RingCore, DomeArc, Dish,
+  Scope (Survey Scopes), Crosshair, CrateGrid, Drill, Gear, Pods, Hatch, Magazine, ConsoleStrip, Fins, Lens, WarpCore (FTL
+  drives), Generic), `variant` (`BlockVariant`: per weapon family / PD / reactor / plating / drive glow / FTL), colours
+  (`hue` identity, casing `baseCol/shade/dark/highlight` = steel tinted 40% to the hue, `accent*`, `emissive/Core`),
+  `level` (0 deck = frame/conduit, 1 raised), `skin` (frame/armour/conduit join by id), `height3D`; unknown ids styled
+  from id text (radiator, conduit, targeting, magazine...). Enums append-only. **`UI/ShipBlockArt.cs`** paints 24px
+  tiles by a KEY (style, 4 edge states Link/Merge/Space/Other/Higher/Lower, 4 corner states, primary, facing 0..7,
+  drive exhaust side, deck parity, active) cached as point-filtered textures (bilinear below 22 screen px:
+  `SetDisplaySize`, called from the designer's Update). Autotiling: same system (skins: same id) = one casing, no
+  lines; open space = 1px ink hull outline + bevel (2px on armour) + 2px chamfered outer corners + inner-corner
+  notches; another system = one bulkhead seam (dark bottom/right, lit top/left); a raised block shades the deck.
+  Motifs are self-shading masks (ink ring, top-left light); guns point along `FacingOf` (stub barrels when a gun of
+  the same system is ahead), nozzles open on the drive system's exposed side (astern first) with a shared manifold,
+  reactors / shields / sensors / scopes / FTL cores join their tiles with buses, lattices and coils.
+  `ShipBlockArt.Board` (one per designer) re-keys only changed cells + 8 neighbours per `RefreshGrid`, no allocations
+  once warm; walls now only ring the HOVERED system (the art draws seams). **ShipComponentArt** is a facade:
+  `Colour/Hex` = style hue, `Primary/Filler(c)` = the block alone (`ShipBlockArt.Icon`, palette icons). Offline
+  preview of the same algorithm: a node script (JS mirror of ShipBlockArt) rendering test layouts to PNG.
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
@@ -1892,7 +1951,7 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 - **Hull / role gates (2026-12-09)** — EVERY designer hull has `HullBalance.unlockTech` and the designer and shipyard
   HIDE unresearched hulls (`ShipDesignLibrary.HullUnlocked`); roles can be gated too (`RoleBalance.unlockTech`,
   `RoleUnlocked`, `UnlockedRolesFor`, `DefaultRole`; `DesignUnlocked(d, out tech)` = hull AND role). Start set
-  (all from `starting` techs): **Corvette** (EN_HULL1), **Science Ship** (`Science`, PH_SENS1, flies as
+  (all from `starting` techs): **Corvette** and (2026-12-10) **Scout** (EN_HULL1), **Science Ship** (`Science`, PH_SENS1, flies as
   `ResearchShip` = survey + deep survey + debris study), **Construction Ship** (`Construction`, EN_CONBAY — now a
   starting tech; flies as the design-only `UnitType.ConstructionShip`, its Construction Bays lend Labor where it docks
   via `ShipBays.LaborAt`). **Hangar Bays** (EN_HANGAR, Eng tier 2, 190, needs EN_HULL4) unlocks the Fighter / Bomber
@@ -1962,6 +2021,19 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   `Ionization.StatusLine` in UnitInfoPanel and the Inspector's "Systems" row, blue sparks on the hull
   (`ShipLights.TickIonCrackle`, rides the muzzle-flash pool). Affects rival and unowned ships alike. Sandbox: control
   per room, over-control penalty, ion duration / fire-rate / speed per stack.
+- **Small civilian hulls / Survey Scopes (2026-12-10)** — interior 10 for **Science**, **Construction** and the new
+  **Scout** hull (`DefaultInterior`). Scout: id `Scout`, size 1 (1–2), evasion 0.32, speed 12, baseHp 40 + 50/size,
+  model `Scout` (flies as `UnitType.Scout`, like the Corvette: surveys), unlock EN_HULL1 (starting), role
+  **Explorer** (sensors +15%, speed +10%, evasion +5%), `ShipVoice.Scout`. The Corvette and its roles are unchanged.
+  `science_lab` is now **Survey Scopes**, `ComponentKind.Sensor` (Sensors tab; id kept for saves; same stats; still
+  a science module — `ShipBays.IsScience` reads survey/anomaly; designer art = side-on receiver dish + feed horn +
+  telescope, `ShipComponentArt.SurveyScope`). PH_SCIENCE ("Science Modules") is a STARTING tech now. Defaults
+  (`GenerateCivilian`, 5×2 hull, drives 2 + fission 1 + Control Room 1): Science + 2 scopes + 1 sensor
+  (`CivilianExtra`) = 7/10; Construction + 2 bays = 6/10; Scout + 2 sensors = 6/10. `DesignBalance.Version` 4: an
+  older sandbox file gets Science/Construction interior reset (Scout hull/role come via `RestoreMissing`).
+  Old saves: a STANDARD design over budget is regenerated under its own name in `Import` (built ships read "out of
+  date"); a sandbox `ship-defaults.json` design over budget is passed over; player designs load and show "interior
+  space … over" (blocks save/build) until trimmed.
 
 ### Surface: city limits (capital range + power reach), cities, roads, toolbox
 - **CapitalRange = CITY LIMITS = POWER REACH** (build range and power grid merged 2026-12-09). Each seat carries a

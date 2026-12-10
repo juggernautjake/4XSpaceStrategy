@@ -89,7 +89,7 @@ public static class TechContent
 
         // ================= ENGINEERING — hulls =================
         all.Add(N("EN_HULL1", "Corvette Hulls", TechBranch.Hulls, 1, 40, null,
-            "The basic warship frame every navy starts from.", "Designer: Corvette hull.").Start());
+            "The basic warship frame every navy starts from.", "Designer: Corvette and Scout hulls.").Start());
         all.Add(N("EN_HULL2", "Light Combat Hulls", TechBranch.Hulls, 1, 90, new[] { "EN_HULL1" },
             "Dedicated gun and launcher platforms.", "Designer: Missile/Torpedo Boat and Gunship hulls."));
         all.Add(N("EN_HULL3", "Destroyer Hulls", TechBranch.Hulls, 2, 140, new[] { "EN_HULL2" },
@@ -203,6 +203,22 @@ public static class TechContent
             "Open short-lived wormholes ahead of the fleet. Starting FTL option.", ftlNote).Range(0.15f));
         all.Add(N("PH_FTL_FLING", "Fling Beacons", TechBranch.Propulsion, 2, 200, null,
             "Launch ships from beacon to beacon. Starting FTL option.", ftlNote).Range(0.15f));
+        // FTL PROGRESSION (2026-12-10, Systems/FtlRules.cs). Any FTL method above is FTL I: pathfinders (scouts,
+        // explorers, science and colony ships) and capital hulls carrying an FTL Drive may jump between stars.
+        // Each tier frees more classes and jumps further and faster (DesignBalance.ftlJumpRange / ftlSpeedMult);
+        // the research card lists exactly who (FtlRules.UnlocksFor). "Warp"/"Jump" in the names pick the icons.
+        all.Add(N("PH_FTLD2", "Compact Warp Cores (FTL II)", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
+            "Fusion-fed warp cores small enough for a destroyer's keel.",
+            "FTL II: medium warships (Missile Boat, Gunship, Destroyer; Frigate) jump with an FTL Drive. Longer, faster jumps."));
+        all.Add(N("PH_FTLD3", "Warp Miniaturisation (FTL III)", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
+            "Warp coils a freighter can afford and a corvette can carry.",
+            "FTL III: civilian hulls and Corvettes jump with an FTL Drive. Designer: Compact FTL Drive (rating 2 per tile). Longer, faster jumps."));
+        all.Add(N("PH_FTLD4", "Integrated Warp Fields (FTL IV)", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
+            "The warp field is woven into the hull itself: every ship is its own drive.",
+            "FTL IV: no hull needs an FTL Drive part — every ship but a squadron, and space stations, can jump. Longer, faster jumps."));
+        all.Add(N("PH_FTLD5", "Squadron Jump Coils (FTL V)", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4", "EN_HANGAR" },
+            "Jump coils the size of a cockpit: strike craft cross between stars on their own.",
+            "FTL V: fighter and bomber squadrons jump too — every ship has FTL. Unlimited jump range, fastest transit."));
         all.Add(N("PH_LASER", "Lasers", TechBranch.Weapons, 1, 60, null,
             "Coherent light: very accurate, never perfect. Energy starting weapon.", "Designer: Laser.").InPool(ResearchPool.Physics));
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },
@@ -243,7 +259,9 @@ public static class TechContent
         all.Add(N("PH_PWR_ZPE", "Zero Point Energy", TechBranch.Power, 3, 520, new[] { "PH_PWR_AM" },
             "Power from the vacuum itself.", "Designer: Z.P.E. Core."));
         all.Add(N("PH_SCIENCE", "Science Modules", TechBranch.Sensors, 1, 60, new[] { "PH_SENS1" },
-            "Shipboard laboratories.", "Designer: Science Lab (survey speed, anomaly discovery chance)."));
+            // 2026-12-10: a starting tech, so the standard Science Ship carries its Survey Scopes (an older
+            // campaign is granted it on load, CoreSystems.Apply).
+            "Receiver dishes and survey telescopes.", "Designer: Survey Scopes, on the Sensors tab (survey speed, anomaly discovery chance).").Start());
 
         // ================= SPECIALISED RESEARCH (2026-12-09) =================
         // One building per field. Labs and Research Centres still make GENERAL research, shared out by

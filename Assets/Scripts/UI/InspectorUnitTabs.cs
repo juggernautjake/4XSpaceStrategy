@@ -295,6 +295,8 @@ public partial class InspectorWindow
             float er = UnitManager.Instance != null ? UnitManager.Instance.EffectiveRange(u) : info.range;
             return (info.range <= 0 || er >= float.MaxValue) ? "unlimited" : $"{er:F0}  <color=#9FB4C8>(base {info.range})</color>";
         });
+        // 2026-12-10 FTL progression: can it jump between stars, and what unlocks it (FtlRules).
+        Stat(card, ResourceIcons.Tag(StatIcon.Reach) + "FTL", () => FtlRules.StatusLine(u));
 
         Header(p, "SERVICE RECORD");
         var rec = Card(p);

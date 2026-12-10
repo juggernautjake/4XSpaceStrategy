@@ -572,6 +572,9 @@ public class UnitDTO
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
     public string designWeapons = "";
     public string designLayout = "";
+    /// 2026-12-10 FTL progression (FtlRules): 1 = keeps FTL for good (Unit.ftlGrandfathered), 0 = follows the
+    /// rules. -1 (the initializer, which every older save reads) = written before the rules: grandfathered.
+    public int ftl = -1;
 
     /// The ship's name. It used to be rebuilt on load as "<class> <id>", which is what a ship is
     /// called when it rolls off the stocks — so a renamed ship lost its name, and any ship whose id

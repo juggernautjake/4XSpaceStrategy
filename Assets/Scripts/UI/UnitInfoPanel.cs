@@ -419,12 +419,14 @@ public class UnitInfoPanel : MonoBehaviour
 
         // Ionized by an Ion Cannon (2026-12-09): what it costs, and when the FTL drive is back.
         string ionLine = Ionization.Ionized(u) ? "\n" + Ionization.StatusLine(u) : "";
+        // FTL (2026-12-10, FtlRules): can it jump between stars, and if not, what unlocks it.
+        string ftlLine = "\n<color=#8FD0FF>FTL:</color> " + FtlRules.StatusLine(u);
 
         body.text =
             $"<b>{u.Info.name}</b>  ·  <color=#FFD24D>{u.RankName}</color>\n" +
             $"Owner: <color={ownerHex}>{FactionManager.OwnerName(u.owner)}</color>\n" +
             $"{ResourceIcons.Tag(StatIcon.Hull)}Health {u.EffectiveHealth}  {ResourceIcons.Tag(StatIcon.Armor)}Armor {u.Armor}  {ResourceIcons.Tag(StatIcon.Speed)}Speed {u.Speed}  {ResourceIcons.Tag(StatIcon.Reach)}Range {rangeStr}\n" +
-            $"{ResourceIcons.Tag(ResourceKind.Research)}Research {u.EffectiveResearch}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack}{armsLine}{ionLine}\n" +
+            $"{ResourceIcons.Tag(ResourceKind.Research)}Research {u.EffectiveResearch}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack}{ftlLine}{armsLine}{ionLine}\n" +
             $"{ResourceIcons.Tag(StatIcon.Rank)}XP {u.experience:F0}  {ResourceIcons.Tag(StatIcon.Survey)}Worlds {u.worldsExplored}{structLine}\n\n" +
             $"<color=#8FD0FF>Task:</color> {task}{queueLine}{sampleLine}";
 
