@@ -11,7 +11,12 @@ public class SettingsWindow : MonoBehaviour
     Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT;
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS;
     TMPro.TMP_Text nowPlayingT;
-    string shownTrack;
+    int shownMusicSerial = int.MinValue;
+    bool shownMusicOff, shownMusicPaused;
+    RawImage musicPlayGlyph;
+    RectTransform musicHeader;
+    ScrollRect mainScroll;
+    int scrollToMusicFrames;
     Image swatch;
     bool suppress;
 
@@ -31,7 +36,7 @@ public class SettingsWindow : MonoBehaviour
         var content = UIFactory.Window(parent, "Settings", new Vector2(440, 490), out root, out _);
         root.GetComponent<RectTransform>().anchoredPosition = Vector2.zero;
 
-        var scroll = UIFactory.ScrollView(content, out RectTransform col);
+        mainScroll = UIFactory.ScrollView(content, out RectTransform col);
 
         UIFactory.Label(col, "SOUND", UITheme.SmallSize, UITheme.Accent, 18);
         muteT = UIFactory.Toggle(col, "Mute all sound", false, on => { if (!suppress) SimpleAudio.Instance?.SetMuted(on); });
@@ -42,10 +47,13 @@ public class SettingsWindow : MonoBehaviour
         ambS = UIFactory.LabeledSlider(col, "Ambient Chirps & Space Noises", 0f, 1f, 0.6f, v => { if (!suppress) SimpleAudio.Instance?.SetAmbientVolume(v); }, "F2");
 
         // The songs (MusicDirector): their own knob and mute, persisted. Master mute still silences them.
+        // Their own heading, so the HUD mini player's note can open the window scrolled to it (OpenMusic).
+        musicHeader = UIFactory.Label(col, "MUSIC", UITheme.SmallSize, UITheme.Accent, 18).rectTransform;
         musicS = UIFactory.LabeledSlider(col, "Music", 0f, 1f, MusicDirector.Volume, v => { if (!suppress) MusicDirector.SetVolume(v); }, "F2");
         musicMuteT = UIFactory.Toggle(col, "Mute music", MusicDirector.Muted, on => { if (!suppress) MusicDirector.SetMuted(on); });
-        nowPlayingT = UIFactory.Label(col, "", UITheme.SmallSize, UITheme.SubText, 18);
-        UIFactory.Button(col, "Next track", () => MusicDirector.Skip(), 26);
+        BuildMusicTransport(col);
+        // Every song: click one to play it now (MusicPlayerUI.cs).
+        MusicTrackList.Build(col, mainScroll, 178f);
 
         UIFactory.Label(col, "BACKGROUND / VIEW", UITheme.SmallSize, UITheme.Accent, 18);
         spaceT = UIFactory.Toggle(col, "Show space background", true, on => { if (!suppress) SpaceBackground.Instance?.SetEnabled(on); });
@@ -140,20 +148,76 @@ public class SettingsWindow : MonoBehaviour
             droneBlurb.text = $"<size=10><color=#7C8CA0>{DroneTuning.Blurb(cur)}</color></size>";
     }
 
-    // The track name changes on its own while the window is open; refresh it only when it does
-    // (NowPlaying hands back constant strings, so the comparison is a reference check, no allocation).
+    // ---- Music transport: "Now playing" with previous / pause-play / next beside it ----
+    void BuildMusicTransport(Transform col)
+    {
+        var row = UIFactory.NewUI(col, "MusicTransport");
+        UIFactory.AddLayout(row, 26, 26);
+        var h = row.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 3;
+        h.childControlWidth = true; h.childControlHeight = true;
+        h.childForceExpandWidth = false; h.childForceExpandHeight = true;
+        h.childAlignment = TextAnchor.MiddleLeft;
+
+        nowPlayingT = UIFactory.Text(row.transform, "", UITheme.SmallSize, UITheme.SubText, TMPro.TextAlignmentOptions.Left);
+        nowPlayingT.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+        nowPlayingT.overflowMode = TMPro.TextOverflowModes.Ellipsis;
+        nowPlayingT.margin = new Vector4(4, 0, 4, 0);
+        var nle = nowPlayingT.gameObject.AddComponent<LayoutElement>();
+        nle.flexibleWidth = 1; nle.minWidth = 60;
+
+        var prevBtn = MusicUI.IconButton(row.transform, MusicUI.PrevIcon, 30, 26, MusicDirector.Previous, out _);
+        UIFactory.Tooltip(prevBtn.gameObject, "Previous track  <color=#9FB4C8>(Ctrl+Alt+Comma)</color>");
+        var playBtn = MusicUI.IconButton(row.transform, MusicUI.PauseIcon, 30, 26, MusicDirector.TogglePaused, out musicPlayGlyph);
+        UIFactory.Tooltip(playBtn.gameObject, "Pause / resume the music  <color=#9FB4C8>(Ctrl+Alt+/)</color>");
+        var nextBtn = MusicUI.IconButton(row.transform, MusicUI.NextIcon, 30, 26, MusicDirector.Next, out _);
+        UIFactory.Tooltip(nextBtn.gameObject, "Next track  <color=#9FB4C8>(Ctrl+Alt+/eriod)</color>");
+    }
+
+    // The track changes on its own while the window is open; refresh the caption only when
+    // MusicDirector.ChangeSerial (or the master mute) says something changed, so nothing allocates per frame.
     void Update()
     {
-        if (root != null && root.activeSelf && Time.frameCount % 15 == 0) RefreshNowPlaying();
+        if (root == null || !root.activeSelf) return;
+        if (MusicDirector.ChangeSerial != shownMusicSerial || MusicUI.SoundOff() != shownMusicOff || MusicDirector.Paused != shownMusicPaused)
+            RefreshNowPlaying();
+        if (scrollToMusicFrames > 0)
+        {
+            scrollToMusicFrames--;
+            ScrollToMusic();   // again after the open animation's first layout passes
+        }
     }
 
     void RefreshNowPlaying()
     {
+        shownMusicSerial = MusicDirector.ChangeSerial;
+        shownMusicOff = MusicUI.SoundOff();
+        shownMusicPaused = MusicDirector.Paused;
+        if (musicPlayGlyph != null) musicPlayGlyph.texture = shownMusicPaused ? MusicUI.PlayIcon : MusicUI.PauseIcon;
         if (nowPlayingT == null) return;
-        string track = MusicDirector.NowPlaying;
-        if ((object)track == (object)shownTrack) return;
-        shownTrack = track;
-        nowPlayingT.text = "<size=10><color=#7C8CA0>Now playing: " + track + "</color></size>";
+        nowPlayingT.text = MusicUI.StatusLine();
+    }
+
+    /// Open (or raise) the window with the MUSIC section at the top — the HUD mini player's note.
+    public void OpenMusic()
+    {
+        Open();
+        ScrollToMusic();
+        scrollToMusicFrames = 2;
+    }
+
+    void ScrollToMusic()
+    {
+        if (mainScroll == null || musicHeader == null) return;
+        var c = mainScroll.content;
+        var vp = mainScroll.viewport;
+        if (c == null || vp == null) return;
+        LayoutRebuilder.ForceRebuildLayoutImmediate(c);
+        // A layout group places a child at anchoredPosition.y = -(top + height * (1 - pivot.y)).
+        float top = -musicHeader.anchoredPosition.y - musicHeader.rect.height * (1f - musicHeader.pivot.y);
+        float max = Mathf.Max(0f, c.rect.height - vp.rect.height);
+        mainScroll.StopMovement();
+        c.anchoredPosition = new Vector2(c.anchoredPosition.x, Mathf.Clamp(top - 4f, 0f, max));
     }
 
     void ApplyColor()
@@ -188,7 +252,6 @@ public class SettingsWindow : MonoBehaviour
         if (a != null) { muteT.isOn = a.Muted; volS.value = a.MasterVolume; effS.value = a.EffectsVolume; humS.value = a.HumVolume; ambS.value = a.AmbientVolume; }
         if (musicS != null) musicS.value = MusicDirector.Volume;
         if (musicMuteT != null) musicMuteT.isOn = MusicDirector.Muted;
-        shownTrack = null;
         RefreshNowPlaying();
         SyncDroneStyle();
         // Loading a save can change this underneath us, so re-read rather than trusting the widget.

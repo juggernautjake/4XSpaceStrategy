@@ -60,6 +60,18 @@ using UnityEngine;
 // `chords` set, progressions index that table instead: each chord is { root semitones above the tonic,
 // then four voicing intervals above that root } — a rootless jazz voicing; the bass plays the root.
 //
+// ---- PLAYER CONTROL (2026-12-09) ----------------------------------------------------------------
+// Main-thread API for the Settings track list and the HUD mini player (MusicPlayerUI.cs): TrackCount,
+// TrackName/TrackMood/TrackDisplay(i), CurrentIndex, Play(i), Next(), Previous(), Paused/SetPaused,
+// and ChangeSerial (bumped whenever what the UI shows could change, so the UI polls one int). A chosen
+// song goes through the same reqSerial hand-off as an automatic one, with the `fast` start: the other
+// band fades over 2 s, the new one fades in over 2.5 s from its build section. Pause sets the output
+// target to 0 like mute does, and the audio thread's "target 0: no work at all" early-out then stops
+// the sequencer where it is, so the song resumes from the same bar. A request made while paused or
+// muted waits in reqSerial and is acted on as soon as there is sound again.
+// Hotkeys (anywhere, not while typing): Ctrl+Alt+/eriod next, Ctrl+Alt+Comma previous, Ctrl+Alt+/
+// pause/resume.
+//
 // Dev Mode: Ctrl+Shift+N skips to the next song, Ctrl+Shift+J forces battle intensity on/off.
 // ============================================================================================
 
@@ -376,6 +388,7 @@ public class MusicDirector : MonoBehaviour
     {
         LoadPrefs();
         volume = Mathf.Clamp01(v);
+        changeSerial++;
         try { PlayerPrefs.SetFloat(VolKey, volume); } catch { }
     }
 
@@ -383,6 +396,7 @@ public class MusicDirector : MonoBehaviour
     {
         LoadPrefs();
         muted = m;
+        changeSerial++;
         try { PlayerPrefs.SetInt(MuteKey, m ? 1 : 0); PlayerPrefs.Save(); } catch { }
     }
 
@@ -462,6 +476,133 @@ public class MusicDirector : MonoBehaviour
 
     public static bool ForcingBattle => Instance != null && Instance.forceBattle;
 
+    // ============================================================================================
+    // PLAYER CONTROL (main thread) — the track list, the mini player and the hotkeys
+    // ============================================================================================
+    const int HistoryLen = 8;
+    readonly int[] history = new int[HistoryLen];   // a ring of the songs played before this one
+    int historyHead, historyCount;
+    bool paused;
+    static int changeSerial;
+
+    /// Bumped whenever the current song, pause, mute or volume changes: poll it, refresh on a change.
+    public static int ChangeSerial => changeSerial;
+
+    public static int TrackCount => Songs.Length;
+    public static string TrackName(int i) => i >= 0 && i < Songs.Length ? Songs[i].name : "";
+    public static string TrackMood(int i) => i >= 0 && i < Songs.Length ? MoodName(Songs[i].mood) : "";
+    public static MusicMood TrackMoodKind(int i) => i >= 0 && i < Songs.Length ? Songs[i].mood : MusicMood.Light;
+    /// "Name (Mood)"; a constant string once Awake has run.
+    public static string TrackDisplay(int i)
+    {
+        if (i < 0 || i >= Songs.Length) return "";
+        var s = Songs[i];
+        return s.display != null ? s.display : s.name;
+    }
+
+    /// The song playing now (also while paused or muted), or -1 in a silence gap / before the first.
+    public static int CurrentIndex
+    {
+        get
+        {
+            var d = Instance;
+            if (d == null || d.phase != Phase.Playing) return -1;
+            return d.lastSong;
+        }
+    }
+
+    /// Paused holds the song where it is (see PLAYER CONTROL at the top). Not persisted.
+    public static bool Paused => Instance != null && Instance.paused;
+
+    public static void SetPaused(bool p)
+    {
+        var d = Instance;
+        if (d == null || d.paused == p) return;
+        d.paused = p;
+        changeSerial++;
+    }
+
+    public static void TogglePaused() { SetPaused(!Paused); }
+
+    /// Play song `index` now: a quick crossfade from whatever is playing (or straight in from silence).
+    /// Resumes if paused. The shuffle restarts from here, so the next automatic pick follows the mood
+    /// rules from this song.
+    public static void Play(int index)
+    {
+        var d = Instance;
+        if (d == null || index < 0 || index >= Songs.Length) return;
+        d.PlayChosen(index, true);
+    }
+
+    /// The next song now (a quick crossfade, no silence gap). Skip() is the older fade-and-pause version.
+    public static void Next()
+    {
+        var d = Instance;
+        if (d == null) return;
+        d.paused = false;
+        bool battle = d.intensityMain > 0.3f;
+        int nx = battle ? d.PickBattleSong() : d.PickFromBag();
+        d.StartSong(nx, true, false, true, true);
+        d.shortGapNext = false;
+    }
+
+    /// Back to the song played before this one (up to 8 back). With no history, restarts the current one.
+    public static void Previous()
+    {
+        var d = Instance;
+        if (d == null) return;
+        int pv = d.PopHistory();
+        if (pv < 0) pv = d.lastSong;
+        if (pv < 0 || pv >= Songs.Length) return;
+        d.PlayChosen(pv, false);
+    }
+
+    void PlayChosen(int index, bool remember)
+    {
+        paused = false;
+        ResetBag(index);
+        StartSong(index, true, false, remember, true);
+        shortGapNext = false;
+    }
+
+    /// A fresh shuffle of every song but `except`.
+    void ResetBag(int except)
+    {
+        bag.Clear();
+        for (int i = 0; i < Songs.Length; i++) if (i != except) bag.Add(i);
+        for (int i = bag.Count - 1; i > 0; i--)
+        {
+            int j = Random.Range(0, i + 1);
+            int t = bag[i]; bag[i] = bag[j]; bag[j] = t;
+        }
+    }
+
+    void PushHistory(int song)
+    {
+        history[historyHead] = song;
+        historyHead = (historyHead + 1) % HistoryLen;
+        if (historyCount < HistoryLen) historyCount++;
+    }
+
+    int PopHistory()
+    {
+        if (historyCount == 0) return -1;
+        historyHead = (historyHead + HistoryLen - 1) % HistoryLen;
+        historyCount--;
+        return history[historyHead];
+    }
+
+    void PlayerKeys()
+    {
+        bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        if (!ctrl) return;
+        bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        if (!alt || UIFactory.IsTypingInField()) return;
+        if (Input.GetKeyDown(KeyCode.Period)) Next();
+        else if (Input.GetKeyDown(KeyCode.Comma)) Previous();
+        else if (Input.GetKeyDown(KeyCode.Slash)) TogglePaused();
+    }
+
     void Awake()
     {
         Instance = this;
@@ -509,11 +650,12 @@ public class MusicDirector : MonoBehaviour
         float dt = Time.unscaledDeltaTime;
 
         DevKeys();
+        PlayerKeys();
         TickIntensity(dt);
 
         // ---- how loud ----
         float g = BaseGain * volume;
-        if (muted) g = 0f;
+        if (muted || paused) g = 0f;            // paused: the audio thread's early-out holds the song's place
         var sa = SimpleAudio.Instance;
         if (sa != null && sa.Muted) g = 0f;      // master mute (AudioListener.volume is 0 too; this also saves the CPU)
         if (LoadingFiesta.Active) g = 0f;        // the fiesta brings its own band
@@ -524,6 +666,7 @@ public class MusicDirector : MonoBehaviour
         switch (phase)
         {
             case Phase.Starting:
+                if (paused) break;                // nothing starts on its own while the player has paused
                 phaseTimer -= dt;
                 if (phaseTimer <= 0f || intensityMain > 0.3f) StartNext(intensityMain > 0.3f);
                 break;
@@ -533,6 +676,7 @@ public class MusicDirector : MonoBehaviour
                     phase = Phase.Gap;
                     phaseTimer = shortGapNext ? Random.Range(1.5f, 3f) : Random.Range(20f, 60f);
                     shortGapNext = false;
+                    changeSerial++;
                 }
                 else if (segueArmed && outroSerial == reqSerial)
                 {
@@ -543,6 +687,7 @@ public class MusicDirector : MonoBehaviour
                 }
                 break;
             case Phase.Gap:
+                if (paused) break;
                 phaseTimer -= dt;
                 if (phaseTimer <= 0f || intensityMain > 0.3f) StartNext(intensityMain > 0.3f);
                 break;
@@ -555,14 +700,18 @@ public class MusicDirector : MonoBehaviour
         StartSong(next, battle, false);
     }
 
-    void StartSong(int next, bool fast, bool segue)
+    // remember: put the outgoing song on the Previous() history. chosen: the player picked it (a fast
+    // start that may still segue at its outro, unlike a battle start).
+    void StartSong(int next, bool fast, bool segue, bool remember = true, bool chosen = false)
     {
         var s = Songs[next];
+        if (remember && lastSong >= 0 && lastSong != next) PushHistory(lastSong);
         lastSong = next;
         lastMood = s.mood;
         haveLastMood = true;
+        changeSerial++;
         float segueChance = s.mood == MusicMood.Slow || s.mood == MusicMood.Wonder ? 0.35f : 0.15f;
-        segueArmed = !fast && (s.segueOut || Random.value < segueChance);
+        segueArmed = (!fast || chosen) && (s.segueOut || Random.value < segueChance);
         reqSong = next;
         reqSeed = Random.Range(1, int.MaxValue);
         reqFast = fast;

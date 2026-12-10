@@ -126,6 +126,11 @@ public class GameHUD : MonoBehaviour
         UpdateContext();
         UpdateStatus();
         UpdateSpeed();
+
+        // The music mini player (MusicPlayerUI.cs): its own small strip at the top-right under this bar,
+        // because the bar has no room left. Guarded so a fault there can never cost the HUD.
+        try { MusicMiniPlayer.Create(canvas); }
+        catch (System.Exception ex) { Debug.LogException(ex); }
     }
 
     /// Height of the resource/research strip that hangs under the bar. Public so the toast stack can sit
