@@ -405,6 +405,54 @@ public static class HullMaterials
         }
     }
 
+    // ---- generated hulls (ShipModelGen) -------------------------------------------------------------
+    struct GenKey : System.IEquatable<GenKey>
+    {
+        public int source; public Color colour;
+        public bool Equals(GenKey o) => source == o.source && colour == o.colour;
+        public override bool Equals(object o) => o is GenKey k && Equals(k);
+        public override int GetHashCode() => (source * 397) ^ colour.GetHashCode();
+    }
+
+    static readonly Dictionary<GenKey, Material> genAccent = new Dictionary<GenKey, Material>();
+
+    /// The generated-hull version of Prepare. Every renderer carries the four slots ShipModelGen makes
+    /// (hull, accent, glow, marks): the HULL gets the same shared owner-tinted copy as an imported hull;
+    /// the ACCENT becomes the player's livery primary when one is chosen (player ships only), otherwise the
+    /// civ accent leaned 35% toward the owner colour; glow and marks (the block palette) stay as they are.
+    /// Copies are shared per (source, colour), like Prepare's.
+    public static void PrepareGenerated(GameObject model, Color ownerTint, int liveryCiv)
+    {
+        if (model == null) return;
+        Color tint = Color.Lerp(Color.white, ownerTint, 0.3f);
+        bool livery = liveryCiv >= 0 && CivLivery.Chosen;
+        foreach (var mr in model.GetComponentsInChildren<MeshRenderer>())
+        {
+            var mats = mr.sharedMaterials;
+            if (mats.Length < 2) continue;
+            if (mats[0] != null) mats[0] = Shared(mats[0], tint, -1);
+            if (mats[1] != null)
+            {
+                int id = BaseColorId(mats[1]);
+                Color baseCol = id >= 0 ? mats[1].GetColor(id) : Color.white;
+                Color want = livery ? CivLivery.Primary : Color.Lerp(baseCol, ownerTint, 0.35f);
+                mats[1] = GenAccent(mats[1], want);
+            }
+            mr.sharedMaterials = mats;
+        }
+    }
+
+    static Material GenAccent(Material src, Color colour)
+    {
+        var key = new GenKey { source = src.GetInstanceID(), colour = colour };
+        if (genAccent.TryGetValue(key, out var hit) && hit != null) return hit;
+        var m = new Material(src) { name = src.name + " (fleet)" };
+        int id = BaseColorId(m);
+        if (id >= 0) m.SetColor(id, new Color(colour.r, colour.g, colour.b, 1f));
+        genAccent[key] = m;
+        return m;
+    }
+
     static Material Shared(Material src, Color tint, int liveryCiv)
     {
         var key = new Key

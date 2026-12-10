@@ -181,6 +181,10 @@ public class ShipLights : MonoBehaviour
     // ---- guns ----
     Vector3[] gunLocal = new Vector3[0];
     Vector3[] gunDir = new Vector3[0];
+    // Generated hulls (ShipModelGen): the design system each gun point belongs to, and the system each
+    // gun mount fires from, so a mount's muzzle flash leaves its own battery. Null otherwise.
+    int[] gunGroup;
+    int[] mountGroups;
     int gunCursor;
     static readonly int[] goodGuns = new int[16];
 
@@ -259,8 +263,11 @@ public class ShipLights : MonoBehaviour
 
         vfx = RaceVfx.For(u);
         var hp = ShipHardpoints.For(meshPath, modelRotation);
+        bool generatedHp = hp != null && ShipHardpoints.IsGenerated(meshPath);
+        mountGroups = generatedHp ? ShipModelGen.MountGroups(u) : null;
 
         BuildGuns(hp);
+        if (!generatedHp) gunGroup = null;
         BuildDamagePoints(hp);
 
         // The shield goes on whether or not the rig is enabled: it is the mechanic's only picture.
@@ -312,8 +319,10 @@ public class ShipLights : MonoBehaviour
             int n = Mathf.Min(hp.guns.Length, goodGuns.Length);
             gunLocal = new Vector3[n];
             gunDir = new Vector3[n];
+            gunGroup = new int[n];
             for (int i = 0; i < n; i++)
             {
+                gunGroup[i] = hp.guns[i].group;
                 gunLocal[i] = ShipHardpoints.V(hp.guns[i].p);
                 Vector3 d = ShipHardpoints.V(hp.guns[i].d);
                 gunDir[i] = d.sqrMagnitude > 1e-6f ? d.normalized : bow;
@@ -326,6 +335,7 @@ public class ShipLights : MonoBehaviour
         float hh = Mathf.Abs(Vector3.Dot(hullBounds.extents, up));
         gunLocal = new[] { c + bow * hl, c + right * hw, c - right * hw, c + up * hh };
         gunDir   = new[] { bow, right, -right, up };
+        gunGroup = null;
     }
 
     void BuildDamagePoints(ShipHardpoints.Entry hp)
@@ -591,10 +601,17 @@ public class ShipLights : MonoBehaviour
         int n = gunLocal.Length;
         if (n == 0 || hullLength <= 0f) return false;
 
+        // A generated hull: only the guns of this mount's own battery, when it has any on the hull.
+        int want = -1;
+        if (mountGroups != null && gunGroup != null && mount >= 0 && mount < mountGroups.Length && mountGroups[mount] >= 0)
+            for (int i = 0; i < gunGroup.Length; i++)
+                if (gunGroup[i] == mountGroups[mount]) { want = mountGroups[mount]; break; }
+
         int good = 0, best = 0;
         float bestScore = -2f;
         for (int i = 0; i < n; i++)
         {
+            if (want >= 0 && gunGroup[i] != want) continue;
             Vector3 p = transform.TransformPoint(gunLocal[i]);
             Vector3 d = transform.TransformDirection(gunDir[i]);
             Vector3 to = targetWorld - p;

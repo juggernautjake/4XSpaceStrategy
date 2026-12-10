@@ -126,6 +126,40 @@ public static class ShipLOD
         group.RecalculateBounds();
     }
 
+    /// A generated hull (ShipModelGen): three meshes made in code, parented at identity under `root`,
+    /// all sharing one material array (hull, accent, glow, marks), grouped with the same thresholds as
+    /// the imported hulls. Null meshes are skipped; with only one level it simply draws at every size.
+    public static void AttachMeshes(GameObject root, Mesh hi, Mesh mid, Mesh lo, Material[] mats)
+    {
+        if (root == null) return;
+        var rHi = Level(root, "LOD0_hi", hi, mats);
+        var rMid = Level(root, "LOD1", mid, mats);
+        var rLo = Level(root, "LOD2_lo", lo, mats);
+        var levels = new System.Collections.Generic.List<LOD>(3);
+        if (rHi != null) levels.Add(new LOD(HighAbove, new Renderer[] { rHi }));
+        if (rMid != null) levels.Add(new LOD(rHi != null ? MidAbove : HighAbove, new Renderer[] { rMid }));
+        if (rLo != null) levels.Add(new LOD(CullBelow, new Renderer[] { rLo }));
+        if (levels.Count == 0) return;
+        if (rLo == null) levels[levels.Count - 1] = new LOD(CullBelow, levels[levels.Count - 1].renderers);
+        var group = UIFactory.Ensure<LODGroup>(root);
+        if (group == null) return;
+        group.SetLODs(levels.ToArray());
+        group.fadeMode = LODFadeMode.CrossFade;
+        group.animateCrossFading = true;
+        group.RecalculateBounds();
+    }
+
+    static MeshRenderer Level(GameObject root, string name, Mesh mesh, Material[] mats)
+    {
+        if (mesh == null) return null;
+        var go = new GameObject(name);
+        go.transform.SetParent(root.transform, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>();
+        mr.sharedMaterials = mats;
+        return mr;
+    }
+
     /// Load and parent one LOD sibling, or null if the file is not there.
     static GameObject Spawn(GameObject root, string path)
     {

@@ -102,6 +102,7 @@ public class EscapeMenu : MonoBehaviour
         if (SaveLoadMenu.SwallowsEscape) return;   // Esc cancelling an Overwrite / Delete confirm
         if (HomeworldOnboardingUI.SwallowsEscape) return;
         if (PlanetViewWindow.SwallowsEscape) return;   // Esc restoring a maximised map pane
+        if (ShipDesignerWindow.SwallowsEscape) return; // Esc leaving the designer's View 3D
         if (LoadingFiesta.Active) return;   // the fiesta owns every key until it ends
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
         // Escape is the map tools' cancel key too (a fleet move being aimed, a patrol being drawn). When

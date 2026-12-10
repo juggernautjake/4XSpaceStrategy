@@ -8,7 +8,7 @@ public class SettingsWindow : MonoBehaviour
     public static SettingsWindow Instance;
 
     GameObject root;
-    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT;
+    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT;
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS;
     TMPro.TMP_Text nowPlayingT;
     int shownMusicSerial = int.MinValue;
@@ -75,6 +75,8 @@ public class SettingsWindow : MonoBehaviour
                              "effects and the interface stay sharp.</color></size>", UITheme.SmallSize, UITheme.SubText, 30);
         shieldT = UIFactory.Toggle(col, "Show shield bubbles", ShieldBubble.Enabled, on => { if (!suppress) ShipFxPrefs.SetShields(on); });
         damageT = UIFactory.Toggle(col, "Battle damage smoke & fire", ShipLights.DamageEffects, on => { if (!suppress) ShipFxPrefs.SetDamage(on); });
+        // Designed ship looks: Generated (from the design's own layout, ShipModelGen) / Class art (off).
+        genLooksT = UIFactory.Toggle(col, "Designed ship looks: generated (off = class art)", ShipModelGen.Generated, on => { if (!suppress) ShipModelGen.SetGenerated(on); });
 
 
         UIFactory.Label(col, "BACKGROUND COLOUR", UITheme.SmallSize, UITheme.Accent, 18);
@@ -259,6 +261,7 @@ public class SettingsWindow : MonoBehaviour
         if (pixelT != null) pixelT.isOn = ShipPixelation.On;
         if (shieldT != null) shieldT.isOn = ShieldBubble.Enabled;
         if (damageT != null) damageT.isOn = ShipLights.DamageEffects;
+        if (genLooksT != null) genLooksT.isOn = ShipModelGen.Generated;
         var bg = SpaceBackground.Instance;
         if (bg != null)
         {

@@ -1062,7 +1062,65 @@ it spawns a matching player squadron as well. Ordinary units (saved, selectable)
 
 ### Settings → SHIPS
 "Pixelated ships" (`ShipPixelation.Set`), "Show shield bubbles" (`ShieldBubble.Enabled`), "Battle damage smoke &
-fire" (`ShipLights.DamageEffects`) — all persisted (`ShipFxPrefs`, PlayerPrefs `Graphics.*`).
+fire" (`ShipLights.DamageEffects`) — all persisted (`ShipFxPrefs`, PlayerPrefs `Graphics.*`). "Designed ship looks:
+generated (off = class art)" — `ShipModelGen.SetGenerated` (PlayerPrefs `Graphics.DesignedShipLooks`, default on;
+the Sandbox "Ship looks" row toggles the same setting through the `ProceduralShips` shim).
+
+### ShipModelGen  *(Visual/ShipModelGen/ — design-driven ship models, docs/ship-building-v2.md §7, M1–M3, 2026-12-10)*
+Every designed ship (`Unit.FromDesign`) is drawn from its OWN layout (`designLayout`, via `BuiltDesign`) in its
+civ's style; class art is the fallback (setting off, empty design, or an exception). Pipeline:
+- **Stage 0 `ShipBlueprint.From(design, civ, layoutKey)`** (main thread): bounds-local arrays — filled, enclosed
+  pockets, exterior, open sides, per-cell `ModuleFamily`/`ModuleVariant`, systems (`d.Systems()`: cells, primary,
+  facing, group, thrust, `pal`). **`Classify` reads `Data/ShipBlockStyle`** (motif + sub-variant → family/variant;
+  the 2D grid and the 3D model always agree), falling back to the def's kind / id text. Mirror symmetry (≥ 90 % of
+  tiles mirror onto the same id) → mirrored decoration (`CellRng`, `MirrorSign`). Axes: +Z bow (canvas x), +X
+  starboard (canvas y), 1 tile = 1 unit.
+- **Stage 1–2 `ShipSilhouette.Build(bp, style, S)`** → `ShipField`: ±1 occupancy sampled S×S per tile (S=2 hi/mid,
+  1 lo) + 1-tile margin; civ blur/jag/wobble; every painted cell keeps its centre; chamfer distance → deck height
+  `top = base(role) × heightScale + bulk × shape(d)` (swell / terraces / ridge); pockets are recessed wells.
+  `TopAt/FieldAt/DistAt` sample it. **`ShipHullMesher.MeshHull`**: marching squares (saddles split by centre
+  value, crossings shared by edge key) → deck, keel (−top × keelRatio), walls; faceted civs get per-triangle normals.
+  `GenMesh` (4 triangle lists = material slots; `Paint(slot, pal)`; `Tri` orients itself from vertex normals),
+  `Rot3` (hand-written `Quaternion.Euler`, R = Ry·Rx·Rz), `Xf`, `GenPrim` (Box/Cyl/Disc/Sphere/Torus/EllipseRing/
+  Prism/Fin/Strut).
+- **Stage 3/5 `ShipModuleKit`**: per SYSTEM, not per tile — a conformal housing ("plinth") over the system's row
+  runs (continuous inside the system, 0.07 inset against other systems, 0.18 from the hull edge), heads on the
+  primary + exterior tiles (turrets/barrels per variant, barrels stop inside their tile when the next is filled),
+  one nozzle per exposed tile of an engine block, reactor bank (core + small cores + bus bar), one wide shield dome
+  when the system is compact (fill ≥ 0.6), cargo pods per row run, construction gantries, Survey Scopes (dish +
+  feed horn, telescopes), FTL warp cores (blue core column, coils, field ring), bridge tower, hangar doors,
+  radiators. Power conduits across reactor ↔ consumer edges; islands joined by struts (greedy nearest, biggest
+  first, twin boom when long). Decoration (`Decorate`) only on bare frame tiles, the rim and the keel; 2×2 bare
+  blocks get one civ structure. Outputs hardpoints (`ShipGenOut`: nozzles p/r/glow, guns p/dir/system group).
+- **Stage 6 `ShipModelGen.BuildData(bp, style)`** (pure — any thread): hi LOD with detail cuts until under budget
+  (decoration → filler → halved segments), mid (fine hull + simple modules → coarse hull → one block per system),
+  lo (flat S=1 extrusion + nozzle discs); pivot at the hi mesh's bounds centre. Budgets hi/mid/lo: Fighter/Bomber
+  1500/600/150, Scout 2000/800/200, Corvette 3000/1200/250, MissileBoat/Gunship/Science/Construction/Cargo
+  5000/2000/400, Destroyer 8000/3000/600, Cruiser 12000/4500/900, Battleship 16000/6000/1200, Dreadnought
+  20000/8000/1600, Titan 24000/9000/2200 (unknown 8000/3000/600).
+- **Stage 7** (main thread): `ToMesh` (UInt32 indices past 65k verts, 4 submeshes; uvs box-projected 0.25/tile,
+  palette verts → their palette texel). `BaseMaterials(civ)`: URP/Lit (→ Simple Lit → Standard) hull (civ colour ×
+  a code-drawn 256² panel texture), accent, glow (emissive palette texture), marks (palette texture). Palette
+  (`ShipBlockPalette`): index = `ShipBlockStyle.index + 1` (MARK = the style's accent, glow = its emissive leaned
+  25 % to the civ glow), 0 = civ, 1 = warp blue; repainted when new styles appear. `HullMaterials.PrepareGenerated`:
+  hull = shared owner-tinted copy (as `Prepare`), accent = livery primary (player) or civ accent leaned to the
+  owner, glow/marks untouched. `ShipLOD.AttachMeshes(root, hi, mid, lo, mats)` builds the LOD group (same
+  thresholds as imported hulls). `EntryFrom`: class size × clamp(√(tiles / hull interior), 0.85, 1.2), identity
+  rotation. `MountGroups(u)`: gun mount → design system group (FiringArcs' matching).
+- **`ShipModelCache`**: key `gen:<Fnv64(layout)>:<civ>:<RulesVersion>`; `Acquire` (sync build), `Instantiate` (+
+  `GeneratedShipRef` refcount, released in OnDestroy), LRU eviction of unreferenced entries above 48 (meshes
+  destroyed, hardpoints unregistered). The key is the "mesh path" `ShipLights` gets: `ShipHardpoints.Register/
+  Unregister` keep generated nozzles/guns (≤ 16, round-robin across groups; `Gun.group`) and `For` skips the
+  rotation-staleness check for `gen:` keys; `ShipLights.TryMuzzle` restricts a mount to its own battery's guns.
+- **`UnitModelRenderer.Build`** uses it when `ShipModelGen.Generated && u.FromDesign`. `CivShipStyle` (per-civ
+  numbers; optional `Resources/ship-styles.json` overrides). `ProceduralShips` is now only a shim.
+- **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
+  model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
+  layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
+  double-click reset, "Hardpoints" overlay; Escape returns to Design (`SwallowsEscape`, checked by EscapeMenu).
+  Everything released on close.
+- **Offline preview**: a Python mirror of the pipeline (scratchpad `preview/shipgen.py`, `preview.py`) renders
+  sheets of test layouts × civs — not part of the build.
 
 ### AssetIntegration.cs
 - **`ApplyPlanetDetail(material, type)`** — auto-applies optional CC0 detail/normal maps from

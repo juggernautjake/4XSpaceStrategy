@@ -34,7 +34,7 @@ using TMPro;
 // pressed cell mid-drag would lose the drag. A cell's four wall images are made the first time the cell
 // is painted, so the ~1100 empty cells cost one image each.
 // ============================================================================================
-public class ShipDesignerWindow : MonoBehaviour
+public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindow.View3D.cs
 {
     public static ShipDesignerWindow Instance;
 
@@ -184,6 +184,7 @@ public class ShipDesignerWindow : MonoBehaviour
             "The axis is set through the middle of the ship when you turn this on.");
         var fitButton = Btn(row2, "Fit", FitView, 40f);
         UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
+        BuildView3DButton(row2);   // Design | View 3D (ShipDesignerWindow.View3D.cs)
         Spacer(row2, 10f);
         Btn(row2, "New", NewDesign, 56f);
         Btn(row2, "Save", SaveDesign, 56f);
@@ -269,6 +270,7 @@ public class ShipDesignerWindow : MonoBehaviour
 
     void OnDestroy()
     {
+        CloseView3D();
         GameMode.OnChanged -= OnDevChanged;
         TechManager.OnChanged -= OnTechChanged;
         DesignBalance.OnChanged -= OnDevChanged;
@@ -285,6 +287,7 @@ public class ShipDesignerWindow : MonoBehaviour
     Vector2 lastGridSize;
     void Update()
     {
+        TickView3D();
         if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
         ShipBlockArt.SetDisplaySize(cellSize * zoom);   // crisp when near size, smooth when zoomed far out
         // The window can be resized by its grip: keep the board in view when the area really changes,

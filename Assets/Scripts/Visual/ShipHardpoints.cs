@@ -22,7 +22,9 @@ public static class ShipHardpoints
     public const string Path = "SpaceAssets/Ships/ship-hardpoints";
 
     [System.Serializable] public class Nozzle { public float[] p; public float r; public float glow; }
-    [System.Serializable] public class Gun { public float[] p; public float[] d; }
+    /// `group`: the design system the gun belongs to (generated hulls only; baked entries leave it 0 and
+    /// ShipLights ignores it for them).
+    [System.Serializable] public class Gun { public float[] p; public float[] d; public int group; }
 
     [System.Serializable]
     public class Entry
@@ -38,6 +40,58 @@ public static class ShipHardpoints
     [System.Serializable] class HardpointFile { public string frame; public Entry[] entries; }
 
     static Dictionary<string, Entry> byName;
+
+    // ---- generated hulls (ShipModelGen): registered at build, keyed by the cache key "gen:…" ----
+    static readonly Dictionary<string, Entry> generated = new Dictionary<string, Entry>();
+    public const string GeneratedPrefix = "gen:";
+    const int MaxGeneratedGuns = 16;   // ShipLights keeps at most 16 gun points
+
+    public static bool IsGenerated(string meshPath) => meshPath != null && meshPath.StartsWith(GeneratedPrefix, System.StringComparison.Ordinal);
+
+    /// Register a generated hull's nozzles and guns (mesh space = the model root's local space). More
+    /// than 16 guns are thinned round-robin across their groups, so every battery keeps a muzzle.
+    public static void Register(string key, ShipGenOut o)
+    {
+        if (string.IsNullOrEmpty(key) || o == null) return;
+        var e = new Entry { name = key, rot = new float[] { 0f, 0f, 0f } };
+        e.nozzles = new Nozzle[o.nozzleP.Count];
+        for (int i = 0; i < e.nozzles.Length; i++)
+            e.nozzles[i] = new Nozzle { p = A(o.nozzleP[i]), r = o.nozzleR[i], glow = o.nozzleGlow[i] };
+
+        var pick = new List<int>();
+        if (o.gunP.Count <= MaxGeneratedGuns) for (int i = 0; i < o.gunP.Count; i++) pick.Add(i);
+        else
+        {
+            var groups = new List<int>();
+            foreach (int g in o.gunGroup) if (!groups.Contains(g)) groups.Add(g);
+            var cursor = new int[groups.Count];
+            bool any = true;
+            while (pick.Count < MaxGeneratedGuns && any)
+            {
+                any = false;
+                for (int gi = 0; gi < groups.Count && pick.Count < MaxGeneratedGuns; gi++)
+                {
+                    for (int j = cursor[gi]; j < o.gunP.Count; j++)
+                    {
+                        if (o.gunGroup[j] != groups[gi]) continue;
+                        pick.Add(j); cursor[gi] = j + 1; any = true;
+                        break;
+                    }
+                }
+            }
+        }
+        e.guns = new Gun[pick.Count];
+        for (int i = 0; i < pick.Count; i++)
+            e.guns[i] = new Gun { p = A(o.gunP[pick[i]]), d = A(o.gunD[pick[i]]), group = o.gunGroup[pick[i]] };
+        generated[key] = e;
+    }
+
+    public static void Unregister(string key)
+    {
+        if (!string.IsNullOrEmpty(key)) generated.Remove(key);
+    }
+
+    static float[] A(Vector3 v) => new[] { v.x, v.y, v.z };
 
     public static void Reload()
     {
@@ -61,8 +115,10 @@ public static class ShipHardpoints
     /// The baked points for this mesh, if they were baked under the rotation the hull is using now.
     public static Entry For(string meshPath, Quaternion modelRotation)
     {
-        if (byName == null) Reload();
         if (string.IsNullOrEmpty(meshPath)) return null;
+        // A generated hull is built bow +Z with identity rotation, so its points are never stale.
+        if (IsGenerated(meshPath)) return generated.TryGetValue(meshPath, out var ge) ? ge : null;
+        if (byName == null) Reload();
         if (!byName.TryGetValue(ShipMeshManifest.LeafName(meshPath), out var e) || e == null) return null;
         if (e.rot == null || e.rot.Length < 3) return null;
         var baked = Quaternion.Euler(e.rot[0], e.rot[1], e.rot[2]);
