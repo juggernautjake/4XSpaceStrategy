@@ -1424,6 +1424,30 @@ public static class ShipDesignLibrary
         return true;
     }
 
+    /// The standard design of a hull in its default role (DefaultRole). See Generate(h, role).
+    public static ShipDesign Generate(HullBalance h) => Generate(h, null);
+
+    /// The standard design of a hull in a role (null, or a role of another hull = DefaultRole).
+    /// 2026-12-10 v2: warships (every hull but the Fighter / Bomber squadrons) get a SHAPED hull
+    /// (ShapedLayout: tapered prow, sponsons with broadside batteries, a neck, a wide stern of drives, the
+    /// role deciding where the guns go); it is checked with the designer's own rules (Problems, FTL rating)
+    /// and, should it ever fail them, the plain block (GenerateSlab) is used instead.
+    public static ShipDesign Generate(HullBalance h, string role)
+    {
+        string useRole = role;
+        var rb = string.IsNullOrEmpty(useRole) ? null : DesignBalance.Role(useRole);
+        if (rb == null || rb.hull != h.id) useRole = DefaultRole(h.id);
+        if (!h.squadron)
+        {
+            ShipDesign shaped = null;
+            try { shaped = ShapedLayout.Make(h, useRole); }
+            catch (System.Exception e) { Debug.LogWarning($"[ShipDesignLibrary] shaped standard {h.id}: {e.Message}"); shaped = null; }
+            if (shaped != null) return shaped;
+            Debug.LogWarning($"[ShipDesignLibrary] no shaped standard layout for {h.id} / {useRole}; using the plain block");
+        }
+        return GenerateSlab(h, useRole);
+    }
+
     /// A sensible default for the freeform canvas (2026-12-09): a solid hull about 2.5 : 1, its area no
     /// more than the hull's interior budget, centred on the canvas. The stern column is drives; the
     /// empire's starting weapon runs down the bow column and back along the top and bottom rims (every
@@ -1432,10 +1456,12 @@ public static class ShipDesignLibrary
     /// left (armour uses no interior, so it never pushes the design over). Guns are capped at 40% of the
     /// budget and by the rim; drives give way first if a tiny hull can't fit them. Ignores the tech gates
     /// on purpose: the hull itself is what's gated. One piece, within budget, every facing rule met.
-    public static ShipDesign Generate(HullBalance h)
+    /// Since 2026-12-10 the squadrons' standard design, and the fallback for any warship whose shaped
+    /// layout fails a rule.
+    static ShipDesign GenerateSlab(HullBalance h, string role)
     {
         var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
-        d.role = DefaultRole(h.id);
+        d.role = role;
         string weapon = h.id == "Bomber" ? BomberWeapon()
                       : EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
                       : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
@@ -1501,6 +1527,496 @@ public static class ShipDesignLibrary
         d.Normalize();
         if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);   // 2026-12-10: carry the empire's primary FTL drive
         return d;
+    }
+
+    // ============================================================================================
+    // SHAPED STANDARD WARSHIPS (2026-12-10 v2). The old standard design was a plain block with guns round
+    // the rim, so its 3D model (ShipModelGen) came out a flat slab. This lays a hull out like a real
+    // warship, symmetric about the keel (ShipBlueprint mirrors it), every step deterministic:
+    //   SILHOUETTE (Plan): stern to bow, sections of a kind, a length and a half-width at each end —
+    //   E engine block (wide stern), N neck, M midsection, S sponson (the broadside batteries ride its
+    //   outer face), P prow (tapers, its stepped flanks carry the forward guns). A Titan's engine block is
+    //   cleft in two nacelles; the Dreadnought has a hammerhead bow. The role changes the plan (a Carrier's
+    //   long flight-deck sponsons, a Bulwark's broad belt, a Raider's dart).
+    //   ORGANISATION (Build): drives on every stern-facing tile of the engine block (two deep along the keel
+    //   on big hulls); the FTL drive one compact block on the keel just ahead of them (a Warp Coil core
+    //   stays one system); a spinal mount on the bow tip when the role wants one and it is researched;
+    //   weapons as batteries (same system = contiguous, port and starboard separate) on exposed faces in
+    //   the role's order (keel tip / gun deck, sponson broadsides two deep, prow flanks, shoulders, flanks);
+    //   point defence on what skin is left; sensors on the keel at the root of the prow; shields in the
+    //   core; Control Rooms (one per DesignBalance.controlPerRoom of the systems) a compact block on the
+    //   keel set back from the middle; fission reactors for every draw, half as packs right inboard of the
+    //   broadside guns on big hulls, the rest the protected core; armour on every exposed face left (a
+    //   Bulwark two deep), bare Hull Frame inside.
+    //   GUNS: ~40% of the interior budget as before (the balance reference for the standard ships), less
+    //   for roles that spend it on point defence, hangars or armour; one fewer at a time until every tile
+    //   fits the budget and the Control Rooms cover every system.
+    // Parts not researched are left out (point defence, shields, torpedoes, spinal mounts, hangars); the
+    // starting weapon, chemical drives, fission, composite armour and the Control Room are used as the old
+    // generator used them. A JS mirror of this (offline preview, scratchpad) rendered and checked it.
+    // ============================================================================================
+    sealed class ShapedLayout
+    {
+        const int HM = 12, NJ = 2 * HM + 1;
+        // section kinds
+        const int SE = 0, SN = 1, SM = 2, SS = 3, SP = 4;
+        // role styles
+        const int StLine = 0, StArty = 1, StEscort = 2, StCarrier = 3, StMissile = 4, StRaider = 5, StBulwark = 6;
+        const string ThrusterId = "thr_chem", ReactorId = "pwr_fission";
+
+        struct Spot { public int x, y, k; public bool inward; public Spot(int sx, int sy, int sk, bool sin) { x = sx; y = sy; k = sk; inward = sin; } }
+
+        HullBalance hull;
+        int st, L, prowX, midX0, engEnd, budget;
+        int[] hw, gw, kind, tooth;
+        int[,] depth;
+        string[,] cellId;
+        int[,] cellTag;
+        int rooms;
+        string weapon, pdId, shieldId, sensorId, armourId, torpId, hangarId, spinalId, ftlId;
+        int ftlNeed, wantPd, wantHangar, wantShield, wantSensor, sideDepth, chunk, sideRun, perRoom;
+        float perReactor;
+
+        static int Rnd(double v) => (int)System.Math.Floor(v + 0.5);
+
+        static int StyleOf(string role)
+        {
+            switch (role)
+            {
+                case "FireSupport": case "Firepower": case "SiegeCommand": return StArty;
+                case "LightEscort": case "Screen": case "CruiserEscort": return StEscort;
+                case "Carrier": return StCarrier;
+                case "Saturation": case "Precision": return StMissile;
+                case "ScoutRaider": return StRaider;
+                case "Bulwark": return StBulwark;
+                default: return StLine;
+            }
+        }
+
+        /// The silhouette, stern to bow: {kind, length, half-width at the stern end, at the bow end, keel gap}.
+        static List<int[]> Plan(string hullId, int style)
+        {
+            var P = new List<int[]>();
+            void Add(int k, int n, int a, int b, int g) => P.Add(new[] { k, n, a, b, g });
+            switch (hullId)
+            {
+                case "Corvette":
+                    if (style == StRaider) { Add(SE, 2, 1, 1, 0); Add(SM, 4, 2, 2, 0); Add(SN, 1, 1, 1, 0); Add(SP, 3, 1, 0, 0); }
+                    else { Add(SE, 2, 1, 1, 0); Add(SN, 1, 1, 1, 0); Add(SS, 3, 3, 3, 0); Add(SP, 4, 2, 0, 0); }
+                    break;
+                case "MissileBoat":
+                    Add(SE, 2, 2, 2, 0); Add(SN, 1, 1, 1, 0); Add(SS, 4, 3, 3, 0); Add(SM, 2, 2, 2, 0); Add(SP, 4, 2, 1, 0);
+                    break;
+                case "Gunship":
+                    if (style == StArty) { Add(SE, 2, 2, 2, 0); Add(SN, 2, 1, 1, 0); Add(SS, 3, 3, 3, 0); Add(SM, 2, 2, 2, 0); Add(SP, 6, 2, 1, 0); }
+                    else { Add(SE, 2, 3, 2, 0); Add(SN, 1, 1, 1, 0); Add(SS, 4, 4, 4, 0); Add(SM, 2, 2, 2, 0); Add(SP, 4, 2, 0, 0); }
+                    break;
+                case "Destroyer":
+                    Add(SE, 3, 3, 2, 0); Add(SN, 1, 2, 2, 0); Add(SS, 4, 4, 4, 0); Add(SM, 3, 2, 2, 0); Add(SP, 7, 2, 0, 0);
+                    break;
+                case "Cruiser":
+                    if (style == StCarrier) { Add(SE, 3, 3, 3, 0); Add(SN, 1, 2, 2, 0); Add(SS, 7, 5, 5, 0); Add(SM, 3, 3, 3, 0); Add(SP, 8, 3, 0, 0); }
+                    else { Add(SE, 3, 4, 3, 0); Add(SN, 2, 2, 2, 0); Add(SS, 4, 5, 5, 0); Add(SM, 2, 3, 3, 0); Add(SS, 3, 4, 4, 0); Add(SP, 9, 3, 0, 0); }
+                    break;
+                case "Battleship":
+                    if (style == StBulwark) { Add(SE, 3, 4, 3, 0); Add(SN, 2, 3, 3, 0); Add(SS, 8, 6, 6, 0); Add(SM, 3, 4, 4, 0); Add(SP, 10, 4, 1, 0); }
+                    else { Add(SE, 3, 5, 3, 0); Add(SN, 2, 2, 2, 0); Add(SS, 4, 5, 5, 0); Add(SM, 2, 3, 3, 0); Add(SS, 4, 5, 5, 0); Add(SM, 2, 3, 3, 0); Add(SP, 12, 3, 0, 0); }
+                    break;
+                case "Dreadnought":
+                    Add(SE, 4, 6, 4, 0); Add(SN, 2, 3, 3, 0); Add(SS, 5, 6, 6, 0); Add(SM, 2, 4, 4, 0); Add(SS, 5, 6, 6, 0); Add(SM, 3, 3, 3, 0);
+                    Add(SP, 6, 3, 2, 0); Add(SP, 3, 5, 5, 0); Add(SP, 4, 3, 1, 0);
+                    break;
+                case "Titan":
+                    Add(SE, 3, 6, 5, 2); Add(SE, 1, 4, 4, 0); Add(SN, 2, 3, 3, 0); Add(SS, 6, 6, 6, 0); Add(SM, 2, 3, 3, 0); Add(SS, 6, 6, 6, 0);
+                    Add(SM, 3, 4, 4, 0); Add(SP, 15, 4, 1, 0);
+                    break;
+                default:
+                    Add(SE, 3, 3, 2, 0); Add(SN, 1, 2, 2, 0); Add(SS, 4, 4, 4, 0); Add(SM, 3, 2, 2, 0); Add(SP, 7, 2, 0, 0);
+                    break;
+            }
+            return P;
+        }
+
+        bool InHull(int x, int y) { int ay = System.Math.Abs(y); return x >= 0 && x < L && ay <= hw[x] && ay >= gw[x]; }
+        bool AftExp(int x, int y) => !InHull(x - 1, y);
+        bool FwdExp(int x, int y) => !InHull(x + 1, y);
+        bool SideExp(int x, int y) => !InHull(x, y + 1) || !InHull(x, y - 1);
+        bool Exposed(int x, int y) => AftExp(x, y) || FwdExp(x, y) || SideExp(x, y);
+        bool Free(int x, int y) => InHull(x, y) && cellId[x, y + HM] == null;
+        void Put(int x, int y, string cid, int t) { cellId[x, y + HM] = cid; cellTag[x, y + HM] = t; }
+        /// A mirrored unit: the cell and its twin across the keel (one cell on the keel). Batteries (tag 1000+)
+        /// put port in a system of its own; everything else shares one where the two halves touch.
+        int PutUnit(int x, int y, string cid, int t)
+        {
+            Put(x, y, cid, t);
+            if (y != 0) Put(x, -y, cid, t + (t >= 1000 ? 1 : 0));
+            return y == 0 ? 1 : 2;
+        }
+
+        static bool Have(string cid)
+        {
+            var c = ShipComponents.Get(cid);
+            return c != null && ShipComponents.Unlocked(c);
+        }
+
+        public static ShipDesign Make(HullBalance h, string role)
+        {
+            var lay = new ShapedLayout();
+            return lay.Run(h, role);
+        }
+
+        private ShipDesign Run(HullBalance h, string role)
+        {
+            hull = h;
+            st = StyleOf(role);
+            var plan = Plan(h.id, st);
+            L = 0;
+            foreach (var sec in plan) L += sec[1];
+            L = Mathf.Min(L, ShipDesign.CanvasW - 2);
+            if (L < 3) return null;
+            hw = new int[L]; gw = new int[L]; kind = new int[L]; tooth = new int[L];
+            {
+                int px = 0;
+                foreach (var sec in plan)
+                    for (int i = 0; i < sec[1] && px < L; i++, px++)
+                    {
+                        double t = sec[1] <= 1 ? 0.0 : (double)i / (sec[1] - 1);
+                        hw[px] = Mathf.Clamp(Rnd(sec[2] + (sec[3] - sec[2]) * t), 0, HM);
+                        kind[px] = sec[0];
+                        gw[px] = Mathf.Min(sec[4], hw[px]);
+                        tooth[px] = sec[0] == SS ? i : 0;
+                    }
+            }
+            // depth: steps to the nearest skin tile (1 on the skin)
+            depth = new int[L, NJ];
+            {
+                var q = new List<Vector2Int>();
+                for (int dx0 = 0; dx0 < L; dx0++)
+                    for (int dy0 = -hw[dx0]; dy0 <= hw[dx0]; dy0++)
+                        if (InHull(dx0, dy0) && Exposed(dx0, dy0)) { depth[dx0, dy0 + HM] = 1; q.Add(new Vector2Int(dx0, dy0)); }
+                for (int qi = 0; qi < q.Count; qi++)
+                {
+                    var c = q[qi];
+                    int dv = depth[c.x, c.y + HM];
+                    for (int di = 0; di < 4; di++)
+                    {
+                        int nx = c.x + (di == 0 ? 1 : di == 1 ? -1 : 0), ny = c.y + (di == 2 ? 1 : di == 3 ? -1 : 0);
+                        if (InHull(nx, ny) && depth[nx, ny + HM] == 0) { depth[nx, ny + HM] = dv + 1; q.Add(new Vector2Int(nx, ny)); }
+                    }
+                }
+            }
+            prowX = L; midX0 = -1; engEnd = 0;
+            for (int sx = 0; sx < L; sx++)
+            {
+                if (kind[sx] == SP && prowX == L) prowX = sx;
+                if ((kind[sx] == SM || kind[sx] == SS) && midX0 < 0) midX0 = sx;
+            }
+            if (midX0 < 0) midX0 = L / 3;
+            while (engEnd < L && kind[engEnd] == SE) engEnd++;
+
+            // ---- what it carries
+            bool big = h.size >= 10;
+            weapon = EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
+                   : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
+            var weaponDef = ShipComponents.Get(weapon);
+            var reactorDef = ShipComponents.Get(ReactorId);
+            if (weaponDef == null || reactorDef == null || ShipComponents.Get(ThrusterId) == null
+                || ShipComponents.Get(ShipDesign.ControlRoomId) == null || ShipComponents.Get(ShipDesign.FrameId) == null) return null;
+            perReactor = Mathf.Max(1f, -reactorDef.power);
+            pdId = Have("pd_tracking") ? "pd_tracking" : Have("pd_pdc") ? "pd_pdc" : Have("pd_flak") ? "pd_flak" : null;
+            shieldId = Have("shield_gen") ? "shield_gen" : null;
+            sensorId = Have("sensor") ? "sensor" : null;
+            armourId = ShipComponents.Get("arm_composite") != null ? "arm_composite" : ShipDesign.FrameId;
+            torpId = st == StMissile && Have("torpedo") ? "torpedo" : null;
+            hangarId = st == StCarrier && h.hangarAllowed && Have("hangar") ? "hangar" : null;
+            spinalId = null;
+            if ((st == StArty || st == StLine && h.size >= 24) && h.size >= 6)
+            {
+                if (weaponDef.family == WeaponFamily.Energy && Have("spinal_lance")) spinalId = "spinal_lance";
+                else if (weaponDef.family == WeaponFamily.Kinetic && Have("spinal_rail")) spinalId = "spinal_rail";
+            }
+            // FTL: the empire's primary drive, full rating at its FTL level (FtlRules), when this hull takes one
+            ftlId = null; ftlNeed = 0;
+            if (FtlRules.HullTakesDrive(h))
+            {
+                var m = FtlRules.PrimaryDriveMethod();
+                var drive = FtlRules.NeedsDrive(m) ? ShipComponents.Get(FtlRules.DriveIdOf(m)) : null;
+                if (drive != null && drive.ftlDrive > 0f)
+                {
+                    float per = drive.ftlDrive * FtlRules.RatingMult(FtlRules.PlayerLevel());
+                    ftlId = drive.id;
+                    ftlNeed = Mathf.Max(1, Mathf.CeilToInt(FtlRules.DriveNeeded(h.size) / Mathf.Max(0.1f, per) - 0.001f));
+                }
+            }
+
+            var probe = new ShipDesign { hull = h.id, size = h.size };
+            budget = Mathf.Max(4, probe.InteriorBudget);
+            perRoom = Mathf.Max(1, DesignBalance.Current.controlPerRoom);
+            double gunShare = st == StEscort && pdId != null ? 0.30 : st == StCarrier ? 0.24 : st == StBulwark ? 0.34 : 0.40;
+            double pdShare = pdId == null ? 0.0 : st == StEscort ? 0.12 : st == StBulwark || st == StCarrier ? 0.06 : big ? 0.04 : 0.0;
+            int wantGuns = Mathf.Max(2, Rnd(budget * gunShare));
+            wantPd = Rnd(budget * pdShare); if (wantPd % 2 == 1) wantPd++;
+            wantHangar = hangarId != null ? Mathf.Max(2, Rnd(budget * 0.25)) : 0;
+            wantShield = shieldId == null ? 0 : st == StBulwark || st == StEscort ? (big ? 4 : 2) : big ? 2 : h.size >= 6 ? 1 : 0;
+            wantSensor = sensorId == null ? 0 : h.size >= 16 || st == StRaider && h.size >= 4 ? 2 : h.size >= 4 || st == StRaider ? 1 : 0;
+            sideDepth = big ? 2 : 1;
+            chunk = h.size >= 24 ? 8 : big ? 6 : 4;
+            sideRun = Mathf.Max(2, chunk / sideDepth);
+
+            for (int g = wantGuns; g >= 1; g--)
+            {
+                if (!Build(g)) continue;
+                var d = ToDesign(role);
+                // The designer's own rules decide: the drive rating, then nothing that blocks saving or building
+                // (checked after any FitFtlDrive top-up, which can add a drive or reactor tile).
+                if (FtlRules.DesignWantsDrive(d)) FitFtlDrive(d);
+                if (FtlRules.DesignWantsDrive(d)) continue;
+                var probs = d.Problems();
+                probs.RemoveAll(ShipDesign.IsWarning);
+                if (probs.Count > 0) continue;
+                return d;
+            }
+            return null;
+        }
+
+        /// One attempt at `guns` gun tiles. False if it cannot fit the budget or crew every system.
+        bool Build(int guns)
+        {
+            cellId = new string[L, NJ];
+            cellTag = new int[L, NJ];
+            bool big = hull.size >= 10;
+            // 1. drives: every stern-facing cell of the engine block, two deep along the keel on big hulls
+            for (int x = 0; x < Mathf.Max(1, engEnd); x++)
+                for (int y = 0; y <= hw[x]; y++)
+                    if (AftExp(x, y) && Free(x, y))
+                    {
+                        PutUnit(x, y, ThrusterId, 10);
+                        if (big && y * 2 <= hw[x] && x + 1 < engEnd && Free(x + 1, y) && !Exposed(x + 1, y)) PutUnit(x + 1, y, ThrusterId, 10);
+                    }
+            // 2. FTL drive: one compact block on the keel just ahead of the drives
+            if (ftlId != null)
+            {
+                var cand = new List<Vector2Int>();
+                for (int x = 0; x < L; x++) for (int y = 0; y <= hw[x]; y++) if (InHull(x, y) && !Exposed(x, y)) cand.Add(new Vector2Int(x, y));
+                cand.Sort((a, b) => { int c0 = (a.y * 3 + a.x) - (b.y * 3 + b.x); return c0 != 0 ? c0 : a.x - b.x; });
+                int got = 0;
+                foreach (var c in cand)
+                {
+                    if (got >= ftlNeed) break;
+                    if (Free(c.x, c.y)) got += PutUnit(c.x, c.y, ftlId, 20);
+                }
+                if (got < ftlNeed) return false;
+            }
+            // 3. a spinal mount on the bow tip
+            bool tipUsed = false;
+            if (spinalId != null && Free(L - 1, 0)) { PutUnit(L - 1, 0, spinalId, 30); tipUsed = true; }
+            // 4. battery candidates, y >= 0 (mirrored when placed)
+            var keel = new List<Spot>(); var prow = new List<Spot>(); var side = new List<Spot>();
+            var shoulder = new List<Spot>(); var aftFace = new List<Spot>(); var flank = new List<Spot>();
+            if (!tipUsed) keel.Add(new Spot(L - 1, 0, 0, false));
+            if (st == StArty && !tipUsed)
+            {
+                int deck = Mathf.Min(L - prowX, big ? 6 : 3);
+                for (int i = 1; i < deck; i++) keel.Add(new Spot(L - 1 - i, 0, 0, false));
+            }
+            {
+                int rank = 0;
+                for (int x = L - 1; x >= prowX; x--)
+                    for (int y = hw[x]; y >= 1; y--)
+                        if (InHull(x, y) && (SideExp(x, y) || FwdExp(x, y))) { prow.Add(new Spot(x, y, rank / chunk, false)); rank++; }
+            }
+            for (int x = L - 1; x >= 0; x--)
+                for (int dd = 0; dd < sideDepth; dd++)
+                {
+                    if (kind[x] != SS) continue;
+                    int y = hw[x] - dd;
+                    if (y >= 1) side.Add(new Spot(x, y, tooth[x] / sideRun, dd > 0));
+                }
+            for (int x = 0; x < L; x++)
+                for (int y = 1; y <= hw[x]; y++)
+                {
+                    if (kind[x] == SE || kind[x] == SP || !InHull(x, y)) continue;
+                    if (FwdExp(x, y) && !SideExp(x, y)) shoulder.Add(new Spot(x, y, x, false));
+                    if (AftExp(x, y) && !SideExp(x, y)) aftFace.Add(new Spot(x, y, x, false));
+                }
+            for (int x = prowX - 1; x >= engEnd; x--) if (kind[x] != SS && hw[x] >= 1) flank.Add(new Spot(x, hw[x], x / 3, false));
+
+            var gunLists = new List<List<Spot>>(); var pdLists = new List<List<Spot>>(); var hangarLists = new List<List<Spot>>();
+            switch (st)
+            {
+                case StArty: gunLists.AddRange(new[] { keel, side, prow, shoulder, flank }); pdLists.AddRange(new[] { aftFace, flank }); break;
+                case StEscort: gunLists.AddRange(new[] { keel, prow, side, shoulder }); pdLists.AddRange(new[] { shoulder, aftFace, flank, side }); break;
+                case StCarrier: hangarLists.Add(side); gunLists.AddRange(new[] { keel, prow, shoulder, flank, side }); pdLists.AddRange(new[] { aftFace, flank }); break;
+                case StMissile: gunLists.AddRange(new[] { keel, prow, side, shoulder, flank }); pdLists.Add(aftFace); break;
+                case StRaider: gunLists.AddRange(new[] { keel, prow, shoulder, flank, side }); break;
+                case StBulwark: gunLists.AddRange(new[] { keel, side, prow, shoulder }); pdLists.AddRange(new[] { shoulder, aftFace, flank }); break;
+                default: gunLists.AddRange(new[] { keel, side, prow, shoulder, flank }); pdLists.AddRange(new[] { aftFace, flank }); break;
+            }
+            if (hangarId != null) Arm(hangarLists, hangarId, wantHangar, 1000);
+            int gunsNow = tipUsed ? 1 : 0;
+            if (torpId != null) gunsNow += Arm(new List<List<Spot>> { keel, prow }, torpId, Mathf.Max(2, Rnd(guns * 0.35)), 2000);
+            Arm(gunLists, weapon, guns - gunsNow, 3000);
+            if (pdId != null) Arm(pdLists, pdId, wantPd, 4000);
+            // 5. sensors on the keel at the root of the prow
+            {
+                int got = 0;
+                for (int x = Mathf.Min(L - 2, prowX); x >= midX0 && got < wantSensor; x--)
+                    if (Free(x, 0) && !Exposed(x, 0)) { PutUnit(x, 0, sensorId, 50); got++; }
+            }
+            // 6. shields in the protected core
+            int cx0 = Rnd((midX0 + prowX) / 2.0 - 1.0);
+            var core = new List<Vector2Int>();
+            for (int x = engEnd; x < prowX; x++) for (int y = 0; y <= hw[x]; y++) if (InHull(x, y) && !Exposed(x, y)) core.Add(new Vector2Int(x, y));
+            int CoreKey(Vector2Int kv) => Mathf.Max(System.Math.Abs(kv.x - cx0), kv.y * 2) * 16 + System.Math.Abs(kv.x - cx0) + kv.y;
+            core.Sort((a, b) =>
+            {
+                int c0 = CoreKey(a) - CoreKey(b);
+                if (c0 != 0) return c0;
+                return a.x != b.x ? a.x - b.x : a.y - b.y;
+            });
+            if (shieldId != null)
+            {
+                int got = 0;
+                foreach (var c in core)
+                {
+                    if (got >= wantShield) break;
+                    if (Free(c.x, c.y)) got += PutUnit(c.x, c.y, shieldId, 70);
+                }
+            }
+            // 7. the bridge: Control Rooms for every system, a compact block on the keel set back from the middle
+            int bridgeX = Mathf.Max(engEnd, midX0 + Mathf.Max(0, (prowX - midX0) * 3 / 10) - 1);
+            rooms = Mathf.Max(1, (CountControl() + perRoom - 1) / perRoom);
+            {
+                var cand = new List<Vector2Int>();
+                for (int x = engEnd; x < prowX; x++) for (int y = 0; y <= hw[x]; y++) if (InHull(x, y) && !Exposed(x, y)) cand.Add(new Vector2Int(x, y));
+                cand.Sort((a, b) =>
+                {
+                    int c0 = (System.Math.Abs(a.x - bridgeX) + a.y * 2) - (System.Math.Abs(b.x - bridgeX) + b.y * 2);
+                    return c0 != 0 ? c0 : b.x - a.x;
+                });
+                int got = 0;
+                for (int pass = 0; pass < 2; pass++)
+                    foreach (var c in cand)
+                    {
+                        if (got >= rooms) break;
+                        if (Free(c.x, c.y) && (pass == 1 || c.y == 0 || rooms - got >= 2)) got += PutUnit(c.x, c.y, ShipDesign.ControlRoomId, 60);
+                    }
+                if (got < rooms) return false;
+            }
+            // 8. reactors for every draw: on big hulls half as packs right inboard of the broadside guns, the rest the core
+            float draw = 0f;
+            for (int x = 0; x < L; x++)
+                for (int y = -hw[x]; y <= hw[x]; y++)
+                {
+                    string cid = InHull(x, y) ? cellId[x, y + HM] : null;
+                    var c = cid != null ? ShipComponents.Get(cid) : null;
+                    if (c != null) draw += Mathf.Max(0f, c.power);
+                }
+            int R = Mathf.Max(1, Mathf.CeilToInt(draw / perReactor - 0.001f));
+            {
+                int got = 0;
+                if (big)
+                    for (int x = L - 1; x >= 0 && got < R / 2; x--)
+                    {
+                        if (kind[x] != SS) continue;
+                        for (int y = hw[x]; y >= 1; y--)
+                        {
+                            if (!InHull(x, y)) break;
+                            if (cellId[x, y + HM] != null) continue;
+                            if (y < hw[x] && cellId[x, y + 1 + HM] == weapon && got + 2 <= R) got += PutUnit(x, y, ReactorId, 80);
+                            break;
+                        }
+                    }
+                // an odd last reactor goes on the keel if it can (pass 0), else a pair (pass 1)
+                for (int pass = 0; pass < 2; pass++)
+                    foreach (var c in core)
+                    {
+                        if (got >= R) break;
+                        if (Free(c.x, c.y) && (pass == 1 || c.y == 0 || R - got >= 2)) got += PutUnit(c.x, c.y, ReactorId, 90);
+                    }
+                if (got < R) return false;
+            }
+            // 9. armour on every exposed face left, bare frame inside; a Bulwark doubles its belt
+            for (int x = 0; x < L; x++)
+                for (int y = -hw[x]; y <= hw[x]; y++)
+                    if (Free(x, y)) Put(x, y, Exposed(x, y) ? armourId : ShipDesign.FrameId, 0);
+            if (st == StBulwark)
+                for (int x = engEnd; x < L; x++)
+                    for (int y = -hw[x]; y <= hw[x]; y++)
+                        if (InHull(x, y) && cellId[x, y + HM] == ShipDesign.FrameId && depth[x, y + HM] == 2) Put(x, y, armourId, 0);
+            int used = 0;
+            for (int x = 0; x < L; x++)
+                for (int y = -hw[x]; y <= hw[x]; y++)
+                    if (InHull(x, y) && !ShipDesign.IsArmour(ShipComponents.Get(cellId[x, y + HM]))) used++;
+            return used <= budget && CountControl() <= rooms * perRoom;
+        }
+
+        /// Arm the lists in order until `want` tiles; a battery = tag0 + list × 100 + chunk × 2 (+1 port).
+        int Arm(List<List<Spot>> lists, string cid, int want, int tag0)
+        {
+            int got = 0;
+            for (int li = 0; li < lists.Count; li++)
+                foreach (var sp in lists[li])
+                {
+                    if (got >= want) return got;
+                    if (!Free(sp.x, sp.y)) continue;
+                    int t = tag0 + li * 100 + sp.k * 2;
+                    // an inner gun only behind a gun of its own battery, so every battery touches space
+                    if (sp.inward && !(InHull(sp.x, sp.y + 1) && cellId[sp.x, sp.y + 1 + HM] == cid && cellTag[sp.x, sp.y + 1 + HM] == t)) continue;
+                    got += PutUnit(sp.x, sp.y, cid, t);
+                }
+            return got;
+        }
+
+        /// Control the placed systems use: connected runs of one (component, tag), ShipDesign.ControlCost each.
+        int CountControl()
+        {
+            var seen = new bool[L, NJ];
+            int total = 0;
+            var stack = new List<Vector2Int>();
+            for (int x = 0; x < L; x++)
+                for (int y = -hw[x]; y <= hw[x]; y++)
+                {
+                    if (!InHull(x, y) || seen[x, y + HM]) continue;
+                    string cid = cellId[x, y + HM];
+                    if (cid == null) continue;
+                    int t = cellTag[x, y + HM];
+                    seen[x, y + HM] = true;
+                    stack.Clear(); stack.Add(new Vector2Int(x, y));
+                    while (stack.Count > 0)
+                    {
+                        var c = stack[stack.Count - 1]; stack.RemoveAt(stack.Count - 1);
+                        for (int di = 0; di < 4; di++)
+                        {
+                            int nx = c.x + (di == 0 ? 1 : di == 1 ? -1 : 0), ny = c.y + (di == 2 ? 1 : di == 3 ? -1 : 0);
+                            if (!InHull(nx, ny) || seen[nx, ny + HM]) continue;
+                            if (cellId[nx, ny + HM] == cid && cellTag[nx, ny + HM] == t) { seen[nx, ny + HM] = true; stack.Add(new Vector2Int(nx, ny)); }
+                        }
+                    }
+                    total += ShipDesign.ControlCost(ShipComponents.Get(cid));
+                }
+            return total;
+        }
+
+        /// The grid as a design: centred on the canvas, the keel on its middle row; one system per
+        /// (component, tag), and Normalize splits any that are not one connected run and picks primaries.
+        ShipDesign ToDesign(string role)
+        {
+            var d = new ShipDesign { hull = hull.id, size = hull.size, isDefault = true, name = hull.name + " (standard)", role = role };
+            int ox = (ShipDesign.CanvasW - L) / 2, oy = ShipDesign.CanvasH / 2;
+            var groups = new Dictionary<string, int>();
+            for (int x = 0; x < L; x++)
+                for (int y = -hw[x]; y <= hw[x]; y++)
+                {
+                    if (!InHull(x, y)) continue;
+                    string cid = cellId[x, y + HM];
+                    string key = cid + "#" + cellTag[x, y + HM];
+                    if (!groups.TryGetValue(key, out int g)) { g = groups.Count + 1; groups[key] = g; }
+                    d.parts.Add(new ShipDesignPart { x = ox + x, y = oy + y, id = cid, group = g });
+                }
+            d.Normalize();
+            return d;
+        }
     }
 
     /// The standard Bomber's payload (2026-12-09): its hull needs Torpedoes OR Ion Cannons, so it carries
@@ -1596,7 +2112,12 @@ public static class ShipDesignLibrary
         {
             var pc = ShipComponents.Get(p.id);
             if (pc == null || !ShipDesign.IsArmour(pc)) continue;
-            int score = (p.id == ShipDesign.FrameId ? 0 : 2) + (d.Exterior(p.x, p.y) ? 1 : 0);
+            // 2026-12-10: frame before armour, enclosed before exposed, and — among equals — a tile touching
+            // one of the same id, so drive tiles added one at a time grow one block (a Warp Coil core).
+            bool touches = false;
+            foreach (var q in d.parts)
+                if (q.id == id && System.Math.Abs(q.x - p.x) + System.Math.Abs(q.y - p.y) == 1) { touches = true; break; }
+            int score = (p.id == ShipDesign.FrameId ? 0 : 4) + (d.Exterior(p.x, p.y) ? 2 : 0) + (touches ? 0 : 1);
             if (score < bestScore) { bestScore = score; pick = p; }
         }
         if (pick == null) return false;
@@ -1670,7 +2191,7 @@ public static class ShipDesignLibrary
     /// read "out of date" until refitted.
     static ShipDesign Regenerate(ShipDesign d)
     {
-        var fresh = CivilianPayload(d.hull, out _, out _) ? GenerateCivilian(d.Hull) : Generate(d.Hull);
+        var fresh = CivilianPayload(d.hull, out _, out _) ? GenerateCivilian(d.Hull) : Generate(d.Hull, d.role);
         fresh.name = d.name;
         fresh.isDefault = true;
         return fresh;

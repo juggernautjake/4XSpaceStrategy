@@ -2021,6 +2021,36 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   PD (tracking/flak/PDC), power, thrusters, armour (vs kinetic/energy/explosive), shields, sensors, bays, command.
   `Unlocked(c)` (tech gate — only unlocked items are offered), `AllowedOn(c, hull)`. **Hull Frame** (`ShipDesign.FrameId`
   = `hull_frame`, armour-class, no tech, 1 metal, no stats): bare structure for shaping/joining a hull.
+- **Tech tree v2 block data** (2026-12-10, docs/tech-tree-v2.md §2.8, phases B1 + B2 done; B3 2D art, B4 3D kit, B5 stats
+  still to do). `ComponentDef.mark` (1..4, tier in its family; pre-v2 blocks set in `Build`'s `Mark(...)` pass, default 1),
+  `species` (-1 = all, else SpeciesDatabase index 0 Terran .. 4 Sylvan), `upgradeFamily` (`ShipComponents.UpKinetic /
+  UpEnergy / UpExplosive / UpPlating / UpReactor / UpSensor / UpFtl`, filled from kind/family when not set). Gates:
+  `Unlocked(c)` = `UnlockedFor(c, null)` (player); `UnlockedFor(c, Faction owner)` — player: TechContent.Has or Dev Mode
+  + `SpeciesManager.CurrentIndex`; rival: FactionResearch (twins count) + `FactionAI.ProfileFor(f).speciesIndex`. **A tech
+  id not in TechDatabase = locked, even in Dev Mode** (`TechExists`), so blocks name future techs (EN_GAUSS, TR_*, ...)
+  and stay hidden until track A adds them. `LockReason(c, owner)` (used by UnitManager.CanBuildDesign), `OwnerHas`,
+  `SpeciesIndexOf`, `IsPlayer` (null = player). In-place upgrades: `UpgradeTechs(family)` (kinetic EN_KINETIC2/3; energy
+  PH_LASER2/3 + HID_LUMEN; explosive EN_WARHEAD2 + W5; plating EN_ARMOR_HARD1/2; reactor PH_PWR_CONTAIN; sensor PH_SENS2 +
+  PH_SENS4 (I and III are block gates); ftl PH_FTLD2..5), `UpgradesFor(c, owner)`, `DrawnTier(mark, ups)` = clamp 1..`MaxTier` 5.
+  30 new blocks — general: `gauss`, `plasma_cannon`, `missile_swarm`, `torpedo_am` (W5), `hangar_heavy`, `arm_adaptive`,
+  `shield_phased`, `pd_laser`, `sensor_array`, `scope_drone` (E5), `bay_core_drill` (EN_DEEPCORE), `bay_container`
+  (SO_TRADE), `command_nexus` (EN_FLEET3); species: Terran `arm_tr_modular`, `rail_tr_coil`, `command_tr_cic`; Aquarii
+  `arm_aq_hydraulic`, `sensor_aq_sonar`, `shield_aq_film`, `hangar_aq_brood`; Pyrothian `arm_py_slag`, `pwr_py_magma`,
+  `py_resonance`, `arm_py_carapace`; Cryithn `sensor_cr_lens`, `laser_cr_ice`, `pwr_cr_supercool`; Sylvan `arm_sy_bark`,
+  `thr_sy_sail`, `sy_seedpod`. Ids are permanent. **Not read yet (B5)**: `massMult` (slag 1.3 → ShipDesign.TileMass),
+  `repairMult` (modular 1.5), `selfRepair` (hydraulic 0.01, bark 0.02 per day), `squadronRegrow` (brood 2),
+  `energyAccuracy` (crystal lens 0.02); also the per-owner FamilyTechMult and SpeciesBlockFlavour.
+- **Block style tier + civ** (`Data/ShipBlockStyle.cs`, B2): `level` stays DECK HEIGHT. New `mark`, `upgrades`, `tier`
+  (1..5 = mark + upgrades, clamped) and `civ` (-1 = no owner known → neutral/current look, else species 0..4).
+  `For(def)` / `For(id)` unchanged: the BASE style (tier = mark, civ = the block's own species or -1).
+  `ForOwner(def | id, Faction owner)` (owner null = player) reads the owner's research + species — **main thread only**;
+  hand the returned style (immutable) or its `tier` / `civ` ints to worker-thread builders (the 3D generator's Task).
+  `style.WithTier(upgrades, civ)` is the thread-safe part (locked cache of `MemberwiseClone` copies; same args = same
+  instance). Copies share the base's `index` (= colours, ShipBlockPalette), so **every art/model cache key must add tier
+  and civ** (B3 `TileKey`, B4 `ShipModelCache`). New `BlockVariant`s (appended): Gauss, Coil, Plasma, Resonance, IceLaser,
+  Swarm, SeedPod, AmWarhead, HeavyDeck, Brood, Adaptive, Modular, Hydraulic, Slag, Carapace, Bark, Phased, Film, LaserPd,
+  Magma, Supercool, Sail, PhasedArray, Sonar, CrystalLens, Drones, CoreDrill, Container, Nexus, Cic — resolved by exact id
+  in `ResolveV2` onto existing motifs; until B3/B4 they draw as their motif's default (e.g. Gauss/Plasma = twin barrels).
 - `ShipDesign` — hull, role, size, parts painted **freeform** on an open canvas (2026-12-09: `CanvasW`×`CanvasH` = 40×28,
   `InCanvas`/`InGrid`; the old size-driven W×H rectangle is gone). The ship's shape = the painted tiles; it must be one
   4-connected piece (`Pieces(out largest)` — a Problem otherwise). **Interior space**: `InteriorBudget` =
@@ -2099,6 +2129,20 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   once warm; walls now only ring the HOVERED system (the art draws seams). **ShipComponentArt** is a facade:
   `Colour/Hex` = style hue, `Primary/Filler(c)` = the block alone (`ShipBlockArt.Icon`, palette icons). Offline
   preview of the same algorithm: a node script (JS mirror of ShipBlockArt) rendering test layouts to PNG.
+- **Shaped standard warships (2026-12-10 v2)** — `Generate(h)` = `Generate(h, DefaultRole)`; every non-squadron hull goes through
+  `ShipDesignLibrary.ShapedLayout` (nested class): a per-hull/role silhouette `Plan` (sections E engine / N neck / M mid / S sponson /
+  P prow, length + half-widths + keel gap; Titan cleft twin-nacelle stern, Dreadnought hammerhead bow, Carrier flight-deck
+  sponsons, Bulwark broad belt, Raider dart), mirrored about the keel; drives on every stern-facing tile (2 deep on the keel, size
+  10+), FTL block on the keel ahead of them (`FtlRules.PrimaryDriveMethod`, full rating at `PlayerLevel`), spinal on the bow tip
+  (artillery roles / size 24+ line, if researched), batteries by role order (keel tip or artillery gun deck, sponson broadsides 2
+  deep, prow flanks, shoulders, flanks; port/starboard separate systems), PD / shields / torpedoes / hangars only if researched,
+  sensors at the prow root, Control Rooms (systems / `controlPerRoom`) as a keel block set back from the middle, fission reactors
+  (half as packs inboard of broadsides on size 10+, rest the core), armour on exposed faces (Bulwark 2 deep), frame inside. Guns
+  ~40% of the interior (role shares less); retried with one gun fewer until it fits budget + control; then `Problems()` (no
+  blocking ones) and the FTL rating must pass, else the old block (`GenerateSlab`, also the squadrons'). `Regenerate` keeps the
+  design's role. `ConvertArmourTile` prefers a tile touching the same id (drives added later grow one block). Old campaigns keep
+  their saved standard designs (no version marker; only the existing regenerate paths apply). Offline JS mirror: scratchpad
+  `preview/gen2.mjs` (+ `defaults2d.mjs`, `preview3d.py`).
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
