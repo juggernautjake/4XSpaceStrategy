@@ -109,8 +109,10 @@ public class PlanetUI : MonoBehaviour
         bool ClickedEmptySpace()
         {
             var mainCam = Camera.main;
-            return mainCam == null ||
-                   !Physics.Raycast(mainCam.ScreenPointToRay(Input.mousePosition), out _, Mathf.Infinity);
+            if (mainCam == null) return true;
+            // System view: the map picker's answer (the click router has already acted on it this frame).
+            if (MapPicker.Owns) return !MapPicker.ClickWouldHitSomething();
+            return !Physics.Raycast(mainCam.ScreenPointToRay(Input.mousePosition), out _, Mathf.Infinity);
         }
         if (justOpened) justOpened = false;
 
@@ -129,7 +131,9 @@ public class PlanetUI : MonoBehaviour
             {
                 bool empty = ClickedEmptySpace();
                 CloseAll();
-                if (empty) CameraController.Instance?.ClearFocus();
+                // ...but never out of LOCAL GRAVITY: riding a planet ends by zooming out or panning off
+                // its well, not by clicking the empty space inside it (CameraController.ReleaseFocus).
+                if (empty && CameraController.Instance != null) CameraController.Instance.ReleaseFocus();
             }
             return;
         }
@@ -142,7 +146,7 @@ public class PlanetUI : MonoBehaviour
         if (clickAway && CameraController.Instance != null && CameraController.Instance.IsFollowing &&
             ClickedEmptySpace())
         {
-            CameraController.Instance.ClearFocus();
+            CameraController.Instance.ReleaseFocus();
             ObjectLabelManager.Instance?.Hide();
         }
     }

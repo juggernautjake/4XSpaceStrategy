@@ -147,7 +147,9 @@ public class CameraController : MonoBehaviour
         }
         if (body == null || body.visualObject == null) { ViewSystem(); return; }
 
-        FocusAndZoom(body.visualObject.transform, body.surfaceSize, false);
+        // Into the body's LOCAL GRAVITY (follow), so the close-up rides along with the world rather than
+        // watching it drift out of frame.
+        FocusAndZoom(body.visualObject.transform, body.surfaceSize, true);
     }
 
     /// Frame the focused system: its star(s) and every planet in it.
@@ -469,6 +471,16 @@ public class CameraController : MonoBehaviour
             }
         }
 
+        // LOCAL GRAVITY: keep the ridden body's transform current (a galaxy rebuild replaces it), and let go
+        // if it stops being drawn — hidden, fogged, or the whole system view switched off at galaxy zoom.
+        if (gravityBody != null)
+        {
+            var gv = gravityBody.visualObject;
+            if (gv == null || !gv.activeInHierarchy || BodyConcealed(gravityBody)) ExitLocalGravity(false);
+            else followTarget = gv.transform;
+        }
+        UpdateLocalGravityTransitions();
+
         // Re-place the camera on the followed body after orbits move it.
         if (following && followTarget != null)
         {
@@ -477,20 +489,32 @@ public class CameraController : MonoBehaviour
             // position against the previous frame's bearing, and the body slides off centre for as long
             // as you keep rotating.
             KeepCameraAngle();
+
+            // What the camera looks at: the subject itself, or — in local gravity — the point the player
+            // has panned to, held in the body's own moving frame.
+            Vector3 look = followTarget.position;
+            if (gravityBody != null)
+            {
+                RideGravity(look);
+                look.x += gravityPan.x;
+                look.z += gravityPan.y;
+            }
+
             if (lockBlend < 1f)
             {
                 // Gliding onto a fresh zoom lock: the camera's offset from the follow pose, captured on
                 // the first frame, shrinks to nothing along a smoothstep. Measured from the pose rather
                 // than eased in world space, so it rides along with a moving planet and lands exactly.
-                Vector3 want = followTarget.position - transform.forward * SlantRange;
+                Vector3 want = look - transform.forward * SlantRange;
                 if (lockBlend <= 0f) lockOffset = transform.position - want;
                 lockBlend = Mathf.Min(1f, lockBlend + Time.unscaledDeltaTime * lockBlendRate);
                 float s = lockBlend * lockBlend * (3f - 2f * lockBlend);
                 transform.position = want + lockOffset * (1f - s);
                 ClearAnchor();
             }
-            else PlaceAtConstantDistance(followTarget.position);
+            else PlaceAtConstantDistance(look);
         }
+        else RideOut();
     }
 
     /// Put the camera exactly `SlantRange` away from `worldPos`, along its own view direction.
@@ -556,22 +580,41 @@ public class CameraController : MonoBehaviour
         // the framing height from the body's current reach and eased there, so the view jumped even though
         // nothing about the subject had changed. Re-centring is always wanted; re-zooming almost never is.
         bool reFocus = following && followTarget == target && target != null;
-        // An explicit focus is the player's own follow, not a zoom lock; zooming out must not drop it.
+        // An explicit focus is the player's own follow, not a ship zoom lock.
         autoLocked = false;
         lockBlend = 1f;
 
-        // Rebase the zoom if this call is what STOPS the follow (ViewPlanet does exactly that, with
-        // follow:false on the body already being followed). `targetHeight` is body-relative while
+        // Following a WORLD (planet or moon) is LOCAL GRAVITY: the same ride the zoom enters, so panning
+        // keeps riding with it and zooming out to system distance lets go. Stars and ships stay plain
+        // follows (panning releases them).
+        var focusPc = target != null ? target.GetComponent<PlanetClick>() : null;
+        CelestialBody gravityTo = follow && focusPc != null && focusPc.data != null
+                                  && ZoomFieldRules.LocalRadius(focusPc.data) > 0f ? focusPc.data : null;
+
+        // Rebase the zoom if this call is what STOPS the follow. `targetHeight` is body-relative while
         // following, so releasing without re-expressing it in world terms lurches the camera by the
         // body's whole Y offset. Same reasoning as ClearFocus.
-        if (following && !follow) EndFollowRebase();
+        if (following && !follow)
+        {
+            if (gravityBody != null) ExitLocalGravity(false);
+            else EndFollowRebase();
+        }
 
         followTarget = target;
         following = follow;
+        gravityBody = gravityTo;
+        gravityPan = Vector2.zero;
+        haveGravAnchor = false;
+        rideFrom = null;
+        rideBlend = 1f;
+        gravitySuppress = null;
+        if (gravityTo != null) gravityLast = target.position;
 
         if (reFocus)
         {
-            FocusOn(target.position);
+            // Re-centre on the world: in local gravity that is gliding the panned look point home.
+            if (gravityTo != null) { lockBlend = 0f; lockBlendRate = FocusGlideRate; }
+            else FocusOn(target.position);
             return;
         }
 
@@ -834,14 +877,31 @@ public class CameraController : MonoBehaviour
         haveAnchor = false;
         lockBlend = 1f;
         panVel = Vector3.zero;
+        gravityBody = null;
+        haveGravAnchor = false;
+        rideFrom = null;
+        rideBlend = 1f;
+        gravitySuppress = null;
     }
 
     /// Same rebase as ClearFocus when it turns following OFF — the reference plane the zoom is measured
     /// from is changing, so the height has to be re-expressed in the new one or the camera jumps.
     public void SetFollow(bool on)
     {
-        if (!on && following) EndFollowRebase();
+        if (!on && following)
+        {
+            if (gravityBody != null) ExitLocalGravity(false);
+            else EndFollowRebase();
+        }
         following = on;
+    }
+
+    /// A click on empty map: drop a star / ship follow, but never LOCAL GRAVITY — riding a planet ends by
+    /// zooming out to system distance or panning off its well, not by clicking the space inside it.
+    public void ReleaseFocus()
+    {
+        if (gravityBody != null) return;
+        ClearFocus();
     }
 
     /// Hand the camera back to free-look without moving what is on screen.
@@ -894,12 +954,15 @@ public class CameraController : MonoBehaviour
     /// negative — means the framing survives and the camera stays legal. See EndFollowRebase.
     public void ClearFocus()
     {
-        if (following) EndFollowRebase();
+        if (gravityBody != null) ExitLocalGravity(false);   // keeps the pose exactly (see there)
+        else if (following) EndFollowRebase();
         autoLocked = false;
         lockBlend = 1f;
         following = false;
         followTarget = null;
         followUnit = null;   // or the next LateUpdate would re-acquire the ship we just released
+        rideFrom = null;     // an explicit camera move: no leftover drift from a well we left earlier
+        rideBlend = 1f;
     }
 
     private void HandlePanning()
@@ -928,12 +991,17 @@ public class CameraController : MonoBehaviour
             // planet and it snaps straight back. This matters now that a new game opens already following
             // the homeworld around its orbit: the first WASD press is the moment the player takes over,
             // and it has to actually hand them the camera.
-            ClearFocus();
+            //
+            // EXCEPT IN LOCAL GRAVITY (2026-12-09): there the pan moves the look point WITHIN the body's
+            // moving frame (gravityPan), and the ride only ends when the look point leaves the well
+            // (CheckGravityPanExit). A cursor-anchored zoom still easing is dropped, like the free one.
+            if (gravityBody != null) haveGravAnchor = false;
+            else if (following) ClearFocus();
 
             // SLOWER WHEN CLOSE (2026-10-09). Pan speed keeps falling with the zoom: a close-up nudges,
             // the galaxy view still sweeps. The floor is now low enough (0.015) that it no longer binds
             // above the free-look floor, so the speed in SCREENS per second is the same at every height.
-            float heightFactor = Mathf.Clamp(transform.position.y / 20f, PanCloseFloor, 200f);
+            float heightFactor = Mathf.Clamp(PanRefHeight / 20f, PanCloseFloor, 200f);
             bool fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
 
             // Rotated into the camera's own bearing, so W is always "away from the viewer" whichever way
@@ -943,17 +1011,29 @@ public class CameraController : MonoBehaviour
         }
         else if (panVel.sqrMagnitude == 0f) return;
 
-        // A focus started mid-coast owns the camera; the coast just stops.
-        if (following) { panVel = Vector3.zero; return; }
+        // A focus started mid-coast owns the camera; the coast just stops. (Local gravity is the exception:
+        // a pan there moves the look point in the body's frame — below.)
+        if (following && gravityBody == null) { panVel = Vector3.zero; return; }
 
         float rate = wantVel.sqrMagnitude > 0f ? PanAccelRate : PanStopRate;
         panVel = Vector3.Lerp(panVel, wantVel, 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime));
         // Settle to an exact stop once the coast is below a hundredth of the current pan speed.
-        float stopAt = panSpeed * Mathf.Clamp(transform.position.y / 20f, PanCloseFloor, 200f) * 0.01f;
+        float stopAt = panSpeed * Mathf.Clamp(PanRefHeight / 20f, PanCloseFloor, 200f) * 0.01f;
         if (wantVel.sqrMagnitude == 0f && panVel.sqrMagnitude < stopAt * stopAt) { panVel = Vector3.zero; return; }
 
+        if (gravityBody != null)
+        {
+            gravityPan.x += panVel.x * Time.unscaledDeltaTime;
+            gravityPan.y += panVel.z * Time.unscaledDeltaTime;
+            CheckGravityPanExit();
+            return;
+        }
         transform.Translate(panVel * Time.unscaledDeltaTime, Space.World);
     }
+
+    /// The height pan speed scales with: the zoom above the ridden body in local gravity (the camera's
+    /// world Y there includes the body's own orbital height), the camera's height otherwise.
+    float PanRefHeight => gravityBody != null ? smoothHeight : transform.position.y;
 
     /// Current WASD pan velocity (world units / s), eased — see HandlePanning.
     Vector3 panVel;
@@ -987,10 +1067,34 @@ public class CameraController : MonoBehaviour
             Debug.Log($"[Zoom] scroll={scroll:F3} x{factor:F2}  {targetHeight:F1} -> want {want:F1} -> got {got:F1}  [{why}]");
         }
 
-        // ZOOM LOCK (2026-10-09). Zooming IN over a planet's zoom field, or close onto a ship that is not
-        // docked, starts following it; zooming back OUT past the lock height lets it go again. Only a lock
-        // this made is released this way — a follow the player asked for with F stays until they pan.
-        if (scroll > 0f && !following && TryAutoLock(got)) return;   // BeginAutoLock set the zoom
+        // LOCAL GRAVITY (2026-12-09; replaced the 2026-10-09 planet zoom lock). Zooming in over a world's
+        // gravity well enters it and the camera rides along with the world; zooming in over a moon's own
+        // region inside it moves the ride to the moon; zooming back out past the exit height (with
+        // hysteresis) hands moon -> planet -> free look. The cursor stays pinned in the body's frame.
+        if (gravityBody != null)
+        {
+            got = GravityWheel(scroll > 0f, got);
+            if (gravityBody != null)
+            {
+                // `got` was clamped against the body ridden BEFORE any planet -> moon hand-over; re-clamp
+                // against the one ridden now so a notch can't ease the camera inside the moon.
+                targetHeight = Mathf.Max(got, ZoomFloor());
+                if (lockBlend >= 1f) SetGravityCursorAnchor();
+                return;
+            }
+            // Left local gravity on this notch: `got` is a world height again; free look takes it below.
+        }
+        else if (scroll > 0f && !following)
+        {
+            if (TryEnterGravityOnZoom(got, out float gotRel))
+            {
+                targetHeight = gotRel;
+                SetGravityCursorAnchor();
+                return;
+            }
+            // A loose ship (outside every well) under the cursor still locks, as before.
+            if (TryAutoLockShip(got)) return;   // BeginAutoLock set the zoom
+        }
         if (scroll < 0f && autoLocked && following && got > autoLockHeight * AutoReleaseFactor)
         {
             autoLocked = false;
@@ -1016,10 +1120,514 @@ public class CameraController : MonoBehaviour
     /// second — a tap of W near a moon threw it off screen.
     const float PanCloseFloor = 0.015f;
 
-    // ---- Zoom lock ---------------------------------------------------------------------------------
+    // ============================================================================================
+    // LOCAL GRAVITY (2026-12-09) — the camera rides with the world it is zoomed in on
+    //
+    // "When zoomed in on a planet or moon, the camera should transition seamlessly into Local Gravity,
+    // and move alongside the planet. The camera moves with the planet gravity grid until zoomed out to
+    // solar system distance, or if the player pans the camera off of the grid edge."
+    //
+    // ONE mechanic, replacing three that overlapped: the 2026-10-09 planet zoom lock (TryAutoLock, which
+    // centred the planet and let go the moment you panned), the explicit body follow (F / Focus, same),
+    // and ViewPlanet's non-follow framing. All of them now land here.
+    //
+    // THE REGION. A planet's is its gravity well (ZoomFieldRules.Radius — the drawn grid). A moon has a
+    // smaller one of its own inside it (ZoomFieldRules.LocalRadius: six moon radii, at most half the gap
+    // to the planet). Belt rocks and stars have none.
+    //
+    // THE FRAME. While riding, the camera is placed from the body every LateUpdate (the follow path,
+    // PlaceAtConstantDistance) at `body + gravityPan`, `smoothHeight` above the body's plane. WASD moves
+    // `gravityPan`, so panning carries on normally — relative to the moving world. The wheel zooms toward
+    // the cursor in the same frame (SetGravityCursorAnchor: the ground point under the cursor is held
+    // fixed relative to the body, which is linear in height, so it is exact on every frame of the ease).
+    //
+    // ENTER — when the camera's height above a body is at most EnterHeightPerRadius x its region radius
+    // AND the look point is inside the region:
+    //   * on a wheel notch in: tested at the zoom's DESTINATION (the cursor-anchored look point at the new
+    //     height), moon regions first, so zooming at a moon goes straight to the moon;
+    //   * every GravityCheckInterval while the camera is free and settled (panned into a well up close,
+    //     or a glide that ended low over one) — from the screen-centre look point;
+    //   * F / Focus / Follow / ViewPlanet on a world, and a left click on a closed well (MapPicker).
+    //   Entering never moves the camera: the pan offset and height are solved from where it already is.
+    //   The ride itself eases in over RideEaseSeconds (the body's per-frame motion is added in at a
+    //   smoothstep weight), so a fast-moving world does not yank the view on the first frame.
+    //
+    // MOONS — riding a planet, a moon captures the camera when the look point enters its region at its
+    // enter height (wheel, or the periodic check). Leaving the moon (zoom out past its exit height, or
+    // pan off its region) hands the ride back to the planet. Switching body keeps the camera exactly
+    // where it is and blends the velocity from one body's motion to the other's.
+    //
+    // EXIT — zooming out past ExitHeightFactor x the enter height (the 1.6x band is the hysteresis), or
+    // panning the look point past the region's edge (PanExitFrac). The pose is kept exactly and the
+    // camera keeps drifting with the world at a fading weight for RideEaseSeconds (RideOut), so there is
+    // no snap in position or in speed. A body you just left is not re-entered by the periodic check
+    // until the look point is SuppressClearFrac radii clear of it (a wheel-in over it re-enters at once).
+    // ClearFocus / a new focus exits too (no drift: the camera is being sent somewhere).
+    // ============================================================================================
 
-    /// A planet locks once the zoom is within this many field radii of it.
-    const float LockHeightPerFieldRadius = 2.5f;
+    /// A body captures the camera at or below this many region radii above it (was the zoom lock's 2.5).
+    public const float EnterHeightPerRadius = 2.5f;
+    /// ...and lets it go above enter height x this (hysteresis).
+    const float ExitHeightFactor = 1.6f;
+    /// Panning the look point past this fraction of the region radius leaves it.
+    const float PanExitFrac = 1.02f;
+    /// A body just left is not re-captured by the periodic check until the look point is this far out.
+    const float SuppressClearFrac = 1.5f;
+    /// How long the ride takes to ease in or out.
+    const float RideEaseSeconds = 0.4f;
+    const float GravityCheckInterval = 0.2f;
+
+    /// The body the camera is riding (planet or moon), or null.
+    public static CelestialBody LocalGravity => Instance != null ? Instance.gravityBody : null;
+
+    /// The PLANET whose well the camera is in (a ridden moon's planet), or null.
+    public static CelestialBody LocalGravityPlanet
+    {
+        get
+        {
+            var b = LocalGravity;
+            if (b == null) return null;
+            return b.parentBody != null ? b.parentBody : b;
+        }
+    }
+
+    /// The height above a body at which zooming in enters its local gravity (0 = never).
+    public static float EnterHeightFor(CelestialBody b) => ZoomFieldRules.LocalRadius(b) * EnterHeightPerRadius;
+
+    CelestialBody gravityBody;
+    Vector2 gravityPan;                // look point - body, in x/z
+    Vector3 gravityLast;               // the body's position last frame
+    bool haveGravAnchor;               // a wheel notch is easing toward the cursor in the body's frame
+    Vector2 gravAnchorRel;             // the ground point under the cursor, relative to the body
+    Vector2 gravAnchorK;               // d(look - cursor point)/d(height)
+    Transform rideFrom;                // the body whose motion is being blended OUT
+    Vector3 rideFromLast;
+    float rideBlend = 1f;              // 0 -> 1 over RideEaseSeconds
+    float rideLimit = 50f;             // a per-frame jump larger than this is a rebuild, not motion
+    CelestialBody gravitySuppress;     // just left: no periodic re-capture until clear of it
+    float nextGravityCheck;
+
+    /// Left click on a closed gravity well (MapPicker): fly into the planet's local gravity, framing the
+    /// whole well, and ride with it.
+    public void FlyIntoLocalGravity(CelestialBody b)
+    {
+        if (b == null || b.visualObject == null) return;
+        FocusAndZoom(b.visualObject.transform, b.surfaceSize, true);
+        if (gravityBody == null) return;
+        // Frame the well (its grid, moons and anything parked in it), comfortably inside the enter band.
+        float r = ZoomFieldRules.LocalRadius(b);
+        if (r > 0f) targetHeight = Mathf.Clamp(r * 1.1f, ZoomFloor(), EnterHeightFor(b) * 0.9f);
+    }
+
+    static bool BodyConcealed(CelestialBody b)
+    {
+        if (b == null || b.visualObject == null) return true;
+        var bind = b.visualObject.GetComponent<ConcealBinding>();
+        return bind != null && bind.Concealed;
+    }
+
+    /// Can the camera ride this body: drawn, shown, in an explored system, and with a region?
+    static bool Rideable(CelestialBody b)
+    {
+        if (b == null || b.visualObject == null || !b.visualObject.activeInHierarchy) return false;
+        if (BodyConcealed(b) || VisibilityService.Unexplored(b)) return false;
+        return ZoomFieldRules.LocalRadius(b) > 0f;
+    }
+
+    /// Where a ray meets the horizontal plane at height y (false if it never does, going forward).
+    static bool RayAtHeight(Ray r, float y, out Vector3 p)
+    {
+        p = default;
+        if (Mathf.Abs(r.direction.y) < 0.0001f) return false;
+        float t = (y - r.origin.y) / r.direction.y;
+        if (t <= 0f) return false;
+        p = r.origin + r.direction * t;
+        return true;
+    }
+
+    /// Flat distance squared from a point to a body, in units of its region radius squared.
+    static float RegionFrac2(CelestialBody b, Vector3 p)
+    {
+        Vector3 c = b.visualObject.transform.position;
+        float r = ZoomFieldRules.LocalRadius(b);
+        if (r <= 0f) return float.MaxValue;
+        float dx = p.x - c.x, dz = p.z - c.z;
+        return (dx * dx + dz * dz) / (r * r);
+    }
+
+    /// The planet whose region the ray's point on that planet's own plane falls in, nearest centre
+    /// (relative to its radius) first. No allocation: walks the galaxy's lists by index.
+    CelestialBody GravityHostOn(Ray ray, float frac)
+    {
+        var g = SystemContext.Galaxy;
+        if (g == null || g.systems == null) return null;
+        Vector3 cp = transform.position;
+        float cull = cp.y * 6f + 2500f;
+        CelestialBody best = null;
+        float bestF = frac * frac;
+        for (int si = 0; si < g.systems.Count; si++)
+        {
+            var sys = g.systems[si];
+            if (sys == null || sys.bodies == null) continue;
+            float sx = sys.galaxyPosition.x - cp.x, sz = sys.galaxyPosition.z - cp.z;
+            if (sx * sx + sz * sz > cull * cull) continue;
+            for (int bi = 0; bi < sys.bodies.Count; bi++)
+            {
+                var b = sys.bodies[bi];
+                if (!ZoomFieldRules.IsHost(b) || !Rideable(b)) continue;
+                if (!RayAtHeight(ray, b.visualObject.transform.position.y, out Vector3 p)) continue;
+                float f2 = RegionFrac2(b, p);
+                if (f2 <= bestF) { bestF = f2; best = b; }
+            }
+        }
+        return best;
+    }
+
+    /// A moon of `planet` whose region holds the ray's point on its plane, with the camera at or below its
+    /// enter height when it is at world height `camY`.
+    static CelestialBody MoonOn(CelestialBody planet, Ray ray, float camY)
+    {
+        if (planet == null || planet.moons == null) return null;
+        CelestialBody best = null;
+        float bestF = 1f;
+        for (int i = 0; i < planet.moons.Count; i++)
+        {
+            var m = planet.moons[i];
+            if (!Rideable(m)) continue;
+            float my = m.visualObject.transform.position.y;
+            float h = camY - my;
+            if (h <= 0f || h > EnterHeightFor(m)) continue;
+            if (!RayAtHeight(ray, my, out Vector3 p)) continue;
+            float f2 = RegionFrac2(m, p);
+            if (f2 <= bestF) { bestF = f2; best = m; }
+        }
+        return best;
+    }
+
+    /// Start riding `b` from wherever the camera is now, without moving it. `targetRel` is the zoom
+    /// target expressed as height above the body.
+    bool EnterLocalGravity(CelestialBody b, float targetRel, bool easeIn)
+    {
+        if (!Rideable(b)) return false;
+        Transform t = b.visualObject.transform;
+        Vector3 bp = t.position;
+        Vector3 c = transform.position;
+        Vector3 f = transform.forward;
+        float h = c.y - bp.y;
+        if (h <= minHeight || f.y > -0.0001f) return false;
+        Vector3 look = c + f * (h / -f.y);
+
+        ClearAnchor();
+        gravityBody = b;
+        gravityPan = new Vector2(look.x - bp.x, look.z - bp.z);
+        haveGravAnchor = false;
+        followTarget = t;
+        followUnit = null;
+        following = true;
+        autoLocked = false;
+        lockBlend = 1f;
+        smoothHeight = h;
+        gravityLast = bp;
+        rideFrom = null;
+        rideBlend = easeIn ? 0f : 1f;
+        rideLimit = ZoomFieldRules.LocalRadius(b) * 4f + 1f;
+        gravitySuppress = null;
+        targetHeight = Mathf.Clamp(targetRel, ZoomFloor(), maxHeight);
+        return true;
+    }
+
+    /// Move the ride to another body (planet <-> moon) with the camera held exactly where it is. Returns
+    /// the change in the zoom's reference height, which a caller holding a pending zoom adds to it.
+    bool TrySwitchGravity(CelestialBody nb, out float delta)
+    {
+        delta = 0f;
+        if (!Rideable(nb) || gravityBody == null) return false;
+        Transform nt = nb.visualObject.transform;
+        Vector3 np = nt.position;
+        Vector3 c = transform.position;
+        Vector3 f = transform.forward;
+        float h = c.y - np.y;
+        if (h <= minHeight || f.y > -0.0001f) return false;
+        Vector3 look = c + f * (h / -f.y);
+
+        delta = h - smoothHeight;
+        Transform old = followTarget;
+        gravityBody = nb;
+        followTarget = nt;
+        gravityPan = new Vector2(look.x - np.x, look.z - np.z);
+        smoothHeight = h;
+        targetHeight = Mathf.Max(minHeight, targetHeight + delta);
+        haveGravAnchor = false;
+        lockBlend = 1f;
+        gravityLast = np;
+        // Blend from the old body's motion to the new one's.
+        rideFrom = old;
+        rideFromLast = old != null ? old.position : np;
+        rideBlend = 0f;
+        rideLimit = Mathf.Max(ZoomFieldRules.LocalRadius(nb), ZoomFieldRules.LocalRadius(nb.parentBody)) * 4f + 1f;
+        return true;
+    }
+
+    /// Stop riding. The pose is kept exactly; with `easeOut` the camera keeps drifting with the body at a
+    /// fading weight (RideOut) so leaving costs no snap in speed either.
+    void ExitLocalGravity(bool easeOut)
+    {
+        if (gravityBody == null) return;
+        Transform t = followTarget;
+        var host = gravityBody.parentBody != null ? gravityBody.parentBody : gravityBody;
+        float limit = ZoomFieldRules.LocalRadius(host) * 4f + 1f;
+
+        // The camera's world height becomes the free-look zoom as it stands, so nothing moves. Only a
+        // camera left under the free-look floor (below the ecliptic, beside a world on the low half of
+        // its orbit) is eased up to a legal height rather than snapped.
+        float y = transform.position.y;
+        if (y >= freeLookMinHeight) RebaseZoom(y);
+        else RebaseZoom(Mathf.Max(freeLookMinHeight, smoothHeight));
+
+        gravityBody = null;
+        gravityPan = Vector2.zero;
+        haveGravAnchor = false;
+        following = false;
+        followTarget = null;
+        followUnit = null;
+        autoLocked = false;
+        lockBlend = 1f;
+        ClearAnchor();
+        gravitySuppress = host;
+        if (easeOut && t != null)
+        {
+            rideFrom = t;
+            rideFromLast = t.position;
+            rideBlend = 0f;
+            rideLimit = limit;
+        }
+        else
+        {
+            rideFrom = null;
+            rideBlend = 1f;
+        }
+    }
+
+    /// Per LateUpdate while riding: fold in the ease-in / body-switch blend and the cursor-anchored zoom.
+    void RideGravity(Vector3 bodyPos)
+    {
+        Vector3 dNew = bodyPos - gravityLast;
+        gravityLast = bodyPos;
+        if (dNew.sqrMagnitude > rideLimit * rideLimit) dNew = Vector3.zero;   // a rebuild, not motion
+
+        if (rideBlend < 1f)
+        {
+            Vector3 dPrev = Vector3.zero;
+            if (rideFrom != null)
+            {
+                dPrev = rideFrom.position - rideFromLast;
+                rideFromLast = rideFrom.position;
+                if (dPrev.sqrMagnitude > rideLimit * rideLimit) dPrev = Vector3.zero;
+            }
+            // The camera moves by s x the new body's motion + (1 - s) x the old frame's (none, entering
+            // from free look). The placement adds all of the new body's, so take the rest back off.
+            float s = rideBlend * rideBlend * (3f - 2f * rideBlend);
+            Vector3 corr = (dNew - dPrev) * (1f - s);
+            gravityPan.x -= corr.x; gravityPan.y -= corr.z;
+            gravAnchorRel.x -= corr.x; gravAnchorRel.y -= corr.z;
+            smoothHeight = Mathf.Max(minHeight, smoothHeight - corr.y);
+            targetHeight = Mathf.Max(minHeight, targetHeight - corr.y);
+            rideBlend = Mathf.Min(1f, rideBlend + Time.unscaledDeltaTime / RideEaseSeconds);
+            if (rideBlend >= 1f) rideFrom = null;
+        }
+
+        // Zoom toward the cursor in the body's frame: look = cursor point + height x (k_cursor - k_centre),
+        // exact at every height of the ease (see SetGravityCursorAnchor).
+        if (haveGravAnchor) gravityPan = gravAnchorRel + smoothHeight * gravAnchorK;
+    }
+
+    /// Per LateUpdate in free look: the fading drift after leaving a well (see ExitLocalGravity).
+    void RideOut()
+    {
+        if (rideFrom == null || rideBlend >= 1f) return;
+        Vector3 d = rideFrom.position - rideFromLast;
+        rideFromLast = rideFrom.position;
+        if (d.sqrMagnitude <= rideLimit * rideLimit)
+        {
+            float s = rideBlend * rideBlend * (3f - 2f * rideBlend);
+            float w = 1f - s;
+            transform.position += new Vector3(d.x, 0f, d.z) * w;
+            if (haveAnchor) anchorXZ += new Vector2(d.x, d.z) * w;
+        }
+        rideBlend = Mathf.Min(1f, rideBlend + Time.unscaledDeltaTime / RideEaseSeconds);
+        if (rideBlend >= 1f) rideFrom = null;
+    }
+
+    /// Pin the ground point under the cursor in the ridden body's frame for the zoom now easing.
+    void SetGravityCursorAnchor()
+    {
+        haveGravAnchor = false;
+        if (!ZoomToCursor || followTarget == null) return;
+        if (cam == null) cam = GetComponent<Camera>();
+        if (cam == null) return;
+        Ray r = cam.ScreenPointToRay(Input.mousePosition);
+        Vector3 f = transform.forward;
+        Vector3 bp = followTarget.position;
+        if (r.direction.y > -0.0001f || f.y > -0.0001f) return;
+        if (!RayAtHeight(r, bp.y, out Vector3 gp)) return;
+        // Camera C, height h above the plane: cursor point G = C - h·k (k = d.xz/d.y), look point
+        // L = C - h·kf. So L = G + h·(k - kf), with G fixed in the body's frame.
+        gravAnchorRel = new Vector2(gp.x - bp.x, gp.z - bp.z);
+        gravAnchorK = new Vector2(r.direction.x / r.direction.y - f.x / f.y, r.direction.z / r.direction.y - f.z / f.y);
+        haveGravAnchor = true;
+        panVel = Vector3.zero;
+    }
+
+    /// A wheel notch IN from free look: enter the well (or moon) the zoom is heading into. `gotAbs` is the
+    /// new zoom as a world height; on success `gotRel` is it re-expressed above the body.
+    bool TryEnterGravityOnZoom(float gotAbs, out float gotRel)
+    {
+        gotRel = gotAbs;
+        if (!GalaxyLOD.SystemMode) return false;
+        if (cam == null) cam = GetComponent<Camera>();
+        if (cam == null) return false;
+        Ray r = cam.ScreenPointToRay(Input.mousePosition);
+        Vector3 f = transform.forward;
+        if (r.direction.y > -0.0001f || f.y > -0.0001f) return false;
+        Vector2 k = new Vector2(r.direction.x / r.direction.y - f.x / f.y, r.direction.z / r.direction.y - f.z / f.y);
+
+        var host = GravityHostOn(r, 1f);
+        if (host == null) return false;
+        float hy = host.visualObject.transform.position.y;
+        float hRel = gotAbs - hy;
+        if (hRel <= 0f || hRel > EnterHeightFor(host)) return false;
+        // The look point once the zoom lands must be inside the well too, or the ride would start with
+        // the view already off its edge.
+        if (!RayAtHeight(r, hy, out Vector3 gp)) return false;
+        Vector3 dest = new Vector3(gp.x + hRel * k.x, hy, gp.z + hRel * k.y);
+        if (RegionFrac2(host, dest) > 1f) return false;
+
+        // A moon under the cursor at its own enter height takes the ride directly.
+        var target = host;
+        var moon = MoonOn(host, r, gotAbs);
+        if (moon != null) target = moon;
+        float ty = target.visualObject.transform.position.y;
+        if (!EnterLocalGravity(target, gotAbs - ty, true)) return false;
+        gotRel = Mathf.Max(gotAbs - ty, ZoomFloor());
+        return true;
+    }
+
+    /// A zoom step while riding (`got` is the new zoom above the ridden body). Hands moon -> planet ->
+    /// free look on the way out, planet -> moon on the way in. Returns `got` re-expressed for whatever
+    /// the camera ends up riding — a WORLD height if it left local gravity.
+    float GravityWheel(bool zoomIn, float got)
+    {
+        if (gravityBody == null || lockBlend < 1f) return got;   // mid-glide: no hand-overs
+        if (!zoomIn)
+        {
+            if (gravityBody.parentBody != null && got > EnterHeightFor(gravityBody) * ExitHeightFactor)
+            {
+                var moon = gravityBody;
+                if (TrySwitchGravity(moon.parentBody, out float dy)) { got += dy; gravitySuppress = moon; }
+                else
+                {
+                    float my = followTarget != null ? followTarget.position.y : 0f;
+                    ExitLocalGravity(true);
+                    return got + my;
+                }
+            }
+            if (gravityBody != null && gravityBody.parentBody == null && got > EnterHeightFor(gravityBody) * ExitHeightFactor)
+            {
+                float py = followTarget != null ? followTarget.position.y : 0f;
+                ExitLocalGravity(true);
+                return got + py;
+            }
+        }
+        else if (gravityBody.parentBody == null && followTarget != null)
+        {
+            if (cam == null) cam = GetComponent<Camera>();
+            if (cam != null)
+            {
+                // The camera's world height once this notch lands, for the moon's enter test.
+                float camYAfter = followTarget.position.y + got;
+                var moon = MoonOn(gravityBody, cam.ScreenPointToRay(Input.mousePosition), camYAfter);
+                if (moon != null && TrySwitchGravity(moon, out float dyIn)) got += dyIn;
+            }
+        }
+        return got;
+    }
+
+    /// Panning in local gravity: past the region's edge, a moon hands back to its planet and a planet
+    /// lets go.
+    void CheckGravityPanExit()
+    {
+        if (gravityBody == null) return;
+        float r = ZoomFieldRules.LocalRadius(gravityBody) * PanExitFrac;
+        if (gravityPan.sqrMagnitude <= r * r) return;
+        if (gravityBody.parentBody != null && lockBlend >= 1f)
+        {
+            var moon = gravityBody;
+            if (TrySwitchGravity(moon.parentBody, out _))
+            {
+                gravitySuppress = moon;
+                float pr = ZoomFieldRules.LocalRadius(gravityBody) * PanExitFrac;
+                if (gravityPan.sqrMagnitude <= pr * pr) return;
+            }
+        }
+        ExitLocalGravity(true);
+    }
+
+    /// Throttled LateUpdate check: capture from free look (the camera is low over a well and settled),
+    /// a moon capture while riding its planet, and clearing the just-left suppression.
+    void UpdateLocalGravityTransitions()
+    {
+        if (Time.unscaledTime < nextGravityCheck) return;
+        nextGravityCheck = Time.unscaledTime + GravityCheckInterval;
+        if (!GalaxyLOD.SystemMode) return;
+        if (PlanetViewWindow.Instance != null && PlanetViewWindow.Instance.IsOpen) return;
+
+        Ray centre = new Ray(transform.position, transform.forward);
+        if (gravitySuppress != null)
+        {
+            if (!Rideable(gravitySuppress)) gravitySuppress = null;
+            else if (RayAtHeight(centre, gravitySuppress.visualObject.transform.position.y, out Vector3 sp)
+                     && RegionFrac2(gravitySuppress, sp) > SuppressClearFrac * SuppressClearFrac)
+                gravitySuppress = null;
+        }
+
+        if (gravityBody == null)
+        {
+            if (following || dragRotating) return;                  // a star / ship follow owns the camera
+            float y = transform.position.y;
+            if (Mathf.Abs(y - targetHeight) > targetHeight * 0.03f) return;   // mid-zoom or mid-glide
+            // ...or a level glide (GlideTo / GlideCentre at the current height) still easing X/Z toward its
+            // anchor: capturing a well it merely passes over would ClearAnchor and strand the camera there.
+            if (haveAnchor)
+            {
+                float ax = transform.position.x - anchorXZ.x, az = transform.position.z - anchorXZ.y;
+                float tol = targetHeight * 0.03f;
+                if (ax * ax + az * az > tol * tol) return;
+            }
+            var host = GravityHostOn(centre, 1f);
+            if (host == null || host == gravitySuppress) return;
+            if (y - host.visualObject.transform.position.y > EnterHeightFor(host)) return;
+            var target = host;
+            var moon = MoonOn(host, centre, y);
+            if (moon != null && moon != gravitySuppress) target = moon;
+            EnterLocalGravity(target, targetHeight - target.visualObject.transform.position.y, true);
+            return;
+        }
+
+        // Riding a planet, settled (not mid-glide, not mid-zoom): a moon drifting under the look point at
+        // its enter height takes the ride.
+        if (gravityBody.parentBody == null && lockBlend >= 1f
+            && Mathf.Abs(smoothHeight - targetHeight) <= targetHeight * 0.03f)
+        {
+            var moon = MoonOn(gravityBody, centre, transform.position.y);
+            if (moon != null && moon != gravitySuppress) TrySwitchGravity(moon, out _);
+        }
+    }
+
+    // ---- Ship zoom lock ----------------------------------------------------------------------------
+    //
+    // Zooming in close onto one of your loose ships (in open space — anything inside a gravity well is
+    // that world's, see LOCAL GRAVITY) follows it; zooming back out past the lock height lets it go.
+
     /// A loose ship locks at or below this height, if the cursor is within ShipPickPx of it.
     const float ShipLockHeight = 25f;
     const float ShipPickPx = 40f;
@@ -1032,51 +1640,35 @@ public class CameraController : MonoBehaviour
     /// snapping the planet to the middle of the screen.
     float lockBlend = 1f;
     Vector3 lockOffset;
-    /// How fast lockBlend runs: 2.5/s (0.4 s) for the zoom lock, FocusGlideRate for an explicit focus.
+    /// How fast lockBlend runs: 2.5/s (0.4 s) for the ship zoom lock, FocusGlideRate for an explicit focus.
     float lockBlendRate = 2.5f;
 
-    bool TryAutoLock(float newHeight)
+    bool TryAutoLockShip(float newHeight)
     {
         if (cam == null) cam = GetComponent<Camera>();
         if (cam == null) return false;
+        if (newHeight > ShipLockHeight || UnitManager.Instance == null) return false;
 
-        // A loose ship under the cursor first: it is the smaller, more deliberate target.
-        if (newHeight <= ShipLockHeight && UnitManager.Instance != null)
+        Unit pick = null; float best = ShipPickPx * ShipPickPx;
+        Vector2 mouse = Input.mousePosition;
+        foreach (var u in UnitManager.Instance.Units)
         {
-            Unit pick = null; float best = ShipPickPx * ShipPickPx;
-            Vector2 mouse = Input.mousePosition;
-            foreach (var u in UnitManager.Instance.Units)
-            {
-                if (u == null || u.location != null) continue;            // docked ships ride their planet
-                // Only the player's own, visible ships: a lock onto a cloaked or fogged hull would
-                // point the camera at something the player is not supposed to know is there.
-                if (u.owner != FactionManager.Player || u.hideReason != HideReason.None) continue;
-                var t = UnitVisuals.TransformOf(u);
-                if (t == null || !t.gameObject.activeInHierarchy) continue;
-                Vector3 s = cam.WorldToScreenPoint(t.position);
-                if (s.z <= 0f) continue;
-                float d = ((Vector2)s - mouse).sqrMagnitude;
-                if (d < best) { best = d; pick = u; }
-            }
-            if (pick != null)
-            {
-                BeginAutoLock(UnitVisuals.TransformOf(pick), pick, newHeight, ShipLockHeight);
-                return true;
-            }
+            if (u == null || u.location != null) continue;            // docked ships ride their planet
+            // Only the player's own, visible ships: a lock onto a cloaked or fogged hull would
+            // point the camera at something the player is not supposed to know is there.
+            if (u.owner != FactionManager.Player || u.hideReason != HideReason.None) continue;
+            var t = UnitVisuals.TransformOf(u);
+            if (t == null || !t.gameObject.activeInHierarchy) continue;
+            Vector3 s = cam.WorldToScreenPoint(t.position);
+            if (s.z <= 0f) continue;
+            float d = ((Vector2)s - mouse).sqrMagnitude;
+            if (d < best) { best = d; pick = u; }
         }
-
-        if (!CursorGround(out Vector3 ground, out _, out _)) return false;
-        var host = ZoomFieldRules.HostAt(ground);
-        if (host == null || host.visualObject == null) return false;
-        // Never lock onto a world the player is not being shown (system fog, or any other concealment):
-        // a camera riding along with something invisible points straight at it.
-        var bind = host.visualObject.GetComponent<ConcealBinding>();
-        if (bind != null && bind.Concealed) return false;
-        // ...nor onto a giant's fog silhouette: it is drawn, but it is not a place the player knows yet.
-        if (VisibilityService.Unexplored(host)) return false;
-        float lockAt = ZoomFieldRules.Radius(host) * LockHeightPerFieldRadius;
-        if (newHeight > lockAt) return false;
-        BeginAutoLock(host.visualObject.transform, null, newHeight, lockAt);
+        if (pick == null) return false;
+        var pt = UnitVisuals.TransformOf(pick);
+        // A ship inside a gravity well is that world's: zooming there is local gravity's business.
+        if (ZoomFieldRules.HostAt(pt.position) != null) return false;
+        BeginAutoLock(pt, pick, newHeight, ShipLockHeight);
         return true;
     }
 
@@ -1198,6 +1790,10 @@ public class CameraController : MonoBehaviour
         // floor at 0.57R, well inside the planet. A limit defined as a fraction of a framing choice
         // isn't a limit, it's a coincidence waiting to be broken.
         float r = WorldRadius(followTarget);
+        // In local gravity with the view panned well off the body (a moon, a station at the edge of the
+        // well), the body's own surface is not what the camera would hit: free-look's floor applies.
+        if (gravityBody != null && gravityPan.sqrMagnitude > r * r * 2.25f)
+            return Mathf.Max(minHeight, freeLookMinHeight);
         return Mathf.Max(minHeight, r * SurfaceK);
     }
 
@@ -1382,6 +1978,7 @@ public class CameraController : MonoBehaviour
         // A yaw change invalidates a zoom anchor solved for the previous bearing — otherwise the eased
         // X/Z keeps pulling toward a point that no longer means what it did.
         ClearAnchor();
+        haveGravAnchor = false;   // same for the local-gravity cursor anchor (its slopes were for the old yaw)
         Yaw = yaw + degrees;
     }
 
@@ -1418,7 +2015,10 @@ public class CameraController : MonoBehaviour
         // anchored zoom was still easing toward, or X/Z keeps drifting to a stale anchor point.
         ClearAnchor();
         float factor = Mathf.Exp(notches * 0.35f);
-        targetHeight = Mathf.Clamp(targetHeight * factor, ZoomFloor(), ZoomCeiling());
+        float nudged = Mathf.Clamp(targetHeight * factor, ZoomFloor(), ZoomCeiling());
+        // Zooming out by button leaves local gravity at the same exit height the wheel does.
+        if (gravityBody != null && notches > 0) nudged = GravityWheel(false, nudged);
+        targetHeight = nudged;
         UpdateClipPlanes();
     }
 

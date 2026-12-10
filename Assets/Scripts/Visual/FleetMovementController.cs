@@ -167,12 +167,24 @@ public class FleetMovementController : MonoBehaviour
         // Figure out what's under the cursor.
         CelestialBody hovered = null;
         bool overToken = false;
-        var ray = cam.ScreenPointToRay(Input.mousePosition);
-        if (Physics.Raycast(ray, out RaycastHit hit, 5000f))
+        if (MapPicker.Owns)
         {
-            if (hit.collider.GetComponent<UnitToken>() != null) overToken = true;
-            var pc = hit.collider.GetComponent<PlanetClick>();
-            if (pc != null) hovered = pc.data;
+            // The same answer the hover ring and a click give (MapPicker).
+            if (MapPicker.UnderCursor(out var mp))
+            {
+                if (mp.kind == MapPickKind.Unit) overToken = true;
+                else if (mp.kind == MapPickKind.Well || mp.kind == MapPickKind.Body) hovered = mp.body;
+            }
+        }
+        else
+        {
+            var ray = cam.ScreenPointToRay(Input.mousePosition);
+            if (Physics.Raycast(ray, out RaycastHit hit, 5000f))
+            {
+                if (hit.collider.GetComponent<UnitToken>() != null) overToken = true;
+                var pc = hit.collider.GetComponent<PlanetClick>();
+                if (pc != null) hovered = pc.data;
+            }
         }
         // Don't fight the ship-token hover tooltip.
         if (overToken) { line.enabled = false; marker.SetActive(false); return; }
@@ -501,6 +513,14 @@ public class FleetMovementController : MonoBehaviour
 
     CelestialBody RaycastBody()
     {
+        // System view: the map picker's answer, the same tiers as a left click — a closed gravity well is
+        // its planet, and inside an open one a moon or the planet only on its own drawn disc.
+        if (MapPicker.Owns)
+        {
+            if (MapPicker.UnderCursor(out var mp) && (mp.kind == MapPickKind.Well || mp.kind == MapPickKind.Body))
+                return mp.body;
+            return null;
+        }
         var ray = cam.ScreenPointToRay(Input.mousePosition);
         if (Physics.Raycast(ray, out RaycastHit hit, 5000f))
         {
@@ -519,6 +539,13 @@ public class FleetMovementController : MonoBehaviour
     // ============================================================================================
     void ShowObjectMenu(Vector2 screenPos)
     {
+        // System view: the map picker names the object (MapPicker), so the menu is for exactly what a
+        // left click there would pick — a closed well offers its planet, never a moon or ship inside it.
+        if (MapPicker.Owns)
+        {
+            ShowPickedObjectMenu(screenPos);
+            return;
+        }
         var ray = cam.ScreenPointToRay(Input.mousePosition);
         if (!Physics.Raycast(ray, out RaycastHit hit, 5000f)) return;   // empty space: nothing to offer
 
@@ -563,6 +590,62 @@ public class FleetMovementController : MonoBehaviour
         if (opts.Count == 0) return;
         opts.Add(new ContextMenu.Option("Cancel", null));
         ContextMenu.Instance?.Show(screenPos, opts);
+    }
+
+    /// The object menu for whatever the map picker has under the cursor.
+    void ShowPickedObjectMenu(Vector2 screenPos)
+    {
+        if (!MapPicker.UnderCursor(out var pick)) return;   // empty space: nothing to offer
+        var opts = new List<ContextMenu.Option>();
+
+        if (pick.kind == MapPickKind.Unit && pick.unit != null)
+        {
+            var pu = pick.unit;
+            opts.Add(new ContextMenu.Option($"Focus on {pu.name}", () =>
+            {
+                if (CameraController.Instance != null) CameraController.Instance.FocusUnit(pu);
+            }));
+            if (pu.owner == FactionManager.Player)
+                opts.Add(new ContextMenu.Option($"Select {pu.name}", () => UnitSelection.SelectOnly(pu)));
+            opts.Add(new ContextMenu.Option("Ship info", () =>
+            {
+                if (InspectorWindow.Instance != null) InspectorWindow.Instance.Inspect(InspectorTarget.Of(pu), resetTrail: true);
+            }));
+        }
+        else if ((pick.kind == MapPickKind.Body || pick.kind == MapPickKind.Well) && pick.body != null)
+        {
+            var pb = pick.body;
+            Transform pbt = pb.visualObject != null ? pb.visualObject.transform : null;
+            opts.Add(Focus($"Focus on {pb.name}", pbt, pb.surfaceSize));
+            opts.Add(new ContextMenu.Option($"Planet View — {pb.name}", () =>
+            {
+                if (PlanetViewWindow.Instance != null) PlanetViewWindow.Instance.ShowFor(pb);
+            }));
+            if (Claim.CanClaim(pb, out string whyNot))
+                opts.Add(new ContextMenu.Option($"Claim ({Claim.BeaconMetal(pb)}m {Claim.BeaconEnergy(pb)}e)",
+                    () => Claim.DoClaim(pb)));
+            else if (!Claim.IsMine(pb) && pb.owner == null)
+                opts.Add(new ContextMenu.Option($"Can't claim — {whyNot}", null, false));
+        }
+        else if (pick.kind == MapPickKind.Star && pick.star != null && pick.star.star != null)
+        {
+            var ps = pick.star.star; var psys = pick.star.system;
+            Transform pst = pick.star.transform;
+            opts.Add(Focus($"Focus on {ps.name}", pst, pst.lossyScale.x));
+            opts.Add(new ContextMenu.Option($"{ps.name} info", () =>
+            {
+                if (InspectorWindow.Instance != null) InspectorWindow.Instance.Inspect(InspectorTarget.Of(ps, psys), resetTrail: true);
+            }));
+            if (psys != null)
+                opts.Add(new ContextMenu.Option($"Focus system {psys.name}", () =>
+                {
+                    if (GameManager.Instance != null) GameManager.Instance.SetFocus(psys);
+                }));
+        }
+
+        if (opts.Count == 0) return;
+        opts.Add(new ContextMenu.Option("Cancel", null));
+        if (ContextMenu.Instance != null) ContextMenu.Instance.Show(screenPos, opts);
     }
 
     /// Focus = zoom onto it AND follow it. Following is the point: a planet is a moving target, so a

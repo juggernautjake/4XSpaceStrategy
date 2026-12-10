@@ -267,6 +267,7 @@ public class DerelictClick : MonoBehaviour
     {
         if (UnityEngine.EventSystems.EventSystem.current != null &&
             UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()) return;
+        if (MapPicker.ClaimsClick()) return;   // a world, well, ship or star the picker resolved wins
         SimpleAudio.Instance?.PlaySelect();
         AnomalyWindow.Instance?.ShowDerelict(d);
     }

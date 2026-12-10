@@ -7,13 +7,17 @@ public class PlanetClick : MonoBehaviour
     // Double-click detection. A single click selects a world (camera focus + compact info panel); a
     // double-click on the SAME world opens the full-screen Planetary Viewer. unscaledTime so it still
     // works while the sim is paused.
-    static PlanetClick lastClicked;
+    static CelestialBody lastClicked;   // by BODY, so the collider path and the map picker share it
     static float lastClickTime;
     const float DoubleClickWindow = 0.35f;
 
     private void OnMouseDown()
     {
         if (BoxSelectController.SwallowsClick) return;   // Ctrl+drag box-select owns this press
+        // In system view the map picker resolves every left click (MapPicker / MapPickerDriver): it
+        // decides between this world, its gravity well, its moons and the ships round it in screen
+        // space, then calls Select. This oversized collider only still answers where it does not.
+        if (MapPicker.Owns) return;
         if (data == null)
         {
             Debug.LogWarning("Planet has no data!");
@@ -50,6 +54,15 @@ public class PlanetClick : MonoBehaviour
         // planet as drawn — click the planet, get the planet; click the ship beside it, get the ship.
         if (ClickPriority.TryClickUnitUnderCursor(gameObject)) return;
 
+        Select(data);
+    }
+
+    /// What a left click on a world does — inspect it (double-click: the Planetary Viewer; while
+    /// choosing a starting world, choose it). Shared by the collider path above and the map picker.
+    public static void Select(CelestialBody data)
+    {
+        if (data == null) return;
+
         // Left-clicking a world INSPECTS it. Worlds are never "commandable", so this also drops any
         // ship selection — to send ships you select the ships, then right-click a destination.
         UnitSelection.Clear();
@@ -67,21 +80,21 @@ public class PlanetClick : MonoBehaviour
         // into the surface view, which would skip the naming step.
         if (HomeworldOnboarding.Choosing)
         {
-            HomeworldOnboardingUI.Instance?.Pick(data);
+            if (HomeworldOnboardingUI.Instance != null) HomeworldOnboardingUI.Instance.Pick(data);
             return;
         }
 
         // A second click on the same world within the window OPENS the full Planetary Viewer; a lone
         // click leaves it selected with the compact panel showing, so clicking a world no longer throws
         // the whole full-screen view over the map.
-        if (lastClicked == this && Time.unscaledTime - lastClickTime <= DoubleClickWindow)
+        if (lastClicked == data && Time.unscaledTime - lastClickTime <= DoubleClickWindow)
         {
-            PlanetViewWindow.Instance?.ShowFor(data);
+            if (PlanetViewWindow.Instance != null) PlanetViewWindow.Instance.ShowFor(data);
             lastClicked = null;   // consume, so a third click doesn't read as another double-click
         }
         else
         {
-            lastClicked = this;
+            lastClicked = data;
             lastClickTime = Time.unscaledTime;
         }
     }

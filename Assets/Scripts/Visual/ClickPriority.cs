@@ -119,6 +119,15 @@ public static class ClickPriority
         var cam = Camera.main;
         if (cam == null) return null;
 
+        // System view: the map picker's answer, so right-click targets and T obey the same tiers as a
+        // left click and the hover (a ship inside a closed gravity well is the well's, not its own).
+        if (MapPicker.Owns)
+        {
+            if (MapPicker.UnderCursor(out var mp) && mp.kind == MapPickKind.Unit && mp.unit != null && !mp.unit.IsDestroyed)
+                return mp.unit;
+            return null;
+        }
+
         // The marker first, for the same reason as above: at system zoom it is what the player is
         // pointing at. A stack answers with its lead, which is enough to name a target.
         if (ShipMarkers.Instance != null && ShipMarkers.Instance.Pick(Input.mousePosition, out var mark)

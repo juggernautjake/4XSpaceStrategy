@@ -57,9 +57,19 @@ public class StarInteraction : MonoBehaviour
         return list;
     }
 
+    /// Every live star, for the map picker (MapPicker) — a registry so a hover never searches the scene.
+    public static readonly System.Collections.Generic.List<StarInteraction> All =
+        new System.Collections.Generic.List<StarInteraction>();
+
+    void OnEnable() { if (!All.Contains(this)) All.Add(this); }
+    void OnDisable() { All.Remove(this); }
+
     void OnMouseDown()
     {
         if (BoxSelectController.SwallowsClick) return;   // Ctrl+drag box-select owns this press
+        // In system view the map picker resolves every left click (MapPicker / MapPickerDriver) and calls
+        // Activate itself; this collider only still answers where the picker does not own the map.
+        if (MapPicker.Owns) return;
         if (UnityEngine.EventSystems.EventSystem.current != null &&
             UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
             return;
@@ -76,6 +86,13 @@ public class StarInteraction : MonoBehaviour
         // sphere is the largest of the lot.
         if (ClickPriority.TryClickUnitUnderCursor(gameObject)) return;
 
+        Activate();
+    }
+
+    /// What clicking this star does: open its Overview (or the galaxy panel for the core). Shared by the
+    /// collider path above and the map picker.
+    public void Activate()
+    {
         SimpleAudio.Instance?.PlaySelect();
 
         // The tabbed Inspector is the ONE readout for anything you click, stars included. The old simpler

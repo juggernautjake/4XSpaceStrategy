@@ -337,15 +337,31 @@ public class NameplateManager : MonoBehaviour
         if (selectRing.gameObject.activeSelf != (selT != null)) selectRing.gameObject.SetActive(selT != null);
 
         // ---- hover ----
-        Transform hov = live ? HoveredBody() : null;
-        if (hov != null && hov == selT) hov = null;     // the selection ring already marks it
+        // The map picker's answer (MapPicker) — the exact thing a left click would act on. A CLOSED gravity
+        // well (solar-system zoom) is ringed round the whole well, because that is what the click takes.
+        Transform hov = null;
+        float hovWellR = 0f;
+        if (live && MapPicker.Owns)
+        {
+            if (MapPicker.UnderCursor(out var mp))
+            {
+                if (mp.kind == MapPickKind.Well && mp.body != null && mp.body.visualObject != null)
+                { hov = mp.body.visualObject.transform; hovWellR = ZoomFieldRules.Radius(mp.body); }
+                else if (mp.kind == MapPickKind.Body && mp.body != null && mp.body.visualObject != null)
+                    hov = mp.body.visualObject.transform;
+                else if (mp.kind == MapPickKind.Star && mp.star != null)
+                    hov = mp.star.transform;
+            }
+        }
+        else if (live) hov = HoveredBody();
+        if (hov != null && hov == selT && hovWellR <= 0f) hov = null;     // the selection ring already marks it
         if (hov != lastHover) { lastHover = hov; hoverAlpha = 0f; }
         bool hovOn = hov != null;
         if (hovOn)
         {
             hoverAlpha = Mathf.MoveTowards(hoverAlpha, 1f, Time.unscaledDeltaTime / 0.08f);
             hoverRing.color = new Color(1f, 1f, 1f, 0.45f * hoverAlpha);
-            hovOn = PlaceRing(hoverRing, hov, 1f, sf);
+            hovOn = PlaceRing(hoverRing, hov, 1f, sf, hovWellR);
         }
         if (hoverRing.gameObject.activeSelf != hovOn) hoverRing.gameObject.SetActive(hovOn);
     }
@@ -373,13 +389,24 @@ public class NameplateManager : MonoBehaviour
     }
 
     /// Centre a ring on a body's drawn disc, a little outside it. False if it is behind the camera.
-    bool PlaceRing(Image ring, Transform t, float scale, float sf)
+    /// `wellRadius` > 0 rings a gravity well of that world radius instead of the body's own disc
+    /// (measured sideways: the well is a flat disc, foreshortened top to bottom).
+    bool PlaceRing(Image ring, Transform t, float scale, float sf, float wellRadius = 0f)
     {
         Vector3 c = cam.WorldToScreenPoint(t.position);
         if (c.z <= 0f) return false;
-        float r = Mathf.Max(0.05f, t.lossyScale.x * 0.5f);
-        Vector3 top = cam.WorldToScreenPoint(t.position + cam.transform.up * r);
-        float screenR = Mathf.Abs(top.y - c.y);
+        float screenR;
+        if (wellRadius > 0f)
+        {
+            Vector3 side = cam.WorldToScreenPoint(t.position + cam.transform.right * wellRadius);
+            screenR = Vector2.Distance(side, c);
+        }
+        else
+        {
+            float r = Mathf.Max(0.05f, t.lossyScale.x * 0.5f);
+            Vector3 top = cam.WorldToScreenPoint(t.position + cam.transform.up * r);
+            screenR = Mathf.Abs(top.y - c.y);
+        }
         // A world that already fills the view needs no ring round it — it would only frame the screen.
         if (screenR > Screen.height * 0.35f) return false;
         float ringR = Mathf.Max(9f, screenR + Mathf.Max(4f, screenR * 0.18f)) * scale;

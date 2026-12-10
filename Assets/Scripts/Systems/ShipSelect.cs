@@ -44,6 +44,9 @@ public static class ShipSelect
     public static bool Click(Unit u, List<Unit> stack)
     {
         if (u == null) return false;
+        // In system view the map picker decides what a map click hit (MapPicker): a hull or token's own
+        // OnMouseDown arriving here is told "handled" so the picker's answer is the only one acted on.
+        if (MapPicker.Owns && !MapPicker.Dispatching) return true;
         if (Time.frameCount == handledFrame) return true;
         if (FleetMovementController.Instance != null && FleetMovementController.Instance.IsTargeting) return false;
         handledFrame = Time.frameCount;

@@ -57,6 +57,7 @@ public static class GameBootstrap
         Safe("ObjectLabelManager", () => ObjectLabelManager.Create(canvas.transform));
         Safe("NameplateManager", () => NameplateManager.Create());        // names over surveyed worlds and discovered systems
         Safe("ShipMarkers", () => ShipMarkers.Create());                  // a crisp, clickable marker for every ship too small to see
+        Safe("MapPicker", () => MapPickerDriver.Create());                // 2026-12-09: the one tiered map click/hover picker + "Local Gravity" label
         Safe("ShipHotkeys", () => ShipHotkeys.Create());                  // Tab / Shift+Tab cycle your ships, "." the next idle one
         Safe("SurveyShipBars", () => SurveyShipBars.Create());            // progress bars over surveying ships (+ Dev Ctrl+Shift+U)
         Safe("SurveyScanFx", () => SurveyScanFx.Create());                // scan rings and fans on worlds being surveyed

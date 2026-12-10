@@ -119,7 +119,12 @@ public class BoxSelectController : MonoBehaviour
         // A ship's screen-space marker counts as something to click, too: it has no collider, and a click
         // on one in open space must not read as a click on empty space and clear the selection it made.
         // With Ctrl held the press is the box's whatever is under it, so it never counts as "on" something.
-        startedOnCollider = !SwallowsClick && (Physics.Raycast(ray, out _, 5000f) || ShipMarkers.AnyUnderCursor());
+        // In system view "on something" is the map picker's answer (MapPicker), not a collider hit: the
+        // worlds' pick spheres are deliberately oversized, and a click in the empty space around a world
+        // at planet zoom must still read as empty space and clear the selection.
+        startedOnCollider = !SwallowsClick && (MapPicker.Owns
+            ? MapPicker.ClickWouldHitSomething()
+            : (Physics.Raycast(ray, out _, 5000f) || ShipMarkers.AnyUnderCursor()));
 
         ctrlPress = SwallowsClick;
         down = true; dragging = false; startScreen = Input.mousePosition;

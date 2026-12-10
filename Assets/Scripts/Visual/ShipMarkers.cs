@@ -161,11 +161,35 @@ public class ShipMarkers : MonoBehaviour
 
     float Scale => canvas != null ? Mathf.Max(1f, canvas.scaleFactor) : 1f;
 
+    // ---- what MapPicker reads (2026-12-09) ---------------------------------------------------------
+    // The central map picker decides every click and hover in system view; it reads last frame's drawn
+    // markers (items) and every on-screen hull (raws) from here rather than keeping its own copy.
+
+    /// Canvas pixels per marker unit, for the picker's pixel radii.
+    public float PickScale => Scale;
+    public int ItemCount => items.Count;
+    public void GetItem(int i, out Unit lead, out List<Unit> members, out Vector2 pos, out float alpha, out CelestialBody at)
+    {
+        var it = items[i];
+        lead = it.lead; members = it.members; pos = it.pos; alpha = it.alpha; at = it.at;
+    }
+    public int HullCount => raws.Count;
+    public void GetHull(int i, out Unit u, out Vector2 pos, out float hullPx, out float alpha, out bool inStack)
+    {
+        var r = raws[i];
+        u = r.u; pos = r.pos; hullPx = r.hullPx; alpha = r.alpha; inStack = r.used && r.alpha > 0.05f;
+    }
+
+    /// The single ship the picker has under the cursor (not a stack) — given an item this frame even if
+    /// its marker has faded, so its hover bracket and label still show.
+    Unit hoverUnit;
+
     // ---- clicks over open space ----------------------------------------------------------------
 
     void Update()
     {
         if (!Input.GetMouseButtonDown(0)) return;
+        if (MapPicker.Owns) return;   // the map picker resolves every system-view click (MapPickerDriver)
         if (BoxSelectController.SwallowsClick) return;   // Ctrl+drag box-select owns this press
         if (canvas == null || !canvas.enabled) return;
         if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
@@ -196,7 +220,11 @@ public class ShipMarkers : MonoBehaviour
         {
             foreach (var it in items) { it.members = null; itemPool.Add(it); }
             items.Clear();
+            // ...and the hulls, so the map picker never reads last session's screen positions.
+            foreach (var r in raws) rawPool.Add(r);
+            raws.Clear();
             hovered = null;
+            hoverUnit = null;
             return;
         }
 
@@ -205,6 +233,11 @@ public class ShipMarkers : MonoBehaviour
             float want = Mathf.Max(1, Mathf.RoundToInt(Screen.height / 1080f));
             if (!Mathf.Approximately(scaler.scaleFactor, want)) scaler.scaleFactor = want;
         }
+
+        // The picker's hover, read BEFORE this frame's rebuild (it reads last frame's complete lists).
+        hoverUnit = null;
+        if (MapPicker.Owns && MapPicker.UnderCursor(out var hp) && hp.kind == MapPickKind.Unit && hp.stack == null)
+            hoverUnit = hp.unit;
 
         Gather();
         Group();
@@ -343,7 +376,7 @@ public class ShipMarkers : MonoBehaviour
         {
             if (r.used) continue;
             bool sel = UnitSelection.IsSelected(r.u);
-            if (r.alpha <= 0.05f && !sel) continue;
+            if (r.alpha <= 0.05f && !sel && r.u != hoverUnit) continue;   // hovered: brackets only
             var it = NewItem();
             it.lead = r.u;
             it.pos = r.pos;
@@ -545,10 +578,21 @@ public class ShipMarkers : MonoBehaviour
     void UpdateHover()
     {
         hovered = null;
-        bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
-        if (!overUI && Pick(Input.mousePosition, out var hit))
-            foreach (var it in items)
-                if (it.lead == hit.unit && it.members == hit.stack) { hovered = it; break; }
+        if (MapPicker.Owns)
+        {
+            // The SAME answer a click would act on (MapPicker), so the bracket never promises a ship the
+            // click will not select. Stacks match by lead: their member lists are rebuilt every frame.
+            if (MapPicker.UnderCursor(out var mp) && mp.kind == MapPickKind.Unit)
+                foreach (var it in items)
+                    if (it.lead == mp.unit && (it.members == null) == (mp.stack == null)) { hovered = it; break; }
+        }
+        else
+        {
+            bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+            if (!overUI && Pick(Input.mousePosition, out var hit))
+                foreach (var it in items)
+                    if (it.lead == hit.unit && it.members == hit.stack) { hovered = it; break; }
+        }
 
         if (hovered == null)
         {

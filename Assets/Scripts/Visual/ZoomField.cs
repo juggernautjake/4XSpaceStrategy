@@ -7,9 +7,10 @@ using UnityEngine;
 // A flat disc around every PLANET (never a moon, never a belt rock), a little wider than its outermost
 // moon's orbit. It is three things at once, which is why it is one definition rather than three:
 //
-//   * THE CAMERA'S LOCK ZONE — zoom in on a point inside a field and the camera starts riding along
-//     with the planet (CameraController.TryAutoLock), so a world moving round its sun doesn't slide
-//     out of a close-up.
+//   * THE PLANET'S LOCAL GRAVITY — zoom in on a point inside a field and the camera starts riding along
+//     with the planet (CameraController, LOCAL GRAVITY), so a world moving round its sun doesn't slide
+//     out of a close-up. Moons have a smaller region of their own (LocalRadius). At solar-system zoom
+//     the field is also the planet's one click target (MapPicker).
 //   * THE PLANET'S ORBIT — every ship, station and moon inside it belongs in that planet's Orbit tab.
 //     Docked ships and stations already ride with the planet; this adds anything parked in the field.
 //   * WHERE NEW HULLS WAIT — a ship built at a planet's yard rolls out docked there, in its field, and
@@ -42,6 +43,34 @@ public static class ZoomFieldRules
         if (b == null) return 0f;
         float r = Mathf.Max(OrbitSafety.SystemReach(b) * ReachMargin, OrbitSafety.DiscRadius(b) * MinPlanetRadii);
         return r * Mathf.Clamp(b.zoomFieldScale <= 0f ? 1f : b.zoomFieldScale, 0.5f, 3f);
+    }
+
+    /// A moon's own local-gravity region reaches this many of its radii...
+    public const float MoonRegionRadii = 6f;
+
+    /// The radius of a body's LOCAL GRAVITY region (CameraController): a planet's is its whole field;
+    /// a moon's is a smaller disc of its own inside the parent's — six moon radii, but never more than
+    /// half the gap to its planet's surface, and never less than two radii. 0 for anything else (belt
+    /// rocks, stray bodies), which never captures the camera.
+    public static float LocalRadius(CelestialBody b)
+    {
+        if (b == null) return 0f;
+        if (IsHost(b)) return Radius(b);
+        var p = b.parentBody;
+        if (p == null) return 0f;
+        float disc = OrbitSafety.DiscRadius(b);
+        float orbit = b.orbitRadius;
+        float parentDisc = OrbitSafety.DiscRadius(p);
+        if (b.visualObject != null && p.visualObject != null)
+        {
+            // What is DRAWN, so the region matches the moon on screen.
+            disc = Mathf.Max(0.01f, b.visualObject.transform.lossyScale.x * 0.5f);
+            parentDisc = p.visualObject.transform.lossyScale.x * 0.5f;
+            Vector3 d = b.visualObject.transform.position - p.visualObject.transform.position;
+            orbit = Mathf.Sqrt(d.x * d.x + d.z * d.z);
+        }
+        float room = Mathf.Max(0f, orbit - parentDisc) * 0.5f;
+        return Mathf.Max(disc * 2f, Mathf.Min(disc * MoonRegionRadii, room));
     }
 
     public static Color ColorOf(CelestialBody b)
@@ -171,6 +200,7 @@ public class ZoomFieldRenderer : MonoBehaviour
             foreach (var b in want) if (!fields.ContainsKey(b)) fields[b] = Make();
         }
 
+        var lgPlanet = CameraController.LocalGravityPlanet;
         foreach (var kv in fields)
         {
             var b = kv.Key; var f = kv.Value;
@@ -188,6 +218,9 @@ public class ZoomFieldRenderer : MonoBehaviour
             int g = Mathf.Clamp(b.zoomFieldGrid, 0, ZoomFieldRules.GridNames.Length - 1);
             if (f.grid != g) { f.grid = g; f.mat.mainTexture = GridTexture(g); }
             Color c = ZoomFieldRules.ColorOf(b);
+            // The well the camera is riding (local gravity) is drawn brighter — the cheap, in-world half
+            // of the "Local Gravity" indicator (the HUD label is MapPickerDriver's).
+            if (b == lgPlanet) c.a = Mathf.Min(1f, c.a * 1.5f + 0.1f);
             f.mat.color = c;
             f.rim.startColor = f.rim.endColor = new Color(c.r, c.g, c.b, Mathf.Clamp01(c.a + 0.3f));
         }
