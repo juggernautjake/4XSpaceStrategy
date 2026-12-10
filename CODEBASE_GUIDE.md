@@ -1248,14 +1248,61 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   the 2D grid and the 3D model always agree), falling back to the def's kind / id text. Mirror symmetry (≥ 90 % of
   tiles mirror onto the same id) → mirrored decoration (`CellRng`, `MirrorSign`). Axes: +Z bow (canvas x), +X
   starboard (canvas y), 1 tile = 1 unit.
-- **Stage 1–2 `ShipSilhouette.Build(bp, style, S)`** → `ShipField`: ±1 occupancy sampled S×S per tile (S=2 hi/mid,
-  1 lo) + 1-tile margin; civ blur/jag/wobble; every painted cell keeps its centre; chamfer distance → deck height
-  `top = base(role) × heightScale + bulk × shape(d)` (swell / terraces / ridge); pockets are recessed wells.
-  `TopAt/FieldAt/DistAt` sample it. **`ShipHullMesher.MeshHull`**: marching squares (saddles split by centre
-  value, crossings shared by edge key) → deck, keel (−top × keelRatio), walls; faceted civs get per-triangle normals.
-  `GenMesh` (4 triangle lists = material slots; `Paint(slot, pal)`; `Tri` orients itself from vertex normals),
+- **Stage 1–2 (v3 hard-surface hull, Ship Design v3 P1)**: **`ShipHullLevels.Build(bp, style, detail)`** gives
+  exact per-cell levels on the square grid, with no blur or sampling. Each family is a deck slab (`top`/`bot`).
+  The superstructure steps up toward the middle: `+ style.step × min(4, depth − 1)`, where depth is an
+  8-connected BFS from the hull edge, so terraces come out as rectangles. A module system is one slab: edge
+  families take the system's minimum depth, the others its median. The keel is not a mirror of the deck:
+  spine −0.12, then −0.07 × min(3, depth − 1). Each exterior side gets a bevel width (`tw/bw`, scaled so the
+  straight wall is at least 0.05), and each convex corner is marked for a plan clip (`clip`).
+  **`HullFinish`** (`CivShipStyle.finish`): 1 Angular .30/.45 (top/keel bevel), 2 Smooth .45/.60,
+  3 Plated .22/.35, 4 Faceted .26/.40 with rise 1.5, 5 Organic .50/.60. Detail levels: 0 full; 1 one
+  segment, no clip; 2 no bevels (stepped blocks); 3 one flat slab (0.34/−0.30, thrusters 0.46/−0.40, no
+  keel steps). `ShipSilhouette.Build` wraps the levels in a `ShipField` (`TopAt/BotAt/FieldAt/DistAt/Bevel/
+  WallMid`, plus `shell` for the rounded finishes).
+  **The finishes are meshed two ways, so the races read differently at a glance:**
+  - **Angular (Terran) and Plated (Pyrothian)** use the crisp per-cell mesher, `ShipHullMesher.MeshHull`
+    (below).
+  - **Smooth (Aquarii), Organic (Sylvan) and Faceted (Cryithn)** use **`ShipHullShell`**
+    (`F.shell != null`; MeshHull and HullDetail hand over to it). It keeps the same flat deck levels but
+    smooths the outlines in plan:
+    - Diagonal staircases become 45° lines through the step midpoints.
+    - Hull corners are filleted: Smooth 0.85 convex / 0.35 concave, Organic 1.0 / 0.7, capped at half
+      of each edge. Deck and keel level outlines use at most 0.45 / 0.35.
+    - Faceted has no fillets; instead every convex corner is also cut at 45° (0.35).
+    - Organic adds a mirrored lattice-noise wobble of ±0.12.
+    - Corners touching an engine block stay almost square (≤ 0.2, no cut), because the bells sit there.
+  - Shell heights come from exact signed distances to those outlines (segments bucketed per cell).
+    Steps between levels rise in coves, measured only from the parts of a level's outline that are not
+    also the hull's: a smoothstep over [−0.4, +0.1] (Faceted: a straight chamfer). The hull edge is a
+    quarter ellipse (width rT/rB, at most 42 % of the thickness, Faceted: a chamfer) × the family factor
+    (engines 0.3, hangars and torpedo tubes 0.5).
+  - The shell is meshed on a sub-grid: 2 samples per cell at detail 0, 1 below. Detail 2–3 drop the edge
+    rounding, and detail 3 has no steps.
+  - Marching squares on the hull distance gives the outline (crossings refined by regula falsi; saddles
+    split by the centre value). The deck and keel shells share the crossings with a wall strip, so the
+    hull is closed by construction.
+  - Triangles are wound from geometry: decks up, keels down, walls out.
+  - Normals are analytic (one smooth surface from the deck over the edge into the wall); Faceted uses
+    face normals.
+  - Flat sub-cells merge into rectangles.
+  - `Detail` adds windows on straight walls (not Organic) and running lights snapped to the outline.
+    `Rib` draws Sylvan ribs.
+  **`ShipHullMesher.MeshHull(bp, F, m)`** (Angular / Plated) meshes the levels as follows:
+  - Deck and keel caps are run-merged (plain cells merge along x; bands merge as runs).
+  - Bevel corners are exact: the crease runs where the two drops are equal (`HullFinish.DropAt/DistAt`), and
+    the plan clip uses Sutherland–Hodgman. Valleys are L rings.
+  - Walls come from `SidePoly`: exactly h − max(neighbour, perpendicular drops), merged into strips.
+  - Clipped corners get plan-bevel faces. Normals are split at every chamfer.
+  - Watertight apart from sub-centimetre pinholes where Plated's keel corner clip meets the wall (≤ 0.1
+    total edge length per hull).
+  - UVs are explicit and grid-aligned at 0.25 per tile, so panel lines follow the tiles.
+  **`HullDetail`** adds window strips and running lights (red port, green starboard, white stern; palette
+  `ShipBlockPalette.NavRed/NavGreen/NavWhite` = 253–255).
+  `GenMesh` (5 triangle lists = material slots HULL/ACC/EMIS/MARK/**DARK** gunmetal; `uvKind` per vertex: box /
+  palette / explicit via `VertUv`; `Paint(slot, pal)`; `Tri` orients itself from vertex normals),
   `Rot3` (hand-written `Quaternion.Euler`, R = Ry·Rx·Rz), `Xf`, `GenPrim` (Box/Cyl/Disc/Sphere/Torus/EllipseRing/
-  Prism/Fin/Strut).
+  Prism/Fin/Strut/**Bell**: engine bell with outer, inner and glow throat).
 - **Stage 3/5 `ShipModuleKit`**: per SYSTEM, not per tile — a conformal housing ("plinth") over the system's row
   runs (continuous inside the system, 0.07 inset against other systems, 0.18 from the hull edge), heads on the
   primary + exterior tiles (turrets/barrels per variant, barrels stop inside their tile when the next is filled),
@@ -1263,19 +1310,39 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   when the system is compact (fill ≥ 0.6), cargo pods per row run, construction gantries, Survey Scopes (dish +
   feed horn, telescopes), FTL warp cores (blue core column, coils, field ring), bridge tower, hangar doors,
   radiators. Power conduits across reactor ↔ consumer edges; islands joined by struts (greedy nearest, biggest
-  first, twin boom when long). Decoration (`Decorate`) only on bare frame tiles, the rim and the keel; 2×2 bare
-  blocks get one civ structure. Outputs hardpoints (`ShipGenOut`: nozzles p/r/glow, guns p/dir/system group).
-- **Stage 6 `ShipModelGen.BuildData(bp, style)`** (pure — any thread): hi LOD with detail cuts until under budget
-  (decoration → filler → halved segments), mid (fine hull + simple modules → coarse hull → one block per system),
-  lo (flat S=1 extrusion + nozzle discs); pivot at the hi mesh's bounds centre. Budgets hi/mid/lo: Fighter/Bomber
+  first, twin boom when long). In v3:
+  - Plinths follow the bevels and deck heights (`SideInset`), and split their runs where the deck height changes.
+    On shell finishes, `Plate` draws a **`Pad`** instead of the grid plate: plan corners rounded (Faceted:
+    cut), a soft top edge (hi detail 0–1 only) and a skirt. A block taller than it is long (an engine row)
+    is laid in columns (`PlinthCols`) so it stays one pad.
+  - Thrusters are taller blocks with real `GenPrim.Bell` bells, a collar and a MARK ring at the exit.
+  - Hangar doors span the hull's thickness (top to keel).
+  - Decoration (`Decorate`): a 2×2 bare interior block at one height gets a civ deck house. Pyrothian and
+    Cryithn get rim pieces on the bevel (`F.WallMid`). Frame cells get **`ShipGreebleKit.Cell`** (vents,
+    hatches, sensor blisters, pipes; density = `CivShipStyle.greebleDensity`; Sylvan: wandering veins, one
+    in four glowing, and seed nodes; Aquarii: pods and glow beads; Cryithn: shards). Then **`Conduits`**
+    along the spine, a **`KeelRow`** of fittings under the hull (mostly in the DARK slot), and **`Ribs`**
+    (Sylvan: tubes that follow the rounded edge from deck to keel, every third cell).
+  Outputs hardpoints (`ShipGenOut`: nozzles p/r/glow, guns p/dir/system group).
+- **Stage 6 `ShipModelGen.BuildData(bp, style)`** (pure, runs on any thread). Each hull detail level is
+  meshed once and cached for the call (`Fd`/`HullOf`):
+  - **hi**: steps 0..4, keeping the first that fits the budget. Module detail is min(step, 3); hull detail is
+    0,0,0,1,2. `HullDetail` is added at every step.
+  - **mid**: hull detail 1 if it costs ≤ half the budget, else 2; then 2; then 3 (flat slab), each with simple
+    modules.
+  - **lo**: hull detail 2 if it costs ≤ 80 % of the budget, else 3, plus nozzle discs.
+  The pivot sits at the hi mesh's bounds centre. Budgets hi/mid/lo: Fighter/Bomber
   1500/600/150, Scout 2000/800/200, Corvette 3000/1200/250, MissileBoat/Gunship/Science/Construction/Cargo
   5000/2000/400, Destroyer 8000/3000/600, Cruiser 12000/4500/900, Battleship 16000/6000/1200, Dreadnought
   20000/8000/1600, Titan 24000/9000/2200 (unknown 8000/3000/600).
-- **Stage 7** (main thread): `ToMesh` (UInt32 indices past 65k verts, 4 submeshes; uvs box-projected 0.25/tile,
-  palette verts → their palette texel). `BaseMaterials(civ)`: URP/Lit (→ Simple Lit → Standard) hull (civ colour ×
-  a code-drawn 256² panel texture), accent, glow (emissive palette texture), marks (palette texture). Palette
+- **Stage 7** (main thread): `ToMesh` (UInt32 indices past 65k verts, one submesh per slot (5); uvs box-projected
+  or explicit at 0.25/tile, EMIS/MARK palette verts → their palette texel). `BaseMaterials(civ)`: URP/Lit (→ Simple
+  Lit → Standard) hull (civ colour × a code-drawn 256² panel texture covering 4×4 tiles, v3 patterns: Terran
+  plating, Aquarii long plates, Pyrothian slabs with rivets, Cryithn facets, Sylvan grain; `Plates` / `SStep`),
+  accent, glow (emissive palette texture), marks (palette texture), dark gunmetal (`GenDark_`). Palette
   (`ShipBlockPalette`): index = `ShipBlockStyle.index + 1` (MARK = the style's accent, glow = its emissive leaned
-  25 % to the civ glow), 0 = civ, 1 = warp blue; repainted when new styles appear. `HullMaterials.PrepareGenerated`:
+  25 % to the civ glow), 0 = civ, 1 = warp blue, 253–255 = running lights (never a style); repainted when new
+  styles appear. `RulesVersion` "4" (v3 hull), so every cached key changes. `HullMaterials.PrepareGenerated`:
   hull = shared owner-tinted copy (as `Prepare`), accent = livery primary (player) or civ accent leaned to the
   owner, glow/marks untouched. `ShipLOD.AttachMeshes(root, hi, mid, lo, mats)` builds the LOD group (same
   thresholds as imported hulls). `EntryFrom`: class size × clamp(√(tiles / hull interior), 0.85, 1.2), identity
@@ -1297,22 +1364,27 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   `UnitModelRenderer.ModelSourceLine(u)` = the Dev Mode line in the unit inspector ("Model: generated from <design>
   (gen:<hash>:<civ>:<rules>, built layout, <race> style)" or "Model: class art because …"). Catalogue hulls (rival
   garrisons `RivalFleets`, Dev Ctrl+Shift+E squadrons, orbital-structure ships) have no design and stay class art.
-  Setting: `Graphics.DesignedShipLooks` is reset to ON once (`Graphics.DesignedShipLooks.v2` marker) so an old "off"
-  can't keep class art; the Sandbox "Ship looks" row is the same setting.
+  Setting: `Graphics.DesignedShipLooks` is reset to ON once (`Graphics.DesignedShipLooks.v3` marker since the v3
+  hull; was `.v2`) so an old "off" can't keep class art; the Sandbox "Ship looks" row is the same setting.
 - **Designed-ship thumbnails** (`ShipThumbnails.DesignKey(u)` / `DesignKey(design, type)` / `GetDesign`): a second slot set
   keyed by the `ShipModelCache` key, rendered by the same runner from the cached meshes (`MakeDesign`); the class
   thumbnail stands in while it renders. `Icon(parent, Unit)`, `Bind(img, Unit)` and `FollowDesign(img, u)` follow the
   ship (re-keyed on a refit — `ShipThumbView` compares the layout string reference, no per-frame allocation);
   `Icon(parent, ShipDesign, type, …)` = the shipyard's design cards. Galaxy tokens are only for units without a model.
 - **`UnitModelRenderer.Build`** uses it when `ShipModelGen.Generated && u.FromDesign`. `CivShipStyle` (per-civ
-  numbers; optional `Resources/ship-styles.json` overrides). `ProceduralShips` is now only a shim.
+  numbers; optional `Resources/ship-styles.json` overrides). The v3 hull reads `step`, `finish` and `greebleDensity`
+  from it. The older field-shape fields (profile, steps, blur, jag, wobble, bias, bulk, falloff,
+  keelRatio, rim, heightScale, flat) are kept for JSON compatibility but are no longer used. `ProceduralShips` is now only a shim.
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
   double-click reset, "Hardpoints" overlay; Escape returns to Design (`SwallowsEscape`, checked by EscapeMenu).
   Everything released on close.
 - **Offline preview**: a Python mirror of the pipeline (scratchpad `preview/shipgen.py`, `preview.py`) renders
-  sheets of test layouts × civs — not part of the build.
+  sheets of test layouts × civs — not part of the build. For v3 the real `ShipModelGen/*.cs` (blueprint, levels,
+  mesher, module kit, greebles, BuildData) was compiled with Roslyn (NuGet `Microsoft.Net.Compilers.Toolset`, on the
+  .NET 8 runtime) against a small UnityEngine stub (Vector2/3, Color, Mathf). The harness exported the standard
+  designs' meshes for rendering and triangle counts. It lives in the scratchpad and is not part of the build.
 
 ### AssetIntegration.cs
 - **`ApplyPlanetDetail(material, type)`** — auto-applies optional CC0 detail/normal maps from

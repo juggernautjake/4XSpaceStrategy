@@ -9,13 +9,17 @@ using UnityEngine.Rendering;
 // A designed ship (Unit.FromDesign) is drawn from its OWN layout, in its civilization's style:
 //
 //   stage 0  ShipBlueprint.From      design → plain arrays (main thread: reads ShipDesign/ShipComponents)
-//   stage 1  ShipSilhouette          supersampled occupancy field, civ smoothing/jag/wobble
-//   stage 2  ShipHullMesher          marching-squares deck + keel + walls over the height field
+//   stage 1  ShipHullLevels          exact per-cell deck / keel heights, steps, bevel widths (v3)
+//            ShipSilhouette          → ShipField: TopAt / BotAt / DistAt for the module kit
+//   stage 2  ShipHullMesher          hard-surface hull: flat decks, bevel bands, creased corners,
+//                                    walls, plan-cut corners; + windows and running lights (hi)
+//            ShipHullShell           the same levels for Smooth / Organic / Faceted: smoothed outlines
+//                                    (fillets, 45° cuts, Organic wobble), coved steps, rounded edges
 //   stage 3  ShipModuleKit           system-merged modules, conduits, island struts (+ hardpoints)
 //   stage 4  (in the blueprint)      mirror symmetry: mirrored designs get mirrored decoration
-//   stage 5  ShipModuleKit.Decorate  civ decoration on bare hull, rim and keel only
+//   stage 5  ShipModuleKit.Decorate  civ decoration (+ ShipGreebleKit) on bare hull, rim and keel only
 //   stage 6  BuildData               LODs against the triangle budget, pivot at the visual centre
-//   stage 7  ToMesh / materials      main thread: Mesh upload (UInt32 past 65k verts), 4 material slots
+//   stage 7  ToMesh / materials      main thread: Mesh upload (UInt32 past 65k verts), 5 material slots
 //
 // Stages 1–6 are pure C# over arrays (BuildData), so the designer's View 3D runs them on a worker
 // thread and M4 can move the map's builds there too. ShipModelCache keeps the finished meshes per
@@ -28,7 +32,8 @@ using UnityEngine.Rendering;
 // MATERIAL SLOTS (submesh order): 0 hull (civ hull colour × a code-drawn panel texture, owner tint),
 // 1 accent (livery primary on the player's ships, else the civ accent leaned toward the owner), 2 glow
 // (each block's ShipBlockStyle glow leaned toward the civ glow, emissive), 3 marks (each block's
-// ShipBlockStyle accent — the 2D grid's colours — not glowing). See HullMaterials.PrepareGenerated.
+// ShipBlockStyle accent — the 2D grid's colours — not glowing), 4 dark (gunmetal: engine bells,
+// greeble machinery; v3). See HullMaterials.PrepareGenerated (it retints slots 0 and 1 only).
 // ============================================================================================
 
 /// The colours the generated models share with the 2D designer grid. Every component's style
@@ -40,14 +45,17 @@ using UnityEngine.Rendering;
 public static class ShipBlockPalette
 {
     public const int Race = 0, Warp = 1, Width = 256;
+    /// Running lights (v3 hull detail): the last three texels, never a block style.
+    public const int NavRed = 253, NavGreen = 254, NavWhite = 255;
     public static readonly Color WarpBlue = new Color(0.45f, 0.72f, 1f);
+    static readonly Color NavRedC = new Color(1f, 0.12f, 0.08f), NavGreenC = new Color(0.1f, 1f, 0.25f), NavWhiteC = new Color(1f, 1f, 0.95f);
 
     /// Palette index of a block style (any thread: ShipBlockStyle locks).
     public static int Of(ShipBlockStyle st)
     {
         if (st == null || st.index <= 0) return Race;
         int i = st.index + 1;
-        return i < Width ? i : Race;
+        return i < NavRed ? i : Race;
     }
 
     /// The colour at palette index i for a civ: the MARK (painted) or the glow version.
@@ -55,6 +63,9 @@ public static class ShipBlockPalette
     {
         if (i == Race) return glow ? civ.emissive : civ.accent;
         if (i == Warp) return glow ? WarpBlue : Color.Lerp(WarpBlue, Color.white, 0.3f);
+        if (i == NavRed) return glow ? NavRedC : NavRedC * 0.8f;
+        if (i == NavGreen) return glow ? NavGreenC : NavGreenC * 0.8f;
+        if (i == NavWhite) return glow ? NavWhiteC : NavWhiteC * 0.9f;
         var st = ShipBlockStyle.ByIndex(i - 1);
         if (st == null) return glow ? civ.emissive : civ.accent;
         return glow ? Color.Lerp((Color)st.emissive, civ.emissive, 0.25f) : (Color)st.accent;
@@ -86,11 +97,12 @@ public sealed class ShipGenResult
 public static class ShipModelGen
 {
     /// Bump when the generator's output changes, so cached models are rebuilt.
-    public const string RulesVersion = "3";
+    public const string RulesVersion = "4";
     const string PrefKey = "Graphics.DesignedShipLooks";
-    /// Set once the old preference has been reset to on (2026-12-10): a "class art" choice saved while the
-    /// generator was new (testing the fallback) must not keep every built ship on class art for good.
-    const string PrefMigratedKey = "Graphics.DesignedShipLooks.v2";
+    /// Set once the old preference has been reset to on: a "class art" choice saved while the generator
+    /// was new (testing the fallback) must not keep every built ship on class art for good. Bumped to
+    /// .v3 with the v3 hard-surface hull (2026-12-10), so everyone sees the new ships once.
+    const string PrefMigratedKey = "Graphics.DesignedShipLooks.v3";
 
     static int generatedPref = -1;
 
@@ -150,24 +162,36 @@ public static class ShipModelGen
         if (bp == null || st == null || bp.tiles <= 0) return null;
         Budget(bp.hull, out int bh, out int bm, out int bl);
 
-        var F2 = ShipSilhouette.Build(bp, st, 2);
-        var hull = new GenMesh();
-        ShipHullMesher.MeshHull(bp, F2, st, hull);
+        // Hull detail levels (ShipHullLevels): 0 full bevels, 1 one segment, 2 stepped blocks, 3 flat slab.
+        var fields = new ShipField[4];
+        var hulls = new GenMesh[4];
+        ShipField Fd(int dl) => fields[dl] ?? (fields[dl] = ShipSilhouette.Build(bp, st, dl));
+        GenMesh HullOf(int dl)
+        {
+            if (hulls[dl] != null) return hulls[dl];
+            var hm = new GenMesh();
+            ShipHullMesher.MeshHull(bp, Fd(dl), hm);
+            return hulls[dl] = hm;
+        }
 
+        // hi: the modules simplify first (detail 0..3), the hull keeps its bevels as long as it can.
         GenMesh hi = null, hiBody = null;
         ShipGenOut outHp = null;
-        for (int detail = 0; detail < 4; detail++)
+        for (int step = 0; step < 5; step++)
         {
+            int detail = Mathf.Min(step, 3), hd = step < 3 ? 0 : step - 2;
+            var F = Fd(hd);
             var m = new GenMesh();
-            m.Append(hull);
+            m.Append(HullOf(hd));
+            ShipHullMesher.HullDetail(bp, F, m);
             // wantParts: turret heads/barrels, dishes and hangar doors go into meshes of their own
             // (ShipParts.cs); `merged` puts them back for the one-mesh hi and the budget check.
             var o = new ShipGenOut { wantParts = true };
             var th = new float[bp.systems.Count];
-            ShipModuleKit.EmitModules(bp, F2, st, m, o, 0, detail, th);
-            ShipModuleKit.PowerLinks(bp, F2, m, th, 0);
-            ShipModuleKit.Struts(bp, F2, m, 0);
-            if (detail == 0) ShipModuleKit.Decorate(bp, F2, st, m);
+            ShipModuleKit.EmitModules(bp, F, st, m, o, 0, detail, th);
+            ShipModuleKit.PowerLinks(bp, F, m, th, 0);
+            ShipModuleKit.Struts(bp, F, m, 0);
+            if (detail == 0) ShipModuleKit.Decorate(bp, F, st, m);
             var merged = m;
             if (o.parts.Count > 0)
             {
@@ -179,23 +203,23 @@ public static class ShipModelGen
             if (merged.TriCount <= bh) break;
         }
 
-        var F1 = ShipSilhouette.Build(bp, st, 1);
+        // mid: one-segment bevels when they fit in half the budget, else stepped blocks; then the plainest.
         GenMesh mid = null;
-        for (int attempt = 0; attempt < 3; attempt++)   // fine hull + simple modules, coarse hull + simple, coarse + plainest
+        for (int attempt = 0; attempt < 3; attempt++)
         {
+            int hd = attempt == 0 ? (HullOf(1).TriCount <= bm * 0.5f ? 1 : 2) : attempt == 1 ? 2 : 3;
+            var Fm = Fd(hd);
             var mm = new GenMesh();
-            bool coarse = attempt > 0 || hull.TriCount > bm * 0.5f;
-            var Fm = coarse ? F1 : F2;
-            if (coarse) ShipHullMesher.MeshHull(bp, F1, st, mm);
-            else mm.Append(hull);
+            mm.Append(HullOf(hd));
             ShipModuleKit.EmitModules(bp, Fm, st, mm, new ShipGenOut(), attempt == 2 ? 2 : 1, 3, new float[bp.systems.Count]);
             ShipModuleKit.Struts(bp, Fm, mm, 1);
             mid = mm;
             if (mm.TriCount <= bm) break;
         }
 
+        // lo: the stepped block hull when it fits, else one flat slab per cell; engine glow discs.
         var lo = new GenMesh();
-        ShipHullMesher.MeshHull(bp, F1, st, lo, st.rim + 0.25f);
+        lo.Append(HullOf(HullOf(2).TriCount <= bl * 0.8f ? 2 : 3));
         for (int i = 0; i < outHp.nozzleP.Count; i++)
             GenPrim.Disc(lo, new Xf(outHp.nozzleP[i], new Vector3(0f, 180f, 0f)), outHp.nozzleR[i], 0f, 4, GenMesh.Paint(GenMesh.Emis, GenMesh.Race), 1f);
 
@@ -225,17 +249,20 @@ public static class ShipModelGen
         };
     }
 
-    /// Recentre, resolve uvs (box projection at 0.25 per tile; palette verts → their palette texel).
+    /// Recentre, resolve uvs (explicit hull uvs kept; palette verts → their palette texel; the rest box-
+    /// projected at 0.25 per tile).
     static GenMeshData Pack(GenMesh m, Vector3 centre)
     {
         int n = m.v.Count;
-        var d = new GenMeshData { v = new Vector3[n], n = new Vector3[n], uv = new Vector2[n], tris = new int[4][] };
+        var d = new GenMeshData { v = new Vector3[n], n = new Vector3[n], uv = new Vector2[n], tris = new int[GenMesh.Slots][] };
         for (int i = 0; i < n; i++)
         {
             Vector3 p = m.v[i] - centre, nr = m.n[i];
             d.v[i] = p; d.n[i] = nr;
             Vector2 u = m.uv[i];
-            if (u.x < 0f) d.uv[i] = new Vector2((u.y + 0.5f) / ShipBlockPalette.Width, 0.5f);
+            byte kind = i < m.uvKind.Count ? m.uvKind[i] : GenMesh.UvBox;
+            if (kind == GenMesh.UvPalette) d.uv[i] = new Vector2((u.y + 0.5f) / ShipBlockPalette.Width, 0.5f);
+            else if (kind == GenMesh.UvExplicit) d.uv[i] = u;
             else
             {
                 float ax = Mathf.Abs(nr.x), ay = Mathf.Abs(nr.y), az = Mathf.Abs(nr.z);
@@ -244,7 +271,7 @@ public static class ShipModelGen
                 else d.uv[i] = new Vector2(p.x, p.y) * 0.25f;
             }
         }
-        for (int k = 0; k < 4; k++) d.tris[k] = m.tris[k].ToArray();
+        for (int k = 0; k < GenMesh.Slots; k++) d.tris[k] = m.tris[k].ToArray();
         d.TriCount = m.TriCount;
         return d;
     }
@@ -258,8 +285,8 @@ public static class ShipModelGen
         mesh.SetVertices(d.v);
         mesh.SetNormals(d.n);
         mesh.SetUVs(0, d.uv);
-        mesh.subMeshCount = 4;
-        for (int k = 0; k < 4; k++) mesh.SetTriangles(d.tris[k], k, false);
+        mesh.subMeshCount = d.tris.Length;
+        for (int k = 0; k < d.tris.Length; k++) mesh.SetTriangles(d.tris[k], k, false);
         mesh.RecalculateBounds();
         return mesh;
     }
@@ -285,14 +312,14 @@ public static class ShipModelGen
         return s;
     }
 
-    /// The four shared base materials of a civ (hull, accent, glow, marks). Never destroyed: five civs ×
-    /// four materials, made once. HullMaterials.PrepareGenerated makes the tinted / liveried copies.
+    /// The five shared base materials of a civ (hull, accent, glow, marks, dark gunmetal). Never destroyed:
+    /// five civs × five materials, made once. HullMaterials.PrepareGenerated makes the tinted / liveried copies.
     public static Material[] BaseMaterials(int civ)
     {
         civ = Mathf.Clamp(civ, 0, 4);
         if (civMats == null) { civMats = new Material[5][]; panelTex = new Texture2D[5]; markTex = new Texture2D[5]; glowTex = new Texture2D[5]; }
         var have = civMats[civ];
-        if (have != null && have[0] != null && have[1] != null && have[2] != null && have[3] != null)
+        if (have != null && have.Length == GenMesh.Slots && have[0] != null && have[1] != null && have[2] != null && have[3] != null && have[4] != null)
         {
             RefreshPalettes();
             return have;
@@ -316,19 +343,21 @@ public static class ShipModelGen
             glowM.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
         }
         var markM = Make(sh, "GenMarks_" + st.name, Color.white, markTex[civ], 0.5f, 0.1f);
-        civMats[civ] = new[] { hullM, accM, glowM, markM };
+        var darkM = Make(sh, "GenDark_" + st.name, DarkMetal, null, 0.55f, 0.7f);
+        civMats[civ] = new[] { hullM, accM, glowM, markM, darkM };
         paletteStyles = -1;
         RefreshPalettes();
         return civMats[civ];
     }
 
     static int paletteStyles = -1;
+    static readonly Color DarkMetal = new Color(0.17f, 0.18f, 0.20f);
 
     /// Repaint the palette textures when block styles have been added since they were drawn.
     static void RefreshPalettes()
     {
         int count = 0;
-        while (count < ShipBlockPalette.Width - 2 && ShipBlockStyle.ByIndex(count + 1) != null) count++;
+        while (count < ShipBlockPalette.NavRed - 2 && ShipBlockStyle.ByIndex(count + 1) != null) count++;
         if (count == paletteStyles) return;
         paletteStyles = count;
         for (int civ = 0; civ < 5; civ++)
@@ -367,8 +396,8 @@ public static class ShipModelGen
         return t;
     }
 
-    /// A 256² panel pattern per civ (values 0.72–1, multiplied into the hull colour): 0 Terran plating,
-    /// 1 Aquarii scales, 2 Pyrothian cracked slag, 3 Cryithn diamond facets, 4 Sylvan grain.
+    /// A 256² panel pattern per civ covering 4 × 4 tiles (values 0.6–1, multiplied into the hull colour;
+    /// see PanelValue): 0 Terran plating, 1 Aquarii plates, 2 Pyrothian slabs, 3 Cryithn facets, 4 Sylvan grain.
     static Texture2D PanelTexture(int pattern, string civName) => PanelTexture(pattern, civName, 0);
 
     /// The panel pattern, optionally BURNT (level 1..3: ShipCombatFx's scorch, via a MaterialPropertyBlock
@@ -438,50 +467,97 @@ public static class ShipModelGen
         return made;
     }
 
-    /// One texel of the civ panel pattern (0.72–1): 0 Terran plating, 1 Aquarii scales, 2 Pyrothian
-    /// cracked slag, 3 Cryithn diamond facets, 4 Sylvan grain.
+    /// One texel of the civ panel pattern (0.6–1, × the hull colour). v3: the 256² texture covers 4 × 4 tiles
+    /// (hull uvs are grid-aligned at 0.25 per tile), so plate seams fall on cell edges: 0 Terran 1-tile
+    /// plates, staggered rows, every third split, rivet rows; 1 Aquarii long soft plates, faint scales;
+    /// 2 Pyrothian heavy half-tile slabs, deep seams, rivets, slag cracks; 3 Cryithn diamond facets on a
+    /// faint grid; 4 Sylvan grain over faint 2-tile plates. Every plate gets its own tone.
     static float PanelValue(int pattern, float u, float v)
     {
-        float n1 = ShipGenHash.ValueNoise(0x51u, u * 16f, v * 16f) * 0.5f + 0.5f;
+        float U = u * 4f, V = v * 4f;
+        float n1 = ShipGenHash.ValueNoise(0x51u, u * 32f, v * 32f) * 0.5f + 0.5f;
         float val;
         switch (pattern)
         {
             case 1:
             {
-                float cu = u * 8f, cv = v * 8f + ((int)(u * 8f) % 2) * 0.5f;
-                float fu = cu - Mathf.Floor(cu) - 0.5f, fv = cv - Mathf.Floor(cv) - 0.5f;
-                float r = Mathf.Sqrt(fu * fu + fv * fv);
-                val = 0.84f + 0.14f * Mathf.Clamp01(1f - r * 1.6f) + n1 * 0.04f;
+                Plates(U, V, 1f, 2f, 0.5f, 0f, out float d, out float hs, out _, out _);
+                float su = U * 3f, fu = su - Mathf.Floor(su) - 0.5f;
+                float fv = V * 3f + (Mathf.FloorToInt(su) % 2) * 0.5f, gv = fv - Mathf.Floor(fv) - 0.5f;
+                float sc = Mathf.Max(0f, 1f - Mathf.Sqrt(fu * fu + gv * gv) * 1.8f);
+                val = 0.9f + (hs - 0.5f) * 0.04f + sc * 0.04f + n1 * 0.03f;
+                val *= 1f - 0.12f * (1f - SStep(0f, 0.05f, d));
                 break;
             }
             case 2:
             {
-                float c1 = Mathf.Abs(ShipGenHash.ValueNoise(0x77u, u * 10f, v * 10f));
-                val = c1 < 0.05f ? 0.72f : 0.88f + n1 * 0.1f;
+                Plates(U, V, 0.5f, 1f, 0.5f, 0.25f, out float d, out float hs, out _, out float ey);
+                val = 0.86f + (hs - 0.5f) * 0.09f + n1 * 0.06f;
+                val *= 1f - 0.36f * (1f - SStep(0.012f, 0.035f, d));
+                float ru = U * 8f - Mathf.Floor(U * 8f);
+                if (ey > 0.05f && ey < 0.085f && Mathf.Abs(ru - 0.5f) < 0.12f) val *= 0.86f;
+                if (Mathf.Abs(ShipGenHash.ValueNoise(0x77u, u * 10f, v * 10f)) < 0.03f) val *= 0.85f;
                 break;
             }
             case 3:
             {
-                float a1 = (u + v) * 8f, a2 = (u - v) * 8f;
+                float a1 = (U + V) * 2f, a2 = (U - V) * 2f;
                 float d1 = Mathf.Abs(a1 - Mathf.Round(a1)), d2 = Mathf.Abs(a2 - Mathf.Round(a2));
-                val = Mathf.Min(d1, d2) < 0.03f ? 0.8f : 0.94f + n1 * 0.05f;
+                Plates(U, V, 1f, 1f, 0f, 0f, out float d, out _, out _, out _);
+                val = 0.93f + n1 * 0.04f + (Mathf.FloorToInt(a1) % 2 == 0 ? 0.02f : -0.01f);
+                if (Mathf.Min(d1, d2) < 0.02f) val *= 0.9f;
+                val *= 1f - 0.08f * (1f - SStep(0f, 0.03f, d));
                 break;
             }
             case 4:
             {
-                float g = Mathf.Sin((v * 40f + ShipGenHash.ValueNoise(0x99u, u * 4f, v * 2f) * 3f) * Mathf.PI);
-                val = 0.86f + g * 0.06f + n1 * 0.05f;
+                float g = Mathf.Sin((V * 10f + ShipGenHash.ValueNoise(0x99u, u * 4f, v * 2f) * 3f) * Mathf.PI);
+                Plates(U, V, 1f, 2f, 0.5f, 0f, out float d, out float hs, out _, out _);
+                val = 0.88f + g * 0.05f + n1 * 0.05f + (hs - 0.5f) * 0.04f;
+                val *= 1f - 0.1f * (1f - SStep(0f, 0.04f, d));
                 break;
             }
             default:
             {
-                float pu = u * 4f, pv = v * 8f + ((int)(u * 4f) % 2) * 0.5f;
-                float eu = Mathf.Abs(pu - Mathf.Round(pu)), ev = Mathf.Abs(pv - Mathf.Round(pv));
-                val = Mathf.Min(eu, ev * 0.5f) < 0.012f ? 0.74f : 0.9f + n1 * 0.08f;
+                Plates(U, V, 1f, 1f, 0.5f, 0.33f, out float d, out float hs, out _, out float ey);
+                val = 0.9f + (hs - 0.5f) * 0.07f + n1 * 0.05f;
+                val *= 1f - 0.28f * (1f - SStep(0.006f, 0.026f, d));
+                float ru = U * 8f - Mathf.Floor(U * 8f);
+                if (ey > 0.045f && ey < 0.07f && Mathf.Abs(ru - 0.5f) < 0.09f) val *= 0.9f;      // rivet rows
                 break;
             }
         }
-        return val;
+        return Mathf.Clamp(val, 0.6f, 1f);
+    }
+
+    static float SStep(float a, float b, float x)
+    {
+        float t = Mathf.Clamp01((x - a) / (b - a));
+        return t * t * (3f - 2f * t);
+    }
+
+    /// Plate layout in tile coords (U, V in 0..4): rows `rowH` tall, plates `plateW` long, odd rows shifted
+    /// by `stagger` plates, a plate whose hash is below `split` cut in two. The column hash wraps at the
+    /// texture's period, so the pattern tiles. d = distance to the nearest seam, hs = the plate's tone 0..1,
+    /// ex / ey = distance to the nearest vertical / horizontal seam.
+    static void Plates(float U, float V, float rowH, float plateW, float stagger, float split, out float d, out float hs, out float ex, out float ey)
+    {
+        int r = Mathf.FloorToInt(V / rowH);
+        float X = U / plateW + (((r % 2) + 2) % 2) * stagger;
+        int c = Mathf.FloorToInt(X);
+        float fx = X - c;
+        int P = Mathf.Max(1, Mathf.RoundToInt(4f / plateW)), cm = ((c % P) + P) % P;
+        hs = (ShipGenHash.Hash3(0x9Au, cm, r & 7) & 0xFFFF) / 65535f;
+        ex = Mathf.Min(fx, 1f - fx) * plateW;
+        if (hs < split)
+        {
+            int half = fx < 0.5f ? 0 : 1;
+            ex = Mathf.Min(ex, Mathf.Abs(fx - 0.5f) * plateW);
+            hs = (ShipGenHash.Hash3(0x9Bu, cm * 2 + half, r & 7) & 0xFFFF) / 65535f;
+        }
+        float fy = V / rowH - r;
+        ey = Mathf.Min(fy, 1f - fy) * rowH;
+        d = Mathf.Min(ex, ey);
     }
 
     // ---- placement --------------------------------------------------------------------------------

@@ -5,30 +5,45 @@ using UnityEngine;
 // SHIP HULL MESHER — stage 2's mesh, plus the mesh buffer and primitives every later stage shares.
 // Pure C#: Vector3/Mathf are plain structs and math, no Unity objects, so this can run on a worker.
 //
-// GenMesh — vertex/normal/uv lists and FOUR triangle lists, one per material slot:
-//     0 HULL   civ hull colour × panel texture (uv box-projected at the end, 0.25 per tile)
+// GenMesh — vertex/normal/uv lists and FIVE triangle lists, one per material slot:
+//     0 HULL   civ hull colour × panel texture (uv: explicit grid-aligned on hull faces, else box-
+//              projected at the end, 0.25 per tile)
 //     1 ACCENT livery / civ accent
 //     2 EMIS   glowing palette colours (block hue leaned toward the civ glow)   — emissive material
 //     3 MARK   painted palette colours (the 2D block art's family hue), not glowing
-// A paint value is slot | palette << 4 (ShipBlockPalette index, 16 = the civ's own glow). Vertices
-// written under a palette slot get uv = (−1, index); ToMesh swaps that for the palette texel.
+//     4 DARK   gunmetal (engine bells, barrels, greeble machinery) — v3, 2026-12-10
+// A paint value is slot | palette << 4 (ShipBlockPalette index, 0 = the civ's own glow). Vertices
+// written under a palette slot (EMIS / MARK) get uv = (−1, index); ToMesh swaps that for the palette
+// texel. VertUv writes an explicit uv (the hull's panel layout, so plate seams sit on cell edges).
 // Tri() orients each triangle from its vertex normals (Unity front face = Cross(b − a, c − a)), so a
 // recipe never has to think about winding.
 //
-// MeshHull — marching squares over ShipField: a deck at the height field, a keel mirrored below
-// (−top × keelRatio), and straight side walls between rim and −rim × keel along the iso line.
-// Crossings are shared by grid-edge key, so the outline is watertight; flat civs get per-triangle
-// normals (facets), the rest smooth area-weighted normals.
+// MeshHull (v3 hard surface, docs/ship-design-v3.md §1) — from ShipHullLevels' exact per-cell heights:
+// each cell's deck and keel is a flat region, bevel bands along its bevelled sides (the finish's
+// profile; smooth finishes carry profile normals), and corner patches where two bands meet (split
+// along the crease where their drops are equal) or valley rings where only the diagonal drops; then a
+// wall on every cell side between the two surfaces that meet there (space: the cell's own keel to its
+// deck; a neighbour: wherever one deck stands above the other or one keel hangs below). Every face
+// has its own normals (hard edges) and grid-aligned uvs. Straight runs (bands, flats, constant walls)
+// are merged across cells. Watertight at shared vertices (T-junctions remain where runs merge).
+// HullDetail adds lit windows on tall step walls and port / starboard / stern running lights.
+// Smooth / Organic / Faceted hulls (F.shell != null) are meshed by ShipHullShell instead: the same
+// levels with smoothed outlines, rounded edges and coved steps.
 // ============================================================================================
 public sealed class GenMesh
 {
-    public const int Hull = 0, Accent = 1, Emis = 2, Mark = 3;
+    public const int Hull = 0, Accent = 1, Emis = 2, Mark = 3, Dark = 4;
+    /// Material slots (submeshes) per generated mesh.
+    public const int Slots = 5;
     public const int Race = ShipBlockPalette.Race;
+    /// uvKind per vertex: box-projected at Pack, a palette texel (uv = (−1, index)), or explicit.
+    public const byte UvBox = 0, UvPalette = 1, UvExplicit = 2;
 
     public readonly List<Vector3> v = new List<Vector3>();
     public readonly List<Vector3> n = new List<Vector3>();
     public readonly List<Vector2> uv = new List<Vector2>();
-    public readonly List<int>[] tris = { new List<int>(), new List<int>(), new List<int>(), new List<int>() };
+    public readonly List<byte> uvKind = new List<byte>();
+    public readonly List<int>[] tris = { new List<int>(), new List<int>(), new List<int>(), new List<int>(), new List<int>() };
     int curPal = -1;
 
     public static int Paint(int slot, int pal) => slot | (pal << 4);
@@ -37,14 +52,24 @@ public sealed class GenMesh
     public int Use(int paint)
     {
         int slot = paint & 15;
-        curPal = slot >= Emis ? (paint >> 4) : -1;
+        curPal = slot == Emis || slot == Mark ? (paint >> 4) : -1;
         return slot;
     }
 
     public int Vert(Vector3 p, Vector3 nrm)
     {
         v.Add(p); n.Add(nrm);
-        uv.Add(curPal >= 0 ? new Vector2(-1f, curPal) : Vector2.zero);
+        if (curPal >= 0) { uv.Add(new Vector2(-1f, curPal)); uvKind.Add(UvPalette); }
+        else { uv.Add(Vector2.zero); uvKind.Add(UvBox); }
+        return v.Count - 1;
+    }
+
+    /// A vertex with an explicit uv (hull faces: the grid-aligned panel layout). Under a palette slot
+    /// the palette texel still wins.
+    public int VertUv(Vector3 p, Vector3 nrm, Vector2 uv0)
+    {
+        if (curPal >= 0) return Vert(p, nrm);
+        v.Add(p); n.Add(nrm); uv.Add(uv0); uvKind.Add(UvExplicit);
         return v.Count - 1;
     }
 
@@ -53,19 +78,19 @@ public sealed class GenMesh
         Vector3 pa = v[a];
         Vector3 fn = Vector3.Cross(v[b] - pa, v[c] - pa);
         Vector3 want = n[a] + n[b] + n[c];
-        var list = tris[slot & 3];
+        var list = tris[slot >= 0 && slot < Slots ? slot : Hull];
         list.Add(a);
         if (Vector3.Dot(fn, want) < 0f) { list.Add(c); list.Add(b); }
         else { list.Add(b); list.Add(c); }
     }
 
-    public int TriCount => (tris[0].Count + tris[1].Count + tris[2].Count + tris[3].Count) / 3;
+    public int TriCount => (tris[0].Count + tris[1].Count + tris[2].Count + tris[3].Count + tris[4].Count) / 3;
 
     public void Append(GenMesh o)
     {
         int b0 = v.Count;
-        v.AddRange(o.v); n.AddRange(o.n); uv.AddRange(o.uv);
-        for (int k = 0; k < 4; k++)
+        v.AddRange(o.v); n.AddRange(o.n); uv.AddRange(o.uv); uvKind.AddRange(o.uvKind);
+        for (int k = 0; k < Slots; k++)
         {
             var src = o.tris[k];
             var dst = tris[k];
@@ -337,175 +362,639 @@ public static class GenPrim
         float pitch = -Mathf.Asin(Mathf.Clamp(d.y / ln, -1f, 1f)) * Mathf.Rad2Deg;
         Cyl(m, new Xf(a, new Vector3(pitch, yaw, 0f)), r, r, ln, seg, paint, false, false);
     }
+
+    /// An engine bell along local +Z: throat radius r0 at z = 0 flaring to r1 at z = ln, r(t) = r0 +
+    /// (r1 − r0)·√t (rings at t = 0, 0.3, 1). Outer skin in `outer`, an inner skin (wall 8% of r1, facing
+    /// in) in `inner`, the lip ring between them, and a glow disc down the throat in `glow`.
+    public static void Bell(GenMesh m, Xf xf, float r0, float r1, float ln, int seg, int outer, int inner, int glow)
+    {
+        float wall = r1 * 0.08f;
+        for (int skin = 0; skin < 2; skin++)
+        {
+            int slot = m.Use(skin == 0 ? outer : inner);
+            float off = skin == 0 ? 0f : wall, sgn = skin == 0 ? 1f : -1f;
+            for (int band = 0; band < 2; band++)
+            {
+                float ta = band == 0 ? 0f : 0.3f, tb = band == 0 ? 0.3f : 1f;
+                float ra = Mathf.Max(0.01f, r0 + (r1 - r0) * Mathf.Sqrt(ta) - off), rb = Mathf.Max(0.01f, r0 + (r1 - r0) * Mathf.Sqrt(tb) - off);
+                float za = ln * ta, zb = ln * tb;
+                float slope = (ra - rb) / Mathf.Max(1e-5f, zb - za);
+                int start = m.v.Count;
+                for (int k = 0; k <= seg; k++)
+                {
+                    float a = 2f * Mathf.PI * k / seg;
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    Vector3 nl = xf.D(Xf.Norm(new Vector3(ca * sgn, sa * sgn, slope * sgn)));
+                    m.Vert(xf.P(new Vector3(ca * ra, sa * ra, za)), nl);
+                    m.Vert(xf.P(new Vector3(ca * rb, sa * rb, zb)), nl);
+                }
+                for (int k = 0; k < seg; k++)
+                {
+                    int a0 = start + k * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+                    m.Tri(slot, a0, a1, b1); m.Tri(slot, a0, b1, b0);
+                }
+            }
+        }
+        {
+            int slot = m.Use(outer);
+            Vector3 nl = xf.D(new Vector3(0f, 0f, 1f));
+            int start = m.v.Count;
+            for (int k = 0; k <= seg; k++)
+            {
+                float a = 2f * Mathf.PI * k / seg;
+                float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                m.Vert(xf.P(new Vector3(ca * r1, sa * r1, ln)), nl);
+                m.Vert(xf.P(new Vector3(ca * (r1 - wall), sa * (r1 - wall), ln)), nl);
+            }
+            for (int k = 0; k < seg; k++)
+            {
+                int a0 = start + k * 2, b0 = a0 + 1, a1 = a0 + 2, b1 = a0 + 3;
+                m.Tri(slot, a0, a1, b1); m.Tri(slot, a0, b1, b0);
+            }
+        }
+        float rg = Mathf.Max(0.01f, r0 + (r1 - r0) * Mathf.Sqrt(0.3f) - wall) * 0.98f;
+        Disc(m, xf, rg, ln * 0.3f, seg, glow, 1f);
+    }
 }
 
 public static class ShipHullMesher
 {
-    struct Item { public bool edge; public int ai, aj, bi, bj; }
+    const float UV = 0.25f;
+    static readonly int[] DX = ShipHullLevels.DX, DY = ShipHullLevels.DY;
+    static readonly int[] CSA = ShipHullLevels.CSA, CSB = ShipHullLevels.CSB, SC0 = ShipHullLevels.SC0, SC1 = ShipHullLevels.SC1;
 
-    /// Marching squares over the field. flatTop ≥ 0: a constant deck (the lo LOD extrusion).
-    public static void MeshHull(ShipBlueprint bp, ShipField F, CivShipStyle st, GenMesh m, float flatTop = -1f)
+    // ---- straight runs: a band strip, a flat piece or a constant wall that continues into the next
+    // cell becomes one longer quad (keyed by what it is and the line it lies on).
+    struct RunKey : System.IEquatable<RunKey>
     {
-        int NI = F.NI, NJ = F.NJ;
-        float t = F.t, rim = st.rim, keel = st.keelRatio;
-        bool useFlatTop = flatTop >= 0f;
-        bool faceted = st.flat && !useFlatTop;
+        public int kind, pass, s, i;
+        public float line, h, p, q;
+        public bool Equals(RunKey o) => kind == o.kind && pass == o.pass && s == o.s && i == o.i && line == o.line && h == o.h && p == o.p && q == o.q;
+        public override bool Equals(object o) => o is RunKey k && Equals(k);
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int x = kind;
+                x = x * 31 + pass; x = x * 31 + s; x = x * 31 + i;
+                x = x * 31 + line.GetHashCode(); x = x * 31 + h.GetHashCode(); x = x * 31 + p.GetHashCode(); x = x * 31 + q.GetHashCode();
+                return x;
+            }
+        }
+    }
+
+    sealed class Runs
+    {
+        sealed class Pending { public float a, b; public System.Action<float, float> build; }
+        readonly Dictionary<RunKey, Pending> map = new Dictionary<RunKey, Pending>();
+
+        public void Add(RunKey key, float a, float b, System.Action<float, float> build)
+        {
+            if (map.TryGetValue(key, out var r))
+            {
+                if (Mathf.Abs(r.b - a) < 1e-5f) { r.b = b; return; }
+                r.build(r.a, r.b);
+                r.a = a; r.b = b; r.build = build;
+                return;
+            }
+            map[key] = new Pending { a = a, b = b, build = build };
+        }
+
+        public void Flush()
+        {
+            foreach (var p in map.Values) p.build(p.a, p.b);
+            map.Clear();
+        }
+    }
+
+    /// One convex face: a Newell normal turned toward `hint`, explicit uvs, optional per-vertex normals
+    /// (smooth bevels). Degenerate faces are skipped.
+    static void Face(GenMesh m, Vector3[] pts, Vector2[] uvs, Vector3 hint, Vector3[] nrms, int count = -1)
+    {
+        int n = count < 0 ? pts.Length : count;
+        if (n < 3) return;
+        Vector3 a = Vector3.zero;
+        for (int i = 0; i < n; i++)
+        {
+            Vector3 p = pts[i], q = pts[(i + 1) % n];
+            a.x += (p.y - q.y) * (p.z + q.z); a.y += (p.z - q.z) * (p.x + q.x); a.z += (p.x - q.x) * (p.y + q.y);
+        }
+        float area = a.magnitude;
+        if (area < 1e-6f) return;
+        Vector3 fn = a / area;
+        if (Vector3.Dot(fn, hint) < 0f) fn = -fn;
         m.Use(GenMesh.Hull);
-        var topIdx = new Dictionary<int, int>();
-        var botIdx = new Dictionary<int, int>();
-        var accTris = new List<int>();          // a, b, c, top(1/0) per entry
-        var walls = new List<Vector4>();        // (xa, za, xb, zb)
-        var wallIn = new List<Vector2>();       // inner centroid
-        var poly = new List<Item>(8);
-        var ids = new List<int>(8);
-        var cs = new int[8];                    // corner (i, j) pairs
-        var inn = new bool[4];
+        int first = m.v.Count;
+        for (int i = 0; i < n; i++) m.VertUv(pts[i], nrms != null ? Xf.Norm(nrms[i]) : fn, uvs[i]);
+        for (int i = 1; i < n - 1; i++) m.Tri(GenMesh.Hull, first, first + i, first + i + 1);
+    }
 
-        for (int j = 0; j < NJ - 1; j++)
-            for (int i = 0; i < NI - 1; i++)
+    /// Sutherland–Hodgman: keep p + q ≥ c (points (p, q, z) in corner space).
+    static List<Vector3> ClipPQ(List<Vector3> poly, float c)
+    {
+        if (c <= 0f) return poly;
+        var o = new List<Vector3>(poly.Count + 2);
+        for (int i = 0; i < poly.Count; i++)
+        {
+            Vector3 A = poly[i], B = poly[(i + 1) % poly.Count];
+            float da = A.x + A.y - c, db = B.x + B.y - c;
+            if (da >= 0f) o.Add(A);
+            if ((da >= 0f) != (db >= 0f)) o.Add(Vector3.Lerp(A, B, da / (da - db)));
+        }
+        return o;
+    }
+
+    /// The surface along side s of cell k as (t, z) points: h − max(own drop, the perpendicular bands'
+    /// drops) — exactly what the cell's patch makes at that edge, so walls meet it vertex for vertex.
+    static List<Vector2> SidePoly(ShipHullLevels L, int k, int s, bool top)
+    {
+        var f = L.fin;
+        float h = top ? L.top[k] : L.bot[k], sg = top ? 1f : -1f;
+        float[] W4 = top ? L.tw : L.bw, V4 = top ? L.tv : L.bv;
+        float w = W4[k * 4 + s];
+        int c0 = SC0[s], c1 = SC1[s];
+        float fs = Feat(W4, V4, k, s, c0, w), fe = Feat(W4, V4, k, s, c1, w);
+        float G = w > 0f ? w * f.rise * f.df[0] : 0f;
+        float t0 = L.clip[k * 4 + c0], t1 = 1f - L.clip[k * 4 + c1];
+        var ts = new List<float>(4 * f.seg + 8) { t0, t1 };
+        for (int i = 0; i <= f.seg; i++) { ts.Add(fs * f.xf[i]); ts.Add(1f - fe * f.xf[i]); }
+        if (G > 0f)
+        {
+            if (fs > 0f && fs * f.rise * f.df[0] > G) ts.Add(f.DistAt(fs, G));
+            if (fe > 0f && fe * f.rise * f.df[0] > G) ts.Add(1f - f.DistAt(fe, G));
+        }
+        ts.Sort();
+        var pts = new List<Vector2>(ts.Count);
+        float last = float.NegativeInfinity;
+        foreach (float t in ts)
+        {
+            if (t < t0 - 1e-6f || t > t1 + 1e-6f || t - last < 1e-5f) continue;
+            last = t;
+            float d = Mathf.Max(G, Mathf.Max(f.DropAt(fs, t), f.DropAt(fe, 1f - t)));
+            pts.Add(new Vector2(t, h - sg * d));
+        }
+        if (pts.Count < 2) { pts.Clear(); pts.Add(new Vector2(t0, h - sg * G)); pts.Add(new Vector2(t1, h - sg * G)); return pts; }
+        var o = new List<Vector2>(pts.Count) { pts[0] };
+        for (int i = 1; i < pts.Count - 1; i++)
+        {
+            Vector2 a = o[o.Count - 1], b = pts[i], c = pts[i + 1];
+            float cr = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (Mathf.Abs(cr) > 1e-7f) o.Add(b);
+        }
+        o.Add(pts[pts.Count - 1]);
+        return o;
+    }
+
+    static float Feat(float[] W4, float[] V4, int k, int s, int c, float w)
+    {
+        int perp = CSA[c] == s ? CSB[c] : CSA[c];
+        float wp = W4[k * 4 + perp];
+        return wp > 0f ? wp : (w > 0f ? 0f : V4[k * 4 + c]);
+    }
+
+    static float Eval(List<Vector2> P, float t)
+    {
+        if (t <= P[0].x) return P[0].y;
+        for (int i = 0; i < P.Count - 1; i++)
+            if (t <= P[i + 1].x)
             {
-                cs[0] = i; cs[1] = j; cs[2] = i + 1; cs[3] = j; cs[4] = i + 1; cs[5] = j + 1; cs[6] = i; cs[7] = j + 1;
-                bool any = false;
-                float centre = 0f;
-                for (int k = 0; k < 4; k++)
+                Vector2 a = P[i], b = P[i + 1];
+                float d = b.x - a.x;
+                return d > 1e-7f ? a.y + (b.y - a.y) * (t - a.x) / d : b.y;
+            }
+        return P[P.Count - 1].y;
+    }
+
+    // ------------------------------------------------------------------ MeshHull
+    /// The hull from the field's levels into `m` (HULL slot, grid-aligned uvs).
+    public static void MeshHull(ShipBlueprint bp, ShipField F, GenMesh m)
+    {
+        if (F.shell != null) { F.shell.Mesh(m); return; }
+        var L = F.L;
+        int W = L.W, H = L.H;
+        var runs = new Runs();
+        for (int pass = 0; pass < 2; pass++)
+        {
+            Caps(L, m, runs, pass == 0, pass);
+            runs.Flush();
+        }
+        for (int k = 0; k < W * H; k++)
+        {
+            if (!L.hull[k]) continue;
+            int cx = k % W, cy = k / W;
+            for (int s = 0; s < 4; s++)
+            {
+                int j = L.At(cx + DX[s], cy + DY[s]);
+                var Tk = SidePoly(L, k, s, true);
+                var Bk = SidePoly(L, k, s, false);
+                if (j < 0 || !L.hull[j]) { Strip(L, m, runs, k, s, Bk, Tk); continue; }
+                int so = s ^ 1;
+                Strip(L, m, runs, k, s, SidePoly(L, j, so, true), Tk);     // my deck stands above the neighbour's
+                Strip(L, m, runs, k, s, Bk, SidePoly(L, j, so, false));    // my keel hangs below the neighbour's
+            }
+            PlanBevels(L, m, k);
+        }
+        runs.Flush();
+    }
+
+    static Vector3 P3(ShipHullLevels L, float x, float y, float z) => new Vector3(y - L.H * 0.5f, z, x - L.W * 0.5f);
+    static Vector2 UvT(float x, float y) => new Vector2(x * UV, y * UV);
+    static Vector3 Out3(int s) => new Vector3(DY[s], 0f, DX[s]);
+
+    /// Deck (top) or keel caps of every hull cell.
+    static void Caps(ShipHullLevels L, GenMesh m, Runs runs, bool top, int pass)
+    {
+        var f = L.fin;
+        int W = L.W, H = L.H, n = f.seg;
+        float sg = top ? 1f : -1f;
+        Vector3 up = new Vector3(0f, sg, 0f);
+        float[] W4 = top ? L.tw : L.bw, V4 = top ? L.tv : L.bv, HV = top ? L.top : L.bot;
+        var w = new float[4]; var d = new float[4]; var cl = new float[4];
+        var ys = new List<float>(8);
+        for (int k = 0; k < W * H; k++)
+        {
+            if (!L.hull[k]) continue;
+            int cx = k % W, cy = k / W;
+            float h = HV[k];
+            bool plain = true;
+            for (int q = 0; q < 4; q++)
+            {
+                w[q] = W4[k * 4 + q]; d[q] = V4[k * 4 + q]; cl[q] = L.clip[k * 4 + q];
+                if (w[q] != 0f || d[q] != 0f) plain = false;
+            }
+            if (plain)
+            {
+                runs.Add(new RunKey { kind = 2, pass = pass, h = h, p = cy, q = cy + 1 }, cx, cx + 1, (A, B) =>
+                    Face(m, new[] { P3(L, A, cy, h), P3(L, B, cy, h), P3(L, B, cy + 1, h), P3(L, A, cy + 1, h) },
+                         new[] { UvT(A, cy), UvT(B, cy), UvT(B, cy + 1), UvT(A, cy + 1) }, up, null));
+                continue;
+            }
+            // ---- flat region: the cell minus its bands and valley squares, in horizontal slabs
+            ys.Clear();
+            ys.Add(w[2]); ys.Add(1f - w[3]);
+            if (d[0] > 0f) ys.Add(d[0]);
+            if (d[1] > 0f) ys.Add(d[1]);
+            if (d[3] > 0f) ys.Add(1f - d[3]);
+            if (d[2] > 0f) ys.Add(1f - d[2]);
+            ys.Sort();
+            bool haveRun = false;
+            float r0 = 0f, r1 = 0f, r2 = 0f, r3 = 0f;
+            for (int i = 0; i < ys.Count - 1; i++)
+            {
+                float va = Mathf.Max(ys[i], w[2]), vb = Mathf.Min(ys[i + 1], 1f - w[3]);
+                if (vb - va < 1e-5f) continue;
+                float mv = (va + vb) * 0.5f;
+                float ul = w[0] + (d[0] > 0f && mv < d[0] ? d[0] : 0f) + (d[3] > 0f && mv > 1f - d[3] ? d[3] : 0f);
+                float ur = 1f - w[1] - (d[1] > 0f && mv < d[1] ? d[1] : 0f) - (d[2] > 0f && mv > 1f - d[2] ? d[2] : 0f);
+                if (ur - ul < 1e-5f)
                 {
-                    float fv = F.f[cs[k * 2 + 1] * NI + cs[k * 2]];
-                    inn[k] = fv > t; any |= inn[k]; centre += fv;
+                    if (haveRun) FlatQuad(L, m, runs, pass, cx, cy, h, up, r0, r1, r2, r3);
+                    haveRun = false;
+                    continue;
                 }
-                if (!any) continue;
-                centre *= 0.25f;
-                bool saddle = inn[0] == inn[2] && inn[1] == inn[3] && inn[0] != inn[1];
-                int npolys = 0;
-                for (int pass = 0; pass < 4; pass++)
+                if (haveRun && Mathf.Abs(r0 - ul) < 1e-6f && Mathf.Abs(r1 - ur) < 1e-6f && Mathf.Abs(r3 - va) < 1e-6f) r3 = vb;
+                else
                 {
-                    poly.Clear();
-                    if (saddle && centre <= t)
-                    {
-                        int k = pass;
-                        if (!inn[k]) continue;
-                        int ka = (k + 3) % 4, kb = (k + 1) % 4;
-                        poly.Add(new Item { edge = true, ai = cs[ka * 2], aj = cs[ka * 2 + 1], bi = cs[k * 2], bj = cs[k * 2 + 1] });
-                        poly.Add(new Item { edge = false, ai = cs[k * 2], aj = cs[k * 2 + 1] });
-                        poly.Add(new Item { edge = true, ai = cs[k * 2], aj = cs[k * 2 + 1], bi = cs[kb * 2], bj = cs[kb * 2 + 1] });
-                    }
-                    else
-                    {
-                        if (pass > 0) break;
-                        for (int k = 0; k < 4; k++)
-                        {
-                            int k1 = (k + 1) % 4;
-                            if (inn[k]) poly.Add(new Item { edge = false, ai = cs[k * 2], aj = cs[k * 2 + 1] });
-                            if (inn[k] != inn[k1]) poly.Add(new Item { edge = true, ai = cs[k * 2], aj = cs[k * 2 + 1], bi = cs[k1 * 2], bj = cs[k1 * 2 + 1] });
-                        }
-                    }
-                    npolys++;
-                    for (int side = 0; side < 2; side++)
-                    {
-                        bool top = side == 0;
-                        if (faceted)
-                        {
-                            for (int q = 1; q < poly.Count - 1; q++)
-                            {
-                                Vector3 pa = ItemPos(bp, F, poly[0], top, rim, keel, flatTop);
-                                Vector3 pb = ItemPos(bp, F, poly[q], top, rim, keel, flatTop);
-                                Vector3 pc = ItemPos(bp, F, poly[q + 1], top, rim, keel, flatTop);
-                                Vector3 fn = Xf.Norm(Vector3.Cross(pb - pa, pc - pa));
-                                if ((fn.y < 0f) == top) fn = -fn;
-                                int na = m.Vert(pa, fn), nb = m.Vert(pb, fn), nc = m.Vert(pc, fn);
-                                m.Tri(GenMesh.Hull, na, nb, nc);
-                            }
-                        }
-                        else
-                        {
-                            ids.Clear();
-                            for (int q = 0; q < poly.Count; q++) ids.Add(ItemIndex(bp, F, m, poly[q], top, top ? topIdx : botIdx, rim, keel, flatTop));
-                            for (int q = 1; q < ids.Count - 1; q++) { accTris.Add(ids[0]); accTris.Add(ids[q]); accTris.Add(ids[q + 1]); accTris.Add(top ? 1 : 0); }
-                        }
-                    }
-                    // walls between consecutive crossings
-                    int L = poly.Count;
-                    for (int q = 0; q < L; q++)
-                    {
-                        Item ia = poly[q], ib = poly[(q + 1) % L];
-                        if (!ia.edge || !ib.edge) continue;
-                        Vector2 a2 = CrossXZ(bp, F, ia), b2 = CrossXZ(bp, F, ib);
-                        walls.Add(new Vector4(a2.x, a2.y, b2.x, b2.y));
-                        float cx = 0f, cz = 0f; int cnt = 0;
-                        for (int k = 0; k < 4; k++)
-                        {
-                            if (!inn[k]) continue;
-                            cx += F.SampleX(cs[k * 2 + 1]); cz += F.SampleZ(cs[k * 2]); cnt++;
-                        }
-                        wallIn.Add(new Vector2(cx / cnt, cz / cnt));
-                    }
+                    if (haveRun) FlatQuad(L, m, runs, pass, cx, cy, h, up, r0, r1, r2, r3);
+                    haveRun = true; r0 = ul; r1 = ur; r2 = va; r3 = vb;
                 }
-                if (npolys == 0) continue;
+            }
+            if (haveRun) FlatQuad(L, m, runs, pass, cx, cy, h, up, r0, r1, r2, r3);
+
+            // ---- bands
+            for (int s = 0; s < 4; s++)
+            {
+                float ws = w[s];
+                if (ws <= 0f) continue;
+                bool xs = s < 2;
+                float tS = xs ? (w[2] > 0f ? w[2] : 0f) : (w[0] > 0f ? w[0] : 0f);
+                float tE = xs ? 1f - (w[3] > 0f ? w[3] : 0f) : 1f - (w[1] > 0f ? w[1] : 0f);
+                if (tE - tS < 1e-5f) continue;
+                float bse = xs ? cy : cx, line = s == 0 ? cx : s == 1 ? cx + 1 : s == 2 ? cy : cy + 1;
+                for (int i = 0; i < n; i++)
+                {
+                    float d0 = ws * f.xf[i], d1 = ws * f.xf[i + 1];
+                    float z0 = h - sg * f.rise * ws * f.df[i], z1 = h - sg * f.rise * ws * f.df[i + 1];
+                    Vector3[] nr = null;
+                    if (f.smooth)
+                    {
+                        Vector3 na = SmoothN(f, s, i, sg), nb = SmoothN(f, s, i + 1, sg);
+                        nr = new[] { na, na, nb, nb };
+                    }
+                    int ss = s;
+                    runs.Add(new RunKey { kind = 1, pass = pass, s = s, i = i, line = line, h = h, p = ws }, bse + tS, bse + tE, (A, B) =>
+                    {
+                        Vector2 q0 = BandMap(ss, d0, A - bse), q1 = BandMap(ss, d0, B - bse), q2 = BandMap(ss, d1, B - bse), q3 = BandMap(ss, d1, A - bse);
+                        Face(m, new[] { P3(L, cx + q0.x, cy + q0.y, z0), P3(L, cx + q1.x, cy + q1.y, z0), P3(L, cx + q2.x, cy + q2.y, z1), P3(L, cx + q3.x, cy + q3.y, z1) },
+                             new[] { UvT(cx + q0.x, cy + q0.y), UvT(cx + q1.x, cy + q1.y), UvT(cx + q2.x, cy + q2.y), UvT(cx + q3.x, cy + q3.y) }, up, nr);
+                    });
+                }
             }
 
-        if (!faceted)
-        {
-            var acc = new Dictionary<int, Vector3>();
-            for (int q = 0; q < accTris.Count; q += 4)
+            // ---- corners
+            for (int c = 0; c < 4; c++)
             {
-                int a = accTris[q], b = accTris[q + 1], c = accTris[q + 2];
-                bool top = accTris[q + 3] == 1;
-                Vector3 fn = Vector3.Cross(m.v[b] - m.v[a], m.v[c] - m.v[a]);
-                if ((fn.y < 0f) == top) fn = -fn;
-                acc.TryGetValue(a, out Vector3 sa); acc[a] = sa + fn;
-                acc.TryGetValue(b, out Vector3 sb); acc[b] = sb + fn;
-                acc.TryGetValue(c, out Vector3 sc); acc[c] = sc + fn;
+                int sa = CSA[c], sb = CSB[c];
+                float a = w[sa], b = w[sb];
+                if (a > 0f && b > 0f) Crease(L, m, cx, cy, c, a, b, h, sg, cl[c], up);
+                else if (d[c] > 0f) Valley(L, m, cx, cy, c, d[c], h, sg, up);
             }
-            foreach (var kv in acc) m.SetNormal(kv.Key, Xf.Norm(kv.Value));
-            for (int q = 0; q < accTris.Count; q += 4) m.Tri(GenMesh.Hull, accTris[q], accTris[q + 1], accTris[q + 2]);
-        }
-
-        float yt = rim, yb = -rim * keel;
-        for (int w = 0; w < walls.Count; w++)
-        {
-            Vector4 e = walls[w];
-            float dx = e.z - e.x, dz = e.w - e.y;
-            Vector3 nrm = Xf.Norm(new Vector3(dz, 0f, -dx));
-            Vector2 c = wallIn[w];
-            if (nrm.x * (c.x - e.x) + nrm.z * (c.y - e.y) > 0f) nrm = new Vector3(-nrm.x, 0f, -nrm.z);
-            int i0 = m.Vert(new Vector3(e.x, yt, e.y), nrm), i1 = m.Vert(new Vector3(e.z, yt, e.w), nrm);
-            int i2 = m.Vert(new Vector3(e.z, yb, e.w), nrm), i3 = m.Vert(new Vector3(e.x, yb, e.y), nrm);
-            m.Tri(GenMesh.Hull, i0, i1, i2); m.Tri(GenMesh.Hull, i0, i2, i3);
         }
     }
 
-    static float Hgt(ShipField F, int i, int j, float flatTop) => flatTop >= 0f ? flatTop : F.top[j * F.NI + i];
+    static Vector2 BandMap(int s, float dist, float t) =>
+        s == 0 ? new Vector2(dist, t) : s == 1 ? new Vector2(1f - dist, t) : s == 2 ? new Vector2(t, dist) : new Vector2(t, 1f - dist);
 
-    static Vector2 CrossXZ(ShipBlueprint bp, ShipField F, Item it)
+    static Vector3 SmoothN(HullFinish f, int s, int i, float sg)
     {
-        float fa = F.f[it.aj * F.NI + it.ai], fb = F.f[it.bj * F.NI + it.bi];
-        float tt = Mathf.Abs(fb - fa) > 1e-9f ? (F.t - fa) / (fb - fa) : 0.5f;
-        float xa = F.SampleX(it.aj), za = F.SampleZ(it.ai), xb = F.SampleX(it.bj), zb = F.SampleZ(it.bi);
-        return new Vector2(xa + (xb - xa) * tt, za + (zb - za) * tt);
+        Vector3 o = Out3(s);
+        return new Vector3(o.x * f.nh[i], sg * f.nv[i], o.z * f.nh[i]);
     }
 
-    static Vector3 ItemPos(ShipBlueprint bp, ShipField F, Item it, bool top, float rim, float keel, float flatTop)
+    static Vector3 BandN(HullFinish f, int s, float wd, float x, float sg)
     {
-        if (it.edge)
-        {
-            Vector2 xz = CrossXZ(bp, F, it);
-            return new Vector3(xz.x, top ? rim : -rim * keel, xz.y);
-        }
-        float h = Hgt(F, it.ai, it.aj, flatTop);
-        return new Vector3(F.SampleX(it.aj), top ? h : -h * keel, F.SampleZ(it.ai));
+        float u = Mathf.Clamp01(x / wd);
+        int i = 0;
+        while (i < f.seg - 1 && u > f.xf[i + 1]) i++;
+        float t = (u - f.xf[i]) / (f.xf[i + 1] - f.xf[i]);
+        float nh = Mathf.Lerp(f.nh[i], f.nh[i + 1], t), nv = Mathf.Lerp(f.nv[i], f.nv[i + 1], t);
+        Vector3 o = Out3(s);
+        return new Vector3(o.x * nh, sg * nv, o.z * nh);
     }
 
-    static int ItemIndex(ShipBlueprint bp, ShipField F, GenMesh m, Item it, bool top, Dictionary<int, int> dic, float rim, float keel, float flatTop)
+    static void FlatQuad(ShipHullLevels L, GenMesh m, Runs runs, int pass, int cx, int cy, float h, Vector3 up, float x0, float x1, float y0, float y1)
     {
-        int key;
-        if (it.edge)
+        System.Action<float, float> build = (A, B) =>
+            Face(m, new[] { P3(L, A, cy + y0, h), P3(L, B, cy + y0, h), P3(L, B, cy + y1, h), P3(L, A, cy + y1, h) },
+                 new[] { UvT(A, cy + y0), UvT(B, cy + y0), UvT(B, cy + y1), UvT(A, cy + y1) }, up, null);
+        // a piece that reaches the cell's −x or +x edge may continue into its neighbour's piece of the same rows
+        if (x1 > 1f - 1e-6f || x0 < 1e-6f) runs.Add(new RunKey { kind = 2, pass = pass, h = h, p = cy + y0, q = cy + y1 }, cx + x0, cx + x1, build);
+        else build(cx + x0, cx + x1);
+    }
+
+    /// Corner c whose two sides are both bevelled: the surface is h − max(dropA(p), dropB(q)), split along
+    /// the crease where the two drops are equal; p / q = distance in from the x-side / y-side.
+    static void Crease(ShipHullLevels L, GenMesh m, int cx, int cy, int c, float a, float b, float h, float sg, float clip, Vector3 up)
+    {
+        var f = L.fin;
+        int n = f.seg, sa = CSA[c], sb = CSB[c];
+        float GA = f.DropAt(a, 0f), GB = f.DropAt(b, 0f), dm = Mathf.Min(GA, GB);
+        var ds = new List<float>(2 * n + 4) { dm, 0f };
+        for (int i = 0; i <= n; i++)
         {
-            int sa = it.aj * F.NI + it.ai, sb = it.bj * F.NI + it.bi;
-            key = Mathf.Min(sa, sb) * 3 + 1 + (it.aj == it.bj ? 0 : 1);
+            float da = a * f.rise * f.df[i], db = b * f.rise * f.df[i];
+            if (da < dm) ds.Add(da);
+            if (db < dm) ds.Add(db);
         }
-        else key = (it.aj * F.NI + it.ai) * 3;
-        if (dic.TryGetValue(key, out int idx)) return idx;
-        idx = m.Vert(ItemPos(bp, F, it, top, rim, keel, flatTop), top ? Vector3.up : Vector3.down);
-        dic[key] = idx;
-        return idx;
+        ds.Sort((x, y) => y.CompareTo(x));
+        var C = new List<Vector2>(ds.Count);
+        float last = float.PositiveInfinity;
+        foreach (float dd in ds)
+        {
+            if (last - dd < 1e-6f) continue;
+            last = dd;
+            C.Add(new Vector2(f.DistAt(a, dd), f.DistAt(b, dd)));
+        }
+        var poly = new List<Vector3>(6);
+        // where one band alone reaches the corner (its drop exceeds the other band's full drop)
+        if (C[0].x > 1e-6f)
+        {
+            var xs = Profile(f, a, C[0].x);
+            for (int i = 0; i < xs.Count - 1; i++)
+            {
+                poly.Clear();
+                poly.Add(new Vector3(xs[i], 0f, h - sg * f.DropAt(a, xs[i]))); poly.Add(new Vector3(xs[i + 1], 0f, h - sg * f.DropAt(a, xs[i + 1])));
+                poly.Add(new Vector3(xs[i + 1], b, h - sg * f.DropAt(a, xs[i + 1]))); poly.Add(new Vector3(xs[i], b, h - sg * f.DropAt(a, xs[i])));
+                CornerFace(L, m, cx, cy, c, poly, clip, up, sa, a, true, sg);
+            }
+        }
+        if (C[0].y > 1e-6f)
+        {
+            var ys = Profile(f, b, C[0].y);
+            for (int i = 0; i < ys.Count - 1; i++)
+            {
+                poly.Clear();
+                poly.Add(new Vector3(0f, ys[i], h - sg * f.DropAt(b, ys[i]))); poly.Add(new Vector3(a, ys[i], h - sg * f.DropAt(b, ys[i])));
+                poly.Add(new Vector3(a, ys[i + 1], h - sg * f.DropAt(b, ys[i + 1]))); poly.Add(new Vector3(0f, ys[i + 1], h - sg * f.DropAt(b, ys[i + 1])));
+                CornerFace(L, m, cx, cy, c, poly, clip, up, sb, b, false, sg);
+            }
+        }
+        for (int i = 0; i < C.Count - 1; i++)
+        {
+            Vector2 P = C[i], Q = C[i + 1];
+            float zPA = h - sg * f.DropAt(a, P.x), zQA = h - sg * f.DropAt(a, Q.x);
+            float zPB = h - sg * f.DropAt(b, P.y), zQB = h - sg * f.DropAt(b, Q.y);
+            poly.Clear();
+            poly.Add(new Vector3(P.x, P.y, zPA)); poly.Add(new Vector3(Q.x, Q.y, zQA)); poly.Add(new Vector3(Q.x, b, zQA)); poly.Add(new Vector3(P.x, b, zPA));
+            CornerFace(L, m, cx, cy, c, poly, clip, up, sa, a, true, sg);
+            poly.Clear();
+            poly.Add(new Vector3(P.x, P.y, zPB)); poly.Add(new Vector3(a, P.y, zPB)); poly.Add(new Vector3(a, Q.y, zQB)); poly.Add(new Vector3(Q.x, Q.y, zQB));
+            CornerFace(L, m, cx, cy, c, poly, clip, up, sb, b, false, sg);
+        }
+    }
+
+    /// The band's profile stations below `upTo`, then upTo itself.
+    static List<float> Profile(HullFinish f, float w, float upTo)
+    {
+        var r = new List<float>(f.seg + 2);
+        for (int i = 0; i <= f.seg; i++) { float x = w * f.xf[i]; if (x < upTo) r.Add(x); }
+        r.Add(upTo);
+        return r;
+    }
+
+    /// Emit a corner-space polygon (p, q, z) after the plan clip; byP: the normal follows the x-side band.
+    static void CornerFace(ShipHullLevels L, GenMesh m, int cx, int cy, int c, List<Vector3> poly, float clip, Vector3 up, int side, float wd, bool byP, float sg)
+    {
+        var pp = ClipPQ(poly, clip);
+        int cnt = pp.Count;
+        if (cnt < 3) return;
+        var f = L.fin;
+        var pts = new Vector3[cnt]; var uvs = new Vector2[cnt];
+        Vector3[] nr = f.smooth ? new Vector3[cnt] : null;
+        for (int i = 0; i < cnt; i++)
+        {
+            Vector3 p = pp[i];
+            float u = c == 0 || c == 3 ? p.x : 1f - p.x, v = c == 0 || c == 1 ? p.y : 1f - p.y;
+            pts[i] = P3(L, cx + u, cy + v, p.z);
+            uvs[i] = UvT(cx + u, cy + v);
+            if (nr != null) nr[i] = BandN(f, side, wd, byP ? p.x : p.y, sg);
+        }
+        Face(m, pts, uvs, up, nr);
+    }
+
+    /// Corner c with both sides unbevelled but a lower / open diagonal: an L-shaped ring per segment.
+    static void Valley(ShipHullLevels L, GenMesh m, int cx, int cy, int c, float dc, float h, float sg, Vector3 up)
+    {
+        var f = L.fin;
+        int outP = c == 0 || c == 3 ? 0 : 1, outQ = c == 0 || c == 1 ? 2 : 3;
+        for (int i = 0; i < f.seg; i++)
+        {
+            float r0 = dc * f.xf[i], r1 = dc * f.xf[i + 1];
+            float z0 = h - sg * f.rise * dc * f.df[i], z1 = h - sg * f.rise * dc * f.df[i + 1];
+            Vector3[] n1 = null, n2 = null;
+            if (f.smooth)
+            {
+                Vector3 pa = SmoothN(f, outP, i, sg), pb = SmoothN(f, outP, i + 1, sg), qa = SmoothN(f, outQ, i, sg), qb = SmoothN(f, outQ, i + 1, sg);
+                n1 = new[] { pa, pb, pb, pa }; n2 = new[] { qa, qa, qb, qb };
+            }
+            ValleyFace(L, m, cx, cy, c, new Vector3(r0, 0f, z0), new Vector3(r1, 0f, z1), new Vector3(r1, r1, z1), new Vector3(r0, r0, z0), up, n1);
+            ValleyFace(L, m, cx, cy, c, new Vector3(0f, r0, z0), new Vector3(r0, r0, z0), new Vector3(r1, r1, z1), new Vector3(0f, r1, z1), up, n2);
+        }
+    }
+
+    static void ValleyFace(ShipHullLevels L, GenMesh m, int cx, int cy, int c, Vector3 a, Vector3 b, Vector3 d, Vector3 e, Vector3 up, Vector3[] nr)
+    {
+        var src = new[] { a, b, d, e };
+        var pts = new Vector3[4]; var uvs = new Vector2[4];
+        for (int i = 0; i < 4; i++)
+        {
+            float u = c == 0 || c == 3 ? src[i].x : 1f - src[i].x, v = c == 0 || c == 1 ? src[i].y : 1f - src[i].y;
+            pts[i] = P3(L, cx + u, cy + v, src[i].z);
+            uvs[i] = UvT(cx + u, cy + v);
+        }
+        Face(m, pts, uvs, up, nr);
+    }
+
+    // ---- walls
+    static void WallFace(ShipHullLevels L, GenMesh m, int k, int s, float ta, float tb, float la, float lb, float ua, float ub)
+    {
+        int cx = k % L.W, cy = k / L.W;
+        Vector2 A = WallPos(s, cx, cy, ta), B = WallPos(s, cx, cy, tb);
+        float alA = s < 2 ? A.y : A.x, alB = s < 2 ? B.y : B.x;
+        var pts = new[] { P3(L, A.x, A.y, la), P3(L, B.x, B.y, lb), P3(L, B.x, B.y, ub), P3(L, A.x, A.y, ua) };
+        var uvs = new[] { new Vector2(alA * UV, la * UV), new Vector2(alB * UV, lb * UV), new Vector2(alB * UV, ub * UV), new Vector2(alA * UV, ua * UV) };
+        int cnt = 4;
+        if (ua - la < 1e-5f) cnt = 3;                                   // a triangle: drop the 4th vertex
+        else if (ub - lb < 1e-5f) { pts[2] = pts[3]; uvs[2] = uvs[3]; cnt = 3; }
+        Face(m, pts, uvs, Out3(s), null, cnt);
+    }
+
+    static Vector2 WallPos(int s, int cx, int cy, float t) =>
+        s == 0 ? new Vector2(cx, cy + t) : s == 1 ? new Vector2(cx + 1, cy + t) : s == 2 ? new Vector2(cx + t, cy) : new Vector2(cx + t, cy + 1);
+
+    /// A wall on side s of cell k wherever Hi(t) > Lo(t), over the merged breakpoints of both polylines.
+    static void Strip(ShipHullLevels L, GenMesh m, Runs runs, int k, int s, List<Vector2> Lo, List<Vector2> Hi)
+    {
+        float t0 = Mathf.Max(Lo[0].x, Hi[0].x), t1 = Mathf.Min(Lo[Lo.Count - 1].x, Hi[Hi.Count - 1].x);
+        if (t1 - t0 < 1e-5f) return;
+        var ts = new List<float>(Lo.Count + Hi.Count + 2) { t0, t1 };
+        foreach (var p in Lo) if (p.x > t0 && p.x < t1) ts.Add(p.x);
+        foreach (var p in Hi) if (p.x > t0 && p.x < t1) ts.Add(p.x);
+        ts.Sort();
+        int cx = k % L.W, cy = k / L.W;
+        bool xs = s < 2;
+        float bse = xs ? cy : cx, line = s == 0 ? cx : s == 1 ? cx + 1 : s == 2 ? cy : cy + 1;
+        for (int i = 0; i < ts.Count - 1; i++)
+        {
+            float ta = ts[i], tb = ts[i + 1];
+            if (tb - ta < 1e-6f) continue;
+            float la = Eval(Lo, ta), lb = Eval(Lo, tb), ua = Eval(Hi, ta), ub = Eval(Hi, tb);
+            float da = ua - la, db = ub - lb;
+            if (da <= 1e-5f && db <= 1e-5f) continue;
+            if (da < -1e-5f || db < -1e-5f)                     // the surfaces cross: keep the positive part
+            {
+                float tc = ta + (tb - ta) * da / (da - db), zc = la + (lb - la) * (tc - ta) / (tb - ta);
+                if (da > 0f) { tb = tc; lb = ub = zc; } else { ta = tc; la = ua = zc; }
+            }
+            if (Mathf.Abs(la - lb) < 1e-6f && Mathf.Abs(ua - ub) < 1e-6f)
+            {
+                float lo0 = la, hi0 = ua;
+                runs.Add(new RunKey { kind = 3, s = s, line = line, p = la, q = ua }, bse + ta, bse + tb,
+                    (A, B) => WallFace(L, m, k, s, A - bse, B - bse, lo0, lo0, hi0, hi0));
+            }
+            else WallFace(L, m, k, s, ta, tb, la, lb, ua, ub);
+        }
+    }
+
+    /// The two diagonal faces of a plan-clipped corner (deck bevel down to keel bevel).
+    static void PlanBevels(ShipHullLevels L, GenMesh m, int k)
+    {
+        var f = L.fin;
+        int cx = k % L.W, cy = k / L.W;
+        for (int c = 0; c < 4; c++)
+        {
+            float q = L.clip[k * 4 + c];
+            if (q <= 0f) continue;
+            int sa = CSA[c], sb = CSB[c];
+            float a = L.tw[k * 4 + sa], b = L.tw[k * 4 + sb], ak = L.bw[k * 4 + sa], bk = L.bw[k * 4 + sb];
+            float r = f.rise, ht = L.top[k], hb = L.bot[k];
+            // (p, q, bottom z, top z) along the cut
+            var cut = new[]
+            {
+                new Vector4(q, 0f, hb + r * bk, ht - r * b),
+                new Vector4(q * 0.5f, q * 0.5f, hb + r * bk - r * q * 0.5f, ht - r * b + r * q * 0.5f),
+                new Vector4(0f, q, hb + r * ak, ht - r * a),
+            };
+            float ox = c == 0 || c == 3 ? -1f : 1f, oy = c == 0 || c == 1 ? -1f : 1f;
+            Vector3 nn = Xf.Norm(new Vector3(oy, 0f, ox));
+            for (int i = 0; i < 2; i++)
+            {
+                Vector4 P = cut[i], Q = cut[i + 1];
+                float ax = cx + (c == 0 || c == 3 ? P.x : 1f - P.x), ay = cy + (c == 0 || c == 1 ? P.y : 1f - P.y);
+                float bx = cx + (c == 0 || c == 3 ? Q.x : 1f - Q.x), by = cy + (c == 0 || c == 1 ? Q.y : 1f - Q.y);
+                Face(m, new[] { P3(L, ax, ay, P.z), P3(L, bx, by, Q.z), P3(L, bx, by, Q.w), P3(L, ax, ay, P.w) },
+                     new[] { new Vector2((ax + ay) * UV, P.z * UV), new Vector2((bx + by) * UV, Q.z * UV), new Vector2((bx + by) * UV, Q.w * UV), new Vector2((ax + ay) * UV, P.w * UV) }, nn, null);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ hull detail (hi only)
+    /// Lit windows on tall step walls of frame / command / bay / sensor cells (three per side), and
+    /// running lights: red on the port tip, green on the starboard tip, white astern.
+    public static void HullDetail(ShipBlueprint bp, ShipField F, GenMesh m)
+    {
+        if (F.shell != null) { F.shell.Detail(m); return; }
+        var L = F.L;
+        int W = L.W, H = L.H;
+        var f = L.fin;
+        int glow = GenMesh.Paint(GenMesh.Emis, GenMesh.Race);
+        for (int k = 0; k < W * H; k++)
+        {
+            if (!bp.filled[k] || L.step[k] < 1) continue;
+            var fam = bp.family[k];
+            if (fam != ModuleFamily.Frame && fam != ModuleFamily.Command && fam != ModuleFamily.Bay && fam != ModuleFamily.Sensor) continue;
+            int cx = k % W, cy = k / W;
+            for (int s = 0; s < 4; s++)
+            {
+                int j = L.At(cx + DX[s], cy + DY[s]);
+                if (j < 0 || !L.hull[j]) continue;
+                float zt = L.WallTop(k, s), zb = L.top[j], hgt = zt - zb;
+                if (hgt < 0.09f) continue;
+                float zc = zb + hgt * 0.5f, hh = Mathf.Min(0.05f, hgt * 0.32f) * 0.5f;
+                Vector3 nn = Out3(s), o = nn * 0.006f;
+                int slot = m.Use(glow);
+                for (int q = 0; q < 3; q++)
+                {
+                    float tm = 0.22f + q * 0.28f;
+                    Vector2 A = WallPos(s, cx, cy, tm - 0.07f), B = WallPos(s, cx, cy, tm + 0.07f);
+                    int i0 = m.Vert(P3(L, A.x, A.y, zc - hh) + o, nn), i1 = m.Vert(P3(L, B.x, B.y, zc - hh) + o, nn);
+                    int i2 = m.Vert(P3(L, B.x, B.y, zc + hh) + o, nn), i3 = m.Vert(P3(L, A.x, A.y, zc + hh) + o, nn);
+                    m.Tri(slot, i0, i1, i2); m.Tri(slot, i0, i2, i3);
+                }
+            }
+        }
+        // running lights
+        int port = -1, star = -1, stern = -1;
+        float midY = (H - 1) * 0.5f;
+        for (int k = 0; k < W * H; k++)
+        {
+            if (!bp.filled[k]) continue;
+            int x = k % W, y = k / W;
+            if (port < 0 || y < port / W || (y == port / W && x > port % W)) port = k;
+            if (star < 0 || y > star / W || (y == star / W && x > star % W)) star = k;
+            if (stern < 0 || x < stern % W || (x == stern % W && Mathf.Abs(y - midY) < Mathf.Abs(stern / W - midY))) stern = k;
+        }
+        if (port >= 0) Lamp(L, m, port, 2, ShipBlockPalette.NavRed);
+        if (star >= 0) Lamp(L, m, star, 3, ShipBlockPalette.NavGreen);
+        if (stern >= 0 && bp.family[stern] != ModuleFamily.Thruster) Lamp(L, m, stern, 0, ShipBlockPalette.NavWhite);
+    }
+
+    static void Lamp(ShipHullLevels L, GenMesh m, int k, int side, int pal)
+    {
+        int x = k % L.W, y = k / L.W;
+        float z = (L.WallTop(k, side) + L.WallBot(k, side)) * 0.5f;
+        float px = side == 0 ? x : side == 1 ? x + 1 : x + 0.8f, py = side == 2 ? y : side == 3 ? y + 1 : y + 0.5f;
+        Vector3 p = P3(L, px, py, z) + Out3(side) * 0.02f;
+        GenPrim.Box(m, new Xf(p), 0.07f, 0.05f, 0.1f, GenMesh.Paint(GenMesh.Emis, pal), true);
     }
 }

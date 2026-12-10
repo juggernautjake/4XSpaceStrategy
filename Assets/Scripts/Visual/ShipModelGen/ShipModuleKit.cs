@@ -7,11 +7,13 @@ using UnityEngine;
 //
 // A SYSTEM, not a tile, is the unit (the designer's "system" = same-component tiles touching edge to edge):
 //  · Every system gets a housing ("plinth"): conformal plates over its row runs that follow the deck,
-//    continuous inside the system and inset 0.07 against a different neighbour, 0.18 from the hull's own
-//    edge — so a 3×2 laser battery is ONE slab, two different systems side by side keep a clean seam, and
-//    nothing hangs over the bevel.
+//    continuous inside the system and inset 0.07 against a different neighbour (or a step in its own
+//    deck), 0.18 from the hull's own edge and never less than the bevel there + 0.03 — so a 3×2 laser
+//    battery is ONE slab, two different systems side by side keep a clean seam, and nothing hangs over
+//    a bevel. (v3: decks are flat per cell, so a run is also split where the deck height changes.)
 //  · Heads sit on the tiles that matter: turrets on the primary and every exterior tile of a weapon
-//    system (inner tiles get feed hatches), one nozzle per exposed tile of an engine block, one reactor
+//    system (inner tiles get feed hatches), one engine bell per exposed tile of an engine block (v3:
+//    GenPrim.Bell, centred on the block's wall, gunmetal with a glowing throat), one reactor
 //    core on the primary with smaller cores + a glowing bus bar along the bank, ONE wide dome over a
 //    compact shield system (per-tile domes when it is stringy), one long pod per row of a cargo bay,
 //    one gantry per row of a construction bay. Survey Scopes: a receiver dish with a feed horn on the
@@ -22,7 +24,9 @@ using UnityEngine;
 //  · Islands (pieces not joined edge to edge) are joined to the main body by struts (greedy nearest
 //    tile, biggest piece first; long booms get a twin) — scattered blocks read as pods on a frame.
 //  · Decoration only on bare hull (frame tiles), the rim and the keel, never on a module; a 2×2 bare
-//    block gets one bigger civ structure (deck house / blister / slag stack / crystal cluster / seed pod).
+//    interior block on one deck level gets one bigger civ structure (deck house / blister / slag stack /
+//    crystal cluster / seed pod); single bare cells get ShipGreebleKit pieces inside their bevels, and
+//    the kit's conduits / keel row (v3).
 // LOD: lod 0 = hi (full, `detail` 0..3 drops decoration, then filler, then halves segments), lod 1 =
 // mid (halved segments, no filler), lod 2 = the plainest mid (one block per system).
 // ============================================================================================
@@ -79,7 +83,7 @@ public sealed class ShipGenOut
 public static class ShipModuleKit
 {
     const float INSET = 0.07f, EDGE = 0.18f;
-    const int HULL = GenMesh.Hull, ACCENT = GenMesh.Accent, EMIS = GenMesh.Emis, MARK = GenMesh.Mark, RACE = GenMesh.Race;
+    const int HULL = GenMesh.Hull, ACCENT = GenMesh.Accent, EMIS = GenMesh.Emis, MARK = GenMesh.Mark, DARK = GenMesh.Dark, RACE = GenMesh.Race;
 
     sealed class Ctx
     {
@@ -131,6 +135,7 @@ public static class ShipModuleKit
     /// height field lifted by th, with skirts down into the deck. Vertices are pulled inside the outline.
     static void Plate(Ctx c, float x0, float x1, float y0, float y1, float th, int paint)
     {
+        if (c.F.shell != null) { Pad(c, x0, x1, y0, y1, th, paint); return; }
         var m = c.m; var F = c.F; var bp = c.bp;
         int slot = m.Use(paint);
         int nx = Mathf.Max(1, Mathf.CeilToInt((x1 - x0) / 0.5f - 1e-4f)), ny = Mathf.Max(1, Mathf.CeilToInt((y1 - y0) / 0.5f - 1e-4f));
@@ -177,6 +182,73 @@ public static class ShipModuleKit
         }
     }
 
+    /// Smooth / Organic / Faceted hulls (ShipHullShell): the housing as a pad in the hull's finish — plan
+    /// corners rounded (Faceted: cut at 45°), a soft (Faceted: chamfered) top edge, a skirt into the deck.
+    /// About the grid plate's cost: hi (detail 0–1) 5 triangles per perimeter vertex (12 rounded, 8 cut);
+    /// mid / lo and the budget fallbacks: cut corners, no edge band (24 triangles).
+    static void Pad(Ctx c, float x0, float x1, float y0, float y1, float th, int paint)
+    {
+        var m = c.m; var F = c.F; var bp = c.bp;
+        float w = x1 - x0, h = y1 - y0;
+        if (w <= 0.02f || h <= 0.02f) return;
+        bool fac = F.shell.Faceted, fine = c.filler;
+        int slot = m.Use(paint);
+        float rc = Mathf.Min(fac ? 0.16f : 0.32f, 0.48f * Mathf.Min(w, h));
+        float e = fine ? Mathf.Min(Mathf.Min(fac ? 0.06f : 0.09f, rc), th * 0.8f) : 0f;
+        int cseg = fac || !fine ? 1 : 2, np = 4 * (cseg + 1);
+        float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+        float X(float ly) => ly - bp.H * 0.5f;
+        float Z(float lx) => lx - bp.W * 0.5f;
+        float deck = F.TopAt(cx, cy);
+        int ctr = m.Vert(V(X(cy), deck + th, Z(cx)), V(0f, 1f, 0f));
+        int first = m.v.Count;
+        for (int k = 0; k < 4; k++)
+        {
+            float ccx = k == 0 || k == 3 ? x1 - rc : x0 + rc, ccy = k < 2 ? y1 - rc : y0 + rc;
+            for (int q = 0; q <= cseg; q++)
+            {
+                float ang = (k + q / (float)cseg) * Mathf.PI * 0.5f;
+                float dx = Mathf.Cos(ang), dy = Mathf.Sin(ang);
+                float ox = ccx + dx * rc, oy = ccy + dy * rc, ix = ccx + dx * (rc - e), iy = ccy + dy * (rc - e);
+                float T = F.TopAt(Mathf.Clamp(ox, x0 + 0.01f, x1 - 0.01f), Mathf.Clamp(oy, y0 + 0.01f, y1 - 0.01f));
+                Vector3 o = V(dy, 0f, dx);
+                // 4 vertices per perimeter point: inner top, outer top (edge), skirt top, skirt foot
+                m.Vert(V(X(iy), T + th, Z(ix)), Xf.Norm(o * 0.25f + V(0f, 1f, 0f)));
+                m.Vert(V(X(oy), T + th - e, Z(ox)), Xf.Norm(o * 0.9f + V(0f, 0.45f, 0f)));
+                m.Vert(V(X(oy), T + th - e, Z(ox)), Xf.Norm(o + V(0f, 0.1f, 0f)));
+                m.Vert(V(X(oy), T - 0.05f, Z(ox)), o);
+            }
+        }
+        for (int i = 0; i < np; i++)
+        {
+            int a = first + i * 4, b = first + ((i + 1) % np) * 4;
+            if (fac)
+            {
+                if (fine) FlatQuad(m, slot, a, b, b + 1, a + 1);
+                FlatQuad(m, slot, a + 2, b + 2, b + 3, a + 3);
+            }
+            else
+            {
+                if (fine) { m.Tri(slot, a, b, b + 1); m.Tri(slot, a, b + 1, a + 1); }
+                m.Tri(slot, a + 2, b + 2, b + 3); m.Tri(slot, a + 2, b + 3, a + 3);
+            }
+            m.Tri(slot, ctr, a, b);
+        }
+    }
+
+    /// A quad of existing vertices re-emitted with its own face normal (faceted pads).
+    static void FlatQuad(GenMesh m, int slot, int a, int b, int c2, int d)
+    {
+        Vector3 pa = m.v[a], pb = m.v[b], pc = m.v[c2], pd = m.v[d];
+        Vector3 fn = Vector3.Cross(pc - pa, pb - pd);
+        Vector3 hint = m.n[a] + m.n[b] + m.n[c2] + m.n[d];
+        if (fn.sqrMagnitude < 1e-14f) fn = hint;
+        if (Vector3.Dot(fn, hint) < 0f) fn = -fn;
+        fn = Xf.Norm(fn);
+        int i0 = m.Vert(pa, fn), i1 = m.Vert(pb, fn), i2 = m.Vert(pc, fn), i3 = m.Vert(pd, fn);
+        m.Tri(slot, i0, i1, i2); m.Tri(slot, i0, i2, i3);
+    }
+
     struct Run { public int ly, a, b; }
 
     static List<Run> RunsOf(ShipBlueprint bp, int[] cells)
@@ -195,25 +267,85 @@ public static class ShipModuleKit
         return runs;
     }
 
-    static float SideInset(ShipBlueprint bp, BlueprintSystem s, int lx, int ly, float inset)
+    /// How far a housing stops short of side `side` of its cell k: 0 inside the system on the same deck,
+    /// `inset` against another system or a deck step, EDGE at the hull's edge — and never less than the
+    /// bevel cut on that side + 0.03 (v3), so no plate hangs over a sloped edge.
+    static float SideInset(Ctx c, BlueprintSystem s, int k, int side, float inset)
     {
-        if (CellSys(bp, lx, ly) == s.index) return 0f;
-        return CellFilled(bp, lx, ly) ? inset : EDGE;
+        var bp = c.bp; var L = c.F.L;
+        int nx = k % bp.W + ShipHullLevels.DX[side], ny = k / bp.W + ShipHullLevels.DY[side];
+        if (CellSys(bp, nx, ny) == s.index)
+            return Mathf.Abs(L.top[ny * bp.W + nx] - L.top[k]) < 1e-4f ? 0f : inset;
+        float baseIn = CellFilled(bp, nx, ny) ? inset : EDGE;
+        float w = L.tw[k * 4 + side];
+        return w > 0f ? Mathf.Max(baseIn, w + 0.03f) : baseIn;
     }
 
     static void Plinth(Ctx c, BlueprintSystem s, float th, int paint, float inset = INSET)
     {
-        var bp = c.bp;
-        foreach (var r in RunsOf(bp, s.cells))
+        var bp = c.bp; var L = c.F.L;
+        // Rounded pads (shell finishes) show every run's corners: a block taller than it is long (an
+        // engine row across the stern) is laid in columns instead, so it stays one pad.
+        if (c.F.shell != null && ColumnRuns(bp, s.cells) < RunsOf(bp, s.cells).Count) { PlinthCols(c, s, th, paint, inset); return; }
+        foreach (var run in RunsOf(bp, s.cells))
         {
-            float inL = SideInset(bp, s, r.a - 1, r.ly, inset), inR = SideInset(bp, s, r.b + 1, r.ly, inset);
-            float inU = 0f, inD = 0f;
-            for (int x = r.a; x <= r.b; x++)
+            int a0 = run.a;
+            while (a0 <= run.b)            // split the run where the deck height changes
             {
-                inU = Mathf.Max(inU, SideInset(bp, s, x, r.ly - 1, inset));
-                inD = Mathf.Max(inD, SideInset(bp, s, x, r.ly + 1, inset));
+                int b0 = a0;
+                float h = L.top[run.ly * bp.W + a0];
+                while (b0 < run.b && Mathf.Abs(L.top[run.ly * bp.W + b0 + 1] - h) < 1e-4f) b0++;
+                int ka = run.ly * bp.W + a0, kb = run.ly * bp.W + b0;
+                float inL = SideInset(c, s, ka, 0, inset), inR = SideInset(c, s, kb, 1, inset);
+                float inU = 0f, inD = 0f;
+                for (int x = a0; x <= b0; x++)
+                {
+                    inU = Mathf.Max(inU, SideInset(c, s, run.ly * bp.W + x, 2, inset));
+                    inD = Mathf.Max(inD, SideInset(c, s, run.ly * bp.W + x, 3, inset));
+                }
+                Plate(c, a0 + inL, b0 + 1 - inR, run.ly + inU, run.ly + 1 - inD, th, paint);
+                a0 = b0 + 1;
             }
-            Plate(c, r.a + inL, r.b + 1 - inR, r.ly + inU, r.ly + 1 - inD, th, paint);
+        }
+    }
+
+    static int ColumnRuns(ShipBlueprint bp, int[] cells)
+    {
+        int n = 0;
+        foreach (int k in cells)
+        {
+            int lx = k % bp.W, ly = k / bp.W;
+            if (!(ly > 0 && System.Array.IndexOf(cells, (ly - 1) * bp.W + lx) >= 0)) n++;
+        }
+        return n;
+    }
+
+    /// Plinth by columns (constant lx, runs along ly), split where the deck height changes.
+    static void PlinthCols(Ctx c, BlueprintSystem s, float th, int paint, float inset)
+    {
+        var bp = c.bp; var L = c.F.L;
+        var has = new HashSet<int>(s.cells);
+        foreach (int k0 in s.cells)
+        {
+            int lx = k0 % bp.W, ly0 = k0 / bp.W;
+            if (ly0 > 0 && has.Contains((ly0 - 1) * bp.W + lx)) continue;      // not a column start
+            int a0 = ly0;
+            while (a0 < bp.H && has.Contains(a0 * bp.W + lx))
+            {
+                int b0 = a0;
+                float h = L.top[a0 * bp.W + lx];
+                while (b0 + 1 < bp.H && has.Contains((b0 + 1) * bp.W + lx) && Mathf.Abs(L.top[(b0 + 1) * bp.W + lx] - h) < 1e-4f) b0++;
+                int ka = a0 * bp.W + lx, kb = b0 * bp.W + lx;
+                float inU = SideInset(c, s, ka, 2, inset), inD = SideInset(c, s, kb, 3, inset);
+                float inL = 0f, inR = 0f;
+                for (int y = a0; y <= b0; y++)
+                {
+                    inL = Mathf.Max(inL, SideInset(c, s, y * bp.W + lx, 0, inset));
+                    inR = Mathf.Max(inR, SideInset(c, s, y * bp.W + lx, 1, inset));
+                }
+                Plate(c, lx + inL, lx + 1 - inR, a0 + inU, b0 + 1 - inD, th, paint);
+                a0 = b0 + 1;
+            }
         }
     }
 
@@ -294,44 +426,47 @@ public static class ShipModuleKit
     }
 
     // ------------------------------------------------------------------ families
+    /// Engine blocks (v3): the block is the hull's tallest slab; each exposed tile gets a gunmetal bell
+    /// centred on its wall (halfway between deck and keel) with a collar and a glowing throat, a marked
+    /// ring at the lip (filler), and its exhaust anchor at the bell's exit. Mid: a plain cone + glow disc.
     static void Thrusters(Ctx c, BlueprintSystem s, float maxThrust)
     {
         var m = c.m; var bp = c.bp;
-        const float th = 0.12f;
+        const float th = 0.04f;
         c.th[s.index] = th;
         Plinth(c, s, th, ACCENT);
         var dirs = new int[4];
         foreach (int k in s.cells)
         {
             TilePos(bp, k, out int lx, out int ly, out float X, out float Z);
-            float T = TopC(c, lx, ly);
+            float T = TopC(c, lx, ly), B = c.F.BotAt(lx + 0.5f, ly + 0.5f);
             int nd = OpenDirs(bp, k, dirs);
             if (nd == 0)
             {
                 if (c.filler)
-                    for (int q = -1; q <= 1; q++) GenPrim.Box(m, X0(X + q * 0.15f, T + th + 0.03f, Z), 0.06f, 0.06f, 0.55f, HULL);
+                    for (int q = -1; q <= 1; q++) GenPrim.Box(m, X0(X + q * 0.2f, T + th + 0.03f, Z), 0.07f, 0.06f, 0.6f, DARK);   // fuel lines
                 continue;
             }
             float yaw = dirs[0];
             Vector3 dv = FacDir(yaw);
-            float r = Mathf.Min(Mathf.Max(0.3f * Mathf.Sqrt(Mathf.Max(s.thrust, 0.5f) / 4f), 0.2f), 0.4f);
-            float yc = Mathf.Max(T * 0.32f, r * 0.5f);
-            Vector3 edge = V(X + dv.x * 0.5f, yc, Z + dv.z * 0.5f);
-            Vector3 rot = V(0f, yaw, 0f);
+            float r = Mathf.Min(Mathf.Max(0.3f * Mathf.Sqrt(Mathf.Max(s.thrust, 0.5f) / 4f), 0.22f), 0.36f);
+            r = Mathf.Max(0.08f, Mathf.Min(r, (T - B) * 0.5f - 0.05f));
+            float yc = (T + B) * 0.5f, ln = r * 1.35f;
+            Vector3 edge = V(X + dv.x * 0.5f, yc, Z + dv.z * 0.5f), rot = V(0f, yaw, 0f);
+            Vector3 exit = edge + dv * (0.06f + ln);
             if (c.lod == 0)
             {
-                GenPrim.Cyl(m, new Xf(V(X - dv.x * 0.1f, yc, Z - dv.z * 0.1f), rot), r * 1.15f, r * 1.05f, 0.6f, c.seg, HULL, true, false);
-                GenPrim.Cyl(m, new Xf(edge, rot), r * 0.72f, r, r * 1.3f, c.seg, ACCENT, false, false);
-                GenPrim.Cyl(m, new Xf(edge + dv * (r * 1.28f), V(0f, yaw + 180f, 0f)), r * 0.97f, r * 0.68f, r * 1.25f, c.seg, HULL, false, false);
-                if (c.filler) GenPrim.Torus(m, new Xf(edge, V(90f, yaw, 0f)), r * 1.1f, 0.035f, c.seg, 4, P(MARK, s.pal));
-                GenPrim.Disc(m, new Xf(edge + dv * 0.05f, rot), r * 0.72f, 0f, c.seg, P(EMIS, RACE), 1f);
+                GenPrim.Cyl(m, new Xf(edge, rot), r * 0.62f, r * 0.62f, 0.07f, c.seg, DARK, false, false);     // throat collar
+                GenPrim.Bell(m, new Xf(edge + dv * 0.06f, rot), r * 0.55f, r, ln, c.seg, DARK, DARK, P(EMIS, RACE));
+                if (c.filler) GenPrim.Torus(m, new Xf(exit, V(90f, yaw, 0f)), r, 0.025f, c.seg, 4, P(MARK, s.pal));
             }
             else
             {
-                GenPrim.Box(m, new Xf(V(X + dv.x * 0.25f, yc, Z + dv.z * 0.25f), rot), r * 2f, r * 2f, 0.7f, HULL);
-                GenPrim.Disc(m, new Xf(edge + dv * 0.11f, rot), r * 0.9f, 0f, 6, P(EMIS, RACE), 1f);
+                int sg = Mathf.Max(6, c.seg / 2);
+                GenPrim.Cyl(m, new Xf(edge, rot), r * 0.6f, r, ln * 0.8f, sg, DARK, false, false);
+                GenPrim.Disc(m, new Xf(edge + dv * 0.05f, rot), r * 0.62f, 0f, sg, P(EMIS, RACE), 1f);
             }
-            if (dirs[0] == 180) c.o.Nozzle(edge + dv * (r * 1.3f), r, s.thrust / maxThrust);
+            if (dirs[0] == 180) c.o.Nozzle(exit, r, s.thrust / maxThrust);
         }
     }
 
@@ -549,14 +684,14 @@ public static class ShipModuleKit
         foreach (int k in s.cells)
         {
             TilePos(bp, k, out int lx, out int ly, out float X, out float Z);
-            float T = TopC(c, lx, ly);
+            float T = TopC(c, lx, ly), B = c.F.BotAt(lx + 0.5f, ly + 0.5f);
             if (c.filler) GenPrim.Box(m, X0(X, T + th + 0.015f, Z), 0.62f, 0.03f, 0.62f, HULL);
             int nd = OpenDirs(bp, k, dirs);
             if (nd == 0) continue;
             int yaw = dirs[0];
             for (int q = 0; q < nd; q++) if (dirs[q] == 90 || dirs[q] == 270) { yaw = dirs[q]; break; }
             Vector3 dv = FacDir(yaw);
-            float yc = T * 0.35f, hh = Mathf.Max(T * 0.55f, 0.2f);
+            float yc = (T + B) * 0.5f, hh = Mathf.Max((T - B) * 0.62f, 0.2f);      // v3: centred on the wall
             GenPrim.Box(m, XR(X + dv.x * 0.47f, yc, Z + dv.z * 0.47f, 0f, yaw, 0f), 0.84f, hh + 0.08f, 0.1f, ACCENT);
             // The door plate slides up when craft launch (ShipParts: Door), so it is its own part at hi.
             int door = c.lod == 0 ? c.o.BeginPart(ShipPartKind.Door, -1, V(X + dv.x * 0.525f, yc, Z + dv.z * 0.525f), dv, s.group) : -1;
@@ -1114,13 +1249,17 @@ public static class ShipModuleKit
         int civ = st.decoration;
         float dens = st.greebleDensity;
         int W = bp.W, H = bp.H;
+        var L = F.L;
         var used = new bool[W * H];
-        // 2×2 bare blocks: one bigger structure
+        // 2×2 bare interior blocks on one deck level: one bigger structure
         for (int ly = 0; ly < H - 1; ly++)
             for (int lx = 0; lx < W - 1; lx++)
             {
                 int k00 = ly * W + lx, k01 = k00 + 1, k10 = k00 + W, k11 = k10 + 1;
                 if (!Bare(bp, used, k00) || !Bare(bp, used, k01) || !Bare(bp, used, k10) || !Bare(bp, used, k11)) continue;
+                if (bp.exterior[k00] || bp.exterior[k01] || bp.exterior[k10] || bp.exterior[k11]) continue;
+                float h = L.top[k00];
+                if (Mathf.Abs(L.top[k01] - h) > 1e-4f || Mathf.Abs(L.top[k10] - h) > 1e-4f || Mathf.Abs(L.top[k11] - h) > 1e-4f) continue;
                 int ry = !bp.mirrored || ly + 1 <= (H - 1) * 0.5f ? ly : H - 2 - ly;
                 var rng = bp.CellRng(lx, ry, 9);
                 if (rng.F() > dens * 0.55f) continue;
@@ -1133,75 +1272,40 @@ public static class ShipModuleKit
             if (!bp.filled[k] || used[k]) continue;
             TilePos(bp, k, out int lx, out int ly, out float X, out float Z);
             var fam = bp.family[k];
-            var rng = bp.CellRng(lx, ly, 3);
-            float sg = bp.MirrorSign(ly);
-            float T = F.TopAt(lx + 0.5f, ly + 0.5f);
-            bool bare = fam == ModuleFamily.Frame;
             bool rim = bp.exterior[k] && (fam == ModuleFamily.Frame || fam == ModuleFamily.Armour);
-            float roll = rng.F();
-            if (civ == 0)
+            if (rim && (civ == 2 || civ == 3))
             {
-                if (bare && roll < dens)
+                // Pyrothian heat spikes / Cryithn shards, from the middle of the straight wall
+                var rng = bp.CellRng(lx, ly, 3);
+                int yaw = RimDir(bp, k, dirs);
+                if (yaw >= 0 && rng.F() < dens)
                 {
-                    int cnt = 1 + (int)(rng.F() * 2.5f);
-                    for (int q = 0; q < cnt; q++)
+                    Vector3 dv = FacDir(yaw);
+                    float y = F.WallMid(k, SideOfYaw(yaw));
+                    if (civ == 2)
                     {
-                        float sx = rng.Range(0.15f, 0.36f), sz = rng.Range(0.15f, 0.4f);
-                        float ox = rng.Range(-0.22f, 0.22f) * sg, oz = rng.Range(-0.22f, 0.22f);
-                        GenPrim.Box(m, X0(X + ox, F.TopAt(lx + 0.5f + oz, ly + 0.5f + ox) + 0.03f, Z + oz), sx, rng.Range(0.06f, 0.14f), sz, HULL);
-                    }
-                }
-            }
-            else if (civ == 1)
-            {
-                if (bare && roll < dens)
-                {
-                    float ox = rng.Range(-0.12f, 0.12f) * sg, rad = rng.Range(0.14f, 0.22f);
-                    GenPrim.Sphere(m, new Xf(V(X + ox, T - 0.03f, Z), Vector3.zero, V(1f, 0.7f, 1.4f)), rad, 8, 5, rng.F() < 0.3f ? P(EMIS, RACE) : HULL, true);
-                }
-            }
-            else if (civ == 2)
-            {
-                if (rim && roll < dens)
-                {
-                    int yaw = RimDir(bp, k, dirs);
-                    if (yaw >= 0)
-                    {
-                        Vector3 dv = FacDir(yaw);
                         float pitch = -10f - rng.F() * 25f;
-                        GenPrim.Cyl(m, XR(X + dv.x * 0.42f, st.rim * 0.4f, Z + dv.z * 0.42f, pitch, yaw, 0f), 0.11f, 0f, rng.Range(0.35f, 0.65f), 5, HULL, true, false);
+                        GenPrim.Cyl(m, XR(X + dv.x * 0.42f, y, Z + dv.z * 0.42f, pitch, yaw, 0f), 0.11f, 0f, rng.Range(0.35f, 0.65f), 5, HULL, true, false);
                     }
-                }
-                if (bare && rng.F() < dens * 0.7f)
-                    GenPrim.Box(m, XR(X, T + 0.012f, Z, 0f, rng.Range(-35f, 35f) * sg, 0f), 0.05f, 0.03f, rng.Range(0.45f, 0.9f), P(EMIS, RACE));
-            }
-            else if (civ == 3)
-            {
-                if (rim && roll < dens)
-                {
-                    int yaw = RimDir(bp, k, dirs);
-                    if (yaw >= 0)
+                    else
                     {
-                        Vector3 dv = FacDir(yaw);
                         float lean = yaw == 90 ? -40f : yaw == 270 ? 40f : 0f;
                         float tilt = yaw == 0 ? 40f : 0f;
                         float pr = rng.Range(0.12f, 0.18f), ph = rng.Range(0.4f, 0.8f);
-                        GenPrim.Prism(m, XR(X + dv.x * 0.38f, st.rim * 0.5f, Z + dv.z * 0.38f, tilt, 0f, lean), pr, ph, 4, rng.F() < 0.35f ? ACCENT : HULL);
+                        GenPrim.Prism(m, XR(X + dv.x * 0.38f, y, Z + dv.z * 0.38f, tilt, 0f, lean), pr, ph, 4, rng.F() < 0.35f ? ACCENT : HULL);
                     }
                 }
-                if (bare && rng.F() < dens * 0.4f) GenPrim.Prism(m, X0(X, T - 0.05f, Z), 0.12f, 0.22f, 4, P(EMIS, RACE));
             }
-            else
-            {
-                if (bare && roll < dens * 0.6f)
-                {
-                    float yawL = rng.Range(-40f, 40f) * sg;
-                    GenPrim.Sphere(m, new Xf(V(X, T - 0.04f, Z), V(0f, yawL, 0f), V(0.7f, 0.5f, 1.3f)), 0.28f, 8, 5, rng.F() < 0.3f ? ACCENT : HULL, true);
-                }
-            }
+            if (fam == ModuleFamily.Frame) ShipGreebleKit.Cell(m, bp, F, civ, dens, k);
         }
+        ShipGreebleKit.Conduits(m, bp, F, civ);
+        ShipGreebleKit.KeelRow(m, bp, F, civ);
+        ShipGreebleKit.Ribs(m, bp, F, civ);
         ShipScale(bp, F, st, m, civ);
     }
+
+    /// Open-side yaw (0 ahead, 90 starboard, 180 astern, 270 port) → ShipHullLevels side index.
+    static int SideOfYaw(int yaw) => yaw == 180 ? 0 : yaw == 0 ? 1 : yaw == 270 ? 2 : 3;
 
     static bool Bare(ShipBlueprint bp, bool[] used, int k) => bp.filled[k] && bp.family[k] == ModuleFamily.Frame && !used[k];
 
@@ -1232,8 +1336,8 @@ public static class ShipModuleKit
         }
         else if (civ == 1)
         {
-            float Tk = F.TopAt(W * 0.35f, H * 0.5f);
-            GenPrim.Fin(m, XR(0f, -Tk * st.keelRatio + 0.05f, -W * 0.5f + 0.4f, 0f, 0f, 180f), Mathf.Min(W * 0.4f, 4.5f), Mathf.Min(0.3f + W * 0.04f, 0.9f), 0.08f, 0.22f, ACCENT);
+            float Bk = F.BotAt(W * 0.35f, H * 0.5f);
+            GenPrim.Fin(m, XR(0f, Bk + 0.05f, -W * 0.5f + 0.4f, 0f, 0f, 180f), Mathf.Min(W * 0.4f, 4.5f), Mathf.Min(0.3f + W * 0.04f, 0.9f), 0.08f, 0.22f, ACCENT);
             int bestLen = 0, bestA = 0;
             for (int ly = rowA; ly <= rowB; ly++)
             {
@@ -1252,8 +1356,8 @@ public static class ShipModuleKit
         }
         else if (civ == 3)
         {
-            float Tk = F.TopAt(W * 0.5f, H * 0.5f);
-            GenPrim.Prism(m, XR(0f, -Tk * st.keelRatio + 0.1f, 0f, 180f, 0f, 0f), 0.25f, Mathf.Min(0.5f + W * 0.05f, 1.6f), 6, P(EMIS, RACE));
+            float Bk = F.BotAt(W * 0.5f, H * 0.5f);
+            GenPrim.Prism(m, XR(0f, Bk + 0.1f, 0f, 180f, 0f, 0f), 0.25f, Mathf.Min(0.5f + W * 0.05f, 1.6f), 6, P(EMIS, RACE));
         }
         else if (civ == 4)
         {
@@ -1276,11 +1380,11 @@ public static class ShipModuleKit
                 float sy = Mathf.Max(0.35f, Mathf.Min(1f, (T + 0.25f) / R));
                 GenPrim.Torus(m, new Xf(V(midy - H * 0.5f, T * 0.15f, lx + 0.5f - W * 0.5f), V(90f, 90f, 0f), V(1f, 1f, sy)), R, 0.06f, 10, 4, ACCENT, 0.5f);
             }
-            float Tk = F.TopAt(1f, H * 0.5f);
+            float Bk = F.BotAt(1f, H * 0.5f);
             for (int q = 0; q < 2; q++)
             {
                 float sgn = q == 0 ? -1f : 1f;
-                GenPrim.Fin(m, XR(sgn * Mathf.Min(H * 0.25f, 1.5f), -Tk * st.keelRatio * 0.8f, -W * 0.5f + 0.8f, 0f, 180f + sgn * 15f, 180f - sgn * 40f),
+                GenPrim.Fin(m, XR(sgn * Mathf.Min(H * 0.25f, 1.5f), Bk * 0.8f, -W * 0.5f + 0.8f, 0f, 180f + sgn * 15f, 180f - sgn * 40f),
                     Mathf.Min(0.8f + W * 0.05f, 2.2f), Mathf.Min(0.3f + H * 0.06f, 0.9f), 0.06f, 0.8f, ACCENT);
             }
         }
