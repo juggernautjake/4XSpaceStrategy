@@ -158,6 +158,7 @@ public static class UnitModelLibrary
         Ship(UnitType.Fighter, 0.11f, sciencePath, sciRot);
         Ship(UnitType.FighterII, 0.13f, sciencePath, sciRot);
         Ship(UnitType.FighterIII, 0.15f, sciencePath, sciRot);
+        Ship(UnitType.Bomber, 0.12f, sciencePath, sciRot);   // designed bomber squadron (2026-12-09); civ art = the fighter's (ArtType)
         Ship(UnitType.Frigate, 0.19f, colonyPath, colRot);
         Ship(UnitType.Cruiser, 0.27f, colonyPath, colRot);
         Ship(UnitType.Carrier, 0.34f, colonyPath, colRot);
@@ -224,8 +225,10 @@ public static class UnitModelLibrary
     }
 
     /// The class whose civilization art a class borrows: the design-only Construction Ship (2026-12-09)
-    /// has no meshes of its own yet and flies the mining barge's, its nearest relative.
-    public static UnitType ArtType(UnitType t) => t == UnitType.ConstructionShip ? UnitType.Miner : t;
+    /// has no meshes of its own yet and flies the mining barge's, its nearest relative; the design-only
+    /// Bomber (2026-12-09) flies the Fighter's.
+    public static UnitType ArtType(UnitType t)
+        => t == UnitType.ConstructionShip ? UnitType.Miner : t == UnitType.Bomber ? UnitType.Fighter : t;
 
     /// The civ-specific Resources path for a class and civilization, or null if that art does not
     /// exist. CivPath without a Unit — for menus that list a class rather than a ship (ShipThumbnails).

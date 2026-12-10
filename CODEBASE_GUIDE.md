@@ -1765,10 +1765,11 @@ and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tu
 ### DesignBalance.cs *(Data — every tunable number)*
 `DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
 `persistentDataPath/design-balance.json`. `balanceVersion` (const `DesignBalance.Version`, 1): a saved sandbox file
-older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap).
+older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap;
+v2 hull/role unlockTech; v3 squadron split). Also control capacity (`controlPerRoom` …) and Ion Cannon (`ion*`) numbers.
 City limits (capital range)/cap/soft band, transmission loss (start, max, cut per tech), town range/upgrade pop, storage, sharing, roads, research focus, fleet
 logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
-supportTech, unlockTech, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
+supportTech, unlockTech, unlockAnyOf, squadron, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
 is unused since the freeform designer), `modelType` = the existing UnitType drawn for it), ship mass numbers
 (`hullMassPerSize`, `componentTileMass`, `armourTileMass`, `frameTileMass`) and **role
 table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinals. `Hull(id)`, `Role(id)`, `RolesFor(hull)`,
@@ -1806,7 +1807,7 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 - `ShipDesign` — hull, role, size, parts painted **freeform** on an open canvas (2026-12-09: `CanvasW`×`CanvasH` = 40×28,
   `InCanvas`/`InGrid`; the old size-driven W×H rectangle is gone). The ship's shape = the painted tiles; it must be one
   4-connected piece (`Pieces(out largest)` — a Problem otherwise). **Interior space**: `InteriorBudget` =
-  `DesignBalance.InteriorOf(hull)` (fixed per hull class, NOT scaled by size: Fighter 12, Corvette 20, Missile Boat /
+  `DesignBalance.InteriorOf(hull)` (fixed per hull class, NOT scaled by size: Fighter 12, Bomber 14, Corvette 20, Missile Boat /
   Gunship 30, Destroyer 42, Cruiser 64, Battleship 100, Dreadnought 140, Titan 180) + Fleet Logistics ×
   `componentLimitPerTech` (4); `InteriorUsed` / `InteriorWith` count every non-armour tile; armour and frame
   (`IsArmour`) use none but have mass (`TileMass`). Over budget = `CanPlace` refuses interior tiles + a Problem (blocks
@@ -1895,7 +1896,7 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   `ResearchShip` = survey + deep survey + debris study), **Construction Ship** (`Construction`, EN_CONBAY — now a
   starting tech; flies as the design-only `UnitType.ConstructionShip`, its Construction Bays lend Labor where it docks
   via `ShipBays.LaborAt`). **Hangar Bays** (EN_HANGAR, Eng tier 2, 190, needs EN_HULL4) unlocks the Fighter / Bomber
-  Squadron hull, the Cruiser's Carrier role, the Hangar Bay part and the catalogue Fighter and Carrier. **Cargo Bays**
+  Squadron hull (2026-12-10: Fighter and Bomber hulls, below), the Cruiser's Carrier role, the Hangar Bay part and the catalogue Fighter and Carrier. **Cargo Bays**
   (EN_CARGOBAY, Eng tier 1, 50, needs EN_HULL1) twinned with **Freight Haulage** (SO_CARGOBAY, Society tier 1, 50,
   needs SO_STORAGE) unlocks the `Cargo` hull (flies as `Transport`), the `bay_cargo` part (`ComponentDef.cargo`)
   and the catalogue Transport; a designed transport's supply = `supplyBonus` × `ShipBays.CargoFactor` (bays / 2, ≤ 1.5;
@@ -1909,6 +1910,58 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   refuse to build ("research Hangar Bays first") until researched. Load grants any `starting` tech a save lacks
   (`CoreSystems.Apply`). `DesignBalance.Version` 2: an older sandbox balance file gets every hull/role `unlockTech`
   reset to the defaults. Rivals (`RivalFleets.Pick`) are NOT gated: their baseline "Fighter" is a generic warship.
+- **Fighter / Bomber squadrons (2026-12-10)** — two designer hulls, both `HullBalance.squadron` (no Control Room) and
+  both gated by Hangar Bays: **Fighter Squadron** (id `Fighter`, kept for saves; role Interceptor) and **Bomber
+  Squadron** (id `Bomber`, size 1–2, interior 14, role **Strike** — the role moved here, same id; flies as the new
+  design-only `UnitType.Bomber` (appended), drawn with the Fighter's art via `UnitModelLibrary.ArtType`, own
+  silhouette in `ShipSilhouettes`, `ShipVoice.Bomber`, catalogue fallback loadout torpedo + pulse). The Bomber ALSO
+  needs **Torpedoes OR Ion Cannons**: `HullBalance.unlockAnyOf` (List<string>, empty = none) on top of `unlockTech`.
+  `ShipDesignLibrary.HullNeed(h)` = the missing tech, or the any-of key "EN_TORPEDO|PH_ION"; `TechName` reads such a
+  key as "Torpedoes or Ion Cannons" (shipyard reasons, design list "(needs …)", the designer's lock hint, which lists
+  "Bomber Squadron (also Torpedoes or Ion Cannons)" under Hangar Bays). `AnyOfKey(h)`. Standard Bomber
+  (`Generate`): torpedo tubes, or ion cannons if only those are researched (`BomberWeapon`). **Migration**:
+  `ShipDesign.MigrateHull(hull, role)` turns a saved "Fighter" + "Strike" design into a Bomber — in `FromDTO` (library,
+  defaults file) AND `FromLayout` (built ships), so a ship and its design still compare equal. Such ships keep
+  flying as `UnitType.Fighter`; the migrated design is locked until Torpedoes/Ion Cannons and refits across the
+  class change aren't offered (`RefitOptions` = same model class). `DesignBalance.Version` 3: an older sandbox file
+  gets every hull's `squadron` / `unlockAnyOf`, the Fighter's name and the Strike role's hull back from the defaults.
+- **Control Rooms (2026-12-10)** — `control_room` ("Control Room", Command kind, no tech, 8 metal / 4 energy, 1
+  interior tile, no power) and the flagship `command_bridge` carry `ComponentDef.control` = 1: each such tile gives
+  `DesignBalance.controlPerRoom` (4) control. Every SYSTEM uses `ShipDesign.ControlCost(c)`: `controlPerSystem` (1)
+  for weapons, PD, drives, shields, sensors, bays, special and fleet-command gear, +`controlExtraSpinal` (1) spinal,
+  +`controlExtraHangar` (1) hangar; reactors, armour, frame and control rooms 0. `ShipDesignStats`: `needsControl`
+  (= `ShipDesign.HullNeedsControl(h)` = not a squadron), `controlRooms`, `controlCap`, `controlUsed`,
+  `controlPenalty` = (used − cap) × `controlPenaltyPerPoint` (0.08), ≤ `controlPenaltyCap` (0.40), applied to every
+  weapon system's fire rate AND accuracy (so damage/day and the built ship's attack). `Problems()`: no Control Room on
+  a non-squadron hull = `NeedsControlProblem` "needs a Control Room …" (BLOCKS `Save` and `CanBuildDesign`); over
+  capacity = `OverControlPrefix` "over control capacity …", a warning like "underpowered" (`ShipDesign.IsWarning`,
+  used by both). `MissingControlRoom`, `ControlRoomTiles`. Defaults: `Generate` and `GenerateCivilian` put one
+  Control Room inside (after the reactors). **Old saves**: player designs without one load, show the Problem (and
+  "(needs a Control Room)" in the designer list) and won't build or re-save until fixed; ships already built keep
+  flying unchanged. The STANDARD (`isDefault`) designs of an old save, and a sandbox `ship-defaults.json`, get one
+  fitted on load (`ShipDesignLibrary.FitControlRoom`: a Hull Frame tile, else an armour tile, enclosed first,
+  becomes the Control Room — same shape, needs one free interior tile); ships built to them read "out of date". A
+  player flagship design with a Command Bridge and more than 4 systems now takes the over-capacity penalty.
+  Designer: "Control used / cap" line in the stats, component tips say what a part uses/gives, " · squadron" in the
+  hull header, the paint hint mentions it.
+- **Ion Cannon / Ionized (2026-12-10, `Systems/Ionization.cs`)** — the existing `ion` block (`ComponentDef.ionizes`)
+  → `Weaponry.ParseDesignLoadout` marks its mounts `WeaponInfo.ionizes` (copied by `Clone`; mount named "Ion
+  Cannon", pale-blue `Ionization.IonColour`). `CombatManager.ResolveHit` → `Ionization.Apply(target, shooter)` on a
+  surviving target (shield or hull hit). Runtime only (Dictionary<Unit, State>, never saved; `Tick` from
+  `CombatManager.Update` on game days, `ResetAll` from `CombatManager.ResetAll`, `Forget` from `UnitManager.RemoveUnit`).
+  Stacks to `ionMaxStacks` (5), each hit refreshes `ionDurationDays` (5), then one stack drops per
+  `ionDecayStepDays` (1). Effects × the target's susceptibility (`ionBaseSusceptibility` 0.35 + 0.65 × the energy-fed
+  share of its `Weaponry.For` loadout, + `ionShieldDependence` 0.15 with shields, ≤ 1, fixed when first ionized):
+  power-fed mounts (`WeaponInfo.ammo == Energy`, PD included; ordnance mounts and hangars are not) cycle slower —
+  `CooldownMult` = 1 / (1 − min(stacks × `ionFireRatePerStack` 0.10, `ionFireRateCap` 0.40) × sus); speed −
+  min(stacks × `ionSpeedPerStack` 0.08, `ionSpeedCap` 0.30) × sus via `Unit.Speed` (`SlowSpeed`; trips started while
+  ionized take longer). **FTL offline** for every ionized ship: `UnitManager.SendUnits / SendUnitsToPoint` drop an order
+  whose destination system (`Ionization.SystemOfBody` / `ShipRoster.SystemAt`) differs from the ship's
+  (`ShipRoster.SystemOf`) — `BlocksFtl`, "Drive ionized — FTL offline for N days" (`NotifyFtlBlocked`, player ships,
+  throttled). Player ships getting ionized notify (throttled 8 s). Shown: `StatIcon.Ion` (appended, "ion"/"Ionized"),
+  `Ionization.StatusLine` in UnitInfoPanel and the Inspector's "Systems" row, blue sparks on the hull
+  (`ShipLights.TickIonCrackle`, rides the muzzle-flash pool). Affects rival and unowned ships alike. Sandbox: control
+  per room, over-control penalty, ion duration / fire-rate / speed per stack.
 
 ### Surface: city limits (capital range + power reach), cities, roads, toolbox
 - **CapitalRange = CITY LIMITS = POWER REACH** (build range and power grid merged 2026-12-09). Each seat carries a

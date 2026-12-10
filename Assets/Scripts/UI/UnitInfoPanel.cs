@@ -417,11 +417,14 @@ public class UnitInfoPanel : MonoBehaviour
                 armsLine += $"\n  {ResourceIcons.Tag(StatIcon.Hold)}<color=#FFBF4D>Holding position</color> — its squadron will not move it";
         }
 
+        // Ionized by an Ion Cannon (2026-12-09): what it costs, and when the FTL drive is back.
+        string ionLine = Ionization.Ionized(u) ? "\n" + Ionization.StatusLine(u) : "";
+
         body.text =
             $"<b>{u.Info.name}</b>  ·  <color=#FFD24D>{u.RankName}</color>\n" +
             $"Owner: <color={ownerHex}>{FactionManager.OwnerName(u.owner)}</color>\n" +
             $"{ResourceIcons.Tag(StatIcon.Hull)}Health {u.EffectiveHealth}  {ResourceIcons.Tag(StatIcon.Armor)}Armor {u.Armor}  {ResourceIcons.Tag(StatIcon.Speed)}Speed {u.Speed}  {ResourceIcons.Tag(StatIcon.Reach)}Range {rangeStr}\n" +
-            $"{ResourceIcons.Tag(ResourceKind.Research)}Research {u.EffectiveResearch}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack}{armsLine}\n" +
+            $"{ResourceIcons.Tag(ResourceKind.Research)}Research {u.EffectiveResearch}  {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack}{armsLine}{ionLine}\n" +
             $"{ResourceIcons.Tag(StatIcon.Rank)}XP {u.experience:F0}  {ResourceIcons.Tag(StatIcon.Survey)}Worlds {u.worldsExplored}{structLine}\n\n" +
             $"<color=#8FD0FF>Task:</color> {task}{queueLine}{sampleLine}";
 

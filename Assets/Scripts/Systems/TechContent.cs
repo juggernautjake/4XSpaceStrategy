@@ -127,14 +127,15 @@ public static class TechContent
         all.Add(N("EN_MISSILE", "Missiles", TechBranch.Weapons, 1, 60, null,
             "Guided launchers. Launcher starting weapon.", "Designer: Missile launcher."));
         all.Add(N("EN_TORPEDO", "Torpedoes", TechBranch.Weapons, 2, 170, new[] { "EN_MISSILE" },
-            "Slow, heavy warheads that break capital ships.", "Designer: Torpedo tube."));
+            "Slow, heavy warheads that break capital ships.", "Designer: Torpedo tube; with Hangar Bays, the Bomber squadron hull."));
         all.Add(N("EN_WARHEAD2", "Shaped Warheads", TechBranch.Weapons, 2, 150, new[] { "EN_MISSILE" },
             "More of each blast goes where it should.", "Explosive weapons +15% damage."));
         // 2026-12-09: Hangar Bays unlock carriers and their craft TOGETHER — before it, the designer hides the
-        // Fighter / Bomber Squadron hull and the Carrier role, and the shipyard offers no Fighter.
+        // Fighter and Bomber Squadron hulls and the Carrier role, and the shipyard offers no Fighter. The
+        // Bomber also needs Torpedoes or Ion Cannons (HullBalance.unlockAnyOf).
         all.Add(N("EN_HANGAR", "Hangar Bays", TechBranch.Weapons, 2, 190, new[] { "EN_HULL4" },
             "Launch and recover fighter and bomber squadrons.",
-            "Carrier role (Cruiser hull), Fighter & Bomber squadrons (designer), the Hangar Bay component (capital and carrier hulls), and the Fighter and Carrier in the shipyard (the Carrier also needs Battleship Hulls)."));
+            "Carrier role (Cruiser hull), the Fighter Squadron hull and — with Torpedoes or Ion Cannons — the Bomber Squadron hull (designer), the Hangar Bay component (capital and carrier hulls), and the Fighter and Carrier in the shipyard (the Carrier also needs Battleship Hulls)."));
         all.Add(N("EN_PLANETBUSTER", "Planetcracker Ordnance", TechBranch.Weapons, 3, 520, new[] { "EN_TORPEDO", "EN_HULL5" },
             "Weapons that damage a world itself. Nothing else meaningfully dents a planet.", "Designer: Planetcracker (planet-busting weapon)."));
         all.Add(N("EN_BOMBARD", "Orbital Bombardment", TechBranch.Weapons, 2, 180, new[] { "EN_RAILGUN" },
@@ -207,7 +208,8 @@ public static class TechContent
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },
             "Tighter beams for the guns you already have.", "Energy weapons +15% damage.").InPool(ResearchPool.Physics));
         all.Add(N("PH_ION", "Ion Cannons", TechBranch.Weapons, 2, 180, new[] { "PH_LASER" },
-            "Particle streams that strip shields.", "Designer: Ion Cannon (strong vs shields).").InPool(ResearchPool.Physics));
+            "Particle streams that strip shields and overload power systems.",
+            "Designer: Ion Cannon (strong vs shields; ionizes its target: slower energy weapons and drives, FTL offline for days); with Hangar Bays, the Bomber squadron hull.").InPool(ResearchPool.Physics));
         all.Add(N("PH_SHIELD1", "Deflector Shields", TechBranch.Defense, 1, 90, new[] { "PH_SENS1" },
             "Field projectors that absorb incoming fire.", "Designer: Shield Generator.").InPool(ResearchPool.Physics));
         all.Add(N("PH_SHIELD2", "Shield Harmonics", TechBranch.Defense, 2, 170, new[] { "PH_SHIELD1" },

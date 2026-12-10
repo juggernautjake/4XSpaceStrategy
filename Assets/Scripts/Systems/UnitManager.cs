@@ -302,7 +302,7 @@ public class UnitManager : MonoBehaviour
             if (c != null && !ShipComponents.Unlocked(c)) { reason = $"research {TechDatabase.Get(c.tech)?.name ?? c.tech} for its {c.name}"; return false; }
         }
         var problems = d.Problems();
-        problems.RemoveAll(p => p.StartsWith("underpowered"));
+        problems.RemoveAll(ShipDesign.IsWarning);   // underpowered / over control capacity only warn
         if (problems.Count > 0) { reason = problems[0]; return false; }
         int level = GameMode.DevMode ? Colony.MaxShipyardLevel : Colony.PlayerMaxShipyardLevel();
         int need = DesignYardLevel(d);
@@ -757,6 +757,16 @@ public class UnitManager : MonoBehaviour
             return;
         }
 
+        // An Ionized drive (Ion Cannon, 2026-12-09) can't make an FTL trip: no leaving the system until it
+        // clears. Dropped like an out-of-range order, so it doesn't retry every frame.
+        if (Ionization.BlocksFtl(group, Ionization.SystemOfBody(target), out string ionWhy))
+        {
+            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }   // StopActivity: a ship redirected mid-flight parks where it is
+            Ionization.NotifyFtlBlocked(group, ionWhy);
+            OnUnitsChanged?.Invoke();
+            return;
+        }
+
         // Stations in the formation, so the fleet crosses as a wedge rather than as one overlapping
         // point. Purely a drawing concern — see FleetFormation.
         FleetFormation.Assign(group);
@@ -839,6 +849,7 @@ public class UnitManager : MonoBehaviour
         if (u == null) return;
         if (u.location != null && u.location.units != null) u.location.units.Remove(u);
         units.Remove(u);
+        Ionization.Forget(u);
         if (UnitSelection.IsSelected(u)) UnitSelection.Deselect(u);
         OnUnitsChanged?.Invoke();
     }
@@ -944,6 +955,15 @@ public class UnitManager : MonoBehaviour
         {
             foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); u.status = UnitStatus.Idle; }
             NotificationManager.Instance?.Push("Out of range", reason, null, NotifKind.Danger);
+            OnUnitsChanged?.Invoke();
+            return;
+        }
+
+        // An Ionized drive can't make an FTL trip (see SendUnits).
+        if (Ionization.BlocksFtl(group, ShipRoster.SystemAt(worldPos), out string ionWhy))
+        {
+            foreach (var u in group) { if (u.orders.Count > 0) u.orders.RemoveAt(0); StopActivity(u); }   // parks a mid-flight ship (see SendUnits)
+            Ionization.NotifyFtlBlocked(group, ionWhy);
             OnUnitsChanged?.Invoke();
             return;
         }
@@ -1896,6 +1916,14 @@ public class UnitManager : MonoBehaviour
                     designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
                     designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });
+        // 2026-12-09 squadron split: a Fighter + Strike design still on the stocks rolls out as a Bomber (see
+        // ImportUnitDTOs). Refits keep the ship's own class.
+        foreach (var o in buildQueue)
+            if (!o.isRefit && o.type == UnitType.Fighter && !string.IsNullOrEmpty(o.designLayout))
+            {
+                var od = ShipDesign.FromLayout(o.designLayout, o.design);
+                if (od != null && od.hull == "Bomber") o.type = UnitType.Bomber;
+            }
         Schedule();
         OnBuildChanged?.Invoke();
     }
@@ -1982,6 +2010,14 @@ public class UnitManager : MonoBehaviour
                 u.designLayout = d.designLayout ?? "";
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
+                // 2026-12-09 squadron split: a Fighter built to a Fighter + Strike design is a Bomber now (its
+                // layout reads back on the Bomber hull, ShipDesign.MigrateHull), so it flies as that class and
+                // still matches its design for Outdated / refit (DesignModelType compares the class).
+                if (u.type == UnitType.Fighter && !string.IsNullOrEmpty(u.designLayout))
+                {
+                    var built = u.BuiltDesign;
+                    if (built != null && built.hull == "Bomber") u.type = UnitType.Bomber;
+                }
 
                 // ---- Put it back mid-journey ----
                 //

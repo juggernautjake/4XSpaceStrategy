@@ -256,6 +256,12 @@ public class WeaponInfo
     public int salvo = 1;
     public float salvoSpacing = 0.14f;
 
+    // ---- EFFECTS ON HIT ------------------------------------------------------------------------
+
+    /// 2026-12-09: a hit leaves the target Ionized (Ionization.cs). Set on a designed ship's Ion Cannon
+    /// mounts (ParseDesignLoadout); no catalogue mount has it.
+    public bool ionizes = false;
+
     // ---- Appearance. The renderer reads these and holds no table of its own. ----
     public Color colour = new Color(1.00f, 0.35f, 0.30f);
     public float width = 0.14f;          // world units
@@ -456,6 +462,10 @@ public static class Weaponry
                 return new[] { Clone(Pulse, 0.62f), Clone(Beam, 0.38f) };
             case UnitType.FighterIII:
                 return new[] { Clone(Pulse, 0.50f), Clone(Beam, 0.30f), Clone(Missiles, 0.20f), PointDefence };
+            // The design-only Bomber (2026-12-09): a built one flies its design's guns; this is the fallback
+            // for one built before weapon snapshots existed — heavy ordnance and a gun to defend itself.
+            case UnitType.Bomber:
+                return new[] { Clone(Torpedo, 0.70f), Clone(Pulse, 0.30f) };
 
             // The first dedicated warship: a missile boat with a screen of its own, and the first hull
             // in the game that can run out of anything.
@@ -547,7 +557,7 @@ public static class Weaponry
     static WeaponInfo[] ParseDesignLoadout(string snap)
     {
         if (designLoadouts.TryGetValue(snap, out var cached)) return cached;
-        var guns = new System.Collections.Generic.List<(WeaponInfo w, float weight)>();
+        var guns = new System.Collections.Generic.List<(WeaponInfo w, float weight, bool ion)>();
         int pd = 0;
         float total = 0f;
         foreach (var entry in snap.Split(';'))
@@ -559,11 +569,19 @@ public static class Weaponry
                                 System.Globalization.CultureInfo.InvariantCulture, out float v)) continue;
             if (id == "pd") { pd = Mathf.Clamp(Mathf.RoundToInt(v), 0, 3); continue; }
             if (v <= 0f) continue;
-            guns.Add((TemplateFor(id), v));
+            var comp = ShipComponents.Get(id);
+            guns.Add((TemplateFor(id), v, comp != null && comp.ionizes));
             total += v;
         }
         var list = new System.Collections.Generic.List<WeaponInfo>();
-        foreach (var (w, weight) in guns) list.Add(Clone(w, total > 0f ? weight / total : 0f));
+        foreach (var (w, weight, ion) in guns)
+        {
+            var mount = Clone(w, total > 0f ? weight / total : 0f);
+            // An Ion Cannon flies the beam's mount, but its hits ionize (Ionization.cs) and it is drawn
+            // in its own pale electric blue (2026-12-09).
+            if (ion) { mount.ionizes = true; mount.name = "Ion Cannon"; mount.colour = Ionization.IonColour; }
+            list.Add(mount);
+        }
         for (int i = 0; i < pd; i++) list.Add(PointDefence);
         var arr = list.ToArray();
         designLoadouts[snap] = arr;
@@ -652,6 +670,8 @@ public static class Weaponry
 
         ammo = src.ammo, energyPerShot = src.energyPerShot, magazine = src.magazine,
         salvo = src.salvo, salvoSpacing = src.salvoSpacing,
+
+        ionizes = src.ionizes,
 
         colour = src.colour, width = src.width, length = src.length, glow = src.glow
     };

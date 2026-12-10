@@ -22,7 +22,10 @@ public enum UnitType
     HyperRelay,
     // 2026-12-09: the Ship Designer's Construction Ship hull flies as this class. Design-only (never in the
     // catalogue): its Construction Bays lend Labor where it docks (ShipBays.LaborAt). Appended: saves store ordinals.
-    ConstructionShip
+    ConstructionShip,
+    // 2026-12-09: the Ship Designer's Bomber squadron hull flies as this class (design-only; draws the
+    // Fighter's art, UnitModelLibrary.ArtType). Appended: saves store ordinals.
+    Bomber
 }
 
 // The function a space station performs while deployed. Auras/effects are applied by the station
@@ -183,6 +186,14 @@ public static class UnitDatabase
             50, 20, 12f, 3, 60, 7, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 1, iconColor: new Color(0.95f, 0.78f, 0.35f), minShipyardLevel: 1, range: 200, power: 1);
         constructor.isWorker = true; constructor.designOnly = true;
         _all[(int)UnitType.ConstructionShip] = constructor;
+
+        // Design-only (2026-12-09): the class a designed Bomber squadron rolls out as. Like the Construction
+        // Ship, its numbers are only the catalogue fallback; a built bomber carries its design's stats and guns.
+        var bomber = new UnitInfo(UnitType.Bomber, "Bomber",
+            "A strike craft built from a Ship Designer design: a small, fast hull carrying something heavy (torpedoes or ion cannons) to break ships many times its size. No research or exploration.",
+            45, 30, 14f, 5, 70, 7, 0, 14, explore: false, doResearch: false, colonize: false, iconShape: 2, iconColor: new Color(1f, 0.50f, 0.58f), minShipyardLevel: 1, range: 200, power: 1);
+        bomber.designOnly = true;
+        _all[(int)UnitType.Bomber] = bomber;
 
         // ================= COMBAT HULLS (escalating capital classes) =================
         _all[(int)UnitType.Frigate] = new UnitInfo(UnitType.Frigate, "Frigate",

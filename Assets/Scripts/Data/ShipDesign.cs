@@ -330,6 +330,57 @@ public class ShipDesign
         }
     }
 
+    // ---- Control capacity (2026-12-09) ----
+    // Every hull but a strike-craft squadron (HullBalance.squadron: Fighter, Bomber) needs a Control Room
+    // tile (ComponentDef.control > 0: the Control Room, or a flagship's Command Bridge) — without one the
+    // design has the NeedsControlProblem, which blocks saving and building (an old design loads and its
+    // ships keep flying). Each such tile gives DesignBalance.controlPerRoom points; each SYSTEM uses
+    // ControlCost. Over capacity is a warning (OverControlPrefix) with a soft accuracy / fire-rate penalty
+    // (ShipDesignStats.controlPenalty).
+    public const string ControlRoomId = "control_room";
+    public const string NeedsControlProblem = "needs a Control Room";
+    public const string OverControlPrefix = "over control capacity";
+
+    public static bool HullNeedsControl(HullBalance h) => h != null && !h.squadron;
+
+    /// Control points one SYSTEM of this component uses: 0 for reactors, armour, frame and control rooms;
+    /// controlPerSystem for anything else (weapons, PD, drives, shields, sensors, bays, special, fleet
+    /// command); a spinal mount and a hangar bay more.
+    public static int ControlCost(ComponentDef c)
+    {
+        if (c == null || c.control > 0f) return 0;
+        if (c.kind == ComponentKind.Armor || c.kind == ComponentKind.Power) return 0;
+        var b = DesignBalance.Current;
+        int n = Mathf.Max(0, b.controlPerSystem);
+        if (c.spinal) n += Mathf.Max(0, b.controlExtraSpinal);
+        if (c.family == WeaponFamily.Hangar) n += Mathf.Max(0, b.controlExtraHangar);
+        return n;
+    }
+
+    /// Tiles that count as a Control Room (Control Room, Command Bridge).
+    public int ControlRoomTiles
+    {
+        get
+        {
+            int n = 0;
+            foreach (var p in parts) { var c = ShipComponents.Get(p.id); if (c != null && c.control > 0f) n++; }
+            return n;
+        }
+    }
+
+    /// A hull that must have a Control Room, without one (a design saved before 2026-12-09).
+    public bool MissingControlRoom => HullNeedsControl(Hull) && ControlRoomTiles == 0;
+
+    /// A Problem that is only a warning: the design still saves and builds (underpowered, over control).
+    public static bool IsWarning(string problem)
+        => problem != null && (problem.StartsWith("underpowered") || problem.StartsWith(OverControlPrefix));
+
+    /// 2026-12-09 squadron split: a design saved as the old "Fighter / Bomber Squadron" hull flown in the
+    /// Strike role IS a bomber — it loads on the Bomber hull (same role). Applied to library designs
+    /// (FromDTO) AND built ships' layouts (FromLayout), so the two still compare equal (Outdated).
+    public static string MigrateHull(string hull, string role)
+        => hull == "Fighter" && role == "Strike" ? "Bomber" : hull;
+
     public ShipDesignPart At(int x, int y)
     {
         foreach (var p in parts) if (p.x == x && p.y == y) return p;
@@ -379,7 +430,7 @@ public class ShipDesign
         var f = text.Split('|');
         if (f.Length < 4 || !int.TryParse(f[2], out int sz)) return null;
         bool freeform = f.Length >= 5 && f[4] == FreeformMark;
-        var d = new ShipDesign { name = name ?? "", hull = f[0], role = f[1], size = sz };
+        var d = new ShipDesign { name = name ?? "", hull = MigrateHull(f[0], f[1]), role = f[1], size = sz };
         if (f[3].Length > 0)
             foreach (var item in f[3].Split(';'))
             {
@@ -868,6 +919,11 @@ public class ShipDesign
         }
         var s = ShipDesignStats.Of(this);
         if (s.powerUse > s.powerGen + 0.01f) list.Add($"underpowered: needs {s.powerUse:0.#}, makes {s.powerGen:0.#} (weapons and shields run at {s.powerFactor * 100f:0}%)");
+        // Control (2026-12-09). No Control Room blocks; over capacity only warns (IsWarning).
+        if (s.needsControl && s.controlRooms == 0)
+            list.Add($"{NeedsControlProblem} (or a Command Bridge): every ship but a fighter or bomber squadron must have one to run its systems");
+        else if (s.needsControl && s.controlUsed > s.controlCap)
+            list.Add($"{OverControlPrefix}: systems need {s.controlUsed:0} control, its Control Rooms give {s.controlCap:0} — weapons fire {s.controlPenalty * 100f:0}% slower and less accurately (add a Control Room)");
         return list;
     }
 
@@ -921,6 +977,11 @@ public class ShipDesignStats
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
+    /// Control (2026-12-09): does the hull need a Control Room (not a squadron), how many tiles count as one,
+    /// the capacity they give, what the systems use, and the accuracy / fire-rate penalty for the excess.
+    public bool needsControl;
+    public int controlRooms;
+    public float controlCap, controlUsed, controlPenalty;
     public float vsKinetic = 1f, vsEnergy = 1f, vsExplosive = 1f;
     public int metal, energy;
     public float damagePerDay;
@@ -949,6 +1010,7 @@ public class ShipDesignStats
         {
             bool facing = d.SystemExposed(sys);
             var sc = ShipComponents.Get(sys[0].id);
+            s.controlUsed += ShipDesign.ControlCost(sc);   // per SYSTEM, not per tile (0 for reactors, armour, control)
             if (sc != null && sc.kind == ComponentKind.PointDefense)
                 s.pdSystems.Add(new PdSystemStats
                 {
@@ -967,6 +1029,7 @@ public class ShipDesignStats
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
+                if (c.control > 0f) { s.controlRooms++; s.controlCap += c.control * DesignBalance.Current.controlPerRoom; }
                 // A buried point-defence turret has no field of fire, so it screens nothing.
                 bool screens = c.kind != ComponentKind.PointDefense || facing;
                 if (screens && c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
@@ -979,6 +1042,16 @@ public class ShipDesignStats
 
         // An underpowered ship runs its weapons, shields and drives at the share it can feed.
         s.powerFactor = s.powerUse <= 0.01f ? 1f : Mathf.Clamp01(s.powerGen / s.powerUse);
+
+        // Control (2026-12-09): systems past what the Control Rooms can run fire slower and less accurately.
+        // A squadron has no rule; a ship with NO Control Room is a Problem instead (no penalty stacked on it).
+        s.needsControl = ShipDesign.HullNeedsControl(h);
+        if (s.needsControl && s.controlRooms > 0 && s.controlUsed > s.controlCap)
+        {
+            var cb = DesignBalance.Current;
+            s.controlPenalty = Mathf.Clamp((s.controlUsed - s.controlCap) * cb.controlPenaltyPerPoint, 0f, Mathf.Clamp01(cb.controlPenaltyCap));
+        }
+        float controlMult = 1f - s.controlPenalty;
 
         s.hp *= 1f + r.hp;
         s.armor *= 1f + r.armor;
@@ -1010,8 +1083,8 @@ public class ShipDesignStats
             float clusterAcc = Mathf.Min(0.15f, 0.03f * (n - 1));
             float dmg = c.damage * (1f + clusterDmg) * (1f + r.damage) * FamilyTechMult(c.family);
             if (c.spinal) dmg *= 0.5f + size / 12f;   // big hulls, big spinal mounts
-            float rate = c.fireRate * (1f + r.fireRate) * s.powerFactor;
-            float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy));
+            float rate = c.fireRate * (1f + r.fireRate) * s.powerFactor * controlMult;
+            float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy)) * controlMult;
             if (c.family == WeaponFamily.Energy) acc = Mathf.Min(acc, 0.98f);   // very high, never perfect
             bool exposed = d.SystemExposed(cl);
             var w = new WeaponClusterStats
@@ -1162,7 +1235,30 @@ public static class ShipDesignLibrary
     public static int CountFor(string hull) { int n = 0; foreach (var d in designs) if (d.hull == hull) n++; return n; }
 
     public static bool HullUnlocked(HullBalance h)
-        => h != null && (string.IsNullOrEmpty(h.unlockTech) || TechContent.Has(h.unlockTech) || GameMode.DevMode);
+        => h != null && (GameMode.DevMode || HullNeed(h) == null);
+
+    /// What research a hull still waits for, or null if none: its unlockTech, else (2026-12-09) its any-of
+    /// list as one key "A|B" (the Bomber: "EN_TORPEDO|PH_ION") — TechName reads it as "Torpedoes or Ion
+    /// Cannons". Ignores Dev Mode (HullUnlocked adds it).
+    public static string HullNeed(HullBalance h)
+    {
+        if (h == null) return null;
+        if (!string.IsNullOrEmpty(h.unlockTech) && !TechContent.Has(h.unlockTech)) return h.unlockTech;
+        string any = AnyOfKey(h);
+        if (any == null) return null;
+        foreach (var t in h.unlockAnyOf) if (!string.IsNullOrEmpty(t) && TechContent.Has(t)) return null;
+        return any;
+    }
+
+    /// A hull's any-of research as one key ("EN_TORPEDO|PH_ION"), or null when it has none.
+    public static string AnyOfKey(HullBalance h)
+    {
+        if (h == null || h.unlockAnyOf == null) return null;
+        string key = null;
+        foreach (var t in h.unlockAnyOf)
+            if (!string.IsNullOrEmpty(t)) key = key == null ? t : key + "|" + t;
+        return key;
+    }
 
     /// 2026-12-09: a role can need research of its own on top of its hull's (Carrier: Hangar Bays).
     public static bool RoleUnlocked(RoleBalance r)
@@ -1185,15 +1281,27 @@ public static class ShipDesignLibrary
         if (d == null) return false;
         var h = d.Hull;
         if (h == null) return false;
-        if (!HullUnlocked(h)) { needTech = h.unlockTech; return false; }
+        if (!HullUnlocked(h)) { needTech = HullNeed(h) ?? h.unlockTech; return false; }
         var r = d.Role;
         if (r != null && !RoleUnlocked(r)) { needTech = r.unlockTech; return false; }
         return true;
     }
 
-    /// The display name of a tech id, or the id.
+    /// The display name of a tech id, or the id. An any-of key "A|B" (HullNeed) reads "A or B".
     public static string TechName(string id)
     {
+        if (string.IsNullOrEmpty(id)) return id;
+        if (id.IndexOf('|') >= 0)
+        {
+            var sb = new StringBuilder();
+            var ids = id.Split('|');
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (i > 0) sb.Append(i == ids.Length - 1 ? " or " : ", ");
+                sb.Append(TechName(ids[i]));
+            }
+            return sb.ToString();
+        }
         var t = TechDatabase.Get(id);
         return t != null ? t.name : id;
     }
@@ -1215,8 +1323,9 @@ public static class ShipDesignLibrary
     {
         why = null;
         var problems = d.Problems();
-        // Underpowered is a warning, not a refusal: a ship that fires at 80% is a legitimate choice.
-        problems.RemoveAll(p => p.StartsWith("underpowered"));
+        // Underpowered (and over control capacity) is a warning, not a refusal: a ship that fires at 80% is a
+        // legitimate choice. A missing Control Room is not (ShipDesign.Problems).
+        problems.RemoveAll(ShipDesign.IsWarning);
         if (problems.Count > 0) { why = problems[0]; return false; }
         // Ships remember their design by NAME, so two designs may not share one.
         foreach (var other in designs)
@@ -1265,7 +1374,11 @@ public static class ShipDesignLibrary
             ShipDesign pick = null;
             // A sandbox default only if its guns are ones this empire can field: a defaults file saved with
             // lasers must not hand a Ballistic empire a standard design its shipyard refuses to build.
-            if (saved != null) foreach (var s in saved) if (s.hull == h.id && WeaponsUnlocked(s)) { FitToLimit(s); pick = s; break; }
+            // 2026-12-09: and one with a Control Room — a defaults file saved before them gets one fitted if
+            // there is room (FitControlRoom), else it is passed over for a generated design.
+            if (saved != null)
+                foreach (var s in saved)
+                    if (s.hull == h.id && WeaponsUnlocked(s) && (!s.MissingControlRoom || FitControlRoom(s))) { FitToLimit(s); pick = s; break; }
             designs.Add(pick ?? (CivilianPayload(h.id, out _, out _) ? GenerateCivilian(h) : Generate(h)));
         }
         Changed();
@@ -1308,12 +1421,15 @@ public static class ShipDesignLibrary
     {
         var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
         d.role = DefaultRole(h.id);
-        string weapon = EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
+        string weapon = h.id == "Bomber" ? BomberWeapon()
+                      : EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
                       : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
+        // 2026-12-09: one Control Room inside, on every hull that needs one (not the squadrons).
+        int C = ShipDesign.HullNeedsControl(h) ? 1 : 0;
         float Draw(string id) { var c = ShipComponents.Get(id); return c != null ? Mathf.Max(0f, c.power) : 0f; }
         var fission = ShipComponents.Get("pwr_fission");
         float perReactor = fission != null ? Mathf.Max(1f, -fission.power) : 6f;
-        int Reactors(int wn, int tn, int sn) => Mathf.Max(0, Mathf.CeilToInt((wn * Draw(weapon) + tn * Draw("thr_chem") + sn * Draw("sensor")) / perReactor - 0.001f));
+        int Reactors(int wn, int tn, int sn) => Mathf.Max(0, Mathf.CeilToInt((wn * Draw(weapon) + tn * Draw("thr_chem") + sn * Draw("sensor") + C * Draw(ShipDesign.ControlRoomId)) / perReactor - 0.001f));
 
         int budget = Mathf.Max(4, d.InteriorBudget);
         int ht = Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(budget / 2.5f)), 2, Mathf.Min(8, ShipDesign.CanvasH - 2));
@@ -1326,7 +1442,7 @@ public static class ShipDesignLibrary
         int T = ht;                                      // the whole stern column
         int mounts = ht + 2 * Mathf.Max(0, len - 2);     // bow column + top and bottom rims
         int maxGuns = Mathf.Clamp(Mathf.RoundToInt(budget * 0.4f), 1, Mathf.Max(1, mounts));
-        int Need(int wn, int tn, int sn) => wn + tn + sn + Reactors(wn, tn, sn);
+        int Need(int wn, int tn, int sn) => wn + tn + sn + C + Reactors(wn, tn, sn);
         while (Need(1, T, S) > room && T > 1) T--;
         if (Need(1, T, S) > room) S = 0;
         int W = 1;
@@ -1362,12 +1478,50 @@ public static class ShipDesignLibrary
                 }
         int fi = 0;
         for (int i = 0; i < R && fi < free.Count; i++, fi++) PutAt(free[fi].x, free[fi].y, "pwr_fission");
+        if (C > 0 && fi < free.Count) { PutAt(free[fi].x, free[fi].y, ShipDesign.ControlRoomId); fi++; }
         if (S > 0 && fi < free.Count) { PutAt(free[fi].x, free[fi].y, "sensor"); fi++; }
         // Left over: plating on the rim, bare frame inside (armour buried in the hull would only be weight).
         for (; fi < free.Count; fi++) PutAt(free[fi].x, free[fi].y, fi < enclosed ? ShipDesign.FrameId : "arm_composite");
         // Every same-component run becomes one system, with its primary on the right tile.
         d.Normalize();
         return d;
+    }
+
+    /// The standard Bomber's payload (2026-12-09): its hull needs Torpedoes OR Ion Cannons, so it carries
+    /// ion cannons only when those are researched and torpedoes are not, else torpedo tubes.
+    static string BomberWeapon()
+    {
+        var torp = ShipComponents.Get("torpedo");
+        var ionGun = ShipComponents.Get("ion");
+        bool haveTorp = torp != null && ShipComponents.Unlocked(torp);
+        bool haveIon = ionGun != null && ShipComponents.Unlocked(ionGun);
+        return haveIon && !haveTorp ? "ion" : "torpedo";
+    }
+
+    /// Give a design saved before Control Rooms (2026-12-09) one, in place: a Hull Frame tile is turned into
+    /// a Control Room (an enclosed one first), else a plate of armour (enclosed first) — the shape, and so
+    /// every facing, stays exactly as it was. Needs one free interior tile. True if it now has one. Used on
+    /// the STANDARD designs of an old save and on a sandbox defaults file; player designs are left for the
+    /// player to fix (they show "needs a Control Room" and won't build until then).
+    public static bool FitControlRoom(ShipDesign d)
+    {
+        if (d == null || !d.MissingControlRoom) return d != null;
+        if (ShipComponents.Get(ShipDesign.ControlRoomId) == null) return false;
+        if (d.InteriorUsed + 1 > d.InteriorBudget) return false;
+        ShipDesignPart pick = null;
+        int bestScore = int.MaxValue;
+        foreach (var p in d.parts)
+        {
+            var pc = ShipComponents.Get(p.id);
+            if (pc == null || !ShipDesign.IsArmour(pc)) continue;
+            int score = (p.id == ShipDesign.FrameId ? 0 : 2) + (d.Exterior(p.x, p.y) ? 1 : 0);
+            if (score < bestScore) { bestScore = score; pick = p; }
+        }
+        if (pick == null) return false;
+        pick.id = ShipDesign.ControlRoomId;
+        pick.group = 0; pick.primary = false; pick.facing = 0;
+        d.Normalize();
+        return !d.MissingControlRoom;
     }
 
     /// A hull's first researched role (else its first role): what a new or generated design starts as.
@@ -1410,7 +1564,11 @@ public static class ShipDesignLibrary
         int ht = Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(budget / 2.5f)), 2, Mathf.Min(8, ShipDesign.CanvasH - 2));
         int len = Mathf.Clamp(budget / ht, 3, ShipDesign.CanvasW - 2);
         int T = ht;
-        float draw = T * (thr != null ? Mathf.Max(0f, thr.power) : 0f) + bays * (bayDef != null ? Mathf.Max(0f, bayDef.power) : 0f);
+        // 2026-12-09: a Control Room inside, like every non-squadron hull.
+        var ctrlDef = ShipComponents.Get(ShipDesign.ControlRoomId);
+        int CR = ShipDesign.HullNeedsControl(h) && ctrlDef != null ? 1 : 0;
+        float draw = T * (thr != null ? Mathf.Max(0f, thr.power) : 0f) + bays * (bayDef != null ? Mathf.Max(0f, bayDef.power) : 0f)
+                   + CR * (ctrlDef != null ? Mathf.Max(0f, ctrlDef.power) : 0f);
         int R = Mathf.Max(1, Mathf.CeilToInt(draw / perReactor - 0.001f));
         int ox = (ShipDesign.CanvasW - len) / 2, oy = (ShipDesign.CanvasH - ht) / 2;
         var taken = new HashSet<int>();
@@ -1434,6 +1592,7 @@ public static class ShipDesignLibrary
                 }
         int ci = 0;
         for (int i = 0; i < R && ci < cellsFree.Count; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, "pwr_fission");
+        if (CR > 0 && ci < cellsFree.Count) { PutCiv(cellsFree[ci].x, cellsFree[ci].y, ShipDesign.ControlRoomId); ci++; }
         for (int i = 0; i < bays && ci < cellsFree.Count && bay != null; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, bay);
         for (; ci < cellsFree.Count; ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, ci < inner ? ShipDesign.FrameId : "arm_composite");
         d.Normalize();
@@ -1450,7 +1609,8 @@ public static class ShipDesignLibrary
 
     public static ShipDesign FromDTO(ShipDesignDTO dto)
     {
-        var d = new ShipDesign { name = dto.name, hull = dto.hull, role = dto.role, size = dto.size, isDefault = dto.isDefault };
+        // A Fighter flown as a Strike bomber is a Bomber since the 2026-12-09 squadron split (MigrateHull).
+        var d = new ShipDesign { name = dto.name, hull = ShipDesign.MigrateHull(dto.hull, dto.role), role = dto.role, size = dto.size, isDefault = dto.isDefault };
         if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
         // An old fixed-grid design moves onto the canvas first (the same step FromLayout takes, so a built
         // ship's layout and its library design still compare equal).
@@ -1469,7 +1629,18 @@ public static class ShipDesignLibrary
     public static void Import(List<ShipDesignDTO> list)
     {
         designs.Clear();
-        if (list != null) foreach (var dto in list) if (DesignBalance.Hull(dto.hull) != null) designs.Add(FromDTO(dto));
+        if (list != null)
+            foreach (var dto in list)
+            {
+                if (dto == null || DesignBalance.Hull(ShipDesign.MigrateHull(dto.hull, dto.role)) == null) continue;
+                var d = FromDTO(dto);
+                // 2026-12-09 Control Rooms: the STANDARD designs of an older save get one fitted (a frame or
+                // armour tile becomes the Control Room, the shape unchanged), so a loaded campaign can still
+                // build its basics; ships built to them read "out of date" until refitted. The player's own
+                // designs are left as they were: they show "needs a Control Room" and won't build until fixed.
+                if (d.isDefault) FitControlRoom(d);
+                designs.Add(d);
+            }
         EnsureDefaults();
     }
 

@@ -203,6 +203,9 @@ public class ShipLights : MonoBehaviour
     bool shown = true;
     bool drawnLastFrame;
 
+    // ---- ion crackle (2026-12-09): an Ionized hull sparks blue (Ionization) ----
+    float ionSparkIn;
+
     // ---- hull glow (see CollectGlow) ----
     struct Glow
     {
@@ -605,6 +608,18 @@ public class ShipLights : MonoBehaviour
         return true;
     }
 
+    void TickIonCrackle()
+    {
+        int stacks = Ionization.Stacks(unit);
+        if (stacks <= 0) { ionSparkIn = 0f; return; }
+        ionSparkIn -= Time.unscaledDeltaTime;
+        if (ionSparkIn > 0f) return;
+        ionSparkIn = Random.Range(0.06f, 0.28f) / Mathf.Sqrt(stacks);
+        Vector3 at = CentreWorld + Random.insideUnitSphere * (WorldLength * 0.38f);
+        Color spark = Color.Lerp(Ionization.IonColour, Color.white, Random.value * 0.5f) * 1.6f;
+        FlashMuzzle(at, spark, Random.onUnitSphere, Random.Range(0.45f, 1.0f));
+    }
+
     /// The muzzle flash for a round leaving `worldPos`. Rides the hull for its short life.
     public void FlashMuzzle(Vector3 worldPos, Color colour) => FlashMuzzle(worldPos, colour, Vector3.zero, 1f);
 
@@ -726,6 +741,10 @@ public class ShipLights : MonoBehaviour
         if (px < HidePx) { HideAll(); return; }
         drawnLastFrame = true;
         bool detail = px >= DetailPx;
+
+        // ---- ion crackle: an Ionized ship (Ion Cannon) throws short blue sparks across its hull, more the
+        // more stacks it carries. Rides the muzzle-flash pool, so it costs nothing once that exists. ----
+        if (detail && unit != null) TickIonCrackle();
 
         // ---- running lights ----
         for (int i = 0; i < lamps.Count; i++)

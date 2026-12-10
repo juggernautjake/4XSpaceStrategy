@@ -51,6 +51,7 @@ public static class ShipVoices
             case UnitType.ScienceVessel: return ShipVoice.Science;
             case UnitType.Explorer: return ShipVoice.Explorer;
             case UnitType.Fighter: case UnitType.FighterII: case UnitType.FighterIII: return ShipVoice.Fighter;
+            case UnitType.Bomber: return ShipVoice.Bomber;   // the designer's Bomber squadron (2026-12-09)
             case UnitType.ColonyShip: return ShipVoice.Colony;
             case UnitType.Terraformer: return ShipVoice.Terraformer;
             case UnitType.Miner: case UnitType.ConstructionShip: return ShipVoice.Miner;   // industrial clank
@@ -78,7 +79,9 @@ public static class ShipVoices
         if (d == null || string.IsNullOrEmpty(d.hull)) return For(t);
         switch (d.hull)
         {
+            // 2026-12-09: two squadron hulls (a pre-split Fighter + Strike design loads as a Bomber anyway).
             case "Fighter": return d.role == "Strike" ? ShipVoice.Bomber : ShipVoice.Fighter;
+            case "Bomber": return ShipVoice.Bomber;
             case "Corvette": return ShipVoice.Corvette;
             case "MissileBoat": return ShipVoice.MissileBoat;
             case "Gunship": return ShipVoice.Gunship;

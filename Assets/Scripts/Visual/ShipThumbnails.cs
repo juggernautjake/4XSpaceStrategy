@@ -456,6 +456,10 @@ public static class ShipSilhouettes
                 Sym(l, 0f, 1f, 0.12f, 0.45f, 0.35f, 0.25f, 0.18f, 0.15f, 0.75f, -0.5f, 0.72f, -0.78f, 0.22f, -0.58f, 0f, -0.72f); break;
             case UnitType.FighterIII:
                 Sym(l, 0f, 1f, 0.12f, 0.4f, 0.45f, 0.1f, 0.5f, 0.6f, 0.6f, 0.6f, 0.85f, -0.7f, 0.55f, -0.8f, 0.25f, -0.55f, 0f, -0.7f); break;
+            case UnitType.Bomber:   // a broad, blunt delta with a torpedo slung under each wing (2026-12-09)
+                Sym(l, 0f, 0.85f, 0.22f, 0.45f, 0.8f, -0.45f, 0.75f, -0.7f, 0.25f, -0.6f, 0f, -0.75f);
+                Rect(l, -0.55f, -0.55f, -0.42f, 0.35f);
+                Rect(l, 0.42f, -0.55f, 0.55f, 0.35f); break;
 
             // ---- science: a hull carrying a ring ----
             case UnitType.ResearchShip:

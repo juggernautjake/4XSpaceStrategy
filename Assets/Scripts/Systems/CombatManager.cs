@@ -169,6 +169,7 @@ public class CombatManager : MonoBehaviour
         engaged.Clear();
         engagedNext.Clear();
         Magazines.ResetAll();
+        Ionization.ResetAll();
         CombatOrders.ResetAll();
         ProjectileRenderer.Instance?.ClearAll();
         ExplosionRenderer.Instance?.ClearAll();
@@ -192,6 +193,8 @@ public class CombatManager : MonoBehaviour
         // already ticks every frame with the unit list in hand, and a second MonoBehaviour would be a
         // second thing to create, reset, and eventually forget to reset.
         Magazines.Tick(dt, scratch);
+        // Ion Cannon debuffs wear off on the same game-day clock (Ionization.cs).
+        Ionization.Tick(dt);
         // Shields refill on the same live list, and only for ships out of the fight — so this reads the
         // engaged set from LAST frame, before this frame's is built. See Shields.
         Shields.Tick(dt, scratch);
@@ -288,7 +291,8 @@ public class CombatManager : MonoBehaviour
                 // optimistic — it declines only the genuinely hopeless.
                 if (!Ballistics.CanReach(w, from, to, targetVel)) continue;
 
-                m.cooldown[k] = w.cooldown;
+                // An Ionized ship's power-fed mounts cycle slower (Ionization.CooldownMult; 1 otherwise).
+                m.cooldown[k] = w.cooldown * Ionization.CooldownMult(u, w);
                 Magazines.Consume(u, k, w);
 
                 m.salvoLeft[k] = Mathf.Max(1, w.salvo);
@@ -626,7 +630,7 @@ public class CombatManager : MonoBehaviour
             int killed = pr.InterceptIncoming(u, PosOf(u), w.range, 2, gate);
             if (killed > 0)
             {
-                m.cooldown[k] = w.cooldown;
+                m.cooldown[k] = w.cooldown * Ionization.CooldownMult(u, w);   // point defence is power-fed too
                 Magazines.Consume(u, k, w);
                 // Deliberately no sound. There can be dozens of these a second in a real engagement,
                 // and a battle that clicks like a Geiger counter is a battle nobody can hear.
@@ -738,6 +742,10 @@ public class CombatManager : MonoBehaviour
         // Destroy below — a ship that fires a thousand rounds into one dreadnought fought one battle.
         // A round a shield stopped still did work, at half the credit.
         shooter?.AddExperience((dealt + absorbed * 0.5f) * 0.02f);
+
+        // ION CANNON (2026-12-09): the hit overloads the target's power systems — slower energy weapons and
+        // drives, FTL offline — whether the shield or the hull took it. See Ionization.cs.
+        if (w.ionizes && target.Health > 0f) Ionization.Apply(target, shooter);
 
         if (target.Health <= 0f) Destroy(target, shooter);
     }

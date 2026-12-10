@@ -101,6 +101,12 @@ public class SandboxWindow : MonoBehaviour
         Float("Severe-loss threshold", d.severeLossThreshold, 0.05f, 0.6f, v => d.severeLossThreshold = v, "F2");
         Float("Planet HP regen per day", d.hpRegenPerDay, 0f, 0.1f, v => d.hpRegenPerDay = v, "F3");
         Float("Debris study days", d.debrisStudyDays, 5f, 200f, v => d.debrisStudyDays = v, "F0");
+        // Control Rooms and the Ion Cannon (2026-12-09)
+        Int("Control per Control Room", d.controlPerRoom, 1, 12, v => d.controlPerRoom = v);
+        Float("Over-control penalty per point", d.controlPenaltyPerPoint, 0f, 0.3f, v => d.controlPenaltyPerPoint = v, "F2");
+        Float("Ionized duration (days)", d.ionDurationDays, 0.5f, 20f, v => d.ionDurationDays = v, "F1");
+        Float("Ion fire-rate loss per stack", d.ionFireRatePerStack, 0f, 0.3f, v => d.ionFireRatePerStack = v, "F2");
+        Float("Ion speed loss per stack", d.ionSpeedPerStack, 0f, 0.3f, v => d.ionSpeedPerStack = v, "F2");
 
         // ---- one hull ----
         var hulls = d.hulls;

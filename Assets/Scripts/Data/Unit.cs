@@ -225,7 +225,8 @@ public class Unit
     public int EffectiveAttack => Mathf.RoundToInt(BaseAttack * (BaseAttack > 0 ? RankMultiplier : 1f) * FleetLogistics.AttackFactor(this));
     public int EffectiveHealth => Mathf.RoundToInt(BaseHealth * (1f + (int)Rank * 0.1f));
     public int Armor => (FromDesign ? designArmor : Info.armor) + (int)Rank;
-    public int Speed => FromDesign && designSpeed > 0 ? designSpeed : Info.speed;
+    // An Ionized ship (Ion Cannon, 2026-12-09) is slower while it lasts: Ionization.SlowSpeed (runtime only).
+    public int Speed => Ionization.SlowSpeed(this, FromDesign && designSpeed > 0 ? designSpeed : Info.speed);
     /// Sensor reach: a design's sensors, else 0 (the fleet-wide default applies — see PlayerSensorsSee).
     public int SensorRange => designSensor;
 

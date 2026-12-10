@@ -24,7 +24,9 @@ public enum StatIcon
     // other readouts
     Supply, Time, Rank, Satisfaction,
     // orders and actions
-    Move, Survey, Colonize, Claim, Terraform, Home, Stop, Pause, Play, Hold, Info, Refit, SelfDestruct, Scrap
+    Move, Survey, Colonize, Claim, Terraform, Home, Stop, Pause, Play, Hold, Info, Refit, SelfDestruct, Scrap,
+    // status effects (2026-12-09; appended so every earlier name and atlas slot is unchanged)
+    Ion
 }
 
 // ============================================================================================
@@ -65,7 +67,7 @@ public enum StatIcon
 public static class ResourceIcons
 {
     public const int Count = 13;          // resource icons (ResourceKind)
-    public const int StatCount = 37;      // stat / action icons (StatIcon), stored after the resources
+    public const int StatCount = 38;      // stat / action icons (StatIcon), stored after the resources
     const int Total = Count + StatCount;
     public const int Size = 32;          // texels per icon side
     const int GridSide = 16;             // the authored grid; doubled to Size
@@ -82,7 +84,8 @@ public static class ResourceIcons
         "pointdefense", "laser", "plasma", "kinetic", "missile", "torpedo", "fighter", "bombard", "planetbuster",
         "supply", "time", "rank", "satisfaction",
         "move", "survey", "colonize", "claim", "terraform", "home", "stop", "pause", "play", "hold", "info",
-        "refit", "selfdestruct", "scrap"
+        "refit", "selfdestruct", "scrap",
+        "ion"
     };
 
     static readonly string[] labels =
@@ -93,7 +96,8 @@ public static class ResourceIcons
         "Point defence", "Energy weapon", "Plasma", "Kinetic", "Missile", "Torpedo", "Fighters", "Bombardment", "Planet buster",
         "Supply upkeep", "Time", "Rank", "Satisfaction",
         "Move", "Survey", "Colonize", "Claim", "Terraform", "Return home", "Stop", "Pause", "Resume", "Hold position", "Info",
-        "Refit", "Self-destruct", "Scrap"
+        "Refit", "Self-destruct", "Scrap",
+        "Ionized"
     };
 
     /// The signature colours. Physics/Society/Engineering match GameHUD.PoolHex.
@@ -151,6 +155,7 @@ public static class ResourceIcons
         new Color32(127, 216, 255, 255),   // Refit        — cyan            7FD8FF
         new Color32(255, 106,  61, 255),   // SelfDestruct — fire orange     FF6A3D
         new Color32(180, 188, 200, 255),   // Scrap        — grey            B4BCC8
+        new Color32(158, 203, 255, 255),   // Ion          — electric blue   9ECBFF
     };
 
     static readonly string[] hexes = new string[Total];
@@ -795,6 +800,7 @@ public static class ResourceIcons
             case StatIcon.Refit: return RefitRows;
             case StatIcon.SelfDestruct: return SelfDestructRows;
             case StatIcon.Scrap: return ScrapRows;
+            case StatIcon.Ion: return IonRows;
             default: return InfoRows;
         }
     }
@@ -1700,6 +1706,27 @@ public static class ResourceIcons
         "...#.#####.#....",
         "..#....#....#...",
         ".......#........",
+        "................",
+        "................",
+    };
+
+    /// A crackling bolt with sparks: Ionized (Ion Cannon, 2026-12-09).
+    static readonly string[] IonRows =
+    {
+        "................",
+        "........##h.....",
+        ".......##h......",
+        "..w...##h....w..",
+        "......#h........",
+        ".....##hhhh.....",
+        "....#######.....",
+        ".......##s......",
+        "......##s.......",
+        ".l...##s.....l..",
+        ".....#s.........",
+        "....#s..........",
+        "...#s...........",
+        "..ws.......w....",
         "................",
         "................",
     };

@@ -47,6 +47,12 @@ public class ComponentDef
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // cargo holds: a designed Cargo Ship's supply run scales with them (ShipBays.CargoFactor)
     public bool flagshipOnly;    // fleet-command components
+    /// 2026-12-09: how many Control Rooms one tile counts as (Control Room, Command Bridge: 1). Each gives
+    /// DesignBalance.controlPerRoom control points; > 0 = it satisfies the "needs a Control Room" rule.
+    /// See ShipDesign.ControlCost / ShipDesignStats.controlCap.
+    public float control;
+    /// 2026-12-09: hits leave the target Ionized (Systems/Ionization.cs) — the Ion Cannon.
+    public bool ionizes;
 
     public bool IsWeapon => kind == ComponentKind.Weapon;
     public DamageKind Damage => family == WeaponFamily.Energy ? DamageKind.Energy
@@ -114,9 +120,12 @@ public static class ShipComponents
         // ---- Energy ----
         W("laser", "Laser", WeaponFamily.Energy, "PH_LASER", 8f, 4f, 0.95f, 0.6f, 35f, 3f, 14, 12,
             "Very accurate, never perfect. Draws power to fire.");
+        // 2026-12-09: an energy weapon that IONIZES what it hits — slower energy weapons, slower drives and no
+        // FTL for a few days (Systems/Ionization.cs, numbers in DesignBalance.ion*).
         var ion = W("ion", "Ion Cannon", WeaponFamily.Energy, "PH_ION", 14f, 2f, 0.92f, 0.5f, 40f, 5f, 22, 20,
-            "Strips shields fast; weak against bare armour.");
+            "Strips shields fast; weak against bare armour. Ionizes the target: its energy weapons fire slower, its drives lose speed and its FTL is offline for days.");
         ion.vsShields = 2f;
+        ion.ionizes = true;
         var lance = W("spinal_lance", "Spinal Lance", WeaponFamily.Energy, "PH_LASER2", 70f, 0.8f, 0.96f, 0.5f, 70f, 16f, 80, 60,
             "A beam weapon the length of the hull. Bow edge only; grows with hull size.");
         lance.spinal = true;
@@ -211,9 +220,19 @@ public static class ShipComponents
         var cargo = C("bay_cargo", "Cargo Bay", ComponentKind.Bay, "EN_CARGOBAY", 20, 5, 0.5f, "Holds and handling gear: a Cargo Ship's supply run grows with them.");
         cargo.cargo = 1f;
 
+        // ---- Control (2026-12-09) ----
+        // Every hull but the Fighter / Bomber squadrons needs one: it is what runs the ship's systems. Always
+        // available, one small interior tile and no power draw (so fitting one into an old standard design
+        // can never leave it underpowered); each tile gives DesignBalance.controlPerRoom control points (read
+        // live, so a sandbox change reaches every design: ShipDesignStats.controlCap).
+        var ctrl = C("control_room", "Control Room", ComponentKind.Command, "", 8, 4, 0f,
+            "The bridge: crew stations that run the ship's systems. Every ship but a fighter or bomber squadron needs one; each gives control capacity for its weapons, drives, shields, sensors and bays.");
+        ctrl.control = 1f;
+
         // ---- Fleet command (flagships only) ----
-        var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "Leads a fleet: +support capacity.");
-        cmd.command = 2f; cmd.flagshipOnly = true;
+        // The Command Bridge is a Control Room too (control capacity and the "needs a Control Room" rule).
+        var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "Leads a fleet: +support capacity. Also serves as the ship's Control Room.");
+        cmd.command = 2f; cmd.flagshipOnly = true; cmd.control = 1f;
         var cmd2 = C("command_net", "Fleet Coordination Net", ComponentKind.Command, "EN_FLEET2", 40, 30, 2f, "+accuracy for the whole fleet.");
         cmd2.command = 1f; cmd2.flagshipOnly = true; cmd2.tracking = 0.05f;
 

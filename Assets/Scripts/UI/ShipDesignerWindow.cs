@@ -439,6 +439,7 @@ public class ShipDesignerWindow : MonoBehaviour
             hintText.text = paintMode
                 ? "PAINT anywhere: the ship is what you paint (one piece, bow right). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases; Ctrl+click picks a tile's component. " +
                   "Weapons, point defence and drives must touch open space directly (armour can't cover a muzzle); reactors, shields, bridges may be buried. " +
+                  "Every ship but a fighter or bomber squadron needs a Control Room (Control). " +
                   "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc). Ctrl+Z / Ctrl+Shift+Z undo / redo."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
                   "A weapon's, point defence's or drive's main tile must touch open space. Wheel over a weapon turns its arc; elsewhere it zooms. Middle-drag pans. Right-drag erases.";
@@ -665,7 +666,7 @@ public class ShipDesignerWindow : MonoBehaviour
             ShipThumbnails.Bind(hullThumb, hullType, ShipThumbnails.PlayerCiv,
                 ShipThumbnails.Tip(hullType, ShipThumbnails.PlayerCiv, false) +
                 (h != null ? $"\n<size=10><color=#9FB4C8>{h.name} hull</color></size>" : ""));
-        hullLabel.text = h != null ? $"{h.name}  <size=10><color=#9FB4C8>size {h.size}{(h.flagship ? " · flagship" : "")}" +
+        hullLabel.text = h != null ? $"{h.name}  <size=10><color=#9FB4C8>size {h.size}{(h.flagship ? " · flagship" : "")}{(h.squadron ? " · squadron" : "")}" +
             $"{(ShipDesignLibrary.CanSupport(h) ? " · support" : "")}</color></size>" : working.hull;
         var r = working.Role;
         roleLabel.text = $"<color=#9FB4C8>Role</color> {(r != null ? r.name : "(none)")}";
@@ -682,6 +683,8 @@ public class ShipDesignerWindow : MonoBehaviour
             // A design from before the 2026-12-09 role gates (a Carrier without Hangar Bays) says what it needs.
             string need = ShipDesignLibrary.DesignUnlocked(dd, out string needTech) ? ""
                         : $"  <color=#FFB070>(needs {ShipDesignLibrary.TechName(needTech)})</color>";
+            // A design saved before Control Rooms (2026-12-09) won't build until it has one.
+            if (dd.MissingControlRoom) need += "  <color=#FF8A80>(needs a Control Room)</color>";
             UIFactory.Button(listHolder, $"{mark}{dd.name}{(dd.isDefault ? "  (default)" : "")}{need}", () => Load(dd), 24);
         }
     }
@@ -701,7 +704,14 @@ public class ShipDesignerWindow : MonoBehaviour
             techs.Add(tech);
         }
         foreach (var hb in DesignBalance.Current.hulls)
-            if (!ShipDesignLibrary.HullUnlocked(hb)) NoteLock(hb.unlockTech, hb.name);
+        {
+            if (ShipDesignLibrary.HullUnlocked(hb)) continue;
+            // What it still waits for: its unlockTech, else its any-of research ("Torpedoes or Ion Cannons").
+            // The Bomber names its second requirement wherever it is listed (2026-12-09).
+            string hullNeed = ShipDesignLibrary.HullNeed(hb) ?? hb.unlockTech;
+            string hullAnyOf = ShipDesignLibrary.AnyOfKey(hb);
+            NoteLock(hullNeed, hullAnyOf != null && hullNeed != hullAnyOf ? $"{hb.name} (also {ShipDesignLibrary.TechName(hullAnyOf)})" : hb.name);
+        }
         foreach (var rb in DesignBalance.Current.roles)
             if (!ShipDesignLibrary.RoleUnlocked(rb)) NoteLock(rb.unlockTech, rb.name + " role");
         if (techs.Count == 0) { lockHint.text = ""; UIFactory.Tooltip(lockHint.gameObject, null); return; }
@@ -802,6 +812,14 @@ public class ShipDesignerWindow : MonoBehaviour
         if (c.cargo > 0) sb.Append($"\nCargo hold: on a Cargo Ship, {ShipBays.CargoBaysForFull:0} bays run a Transport's full supply route (up to x{ShipBays.CargoFactorCap:0.#})");
         if (c.survey > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Survey)}Survey speed +{c.survey * 100f:0}%");
         if (c.command > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Rank)}Fleet command +{c.command:0}");
+        // Control (2026-12-09)
+        if (c.control > 0f) sb.Append($"\n<color=#C9A94D>Control Room:</color> +{c.control * DesignBalance.Current.controlPerRoom:0} control capacity per tile. Every hull but a fighter or bomber squadron needs one.");
+        else if (ShipDesign.ControlCost(c) > 0) sb.Append($"\nUses {ShipDesign.ControlCost(c)} control per system (Control Room capacity).");
+        if (c.ionizes)
+        {
+            var ib = DesignBalance.Current;
+            sb.Append($"\n{ResourceIcons.Tag(StatIcon.Ion)}<color=#9FCBFF>Ionizes</color> what it hits for {ib.ionDurationDays:0} days (each hit stacks, to {ib.ionMaxStacks}): energy weapons -{ib.ionFireRatePerStack * 100f:0}% fire rate per stack (to -{ib.ionFireRateCap * 100f:0}%), speed -{ib.ionSpeedPerStack * 100f:0}% (to -{ib.ionSpeedCap * 100f:0}%), FTL offline. Ships with few power-hungry systems suffer less.");
+        }
         if (c.flagshipOnly) sb.Append("\nFlagship hulls only.");
         if (c.hangarOnly) sb.Append("\nCapital and carrier hulls only.");
         if (ShipDesign.HasArc(c))
@@ -1419,6 +1437,18 @@ public class ShipDesignerWindow : MonoBehaviour
         sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.size * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
         sb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
         sb.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
+        // Control (2026-12-09): Control Rooms give capacity, systems use it; squadrons need none.
+        if (!s.needsControl)
+            sb.Append($"{L("Control")}<color=#9FB4C8>flown by its pilots — no Control Room needed</color>\n");
+        else if (s.controlRooms == 0)
+            sb.Append($"{L("Control")}<color=#FF6659>{s.controlUsed:0} needed, no Control Room</color>\n");
+        else
+        {
+            string cc = s.controlUsed <= s.controlCap ? "4DFF6E" : "FFB070";
+            sb.Append($"{L("Control")}<color=#{cc}>{s.controlUsed:0} / {s.controlCap:0}</color>  <size=10><color=#9FB4C8>({s.controlRooms} room{(s.controlRooms == 1 ? "" : "s")} × {DesignBalance.Current.controlPerRoom}; 1 per system)</color></size>\n");
+            if (s.controlPenalty > 0f)
+                sb.Append($"<size=10><color=#FFB070>  over capacity: weapons -{s.controlPenalty * 100f:0}% accuracy and fire rate</color></size>\n");
+        }
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Evasion), "Evasion")}{s.evasion * 100f:0}%\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");

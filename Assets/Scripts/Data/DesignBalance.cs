@@ -31,6 +31,13 @@ public class HullBalance
     public bool support = true;     // may join a fleet as a support ship from the start
     public string supportTech = ""; // tech that unlocks the support role on a flagship hull ("" = none)
     public string unlockTech = "";  // tech that makes the hull available ("" = available from the start)
+    // 2026-12-09: research of which ANY ONE is ALSO needed (on top of unlockTech). Empty = none. The Bomber
+    // squadron: Hangar Bays plus Torpedoes or Ion Cannons. A balance file from before reads as empty
+    // (UpgradeOldFile v3 copies the defaults back in).
+    public List<string> unlockAnyOf = new List<string>();
+    // 2026-12-09: a strike-craft squadron (Fighter, Bomber): flown by its pilots, so it needs no Control Room
+    // and has no control capacity rule. Every other hull must carry one (ShipDesign.HullNeedsControl).
+    public bool squadron;
     // 2026-12-09 rebalance: tuned so a generated default design lands near the catalogue ship its hull
     // replaces (cost, hull, attack) — see ShipDesignStats.ToUnit. A flat base keeps the smallest hulls
     // from being paper.
@@ -73,6 +80,8 @@ public class DesignBalanceData
     // overriding (SaveUser writes every field, so an old file pins every old default). Reload resets the
     // fields named in UpgradeOldFile when a file is older than this. 0 = a file written before versions.
     //   1 (2026-12-09): capital range 6 + 2 soft band -> 6 total (softBand 0), capitalRangeCap 10.
+    //   2 (2026-12-09): every hull / role unlockTech reset to the defaults (hull gates).
+    //   3 (2026-12-09): Fighter / Bomber squadron split — hull squadron + unlockAnyOf, Fighter name, Strike role's hull.
     public int balanceVersion = DesignBalance.Version;
 
     // ---- City limits / power reach (outline §2; build range and power grid merged 2026-12-09) ---------
@@ -183,6 +192,39 @@ public class DesignBalanceData
     public float armourTileMass = 0.18f;         // armour plating: heavy
     public float frameTileMass = 0.03f;          // the bare hull frame
 
+    // ---- Control capacity (2026-12-09) ---------------------------------------------------------------
+    // Every hull except the Fighter / Bomber squadrons needs at least one Control Room tile (a flagship's
+    // Command Bridge counts as one); a design without one is a Problem that blocks saving and building.
+    // Each Control Room / Command Bridge tile gives controlPerRoom points; each SYSTEM of weapons, point
+    // defence, drives, shields, sensors, bays, special or fleet-command gear uses controlPerSystem, a spinal
+    // mount or a hangar bay more. Reactors, armour, frame and control rooms use none. Over capacity is a
+    // warning (it still saves and builds) with a soft penalty: every point over costs controlPenaltyPerPoint
+    // of the weapons' accuracy AND fire rate, up to controlPenaltyCap.
+    public int controlPerRoom = 4;               // control points one Control Room (or Command Bridge) tile gives
+    public int controlPerSystem = 1;             // one system of anything that needs crew attention
+    public int controlExtraSpinal = 1;           // a spinal mount: +1 on top (2 in all)
+    public int controlExtraHangar = 1;           // a hangar bay system: +1 on top (2 in all)
+    public float controlPenaltyPerPoint = 0.08f; // -8% accuracy and fire rate per point over capacity
+    public float controlPenaltyCap = 0.40f;      // never worse than -40%
+
+    // ---- Ion Cannon: the Ionized debuff (2026-12-09, Systems/Ionization.cs) ---------------------------
+    // Every ion hit adds a stack (to ionMaxStacks) and refreshes the timer to ionDurationDays; when it runs
+    // out one stack drops every ionDecayStepDays. While Ionized: power-fed (energy) mounts lose
+    // ionFireRatePerStack of their fire rate per stack (to ionFireRateCap), the ship ionSpeedPerStack of its
+    // speed per stack (to ionSpeedCap), and its drive cannot make an FTL trip out of the system it is in.
+    // Both slows are scaled by the target's SUSCEPTIBILITY: ionBaseSusceptibility for a ship with no
+    // power-hungry systems, rising to 1 with the share of its firepower that is energy-fed, plus
+    // ionShieldDependence with shields. Runtime only: never saved (like Magazines' capacitors).
+    public int ionMaxStacks = 5;
+    public float ionDurationDays = 5f;
+    public float ionDecayStepDays = 1f;
+    public float ionFireRatePerStack = 0.10f;
+    public float ionFireRateCap = 0.40f;
+    public float ionSpeedPerStack = 0.08f;
+    public float ionSpeedCap = 0.30f;
+    public float ionBaseSusceptibility = 0.35f;
+    public float ionShieldDependence = 0.15f;
+
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
 }
@@ -191,7 +233,7 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 2;
+    public const int Version = 3;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -220,6 +262,7 @@ public static class DesignBalance
         switch (hullId)
         {
             case "Fighter": return 12;
+            case "Bomber": return 14;
             case "Corvette": return 20;
             case "Science": return 20;
             case "Construction": return 24;
@@ -307,6 +350,25 @@ public static class DesignBalance
             foreach (var r in d.roles)
                 foreach (var dr in def.roles) if (dr.id == r.id) { r.unlockTech = dr.unlockTech; break; }
         }
+        if (from < 3)
+        {
+            // 2026-12-09 squadron split + Control Rooms: the old "Fighter / Bomber Squadron" hull became the
+            // Fighter Squadron, the Strike role moved to the new Bomber hull, and two hull fields were added
+            // (squadron, unlockAnyOf) that an older file reads as false / empty — which would make the Fighter
+            // need a Control Room. The Bomber hull itself comes back from the defaults (RestoreMissing).
+            foreach (var hb3 in d.hulls)
+                foreach (var db3 in def.hulls)
+                    if (db3.id == hb3.id)
+                    {
+                        hb3.squadron = db3.squadron;
+                        hb3.unlockAnyOf = new List<string>(db3.unlockAnyOf);
+                        if (hb3.id == "Fighter") hb3.name = db3.name;
+                        break;
+                    }
+            foreach (var rb3 in d.roles)
+                if (rb3.id == "Strike")
+                    foreach (var dr3 in def.roles) if (dr3.id == rb3.id) { rb3.hull = dr3.hull; rb3.blurb = dr3.blurb; break; }
+        }
         d.balanceVersion = Version;
     }
 
@@ -362,8 +424,20 @@ public static class DesignBalance
         // starting set (granted techs) is Corvette (Corvette Hulls), Science Ship (Sensors I) and
         // Construction Ship (Construction Bays). Squadrons arrive with carriers (Hangar Bays); the Cargo
         // Ship with Cargo Bays (Engineering, twinned with Society's Freight Haulage).
-        d.hulls.Add(H("Fighter", "Fighter / Bomber Squadron", 1, 1, 1, flagship: false, support: true,
-            evasion: 0.35f, speed: 12f, components: 2, model: "Fighter", unlock: "EN_HANGAR"));
+        // 2026-12-09: the squadrons are two hulls. Both come with Hangar Bays; the Bomber also needs something
+        // heavy enough to matter at its size: Torpedoes OR Ion Cannons (unlockAnyOf). Neither needs a Control
+        // Room (squadron). The Fighter keeps its id (saves); a saved Fighter + Strike design loads as a Bomber
+        // (ShipDesign.MigrateHull).
+        var fighterHull = H("Fighter", "Fighter Squadron", 1, 1, 1, flagship: false, support: true,
+            evasion: 0.35f, speed: 12f, components: 2, model: "Fighter", unlock: "EN_HANGAR");
+        fighterHull.squadron = true;
+        d.hulls.Add(fighterHull);
+        var bomberHull = H("Bomber", "Bomber Squadron", 1, 1, 2, flagship: false, support: true,
+            evasion: 0.28f, speed: 11f, components: 2, model: "Bomber", unlock: "EN_HANGAR");
+        bomberHull.squadron = true;
+        bomberHull.unlockAnyOf.Add("EN_TORPEDO");
+        bomberHull.unlockAnyOf.Add("PH_ION");
+        d.hulls.Add(bomberHull);
         d.hulls.Add(H("Corvette", "Corvette", 2, 2, 3, flagship: false, support: true,
             evasion: 0.25f, speed: 10f, components: 3, model: "Scout", unlock: "EN_HULL1"));
         // Civilian hulls (2026-12-09). They fly as the catalogue class that already has the ability:
@@ -393,9 +467,9 @@ public static class DesignBalance
         foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
         foreach (var h in d.hulls) h.interior = DefaultInterior(h.id, h.size);
 
-        // Fighter / Bomber
+        // Fighter / Bomber squadrons (2026-12-09: the Strike role moved to the Bomber hull, same id)
         d.roles.Add(R("Interceptor", "Fighter", "Dogfighter: dodges and hits small craft.", evasion: 0.10f, accuracyVsSmall: 0.10f));
-        d.roles.Add(R("Strike", "Fighter", "Bomber: hits big hulls hard.", damageVsLarge: 0.15f));
+        d.roles.Add(R("Strike", "Bomber", "Heavy ordnance on a small frame: hits big hulls hard.", damageVsLarge: 0.15f));
         // Corvette
         d.roles.Add(R("ScoutRaider", "Corvette", "Fast and hard to pin down; sees far.", speed: 0.10f, evasion: 0.10f, sensors: 0.10f));
         d.roles.Add(R("LightEscort", "Corvette", "Screens the fleet from missiles and craft.", pointDefense: 0.12f, accuracy: 0.05f));
