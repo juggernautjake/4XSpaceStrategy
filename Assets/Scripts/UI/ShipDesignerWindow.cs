@@ -580,6 +580,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         to.name = from.name; to.hull = from.hull; to.role = from.role; to.size = from.size; to.species = from.species;
         to.parts.Clear();
         foreach (var p in from.parts) to.parts.Add(p.Copy());
+        from.CopyV3Into(to);   // v3 mounts, attachments, skin
     }
 
     void CopyDesign()
@@ -657,6 +658,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         var d = ShipDesign.FromLayout(snap, working.name);
         if (d == null) return;
         working.hull = d.hull; working.role = d.role; working.size = d.size; working.parts = d.parts; working.species = d.species;
+        working.mounts = d.mounts; working.attachments = d.attachments;   // v3 layout sections; the skin is not in the layout, so it stays
     }
 
     // ---- refresh ----

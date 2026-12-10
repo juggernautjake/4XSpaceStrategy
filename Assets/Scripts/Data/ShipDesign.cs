@@ -62,11 +62,15 @@ public class ShipDesignPart
     /// value every older save reads as — JsonUtility fills a missing int with 0), 1..8 = (facing-1)·45°
     /// clockwise from the bow. See ShipDesign.FacingOf.
     public int facing;
+    /// Ship Design v3 §2 cell shape (ShipDesign.ShapeSquare … ShapeMax): 0 = full square — every tile before
+    /// v3 (JsonUtility fills a missing byte with 0). Carried in the layout's "|C" section (ShipDesignV3.cs).
+    public byte shape;
 
-    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary, facing = facing };
+    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary, facing = facing, shape = shape };
 }
 
-public class ShipDesign
+/// Partial: the v3 layout sections, mounts, attachments, skin and hashes live in ShipDesignV3.cs.
+public partial class ShipDesign
 {
     public string name = "New Design";
     public string hull = "Corvette";
@@ -395,6 +399,7 @@ public class ShipDesign
     {
         var d = new ShipDesign { name = name, hull = hull, role = role, size = size, isDefault = false, species = species };
         foreach (var p in parts) d.parts.Add(p.Copy());
+        CopyV3Into(d);   // mounts, attachments, skin (ShipDesignV3.cs)
         return d;
     }
 
@@ -422,6 +427,7 @@ public class ShipDesign
         }
         sb.Append('|').Append(FreeformMark);
         if (species >= 0) sb.Append("|S").Append(species);   // Dev Mode "Design as"; absent = owner's species
+        AppendV3Sections(sb);   // "|V3|C…|M…|X…", only when used: an old design snapshots byte-for-byte as before
         return sb.ToString();
     }
 
@@ -436,8 +442,6 @@ public class ShipDesign
         if (f.Length < 4 || !int.TryParse(f[2], out int sz)) return null;
         bool freeform = f.Length >= 5 && f[4] == FreeformMark;
         var d = new ShipDesign { name = name ?? "", hull = MigrateHull(f[0], f[1]), role = f[1], size = sz };
-        if (f.Length >= 6 && f[5].Length > 1 && f[5][0] == 'S' && int.TryParse(f[5].Substring(1), out int layoutSpecies) && layoutSpecies >= 0 && layoutSpecies <= 4)
-            d.species = layoutSpecies;
         if (f[3].Length > 0)
             foreach (var item in f[3].Split(';'))
             {
@@ -463,6 +467,9 @@ public class ShipDesign
                 if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
                     d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary, facing = facing });
             }
+        // Ship Design v3 §11.1: every field after "F" is a TAGGED section (S species, V3, C shapes, M mounts,
+        // X attachments), order-free; unknown tags are skipped (ShipDesignV3.cs ReadLayoutSection).
+        for (int i = 5; i < f.Length; i++) d.ReadLayoutSection(f[i], freeform);
         if (!freeform) d.ConvertLegacy();
         d.Normalize();
         return d;
@@ -632,6 +639,7 @@ public class ShipDesign
             }
             FixPrimary(run);
         }
+        PruneMounts();   // v3: a mount whose anchor tile is gone goes with it (ShipDesignV3.cs)
     }
 
     void FixPrimary(List<ShipDesignPart> sys)
@@ -1259,6 +1267,14 @@ public class ShipDesignDTO
     /// ShipDesign.species + 1 (0 = the owner's species — every save from before the field).
     public int speciesPlus1;
     public List<ShipDesignPart> parts = new List<ShipDesignPart>();
+    // ---- Ship Design v3 §11.2 (ShipDesignV3.cs). Every field defaults for an older save: JsonUtility leaves a
+    // missing field at its initializer. Part shapes ride ShipDesignPart.shape. ----
+    /// 0 = pre-v3 (nothing new used); 3 = the design uses a shape, mount or attachment (ShipDesign.LayoutVersion).
+    public int layoutVersion;
+    public List<ShipMount> mounts = new List<ShipMount>();
+    public List<ShipAttachment> attachments = new List<ShipAttachment>();
+    /// JSON of the design's ShipSkin; "" = inherit the empire's fleet skin. Cosmetic: never in the layout.
+    public string skin = "";
 }
 
 [System.Serializable]
@@ -2310,6 +2326,7 @@ public static class ShipDesignLibrary
     {
         var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1, speciesPlus1 = d.species >= 0 ? d.species + 1 : 0 };
         foreach (var p in d.parts) dto.parts.Add(p.Copy());
+        d.WriteV3(dto);   // layoutVersion, mounts, attachments, skin (ShipDesignV3.cs)
         return dto;
     }
 
@@ -2319,6 +2336,7 @@ public static class ShipDesignLibrary
         var d = new ShipDesign { name = dto.name, hull = ShipDesign.MigrateHull(dto.hull, dto.role), role = dto.role, size = dto.size, isDefault = dto.isDefault,
             species = dto.speciesPlus1 >= 1 && dto.speciesPlus1 <= 5 ? dto.speciesPlus1 - 1 : -1 };
         if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
+        d.ReadV3(dto);   // mounts, attachments, skin; none on an old fixed-grid design (ShipDesignV3.cs)
         // An old fixed-grid design moves onto the canvas first (the same step FromLayout takes, so a built
         // ship's layout and its library design still compare equal).
         if (dto.canvas < 1) d.ConvertLegacy();

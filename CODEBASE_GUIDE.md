@@ -2343,6 +2343,19 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   ForeignBlocksProblem(d, owner)` ("contains Pyrothian blocks (Dev Mode only)") is a designer Problem, a mark in the
   design list, and a `CanBuildDesign` refusal. A foreign "Design as" race with no foreign blocks is cosmetic and
   still builds. `ShipComponents.RaceAdjective(i)`.
+- **Ship Design v3 P0: layout format** (`Data/ShipDesignV3.cs`, partial of `ShipDesign`; docs/ship-design-v3.md §11).
+  Fields after `|F` are TAGGED and order-free: `[|S<n>][|V3][|C x,y,shape;…][|M x,y,rot;…][|X id@x,y,side,size,design,dihedral,sweep,z,region,m;…]`.
+  `FromLayout` passes each to `ReadLayoutSection` (first char = tag; unknown tags and bad entries skipped; a fixed-grid
+  layout reads only S). `LayoutSnapshot` writes S, V3, C, M, X in that order, only when non-empty, so a design using no
+  v3 feature snapshots byte-for-byte as before. Data: `ShipDesignPart.shape` (byte, 0 square … 16), `ShipDesign.mounts`
+  (`ShipMount` x,y,rot; size class from the anchor's id: `MountSizeOf` / `SizeClassOfId` → `WeaponSizeClass`),
+  `attachments` (`ShipAttachment`), `skin` (`ShipSkin`, null = inherit; paint/pattern/decals/finish, NEVER in the
+  layout). DTO: `layoutVersion` (0/3), `mounts`, `attachments`, `skin` (JSON string, "" = inherit); old saves default.
+  Hashes: `StatsHash()` = layout (what Outdated compares), `SkinGeomHash()` = finish fields only (0 when none → model
+  cache keys unchanged; add to the mesh key), `LookHash()` = whole skin (materials/thumbnails). Repainting changes only
+  the last two, so it never outdates ships. Accessors: `ShapeAt`, `FinishGrid()` / `FinishAt` (0 = civ default),
+  `MountAt`, `UsesV3Layout`, `LayoutVersion`, `CopyV3Into`. `Normalize` prunes mounts whose anchor is gone. No stats,
+  art or UI read any of it yet (P1–P6). Offline mirror + round-trip test: `node tools/layout-format-check.mjs [defaults*.json]`.
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
