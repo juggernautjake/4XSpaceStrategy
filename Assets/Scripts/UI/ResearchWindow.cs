@@ -641,7 +641,7 @@ public class ResearchWindow : MonoBehaviour
     void DrawBackdrop(RectTransform layer)
     {
         float outer = treeRadius + 160f;
-        var g = UIFactory.NewUI(layer, "Wedges").AddComponent<RadialSectors>();
+        var g = RadialSectors.Create(layer, "Wedges");
         g.raycastTarget = false;
         // The rect must cover the whole mesh, or RectMask2D culls the wedges once the centre pans away.
         g.rectTransform.sizeDelta = new Vector2(outer * 2f, outer * 2f);
@@ -792,7 +792,7 @@ public class ResearchWindow : MonoBehaviour
 
     void BuildStartCircle(RectTransform layer)
     {
-        var g = UIFactory.NewUI(layer, "StartingTech").AddComponent<RadialSectors>();
+        var g = RadialSectors.Create(layer, "StartingTech");
         g.raycastTarget = false;
         g.rectTransform.sizeDelta = new Vector2(CenterRadius * 2f + 8f, CenterRadius * 2f + 8f);
         g.sectors.Add(new RadialSectors.Sector
@@ -1473,8 +1473,19 @@ public class TreeNodeHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHa
 // Starting Tech disc. uGUI has no circle primitive and the project ships no circle sprite, so this draws
 // them directly. Vertices are relative to the RectTransform's pivot; size the rect to cover the mesh so
 // RectMask2D culling sees it.
+[RequireComponent(typeof(CanvasRenderer))]
 public class RadialSectors : MaskableGraphic
 {
+    /// Make one. The CanvasRenderer is added FIRST and explicitly: Unity was not adding it for this
+    /// graphic, and without the renderer every clip pass threw "There is no 'CanvasRenderer' attached to Wedges" (2026-12-09) — every frame,
+    /// which is what broke the Research window.
+    public static RadialSectors Create(Transform parent, string name)
+    {
+        var go = UIFactory.NewUI(parent, name);
+        if (go.GetComponent<CanvasRenderer>() == null) go.AddComponent<CanvasRenderer>();
+        return go.AddComponent<RadialSectors>();
+    }
+
     public struct Sector
     {
         public float fromDeg, toDeg, inner, outer;
