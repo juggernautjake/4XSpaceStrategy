@@ -319,8 +319,10 @@ public static class BuildPlacement
     // ============================================================================================
     // THE BOX DRAGS
     //
-    // Square and Rectangle classes are not painted tile by tile — the anchor is a corner and the box
-    // grows toward the cursor. They go through the same session as everything else so that the confirm
+    // With the Planet View's Area fill toggle on (2026-12-09; PlanetViewToolbox.cs), every session class —
+    // Free, Square and Rectangle — is dragged as a box: the anchor is a corner and the box grows toward
+    // the cursor. (With it off, Free classes paint tile by tile and Square / Rectangle classes stamp their
+    // minimum footprint outside this session, one queued building per stamp.) They go through the same session as everything else so that the confirm
     // step, the cost readout and the minimum counter are identical whatever you are placing; only the
     // brush differs.
     //
@@ -333,8 +335,11 @@ public static class BuildPlacement
     {
         if (!Active) return;
 
-        int minSide = square ? MinSide(Info) : 2;
-        int minW = square ? minSide : 2, minH = square ? minSide : 2;
+        // The smallest box this class may be: its square side, 2x2 for a Rectangle (no ribbons), and a
+        // single tile for a Free class dragged with the Area fill toggle (2026-12-09) — any filled
+        // rectangle is one connected piece, which is the whole of a Free class's shape rule.
+        int minSide = square ? MinSide(Info) : (Info.drawMode == BuildDrawMode.Rectangle ? 2 : 1);
+        int minW = minSide, minH = minSide;
 
         int dx = cursor.x - anchor.x, dy = cursor.y - anchor.y;
         int wantW = Mathf.Max(minW, Mathf.Abs(dx) + 1);

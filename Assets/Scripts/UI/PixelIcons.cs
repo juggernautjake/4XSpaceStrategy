@@ -142,6 +142,28 @@ public static class PixelIcons
         "................",
     });
 
+    /// A dashed selection box filled with grey tiles, the drag's corner marked by a white cursor arrow:
+    /// "drag a rectangle and fill it" — the Planet View toolbox's Area fill toggle (2026-12-09).
+    public static Texture2D AreaFill => Get("areafill", new[]
+    {
+        "................",
+        "##.##.##.###....",
+        "#..........#....",
+        "..gg.gg.gg......",
+        "#.gg.gg.gg.#....",
+        "#..........#....",
+        "..gg.gg.gg......",
+        "#.gg.gg.gg.#....",
+        "#..........#....",
+        "..gg.gg.gg......",
+        "#.gg.gg.gg.#....",
+        "#..........#....",
+        "##.##.##.###.#..",
+        ".............##.",
+        ".............###",
+        ".............#.#",
+    });
+
     static Texture2D Get(string key, string[] rows)
     {
         if (cache.TryGetValue(key, out var t) && t != null) return t;

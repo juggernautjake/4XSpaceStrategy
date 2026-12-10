@@ -2380,6 +2380,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // (UndoLastStroke, PlanetViewToolbox.cs). Release-builds made a slip cost money; this makes it free.
         // Not mid-gesture: the stroke being drawn is not on the queue yet.
         if (tab == Tab.Build && !pendingType.HasValue && !drawing && !fixedPainting && !painting
+            && !((stamping || areaDragging) && Input.GetMouseButton(0))
             && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
             && Input.GetKeyDown(KeyCode.Z) && !TypingInField()
             && !(ShipDesignerWindow.Instance != null && ShipDesignerWindow.Instance.IsOpen))   // the designer owns Ctrl+Z while open
@@ -2612,9 +2613,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                     {
                         string how =
                             info.drawMode == BuildDrawMode.NodeChain ? "press and drag to lay a run of pylons"
-                          : info.drawMode == BuildDrawMode.Square ? $"press and drag out a square (min {MinSideFor(info)}x{MinSideFor(info)})"
-                          : info.drawMode == BuildDrawMode.Rectangle ? "press and drag out a rectangle (min 2 wide both ways)"
-                          : info.minTiles > 1 ? $"press and drag to draw it (min {info.minTiles} tiles)" : "click, or press and drag to paint as many tiles as you like";
+                          : PaintHowText(info);
                         sb.Append($" <size=10><color=#9FB4C8>· {how} · right-click or Esc puts it down</color></size>");
                     }
                     else
@@ -2784,10 +2783,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tiles = BuildPlacement.IsFor(body) ? BuildPlacement.Tiles : 0;
         if (tiles == 0)
         {
-            string how =
-                info.drawMode == BuildDrawMode.Square ? $"press and drag out a square (min {MinSideFor(info)}x{MinSideFor(info)})"
-              : info.drawMode == BuildDrawMode.Rectangle ? "press and drag out a rectangle (min 2 wide both ways)"
-              : info.minTiles > 1 ? $"press and drag to draw it — at least {info.minTiles} tiles, edge to edge" : "click, or press and drag to paint tiles edge to edge";
+            string how = PaintHowText(info);   // brush or Area fill, per the toolbox toggle (PlanetViewToolbox.cs)
             sb.Append($"  <size=10><color=#9FB4C8>{how}</color></size>");
 
             // The offer the merge rule makes, said out loud. The coloured cells around a standing farm
@@ -2971,6 +2967,17 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             if (BuildPlacement.AtResourceCeiling)
                 sb.Append($"\n<color=#FF6659><b>Cannot afford another tile</b> — {BuildPlacement.ShortfallFor(tiles + 1)}</color>");
+        }
+        else
+        {
+            // A 2x2-minimum class stamped by the brush (PlanetViewToolbox.cs): each stamp's price.
+            var stampInfo = SurfaceBuildingDatabase.Get(selected.Value);
+            if (StampsFootprint(stampInfo))
+            {
+                SurfaceBuildManager.MinimumCost(stampInfo, out int stampM, out int stampE);
+                int ss = StampSide(stampInfo);
+                sb.Append($"\n<size=10><color=#9FB4C8>each {ss}x{ss}:</color></size> <b>{ResourceIcons.Price(stampM, stampE)}</b>");
+            }
         }
 
         sb.Append($"\n<size=10><color=#9FB4C8>{ControlsHint(SurfaceBuildingDatabase.Get(selected.Value))}</color></size>");
@@ -8251,6 +8258,11 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (!hasHover)
         {
             Vector2 mp = Input.mousePosition;
+        // The paint method and its two gestures (PlanetViewToolbox.cs): the area box, the stamp stroke.
+        k = KeyMix(k, areaFill ? 1 : 0); k = KeyMix(k, areaDragging ? 1 : 0);
+        k = KeyMix(k, areaAnchor.x); k = KeyMix(k, areaAnchor.y);
+        k = KeyMix(k, stamping ? 1 : 0); k = KeyMix(k, stampAnchor.x); k = KeyMix(k, stampAnchor.y);
+        k = KeyMix(k, stampOrigins.Count);
             k = KeyMix(k, Mathf.RoundToInt(mp.x)); k = KeyMix(k, Mathf.RoundToInt(mp.y));
             if (mapRT != null) { k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.width * 8f)); k = KeyMix(k, Mathf.RoundToInt(mapRT.rect.height * 8f)); }
         }
@@ -8314,7 +8326,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             AddBuildingArt(ghostLayer, selected.Value, painted, GhostArtAlpha);
             OutlineGhost(BuildPlacement.Cells);
 
-            bool box = info.drawMode == BuildDrawMode.Square || info.drawMode == BuildDrawMode.Rectangle;
+            bool box = UsesBox(info);   // Area fill on (PlanetViewToolbox.cs): the shape is a dragged box
 
             // A BOX may hold cells it cannot be built on — it is a shape, and SetBox deliberately leaves
             // them in (see there). Each such cell is marked red over the art, so the reason Confirm is
@@ -8354,13 +8366,24 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             // Vivid when it fits, red when it doesn't, so validity is obvious before you click.
             Color c = hoverValid ? Vivid(info.color) : new Color(1f, 0.25f, 0.2f, 0.85f);
+        // ---- Area fill of a one-tile fixed class (the Storage Facility) — the box being dragged ----
+        if (areaDragging && areaType == info.type && PaintsAsBrush(info))
+        {
+            AreaRect(areaFillCells);
+            if (areaFillCells.Count > 0) DrawFillPreview(info, areaFillCells);
+            return;
+        }
+
 
             // A DRAWN class has no authored footprint worth previewing — a farm's stored 2x3 is not what
             // you are about to build, it is only the fallback for saves older than drawing. Showing it
             // would promise a shape the drag does not produce, so the idle ghost is a single-cell brush:
             // "press here and drag". The drag itself takes over the instant the button goes down.
             // Valid: the building's art. Invalid: a red block, so "not here" is unmistakable.
-            if (IsDrawn(info))
+            // EXCEPT a class whose minimum is bigger than a tile (Fusion Reactor, Geothermal Plant: 2x2):
+            // its ghost is the whole minimum footprint, anchored like a fixed structure's (2026-12-09).
+            if (IsDrawn(info) && StampSide(info) > 1) DrawStampGhost(info);
+            else if (IsDrawn(info))
             {
                 var one = new List<Vector2Int> { hoverCell };
                 if (hoverValid) { GhostBed(one); AddBuildingArt(ghostLayer, selected.Value, one, GhostArtAlpha); }
@@ -9715,7 +9738,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         // nothing.
         if (!BuildPlacement.IsFor(body)) BuildPlacement.Begin(body, selected.Value);
 
-        bool box = info.drawMode == BuildDrawMode.Square || info.drawMode == BuildDrawMode.Rectangle;
+        // PAINT METHOD (2026-12-09): click-drag painting is the default for every class; the toolbox's
+        // Area fill toggle (B) makes the drag a box instead (PlanetViewToolbox.cs). A 2x2-minimum class
+        // (Square / Rectangle) paints by STAMPING its minimum footprint, since single tiles of it are
+        // not a legal shape.
+        if (StampsFootprint(info)) { PollStampPaint(info); return; }
+        bool box = UsesBox(info);
 
         // ---- Begin ----
         if (!drawing)
@@ -9804,6 +9832,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         var c = hoverCell;
         if (!strokeCells.Add(c)) return;
+        // Area fill toggled on: drag a box, release fills it one per cell (PlanetViewToolbox.cs).
+        if (areaFill) { fixedPainting = false; PollAreaFill(info.type); return; }
         if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null)
         {
             if (press) { BuildPlacement.Flash(c, "something is already here"); SimpleAudio.Instance?.PlayTick(); }
@@ -10351,12 +10381,15 @@ public partial class PlanetViewWindow : MonoBehaviour
         var cell = new Vector2Int(x, y);
         string good = ColorUtility.ToHtmlStringRGB(UITheme.Good), bad = ColorUtility.ToHtmlStringRGB(UITheme.Bad);
 
+        // A 2x2-minimum class is asked about its WHOLE minimum footprint at this corner (mid-stamp-stroke,
+        // the lattice slot under the cursor) — the ghost shows all of it, so the verdict is about all of it.
+        if (IsDrawn(info) && StampSide(info) > 1) return StampFits(t, StampOrigin(info, cell), out why);
         bool ok; string why;
         if (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0)
         {
             // A box is re-dragged whole rather than added to, so a per-tile answer means nothing here; the
             // Confirm panel under the box carries its verdict.
-            if (info.drawMode == BuildDrawMode.Square || info.drawMode == BuildDrawMode.Rectangle) return "";
+            if (UsesBox(info)) return "";
             if (BuildPlacement.HasCell(cell)) return "\n<size=10><color=#9FB4C8>part of the shape</color></size>";
             ok = BuildPlacement.CanPaint(cell, out why);
             return ok ? $"\n<color=#{good}>Drag here to add this tile</color>"
@@ -10383,22 +10416,33 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             case BuildDrawMode.Fixed:
             {
+                    : StampsFootprint(info) ? "Click to build, or drag to lay more"
+                    : areaFill ? "Press and drag a box"
                 // R only when it changes anything. Every fixed footprint in the game is a square today,
                 // and advertising a rotate key that visibly does nothing reads as a broken control.
                 var a = new HashSet<Vector2Int>(SurfaceBuildingDatabase.CellsOf(info.type, 0));
                 bool turns = !a.SetEquals(SurfaceBuildingDatabase.CellsOf(info.type, 1));
-                if (PaintsAsBrush(info)) return $"click or drag to paint — each tile queues one · {cancel}";
+                if (PaintsAsBrush(info)) return areaFill
+                    ? $"drag a box, release fills it — one per tile · B: brush · {cancel}"
+                    : $"click or drag to paint — each tile queues one · B: area fill · {cancel}";
                 if (SettlesWorld(info.type)) return $"click to place, then Build to confirm{(turns ? " · R rotates" : "")} · right-click or Esc puts it down";
                 return $"click to build{(turns ? " · R rotates" : "")} · {cancel}";
             }
             case BuildDrawMode.NodeChain:
                 return $"click for one pylon, drag to lay a spaced run · {cancel}";
             case BuildDrawMode.Square:
-                return $"drag out a square from a corner · release builds · {cancel}";
             case BuildDrawMode.Rectangle:
-                return $"drag out a rectangle, 2+ wide · release builds · {cancel}";
+            {
+                int s = StampSide(info);
+                if (!areaFill) return $"click for one {s}x{s}, drag to lay more · B: area fill (bigger) · {cancel}";
+                return info.drawMode == BuildDrawMode.Square
+                    ? $"drag out a square from a corner · release builds · B: brush · {cancel}"
+                    : $"drag out a rectangle, 2+ wide · release builds · B: brush · {cancel}";
+            }
             default:
-                return $"click or drag to paint tiles edge to edge · release builds · {cancel}";
+                return areaFill
+                    ? $"drag a box, release builds it as one · B: brush · {cancel}"
+                    : $"click or drag to paint tiles edge to edge · release builds · B: area fill · {cancel}";
         }
     }
 

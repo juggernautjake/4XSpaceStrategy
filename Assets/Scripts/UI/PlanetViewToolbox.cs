@@ -14,6 +14,7 @@ using TMPro;
 //   4  ST   Storage paint tool   — the 1×1 Storage Facility, painted
 //   5  1x1  brush size           — cycles 1×1 / 2×2 / 3×3
 //   6  SQ   brush shape          — cycles square / round / line
+//   7  ▭    Area fill toggle (B) — click-drag brush (default) vs. drag a rectangle; see AREA FILL below
 // With a paint tool on, press and drag on the map: every cell under the brush that can take one gets its
 // own 1×1 structure, queued through the normal fixed-structure path (SurfaceBuildQueue.EnqueueFixed), so
 // cost, Labor, build time and every placement rule (tech, capital range — roads are exempt — water,
@@ -32,7 +33,30 @@ public partial class PlanetViewWindow
     Vector2Int lastBrushAt = new Vector2Int(int.MinValue, int.MinValue);
     bool brushStrokeFlashed;
 
-    const int ToolboxSlots = 7;
+    // ---- AREA FILL (2026-12-09) ----
+    //
+    // "Some buildings have two different paint methods. Drag and select, or place 1 grid at a time while
+    // click-dragging over the tile. Use the click-dragging to place 1 grid at a time and make the other
+    // method a toggle option on the bottom right with the other paint methods."
+    //
+    // So click-drag painting is the DEFAULT for every painted class, and the rectangle is this toggle
+    // (slot 7, hotkey B). With it on, every painted class drags a box instead:
+    //   Free classes (farm, mine, ...)        one building, the filled rectangle (BuildPlacement.SetBox)
+    //   Square / Rectangle (reactor, ...)     one building, the dragged square / rectangle (as before)
+    //   one-tile fixed (Storage Facility)     one structure per cell in the box, on release (FillArea)
+    //   the toolbox Road / Storage brushes    the same, ignoring brush size and shape
+    // The power-node chain keeps its own drag (a run of spaced pylons is not an area).
+    // Remembered in PlayerPrefs, so it stays as the player left it.
+    const string AreaFillPref = "PlanetView.AreaFill";
+    const int AreaFillMaxSide = 24;   // a box past this is clamped: the preview re-asks CanPlace per cell
+    bool areaFill;
+    RawImage areaFillIcon;
+    Image areaFillFrame;
+    bool areaDragging;
+    Vector2Int areaAnchor, areaCorner;
+    readonly List<Vector2Int> areaFillCells = new List<Vector2Int>();
+
+    const int ToolboxSlots = 8;
     static readonly string[] ShapeNames = { "SQ", "O", "LN" };
     static readonly string[] ShapeWords = { "square", "round", "line" };
 
@@ -40,6 +64,11 @@ public partial class PlanetViewWindow
     {
         if (shortcutBar == null) return;
         shortcutBar.sizeDelta = new Vector2(ShortcutPx, ShortcutPx * ToolboxSlots + ShortcutGap * (ToolboxSlots - 1));
+        areaFillIcon = ShortcutButton(7, PixelIcons.AreaFill, Color.white, ToggleAreaFill,
+            "<b>Area fill: drag a rectangle</b>  (B)\nOff (default): click-drag paints one tile — or one smallest-size " +
+            "building — at a time under the cursor.\nOn: press, drag a box and release to fill it. Applies to every " +
+            "painted structure and to the Road / Storage brushes.", out areaFillFrame);
+        areaFill = PlayerPrefs.GetInt(AreaFillPref, 0) == 1;
         ToolTextButton(3, "RD", new Color(0.85f, 0.78f, 0.62f), () => TogglePaint(SurfaceBuildingType.Road),
             "<b>Roads</b>\nPaint roads (drag). Cities joined by road share storage, build faster and trade specialisations. Right-click or Esc to stop.",
             out roadFrame);
@@ -130,7 +159,327 @@ public partial class PlanetViewWindow
         if (paintTool.HasValue && (BuildDemolition.IsFor(body) || selected.HasValue)) paintTool = null;
         SetShortcutFrame(roadFrame, paintTool == SurfaceBuildingType.Road, new Color(0.95f, 0.85f, 0.55f));
         SetShortcutFrame(storeFrame, paintTool == SurfaceBuildingType.StorageFacility, new Color(0.75f, 0.85f, 1.00f));
+
+        // B toggles Area fill — not with Ctrl (Ctrl+Shift+B is the Designer's Sandbox), not while typing,
+        // not while a placement confirm is asking its question.
+        if (Input.GetKeyDown(KeyCode.B) && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)
+            && !pendingType.HasValue && !TypingInField())
+            ToggleAreaFill();
+        SetShortcutFrame(areaFillFrame, areaFill, AreaFillOn);
+        if (areaFillIcon != null)
+        {
+            var want = areaFill ? AreaFillOn : Color.white;
+            if (areaFillIcon.color != want) areaFillIcon.color = want;
+        }
     }
+
+    static readonly Color AreaFillOn = new Color(0.55f, 0.95f, 0.65f);
+
+    void ToggleAreaFill()
+    {
+        // Never mid-stroke: the stroke under the button was begun by the other method. `drawing` /
+        // `areaDragging` also cover the release frame (button already up, the commit not yet run — the
+        // toolbox ticks before PollBuildDraw), where toggling would drop the stroke instead of building it.
+        bool areaLive = areaDragging && areaPolledFrame >= Time.frameCount - 1;   // not one abandoned
+        if (Input.GetMouseButton(0) || drawing || areaLive) { SimpleAudio.Instance?.PlayTick(); return; }
+        areaFill = !areaFill;
+        PlayerPrefs.SetInt(AreaFillPref, areaFill ? 1 : 0);
+        areaDragging = false;
+        stamping = false;
+        // A half-painted shape (a farm short of its minimum) was drawn by the other method; drop it
+        // rather than reinterpret it as the first corner of a box.
+        if (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0) BuildPlacement.ClearShape();
+        RecomputeHoverValidity();
+        lastSig = null;
+        SimpleAudio.Instance?.PlayTick();
+        NotificationManager.Instance?.Push("Paint method", areaFill
+            ? "Area fill: press, drag a rectangle and release to fill it."
+            : "Brush: click-drag paints one at a time under the cursor.", null, NotifKind.Info);
+    }
+
+    // ---- Area fill for the one-cell classes (tray Storage Facility, toolbox Road / Storage) ----
+
+    SurfaceBuildingType areaType;
+    int areaPolledFrame = -10;
+
+    /// Press, drag, release: every empty cell of the box gets its own structure, queued through the fixed
+    /// path (SurfaceBuildQueue.EnqueueFixed — cost, Labor, every rule), as one undo stroke.
+    void PollAreaFill(SurfaceBuildingType t)
+    {
+        // A drag abandoned without a release (the piece was put down, the tool switched) is forgotten
+        // rather than filled the next time this runs.
+        if (areaDragging && (areaType != t || areaPolledFrame < Time.frameCount - 1)) areaDragging = false;
+        areaPolledFrame = Time.frameCount;
+
+        if (!areaDragging)
+        {
+            if (!Input.GetMouseButtonDown(0) || !HasHoverCell || OverFloatingMapControl()) return;
+            areaDragging = true;
+            areaType = t;
+            areaAnchor = hoverCell;
+            areaCorner = hoverCell;
+            return;
+        }
+        if (HasHoverCell) areaCorner = ClampAreaCorner(hoverCell);
+        if (Input.GetMouseButton(0)) return;
+
+        areaDragging = false;
+        FillArea(t);
+    }
+
+    Vector2Int ClampAreaCorner(Vector2Int c)
+    {
+        int m = AreaFillMaxSide - 1;
+        return new Vector2Int(areaAnchor.x + Mathf.Clamp(c.x - areaAnchor.x, -m, m),
+                              areaAnchor.y + Mathf.Clamp(c.y - areaAnchor.y, -m, m));
+    }
+
+    /// The cells of the dragged box, clipped to the map.
+    void AreaRect(List<Vector2Int> into)
+    {
+        into.Clear();
+        if (body == null || body.surface == null) return;
+        int w = body.surface.width, h = body.surface.height;
+        int x0 = Mathf.Max(0, Mathf.Min(areaAnchor.x, areaCorner.x));
+        int x1 = Mathf.Min(w - 1, Mathf.Max(areaAnchor.x, areaCorner.x));
+        int y0 = Mathf.Max(0, Mathf.Min(areaAnchor.y, areaCorner.y));
+        int y1 = Mathf.Min(h - 1, Mathf.Max(areaAnchor.y, areaCorner.y));
+        for (int yy = y0; yy <= y1; yy++)
+            for (int xx = x0; xx <= x1; xx++)
+                into.Add(new Vector2Int(xx, yy));
+    }
+
+    void FillArea(SurfaceBuildingType t)
+    {
+        if (body == null || body.surface == null) return;
+        AreaRect(areaFillCells);
+        BeginUndoStroke();
+        string firstWhy = null;
+        Vector2Int firstAt = areaAnchor;
+        int queued = 0;
+        foreach (var c in areaFillCells)
+        {
+            // Standing or already queued: filling over your own road is not an error (as the brush).
+            if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
+            var job = SurfaceBuildQueue.EnqueueFixed(body, t, c.x, c.y, 0, out string fillWhy);
+            if (job != null) { queued++; RecordUndo(job, false); }
+            else if (firstWhy == null) { firstWhy = fillWhy; firstAt = c; }
+        }
+        if (firstWhy != null) BuildPlacement.Flash(firstAt, queued > 0 ? $"{queued} queued — {firstWhy}" : firstWhy);
+        else if (queued > 0) BuildPlacement.FlashGood(firstAt, $"{queued} queued");
+        SimpleAudio.Instance?.PlayTick();
+        RecomputeHoverValidity();
+    }
+
+    readonly Dictionary<Vector2Int, bool> fillVerdicts = new Dictionary<Vector2Int, bool>();
+    readonly HashSet<Vector2Int> fillTaken = new HashSet<Vector2Int>();
+    long fillVerdictKey;
+    float fillVerdictsUntil;
+
+    /// The fill preview: the structure's colour where one can go, red where it can't, clear where
+    /// something already stands or is queued. Shared by the toolbox brush and the area box.
+    void DrawFillPreview(SurfaceBuildingInfo info, List<Vector2Int> cells)
+    {
+        var okTint = Vivid(info.color); okTint.a = 0.45f;
+        var badTint = new Color(1f, 0.25f, 0.2f, 0.55f);
+        // Verdicts are remembered per cell (fillVerdicts): CanPlace and At / JobAt walk every building and
+        // job on the world per call, and a 24x24 box is redrawn on every cursor step and the ghost's 0.25 s
+        // refresh. Forgotten when the world, the type, the queue or the standing count changes, and each second.
+        long vk = KeyMix(KeyMix(KeyMix(queueSig, (int)info.type),
+                                System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body)),
+                         SurfaceBuildManager.On(body).Count);
+        if (vk != fillVerdictKey || Time.unscaledTime >= fillVerdictsUntil)
+        {
+            fillVerdicts.Clear(); fillTaken.Clear();
+            fillVerdictKey = vk;
+            fillVerdictsUntil = Time.unscaledTime + 1f;   // the economy moves: "can you afford one" is in CanPlace
+        }
+        foreach (var c in cells)
+        {
+            if (!fillVerdicts.TryGetValue(c, out bool fits))
+            {
+                // Standing or queued counts as "clear" (-> no quad), cached alongside the verdict.
+                bool taken = SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null;
+                if (taken) { fillTaken.Add(c); fits = false; }
+                else fits = SurfaceBuildManager.CanPlace(body, info.type, c.x, c.y, 0, out _);
+                fillVerdicts[c] = fits;
+            }
+            if (fillTaken.Contains(c)) continue;
+            AddCellQuad(ghostLayer, c.x, c.y, fits ? okTint : badTint);
+        }
+        OutlineGhost(cells);
+    }
+
+    // ============================================================================================
+    // MINIMUM-FOOTPRINT STAMPS (2026-12-09)
+    //
+    // "Some buildings are at minimum 2x2 grids, the fusion reactor only displays 1 grid when in placement
+    // mode, but should display all 4, like how the planet capitol is displayed as a 2x2 in placement mode."
+    //
+    // A Square or Rectangle class (Fusion Reactor, Geothermal Plant — 2x2 at minimum) cannot be painted a
+    // tile at a time: a ribbon of single tiles is not a legal reactor. So with Area fill OFF its brush
+    // STAMPS its smallest footprint: the ghost is the full NxN (anchored like the capitol's: the hovered
+    // cell is its first corner, the rest at +x/+y), each tile coloured by whether it can be built on, and
+    // a click builds exactly that. Dragging lays further stamps on an NxN lattice snapped to the first
+    // one, so stamps never overlap; each stamp is its own building, queued through
+    // SurfaceBuildQueue.Enqueue as one undo stroke. A BIGGER reactor is the Area fill toggle (drag a
+    // square). With Area fill ON the idle ghost is the same NxN — the smallest box a press makes.
+    // ============================================================================================
+    bool stamping;
+    Vector2Int stampAnchor;
+    int stampPolledFrame = -10;
+    bool stampStrokeFlashed;
+    readonly HashSet<Vector2Int> stampOrigins = new HashSet<Vector2Int>();
+    readonly List<Vector2Int> stampGhost = new List<Vector2Int>();
+
+    /// The side of a class's smallest footprint: 2 for the 2x2-minimum Square / Rectangle classes, 1 for
+    /// everything painted a tile at a time.
+    static int StampSide(SurfaceBuildingInfo info)
+    {
+        if (info == null) return 1;
+        if (info.drawMode == BuildDrawMode.Square) return BuildPlacement.MinSide(info);
+        if (info.drawMode == BuildDrawMode.Rectangle) return Mathf.Max(2, BuildPlacement.MinSide(info));
+        return 1;
+    }
+
+    /// Does the held class stamp its minimum footprint (rather than paint tiles or drag a box)?
+    bool StampsFootprint(SurfaceBuildingInfo info) => !areaFill && StampSide(info) > 1;
+
+    /// Is the held class's Placement Mode session dragged as a box right now?
+    bool UsesBox(SurfaceBuildingInfo info) => areaFill && UsesPlacementSession(info);
+
+    /// "How do I place this?" for a painted class, under the current paint method — the status line and
+    /// the Placement Mode banner.
+    string PaintHowText(SurfaceBuildingInfo info)
+    {
+        if (info == null) return "";
+        int s = StampSide(info);
+        if (StampsFootprint(info))
+            return $"click to build one {s}x{s}, or drag to lay more side by side · B: area fill for a bigger one";
+        if (info.drawMode == BuildDrawMode.Square)
+            return $"press and drag out a square (min {s}x{s}) · B: brush";
+        if (info.drawMode == BuildDrawMode.Rectangle)
+            return "press and drag out a rectangle (min 2 wide both ways) · B: brush";
+        if (areaFill)
+            return "press and drag a box — release builds it as one · B: brush";
+        return info.minTiles > 1
+            ? $"press and drag to draw it — at least {info.minTiles} tiles, edge to edge · B: area fill"
+            : "click, or press and drag to paint tiles edge to edge · B: area fill";
+    }
+
+    static int FloorDiv(int a, int b) => a >= 0 ? a / b : -((-a + b - 1) / b);
+
+    /// Where the stamp under `cell` starts: the cell itself, or mid-stroke the lattice slot holding it.
+    Vector2Int StampOrigin(SurfaceBuildingInfo info, Vector2Int cell)
+    {
+        if (!stamping) return cell;
+        int s = StampSide(info);
+        return new Vector2Int(stampAnchor.x + FloorDiv(cell.x - stampAnchor.x, s) * s,
+                              stampAnchor.y + FloorDiv(cell.y - stampAnchor.y, s) * s);
+    }
+
+    static void StampCellsInto(SurfaceBuildingInfo info, Vector2Int origin, List<Vector2Int> into)
+    {
+        into.Clear();
+        int s = StampSide(info);
+        for (int j = 0; j < s; j++)
+            for (int i = 0; i < s; i++)
+                into.Add(new Vector2Int(origin.x + i, origin.y + j));
+    }
+
+    /// Can the whole minimum footprint go down at `origin`? Every tile is asked what a drawn class's
+    /// first tile is asked (CanStartAt: type, ground, nothing standing or queued, the minimum's price).
+    bool StampFits(SurfaceBuildingType t, Vector2Int origin, out string why)
+    {
+        why = null;
+        int s = StampSide(SurfaceBuildingDatabase.Get(t));
+        for (int j = 0; j < s; j++)
+            for (int i = 0; i < s; i++)
+                if (!SurfaceBuildManager.CanStartAt(body, t, new Vector2Int(origin.x + i, origin.y + j), out why))
+                    return false;
+        return true;
+    }
+
+    void PollStampPaint(SurfaceBuildingInfo info)
+    {
+        if (stamping && stampPolledFrame < Time.frameCount - 1) stamping = false;   // abandoned stroke
+        stampPolledFrame = Time.frameCount;
+        if (!Input.GetMouseButton(0)) { stamping = false; return; }
+
+        bool press = false;
+        if (!stamping)
+        {
+            if (!Input.GetMouseButtonDown(0) || !HasHoverCell || OverFloatingMapControl()) return;
+            stamping = true; press = true;
+            stampAnchor = hoverCell;
+            stampStrokeFlashed = false;
+            stampOrigins.Clear();
+            BeginUndoStroke();
+        }
+        if (!HasHoverCell || body == null || body.surface == null) return;
+
+        var origin = StampOrigin(info, hoverCell);
+        if (!stampOrigins.Add(origin)) return;   // this lattice slot was already tried this stroke
+
+        SurfaceBuildJob job = null;
+        string stampWhy;
+        if (StampFits(info.type, origin, out stampWhy))
+        {
+            var cells = new List<Vector2Int>();   // the job keeps its own copy; one per stamp, not per frame
+            StampCellsInto(info, origin, cells);
+            job = SurfaceBuildQueue.Enqueue(body, info.type, cells, out stampWhy);
+        }
+        if (job != null) { SimpleAudio.Instance?.PlayTick(); RecordUndo(job, false); }
+        else if (press || !stampStrokeFlashed)
+        {
+            stampStrokeFlashed = true;
+            BuildPlacement.Flash(origin, stampWhy ?? "can't build that here");
+            SimpleAudio.Instance?.PlayTick();
+        }
+        RecomputeHoverValidity();
+    }
+
+    /// The idle ghost of a 2x2-minimum class: the whole minimum footprint, its art when it all fits,
+    /// otherwise each tile in the structure's colour where it could stand and red where it can't (all red
+    /// when every tile is fine but the building itself isn't — price, tech, uniqueness).
+    void DrawStampGhost(SurfaceBuildingInfo info)
+    {
+        if (body == null || body.surface == null) return;
+        var origin = StampOrigin(info, hoverCell);
+        // Mid-stroke over a slot already stamped: the construction site is the picture.
+        if (stamping && stampOrigins.Contains(origin)) return;
+
+        StampCellsInto(info, origin, stampGhost);
+        int w = body.surface.width, h = body.surface.height;
+        for (int i = stampGhost.Count - 1; i >= 0; i--)
+        {
+            var sc = stampGhost[i];
+            if (sc.x < 0 || sc.y < 0 || sc.x >= w || sc.y >= h) stampGhost.RemoveAt(i);
+        }
+        if (stampGhost.Count == 0) return;
+
+        if (hoverValid)
+        {
+            GhostBed(stampGhost);
+            AddBuildingArt(ghostLayer, info.type, stampGhost, GhostArtAlpha);
+        }
+        else
+        {
+            var vivid = Vivid(info.color);
+            var okTint = new Color(vivid.r, vivid.g, vivid.b, 0.55f);
+            var badTint = new Color(1f, 0.25f, 0.2f, 0.85f);
+            int bad = 0;
+            foreach (var tc in stampGhost) if (!StampTileFree(info, tc)) bad++;
+            bool allRed = bad == 0;
+            foreach (var qc in stampGhost)
+                AddCellQuad(ghostLayer, qc.x, qc.y, allRed || !StampTileFree(info, qc) ? badTint : okTint);
+        }
+        OutlineGhost(stampGhost);
+    }
+
+    bool StampTileFree(SurfaceBuildingInfo info, Vector2Int c)
+        => SurfaceBuildManager.CellBuildable(body, info, c.x, c.y, out _)
+           && SurfaceBuildManager.At(body, c.x, c.y) == null && SurfaceBuildQueue.JobAt(body, c.x, c.y) == null;
 
     IEnumerable<Vector2Int> BrushCells(Vector2Int at)
     {
@@ -168,20 +517,20 @@ public partial class PlanetViewWindow
         var info = SurfaceBuildingDatabase.Get(paintTool.Value);
         if (info == null || body?.surface == null) return;
         brushPreview.Clear();
-        int w = body.surface.width, h = body.surface.height;
-        foreach (var c in BrushCells(hoverCell))
-            if (c.x >= 0 && c.y >= 0 && c.x < w && c.y < h) brushPreview.Add(c);
-        if (brushPreview.Count == 0) return;
-
-        var okTint = Vivid(info.color); okTint.a = 0.45f;
-        var badTint = new Color(1f, 0.25f, 0.2f, 0.55f);
-        foreach (var c in brushPreview)
+        if (areaFill)
         {
-            if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
-            bool fits = SurfaceBuildManager.CanPlace(body, paintTool.Value, c.x, c.y, 0, out _);
-            AddCellQuad(ghostLayer, c.x, c.y, fits ? okTint : badTint);
+            // Area fill: the box being dragged, or before the press the one cell it starts from.
+            if (areaDragging) AreaRect(brushPreview);
+            else brushPreview.Add(hoverCell);
         }
-        OutlineGhost(brushPreview);
+        else
+        {
+            int w = body.surface.width, h = body.surface.height;
+            foreach (var c in BrushCells(hoverCell))
+                if (c.x >= 0 && c.y >= 0 && c.x < w && c.y < h) brushPreview.Add(c);
+        }
+        if (brushPreview.Count == 0) return;
+        DrawFillPreview(info, brushPreview);
     }
 
     void PollPaintTool()
@@ -192,9 +541,12 @@ public partial class PlanetViewWindow
         {
             // The Esc that puts the tool down is spent: it must not also open the pause menu.
             if (Input.GetKeyDown(KeyCode.Escape)) escSwallowedOnFrame = Time.frameCount;
-            paintTool = null; painting = false; return;
+            paintTool = null; painting = false; areaDragging = false; return;
         }
         if (selected.HasValue || pendingType.HasValue) return;
+
+        // Area fill toggled on: the box replaces the brush (size and shape do not apply).
+        if (areaFill) { painting = false; PollAreaFill(paintTool.Value); return; }
 
         if (!Input.GetMouseButton(0)) { painting = false; strokeCells.Clear(); return; }
         bool press = false;
