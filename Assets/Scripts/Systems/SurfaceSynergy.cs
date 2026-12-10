@@ -16,9 +16,6 @@ using UnityEngine;
 // ADJACENT means footprints touching edge to edge — the same contact rule the power grid conducts by.
 //
 // ---- THE RULES ----                                     per neighbour   coverage        cap
-//   Refinery      -> Mine                                  +25%            2 mine tiles    +50%
-//                    ("smelts its ore on site, no haulage")                per refinery
-//                                                                          tile, SHARED
 //   Mine          -> Refinery                              +25%            whole           +75%
 //                    ("ore fed straight in")
 //   Refinery      -> Factory                               +20%            2 factory tiles +40%
@@ -29,8 +26,12 @@ using UnityEngine;
 //     (Habitat, Settlement, Town, City: "workers next door")
 //   Research Lab <-> Research Centre                       +10%            whole           +30%
 //                    ("shared laboratories")
-//   Power Distribution -> every generator                  +30%            whole           +30%
-//                    (unchanged: the switchyard bonus)
+//
+//   SUPPORT BUILDINGS (2026-12-09, SupportBuildings.cs) are not adjacency rules any more: the Refinery
+//   (-> Mines), Power Distribution (-> power plants) and Irrigation Hub (-> Farmland) boost every target
+//   in their AREA (the touching tiles, then a square 1..5 tiles round with Support Reach research), +20%
+//   (+5% per Support Efficiency tech), strongest support only — one Part, added in Collect below. The
+//   old Refinery->Mine (+25%, shared coverage) and switchyard (+30%) rules are gone.
 //
 //   A building's total synergy is capped at +75%, whatever stacks up under it.
 //
@@ -78,15 +79,12 @@ public static class SurfaceSynergy
 
     static readonly Rule[] Rules =
     {
-        new Rule { label = "smelted on site by the adjacent Refinery", source = IsRefinery, target = IsMine,     per = 0.25f, ratio = 2f, cap = 0.50f },
         new Rule { label = "ore fed straight in from the adjacent Mine", source = IsMine,   target = IsRefinery, per = 0.25f, ratio = 0f, cap = 0.75f },
         new Rule { label = "refined stock from the adjacent Refinery",  source = IsRefinery, target = IsFactory, per = 0.20f, ratio = 2f, cap = 0.40f },
         new Rule { label = "logistics from the adjacent Storage Facility", source = i => i.type == SurfaceBuildingType.StorageFacility,
                    target = IsIndustry, per = 0.10f, ratio = 0f, cap = 0.10f },
         new Rule { label = "workers housed next door",                  source = IsHousing,  target = IsIndustry, per = 0.05f, ratio = 0f, cap = 0.15f },
         new Rule { label = "laboratories shared with the adjacent lab", source = IsResearch, target = IsResearch, per = 0.10f, ratio = 0f, cap = 0.30f },
-        new Rule { label = "switchyard: the adjacent Power Distribution hub", source = i => i.adjacencyPowerBonus > 0f,
-                   target = i => i.energyPerSec > 0f, per = -1f, ratio = 0f, cap = 0.30f },
     };
 
     /// One contribution, for the card and the ghost.
@@ -101,7 +99,7 @@ public static class SurfaceSynergy
     static readonly Dictionary<PlacedBuilding, float> memo = new Dictionary<PlacedBuilding, float>();
     static int memoFrame = -1;
 
-    public static void Invalidate() { memo.Clear(); memoFrame = -1; }
+    public static void Invalidate() { memo.Clear(); memoFrame = -1; SupportBuildings.Invalidate(); }
 
     /// The building's total synergy, 0 .. TotalCap. Multiply its output by (1 + this).
     public static float Bonus(CelestialBody b, PlacedBuilding p)
@@ -126,10 +124,18 @@ public static class SurfaceSynergy
     {
         var info = p.Info;
         var nbrs = PowerGrid.NeighboursOf(b, p);
-        if (nbrs.Count == 0) return 0f;
         bool targetGenerates = info.energyPerSec > 0f;
 
         float total = 0f;
+        // The support building whose area this stands in (SupportBuildings): the strongest one only.
+        float sup = SupportBuildings.BestFor(b, p, out PlacedBuilding supFrom);
+        if (sup > 0.0001f)
+        {
+            into?.Add(new Part { source = supFrom, label = SupportBuildings.LabelFor(supFrom), bonus = sup, coverage = 1f });
+            total += sup;
+        }
+        if (nbrs.Count == 0) return Mathf.Min(total, TotalCap);
+
         foreach (var rule in Rules)
         {
             if (!rule.target(info)) continue;
@@ -172,15 +178,25 @@ public static class SurfaceSynergy
         return Mathf.Clamp01(src.TileCount * rule.ratio / targets);
     }
 
-    /// What this building does for its neighbours: (neighbour, part) pairs where it is the source.
+    /// What this building does for others: (building, part) pairs where it is the source — its
+    /// neighbours, and for a support building every target in its area where it is the strongest support.
     public static List<KeyValuePair<PlacedBuilding, Part>> Gives(CelestialBody b, PlacedBuilding p)
     {
         var list = new List<KeyValuePair<PlacedBuilding, Part>>();
         if (b == null || p == null) return list;
-        foreach (var q in PowerGrid.NeighboursOf(b, p))
-            foreach (var part in Parts(b, q))
-                if (part.source == p) list.Add(new KeyValuePair<PlacedBuilding, Part>(q, part));
+        var seen = new HashSet<PlacedBuilding>();
+        foreach (var q in PowerGrid.NeighboursOf(b, p)) GivesTo(b, p, q, seen, list);
+        var area = SupportBuildings.TargetsOf(b, p);
+        for (int n = 0; n < area.Count; n++) GivesTo(b, p, area[n], seen, list);
         return list;
+    }
+
+    static void GivesTo(CelestialBody b, PlacedBuilding p, PlacedBuilding q, HashSet<PlacedBuilding> seen,
+                        List<KeyValuePair<PlacedBuilding, Part>> list)
+    {
+        if (q == null || !seen.Add(q)) return;
+        foreach (var part in Parts(b, q))
+            if (part.source == p) list.Add(new KeyValuePair<PlacedBuilding, Part>(q, part));
     }
 
     // ============================================================================================
@@ -214,11 +230,18 @@ public static class SurfaceSynergy
         if (extending != null)
             foreach (var q in PowerGrid.NeighboursOf(b, extending))
                 if (q != extending && !nbrs.Contains(q)) nbrs.Add(q);
-        if (nbrs.Count == 0) return null;
 
         bool gen = info.energyPerSec > 0f;
         var gets = new List<string>();
         float total = 0f;
+
+        // A target in hand: the strongest support whose area it would stand in (SupportBuildings).
+        float sup = SupportBuildings.PreviewGets(b, info, mine, extending, out PlacedBuilding supFrom);
+        if (sup > 0.004f && supFrom != null && supFrom.Info != null)
+        {
+            gets.Add($"+{sup * 100f:0}% {supFrom.Info.name} in reach");
+            total += sup;
+        }
         foreach (var rule in Rules)
         {
             if (!rule.target(info)) continue;
@@ -244,6 +267,21 @@ public static class SurfaceSynergy
         }
 
         var gives = new List<string>();
+        // A support in hand: every target of its family its area would take in, counted by name.
+        var covered = new List<PlacedBuilding>();
+        if (SupportBuildings.PreviewGives(b, info, mine, extending, covered) > 0)
+        {
+            float str = SupportBuildings.Strength(b);
+            var counts = new Dictionary<string, int>();
+            foreach (var q in covered)
+            {
+                string nm = q.Info.name;
+                counts.TryGetValue(nm, out int k);
+                counts[nm] = k + 1;
+            }
+            foreach (var kv in counts)
+                gives.Add(kv.Value > 1 ? $"{kv.Value} {kv.Key} +{str * 100f:0}%" : $"{kv.Key} +{str * 100f:0}%");
+        }
         foreach (var q in nbrs)
         {
             if (q.Info == null) continue;

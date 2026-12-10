@@ -1176,12 +1176,17 @@ GameObject per tile — a 40×20 world is 800 cells. Structures and the ghost ar
 2026-12-09 surface visuals:
 - **City limits overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layers "RangeOverlay" (wash) and
   "RangeEdge" (outline) under the power grid, both mirrored across the seam — `WrapMirror.range` / `rangeEdge`):
-  up automatically whenever the Build tab is, on a world with a seat (not in Dev Mode). Both textures sample
-  `CapitalRange.SignedDistance` per texel (`PowerSub` texels per tile, bilinear) so the union of circles is
-  anti-aliased: light-grey wash inside (fainter over the soft band), and a ~2-texel line on the buildable
-  boundary, white in the texture. `TickRangeEdge` pulses ONLY the edge RawImage's colour every frame (dark blue
-  #1E3A8A, alpha 0.6–1.0 x the fade-in, 1.6 s period); `SyncWrapMirrors` copies it. Repainted only when
-  `RangeKey` (`CapitalRange.LimitsSignature` + soft band) changes, checked twice a second. No manual toggle yet.
+  up automatically whenever the Build tab is, on a world with a seat (not in Dev Mode). Per TILE, using the build
+  gate's own test (`CapitalRange.ZoneAt != Outside`, i.e. `CellAllowed` for an ordinary building), so it shows
+  exactly where you can build: the wash is one point-filtered texel per tile (light grey inside, fainter over the
+  soft band); the outline is a `RangeOutlineGraphic` (UI/RangeOutlineGraphic.cs, one MaskableGraphic mesh) of
+  stair-step runs along tile edges between in-range and out-of-range tiles (or the map's top/bottom), merged per
+  row/column in `RefreshRangeOverlay` / `AddRangeColumnRuns`, drawn inside the in-range tile, `LinePx` (2.5)
+  canvas px thick at every zoom (capped at 0.45 tile), corners squared via per-end adjust. East-west neighbours
+  wrap (no seam line). `TickRangeEdge` pulses ONLY a `CanvasRenderer` tint (`SetTint`, no mesh rebuild; dark blue
+  #1E3A8A, alpha 0.6–1.0 x the fade-in, 1.6 s period); the wrap mirror `ShareFrom`s the same run list and tint.
+  Rebuilt only when `RangeKey` (`CapitalRange.LimitsSignature` + soft band) changes, checked twice a second.
+  No manual toggle yet.
 - **Selection glow** (`AddSelectionGlow` / `BuildSelectionGlow`, replaced the pulsing ring): a bilinear texture
   over the footprint's box + 1 tile, yellow at the polyomino's edge fading out over `SelGlowReach` (0.8 tile),
   plus a thin inner rim; cached per selection (`markerGlowKey`) so zoom rebuilds reuse it; `AnimateMarker`
@@ -1380,21 +1385,56 @@ listed as such. A grid = a connected component of energised buildings (every one
   counted farms); `members` is everything on the grid; `consumers` is sorted nearest first.
 
 ### Industry.cs + SurfaceSynergy.cs  *(the industrial chain and placement synergies, 2026-10-11)*
-- **Mine** extracts metal (Mineral Index). **Refinery** reads no index any more: it smelts the ore of the mines
-  it touches (+25% each, cap +50%, one refinery tile covers 2 mine tiles shared across them) and gets +25% per
-  touching mine itself; 0.4 metal/s of its own. **Factory** makes no metal: it makes **Industry** = 1 × its
+- **Mine** extracts metal (Mineral Index). **Refinery** reads no index any more: since 2026-12-09 it is the mines'
+  SUPPORT BUILDING (see SupportBuildings.cs below) and gets +25% per touching mine itself; 0.4 metal/s of its own. **Factory** makes no metal: it makes **Industry** = 1 × its
   output multiplier, worth +15% construction speed on its world per point (cap +100%), eating 0.25 metal/s per
   useful point only while the world's build queue has a running job (`Industry.Tick` from `TickOutput`;
   `SurfaceBuildQueue.Tick`/`Eta` multiply by `Industry.SpeedMult`).
 - **`SurfaceOutput`** is the one set of production formulas (Metal/Water/Research/Energy/Storage) — the tick,
   `WorldEconomy`, the card all read it. `Storage` scales a depot drawn bigger than its authored shape.
 - **`SurfaceSynergy.Bonus(b, p)`** is the one adjacency function (`SurfaceBuildManager.AdjacencyBonus` now
-  forwards to it). Rules: Refinery→Mine, Mine→Refinery, Refinery→Factory, Depot→industry +10%, housing→
-  industry +5% each (cap 15%), Lab↔Centre +10% (cap 30%), Power Distribution→plants +30%; total cap +75%;
-  a source contributes in proportion to its own power factor and condition. `Parts`/`Gives` itemise it for
-  the card; `PreviewText`/`PlacementSummary` say it under the ghost and on the confirm panel.
+  forwards to it). Adjacency rules: Mine→Refinery, Refinery→Factory, Storage Facility→industry +10%, housing→
+  industry +5% each (cap 15%), Lab↔Centre +10% (cap 30%); PLUS one support Part (`SupportBuildings.BestFor`);
+  total cap +75%; a source contributes in proportion to its own power factor and condition. `Parts`/`Gives`
+  itemise it for the card (Gives includes a support's area targets; the card counts repeats "3× Farmland +20%");
+  `PreviewText`/`PlacementSummary` say it under the ghost and on the confirm panel. `Invalidate` also clears
+  SupportBuildings' cache. Farms now multiply food (`Carrying.FoodSupply`) and growth
+  (`SurfaceBuildManager.PopGrowthPerSec`, the card) by (1 + Bonus) — their only synergy is the Irrigation Hub.
 - `tools/industry-power-check.mjs` ports the hop rule, the sharing, the synergy caps, the opening balance and
   Industry, reading every constant from the C#.
+
+### SupportBuildings.cs + UI/PlanetViewSupportOverlay.cs  *(area-of-effect support buildings, 2026-12-09)*
+- **One model, three families** (`Families`): **Refinery → Mine** (tech `I2` "Refineries", id kept), **Power
+  Distribution → power plants** (Electrical + energyPerSec > 0; NOT the capitol/cities any more; tech `PH_GRIDDIST`
+  "Switchyards", Power, T1, 60, after PH_PWR_FISSION), **Irrigation Hub → Farmland** (appended
+  `SurfaceBuildingType.IrrigationHub`, Agriculture, Free 1-tile, 70/45, 16 days, draws 0.3/tile, aquaticWater; tech
+  `AG_IRRIGATION` "Irrigation Networks", Expansion/Society, T1, 60, no prereq; art code-drawn in BuildingArt.DrawTile).
+  A support boosts ONLY its family's targets whose footprint overlaps its AREA.
+- **Area** (`AddArea`, footprint included; longitude wraps, poles clip): tier 0 = edge-adjacent tiles ("plus"
+  ring); tier k = Chebyshev square of radius k, max `MaxTier` 5. Tier = Support Reach I..V researched
+  (`SUP_REACH1..5`, shared by all families, Industry/Engineering, costs 120/180/240/300/360, chained off F1).
+- **Strength** = `BaseBonus` 0.20 + `BonusPerStrengthTech` 0.05 × Support Efficiency I..IV (`SUP_YIELD1..4`,
+  shared, 140/210/280/350, chained off F1) → +40% max. **No stacking**: a target takes its strongest support
+  (× that support's power factor and condition, except for plants). Research is the OWNER's (TechManager for the
+  player, FactionResearch.Has for rivals).
+- **Memo**: `CoverOf` per world (coveredBy / covers), rebuilt when a no-alloc signature of the building list or
+  the reach tier changes, or on `Invalidate`. `BestFor`, `TargetsOf`, `PreviewGets` / `PreviewGives` (the ghost),
+  `RoleLine` (Industry.RoleLine delegates), `TrayGain` (the tray card's Gives line).
+- **Placement highlight** (`PlanetViewSupportOverlay.cs`, partial PlanetViewWindow, `TickSupportOverlay` from
+  Update): while a support OR one of its targets is held on the Build tab, every standing support of that family
+  shows its area — fill = family colour (Mineral / Fertile outline colour, energy yellow) 40% toward white at ~28%
+  alpha, a 1-texel #9AA0A6 edge tracing tile edges incl. inner corners, 8 texels/tile (4 on >8000-cell worlds).
+  Layers "SupportAreas" + "SupportAreaGhost" are made lazily just under Pieces; the map texture is copied to a
+  child of the wrap mirror root (under its pieces). Rebuilt only when `SupportKey` (family, tier, that family's
+  buildings) changes (checked 4×/s) — the ghost (a held support's own prospective area, bbox-sized texture,
+  unwrapped) only when cursor cell / rotation / BuildPlacement.Version / tier changes. SurfaceFx's hover/select AOE
+  draws a STANDING support's area; held supports are left to this overlay.
+- **Geothermal Plant** (same change): `requiredTech = "EN_GEOTHERMAL"` ("Geothermal Tapping", Industry/Engineering,
+  T1, 50, after F1); hidden from the tray (`SurfaceBuildManager.OfferedOn`) and refused in `CanPlaceType` on a world
+  where `GeothermalMap.Active(b)` is false (no plates, no hotspots — world-level, survey-independent). Standing
+  plants keep working; the onboarding power step's fallback list goes through CanPlaceType so it skips it.
+- `tools/industry-power-check.mjs` §4 checks the five adjacency rules, the three families, the tiers, the cap
+  and the no-stack rule; `tools/build-placement-audit.mjs` now reads TechContent's tech ids too.
 
 ### PowerGridBadges.cs  *(UI — which grid is everything on)*
 While the power overlay is up: a tag on every building in its grid's colour (`2` direct, `2+1` fed through one

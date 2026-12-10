@@ -71,8 +71,12 @@ for (const m of src.matchAll(/(\w+)\.uniquePerWorld = true/g)) if (B[locals[m[1]
 for (const m of src.matchAll(/(\w+)\.allowsWater = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].water = true;
 for (const m of src.matchAll(/(\w+)\.requiresWater = true/g)) if (B[locals[m[1]]]) B[locals[m[1]]].requiresWater = true;
 
-const techs = new Set([...techSrc.matchAll(/T\("(\w+)",\s*"([^"]+)"/g)].map(m => m[1]));
-const techName = Object.fromEntries([...techSrc.matchAll(/T\("(\w+)",\s*"([^"]+)"/g)].map(m => [m[1], m[2]]));
+// The original tree (Tech.cs, T(...)) and the core-systems tree (TechContent.cs, N(...)) — the second was
+// not read before 2026-12-09, so every building gated by a core-systems tech was reported as unbuildable.
+const contentSrc = readFileSync(join(root, 'Assets/Scripts/Systems/TechContent.cs'), 'utf8');
+const techDefs = [...techSrc.matchAll(/T\("(\w+)",\s*"([^"]+)"/g), ...contentSrc.matchAll(/N\("(\w+)",\s*"([^"]+)"/g)];
+const techs = new Set(techDefs.map(m => m[1]));
+const techName = Object.fromEntries(techDefs.map(m => [m[1], m[2]]));
 
 // Grown or upgraded into, never offered in the tray — mirrors PlanetViewWindow.PlaceableFromTray.
 const GROWN = new Set(['Settlement', 'Town', 'City']);

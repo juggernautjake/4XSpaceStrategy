@@ -36,7 +36,10 @@ public enum SurfaceBuildingType
     CityBlock, CityCenter,
     // 2026-12-09: drinking water (WaterSupply). The Desalination Plant stands on a coast and draws from
     // the open sea; the Hydro Pump stands by a lake or river. Both read the Hydro Index for their output.
-    DesalinationPlant, HydroPump
+    DesalinationPlant, HydroPump,
+    // 2026-12-09: the farm's support building (SupportBuildings), beside the Refinery (mines) and Power
+    // Distribution (plants).
+    IrrigationHub
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -430,7 +433,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.GeothermalPlant] = new SurfaceBuildingInfo(SurfaceBuildingType.GeothermalPlant, SurfaceBuildingCategory.Electrical, "Geothermal Plant",
             "Taps the pressure under the crust. On a vent, a hotspot or an active plate line it is the best power in the game; on quiet rock it is a waste of metal. Check the Geothermal Index.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.Geothermal, 90, 40, 20f, new Color(1.00f, 0.45f, 0.15f))
-        { energyPerSec = 2.6f };
+        { energyPerSec = 2.6f, requiredTech = "EN_GEOTHERMAL" };   // early Engineering tech (2026-12-09)
 
         // I-tetromino — a long array of panels.
         _all[(int)SurfaceBuildingType.SolarArray] = new SurfaceBuildingInfo(SurfaceBuildingType.SolarArray, SurfaceBuildingCategory.Electrical, "Solar Array",
@@ -515,9 +518,11 @@ public static class SurfaceBuildingDatabase
         // T-tetromino. The payoff for packing tightly rather than sprawling.
         var grid = new SurfaceBuildingInfo(SurfaceBuildingType.PowerDistribution, SurfaceBuildingCategory.Electrical,
             "Power Distribution",
-            "A switchyard and transmission hub. Every power plant whose footprint TOUCHES this one runs markedly better — the reason to interlock a dense industrial block instead of scattering your generators across the map.",
+            "A switchyard and transmission hub, and the power plants' SUPPORT building: every power plant whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Supports of one kind do not stack — a plant takes the strongest hub in reach.",
             S(0, 0, 1, 0, 2, 0, 1, 1), SurfaceIndexKind.None, 85, 55, 18f, new Color(0.95f, 0.95f, 0.55f));
+        // Its boost is SupportBuildings' now (2026-12-09); this field is no longer read by the economy.
         grid.adjacencyPowerBonus = 0.30f;
+        grid.requiredTech = "PH_GRIDDIST";
         _all[(int)SurfaceBuildingType.PowerDistribution] = grid;
 
         // ================= MILITARY =================
@@ -541,11 +546,11 @@ public static class SurfaceBuildingDatabase
 
         // Z-tetromino.
         _all[(int)SurfaceBuildingType.Refinery] = new SurfaceBuildingInfo(SurfaceBuildingType.Refinery, SurfaceBuildingCategory.Industry, "Refinery",
-            "Smelts the ore of the mines it touches: every adjacent Mine runs +25% (up to +50%), and every adjacent Mine feeds it +25% in turn. One refinery tile handles two tiles of mine, shared across all it touches. Needs no ore under it — build it beside your mines, not on the seam.",
+            "The mines' SUPPORT building: smelts their ore on site, so every Mine whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Refineries do not stack — a mine takes the strongest one in reach — and every adjacent Mine feeds the refinery +25% in turn. Needs no ore under it: build it among your mines, not on the seam.",
             // Reads NO index since 2026-10-11 (was Mineral): a smelter needs ore NEXT to it, and making it
             // compete with the mine for scarce seam tiles was the reason nobody built one.
             S(1, 0, 2, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 95, 60, 22f, new Color(0.80f, 0.65f, 0.35f))
-        { metalPerSec = 0.4f };
+        { metalPerSec = 0.4f, requiredTech = "I2" };   // "Refineries" — the tech of that name, id kept
 
         // Hydro — the one thing that WANTS water, and needs relief to drop it through.
         var hydro = new SurfaceBuildingInfo(SurfaceBuildingType.HydroPlant, SurfaceBuildingCategory.Electrical,
@@ -975,6 +980,7 @@ public static class SurfaceBuildingDatabase
 
         BuildCities(bal);
         BuildWater(bal);
+        BuildIrrigation();
 
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
@@ -1066,6 +1072,27 @@ public static class SurfaceBuildingDatabase
 
         Drawn(SurfaceBuildingType.DesalinationPlant, BuildDrawMode.Fixed, 4);
         Drawn(SurfaceBuildingType.HydroPump, BuildDrawMode.Fixed, 1);
+    }
+
+    // ============================================================================================
+    // THE FARM'S SUPPORT BUILDING (2026-12-09, SupportBuildings)
+    //
+    // The Refinery boosts mines and Power Distribution boosts plants; the Irrigation Hub boosts Farmland
+    // in its area (+20% base, Support Reach/Efficiency research for more). Drawn freely like the other
+    // two — a bigger hub covers more ground, at the usual scaled price — and draws a little power for
+    // its pumps, so like the Refinery it only helps as hard as it is itself running.
+    // ============================================================================================
+    static void BuildIrrigation()
+    {
+        var irr = new SurfaceBuildingInfo(SurfaceBuildingType.IrrigationHub, SurfaceBuildingCategory.Agriculture,
+            "Irrigation Hub",
+            "Pumps, channels and sprinkler mains: Farmland's SUPPORT building. Every farm whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Hubs do not stack — a farm takes the strongest one in reach. Needs power to pump; indifferent to terrain.",
+            S(0, 0), SurfaceIndexKind.None, 70, 45, 16f, new Color(0.40f, 0.78f, 0.62f));
+        irr.requiredTech = "AG_IRRIGATION";
+        irr.powerDraw = 0.3f;            // per tile (drawn): the Farm's 0.15 doubled — it is the pumps
+        irr.aquaticWater = true;         // farms (kelp beds) may stand at sea for an aquatic builder; so may their pumps
+        _all[(int)SurfaceBuildingType.IrrigationHub] = irr;
+        Drawn(SurfaceBuildingType.IrrigationHub, BuildDrawMode.Free, 1);
     }
 
     /// How this class is drawn, and the fewest tiles it may be built with. See BuildShapeRules.

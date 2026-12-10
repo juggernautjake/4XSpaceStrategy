@@ -162,8 +162,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         /// seam while the buildings carry on across it.
         public RawImage range;
 
-        /// The city-limits outline, its own layer so its pulse is a colour change (TickRangeOverlay).
-        public RawImage rangeEdge;
+        /// The city-limits outline, its own layer so its pulse is a tint change (TickRangeOverlay). Shares
+        /// the real outline's run list (RangeOutlineGraphic.ShareFrom).
+        public RangeOutlineGraphic rangeEdge;
 
         /// The blacked-out grid of an unsurveyed world. EVERY layer that covers the map has to be
         /// mirrored or the seam becomes a hole in it: without this one the wrapped strip showed the
@@ -653,9 +654,9 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The city-limits layers — see RefreshRangeOverlay: the wash, and the pulsing outline above it.
     RawImage rangeOverlayImage;
     Texture2D rangeTex;
-    RawImage rangeEdgeImage;
-    Texture2D rangeEdgeTex;
-    Color32[] rangeEdgeOut;
+    RangeOutlineGraphic rangeEdgeImage;
+    readonly List<RangeOutlineGraphic.Run> rangeRuns = new List<RangeOutlineGraphic.Run>();
+    bool[] rangeIn;
     long rangeKey;
     float rangeRecheckIn;
     float rangeFade = 1f;
@@ -934,11 +935,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         rangeOverlayImage.raycastTarget = false;
         rgGO.SetActive(false);
 
-        var reGO = UIFactory.NewUI(mapRT, "RangeEdge");
-        rangeEdgeImage = reGO.AddComponent<RawImage>();
+        rangeEdgeImage = RangeOutlineGraphic.Create(mapRT, "RangeEdge");
         UIFactory.Stretch(rangeEdgeImage.rectTransform);
-        rangeEdgeImage.raycastTarget = false;
-        reGO.SetActive(false);
+        rangeEdgeImage.gameObject.SetActive(false);
 
         var pwGO = UIFactory.NewUI(mapRT, "PowerOverlay");
         powerOverlayImage = pwGO.AddComponent<RawImage>();
@@ -1127,8 +1126,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (overlayTex != null) Destroy(overlayTex);
         if (powerTex != null) Destroy(powerTex);
         if (rangeTex != null) Destroy(rangeTex);
-        if (rangeEdgeTex != null) Destroy(rangeEdgeTex);
         if (markerGlowTex != null) Destroy(markerGlowTex);
+        if (supportTex != null) Destroy(supportTex);              // PlanetViewSupportOverlay.cs
+        if (supportGhostTex != null) Destroy(supportGhostTex);
         if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
         BuildPlacement.Cancel();   // static state must not outlive the window that drives it
         BuildDemolition.Cancel();
@@ -1978,11 +1978,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         m.range.raycastTarget = false;
         rg.SetActive(false);
 
-        var re = UIFactory.NewUI(m.root, "RangeEdge");
-        m.rangeEdge = re.AddComponent<RawImage>();
+        m.rangeEdge = RangeOutlineGraphic.Create(m.root, "RangeEdge");
         UIFactory.Stretch(m.rangeEdge.rectTransform);
-        m.rangeEdge.raycastTarget = false;
-        re.SetActive(false);
+        m.rangeEdge.gameObject.SetActive(false);
 
         var p = UIFactory.NewUI(m.root, "PowerOverlay");
         m.power = p.AddComponent<RawImage>();
@@ -2063,13 +2061,13 @@ public partial class PlanetViewWindow : MonoBehaviour
                 m.range.color = rangeOverlayImage.color;
             }
 
-            // The outline's pulse is its colour, so copying the colour every frame carries the pulse over.
+            // The outline's pulse is its tint, so copying it every frame carries the pulse over; the runs
+            // are shared by reference and only re-laid when they change.
             if (m.rangeEdge != null && rangeEdgeImage != null)
             {
-                bool ev = rangeEdgeImage.gameObject.activeSelf && rangeEdgeImage.texture != null;
+                bool ev = rangeEdgeImage.gameObject.activeSelf && rangeEdgeImage.HasOutline;
                 if (m.rangeEdge.gameObject.activeSelf != ev) m.rangeEdge.gameObject.SetActive(ev);
-                m.rangeEdge.texture = rangeEdgeImage.texture;
-                m.rangeEdge.color = rangeEdgeImage.color;
+                if (ev) m.rangeEdge.ShareFrom(rangeEdgeImage);
             }
         }
     }
@@ -2510,6 +2508,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         // is in map pixels, so they have to be re-measured whenever the map is zoomed or panned. There
         // are a handful of them, and the ghost layer already rebuilds far more than this per frame.
         DrawNodeLinks(PowerOverlayActive && body.surface != null);
+
+        // Support-building areas while a support or one of its targets is in hand (PlanetViewSupportOverlay.cs).
+        TickSupportOverlay();
 
         UpdateStatus();
     }
@@ -4355,6 +4356,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             gains.Add(TrayGain(ResourceKind.Food, Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult(), "0.#"));
         if (info.type == SurfaceBuildingType.Factory)
             gains.Add(TrayGain(ResourceKind.Industry, Industry.PerFactory * outMult));
+        string supportGain = SupportBuildings.TrayGain(info);   // Refinery / Power Distribution / Irrigation Hub
+        if (supportGain != null) gains.Add(supportGain);
         if (info.popGrowthPerSec > 0f) gains.Add(TrayGain(ResourceKind.Population, info.popGrowthPerSec));
         float storage = info.type == SurfaceBuildingType.StorageFacility
             ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
@@ -6615,28 +6618,30 @@ public partial class PlanetViewWindow : MonoBehaviour
     // "Make the merged highlighted city limit be a circle and not a square. Have the black line around
     // the perimeter pulse in and out instead of solid, and have a dark blue color."
     //
-    // Up whenever the Build tab is (placing, painting or demolishing), on a world with a seat, outside
-    // Dev Mode (which ignores the limits). TWO layers, both painted only when the limits change:
-    //   * the WASH ("RangeOverlay"): light grey over the union of every city circle
-    //     (CapitalRange.SignedDistance <= 0), fainter over the soft band. The signed distance is sampled
-    //     at every texel (PowerSub texels per tile) and the last half-texel is blended, so the circle's
-    //     edge is anti-aliased rather than stepped;
-    //   * the EDGE ("RangeEdge"): a line about two texels wide on the boundary of the buildable region,
-    //     anti-aliased the same way. White in the texture, coloured by its RawImage — so the PULSE
-    //     (TickRangeEdge: dark blue #1E3A8A breathing between 60% and 100% alpha, and a little brighter,
-    //     every 1.6 s) is one colour write a frame, and the wrap mirrors copy that colour in SyncWrapMirrors.
-    // Longitude wraps (CapitalRange measures wrapped distance); the poles are the map's end, and a circle
-    // cut by one just stops there.
+    // "Capitol build range has a circle line around it but what I meant was to outline the grids in range
+    // with outlines that have a pulsing outline for the highlighted section." (same day) — so the drawing
+    // is now per TILE, not the smooth circle: what you see is exactly where the build gate says yes.
     //
-    // Repainted only when what it is a function of changes — CapitalRange.LimitsSignature (the seats,
+    // Up whenever the Build tab is (placing, painting or demolishing), on a world with a seat, outside
+    // Dev Mode (which ignores the limits). TWO layers, both rebuilt only when the limits change:
+    //   * the WASH ("RangeOverlay"): one point-filtered texel per tile, light grey on every tile where an
+    //     ordinary building may go (CapitalRange.ZoneAt != Outside — the build gate's own test, see
+    //     CapitalRange.CellAllowed), fainter over the soft band;
+    //   * the EDGE ("RangeEdge", a RangeOutlineGraphic): a stair-step line along the tile edges wherever
+    //     an in-range tile meets an out-of-range one or the top/bottom of the map, drawn inside the
+    //     in-range tile, LinePx canvas pixels thick at every zoom. East-west neighbours wrap, so there is
+    //     no line at the seam when both sides are in range. Its PULSE (TickRangeEdge: dark blue #1E3A8A
+    //     breathing between 60% and 100% alpha, and a little brighter, every 1.6 s) is a CanvasRenderer
+    //     tint — no mesh rebuild — and the wrap mirror shares the runs and copies the tint.
+    //
+    // Rebuilt only when what it is a function of changes — CapitalRange.LimitsSignature (the seats,
     // substations and their ranges) and the soft band — checked twice a second.
     // ============================================================================================
     static readonly Color32 RangeInsideFill = new Color32(214, 216, 220, 60);
-    const float RangeSoftAlpha = 26f;
+    const byte RangeSoftAlpha = 26;
     static readonly Color RangeEdgeDim = new Color(0.118f, 0.227f, 0.541f, 1f);      // #1E3A8A
     static readonly Color RangeEdgeBright = new Color(0.20f, 0.36f, 0.78f, 1f);
     const float RangeEdgePulsePeriod = 1.6f;
-    const float RangeEdgeHalfTexels = 0.75f;
 
     bool RangeOverlayActive =>
         tab == Tab.Build && body != null && body.surface != null && body.surface.tiles != null
@@ -6687,18 +6692,17 @@ public partial class PlanetViewWindow : MonoBehaviour
         TickRangeEdge();
     }
 
-    /// The outline's pulse: only its RawImage colour changes, every frame — no texture work, no allocation.
+    /// The outline's pulse: only its tint changes, every frame — no mesh rebuild, no allocation.
     void TickRangeEdge()
     {
         if (rangeEdgeImage == null) return;
-        // Never shown without its own texture: a RawImage with none draws a solid white quad.
-        bool edgeOn = rangeEdgeTex != null && rangeEdgeImage.texture == rangeEdgeTex;
+        bool edgeOn = rangeEdgeImage.HasOutline;
         if (rangeEdgeImage.gameObject.activeSelf != edgeOn) rangeEdgeImage.gameObject.SetActive(edgeOn);
         if (!edgeOn) return;
         float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (2f * Mathf.PI / RangeEdgePulsePeriod));
         Color edgeCol = Color.Lerp(RangeEdgeDim, RangeEdgeBright, wave * 0.6f);
         edgeCol.a = rangeFade * Mathf.Lerp(0.6f, 1f, wave);
-        rangeEdgeImage.color = edgeCol;
+        rangeEdgeImage.SetTint(edgeCol);
     }
 
     long RangeKey()
@@ -6716,63 +6720,96 @@ public partial class PlanetViewWindow : MonoBehaviour
     void RefreshRangeOverlay()
     {
         int w = body.surface.width, h = body.surface.height;
-        int sub = PowerSub(w, h);
-        int tw = w * sub, th = h * sub;
-        if (rangeOut == null || rangeOut.Length != tw * th) rangeOut = new Color32[tw * th];
-        if (rangeEdgeOut == null || rangeEdgeOut.Length != tw * th) rangeEdgeOut = new Color32[tw * th];
+        int n = w * h;
+        if (rangeIn == null || rangeIn.Length != n) rangeIn = new bool[n];
+        if (rangeOut == null || rangeOut.Length != n) rangeOut = new Color32[n];
+        var inside = rangeIn;
         var washPx = rangeOut;
-        var edgePx = rangeEdgeOut;
         var clear = new Color32(0, 0, 0, 0);
-        float soft = Mathf.Max(0, DesignBalance.Current.softBand);
-        float inv = 1f / sub;
-        float far = soft + 2f * inv;           // past this nothing is drawn (wash or edge)
-        float insideA = RangeInsideFill.a;
+        var fillSoft = new Color32(RangeInsideFill.r, RangeInsideFill.g, RangeInsideFill.b, RangeSoftAlpha);
 
-        for (int ty = 0; ty < th; ty++)
-        {
-            float py = (ty + 0.5f) * inv;
-            for (int tx = 0; tx < tw; tx++)
+        // Per TILE, with the build gate's own test (CapitalRange.CellAllowed for an ordinary building is
+        // ZoneAt != Outside), so the wash and the outline are exactly where a building may go.
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
             {
-                int idx = ty * tw + tx;
-                // Tiles from the edge of the union of circles at this texel's centre: < 0 inside.
-                float sd = CapitalRange.SignedDistance(body, (tx + 0.5f) * inv, py);
-                if (sd > far) { washPx[idx] = clear; edgePx[idx] = clear; continue; }
-
-                // Coverage of the hard limits and of limits + soft band, blended over the last half-texel.
-                float covIn = Mathf.Clamp01(0.5f - sd * sub);
-                float covAll = Mathf.Clamp01(0.5f - (sd - soft) * sub);
-                float washA = insideA * covIn + RangeSoftAlpha * Mathf.Max(0f, covAll - covIn);
-                washPx[idx] = new Color32(RangeInsideFill.r, RangeInsideFill.g, RangeInsideFill.b,
-                                          (byte)Mathf.Clamp(Mathf.RoundToInt(washA), 0, 255));
-
-                // The line sits ON the boundary of everything buildable, fading over its last texel.
-                float edgeDist = Mathf.Abs(sd - soft) * sub;
-                float edgeA = Mathf.Clamp01(RangeEdgeHalfTexels + 0.5f - edgeDist);
-                edgePx[idx] = new Color32(255, 255, 255, (byte)Mathf.Clamp(Mathf.RoundToInt(edgeA * 255f), 0, 255));
+                int idx = y * w + x;
+                RangeZone zone = CapitalRange.ZoneAt(body, x, y);
+                inside[idx] = zone != RangeZone.Outside;
+                washPx[idx] = zone == RangeZone.Outside ? clear : zone == RangeZone.Soft ? fillSoft : RangeInsideFill;
             }
-        }
 
-        if (rangeTex == null || rangeTex.width != tw || rangeTex.height != th)
+        if (rangeTex == null || rangeTex.width != w || rangeTex.height != h)
         {
             if (rangeTex != null) Destroy(rangeTex);
-            rangeTex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
-            { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            rangeTex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
         }
         rangeTex.SetPixels32(washPx);
         rangeTex.Apply();
         rangeOverlayImage.texture = rangeTex;
 
-        if (rangeEdgeImage != null)
+        if (rangeEdgeImage == null) return;
+
+        // The outline: every tile edge between an in-range tile and an out-of-range one (or the top or
+        // bottom of the map), merged into straight runs. Rows first (the top and bottom edges)...
+        rangeRuns.Clear();
+        for (int y = 0; y < h; y++)
         {
-            if (rangeEdgeTex == null || rangeEdgeTex.width != tw || rangeEdgeTex.height != th)
+            int topFrom = -1, bottomFrom = -1;
+            for (int x = 0; x <= w; x++)
             {
-                if (rangeEdgeTex != null) Destroy(rangeEdgeTex);
-                rangeEdgeTex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
-                { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+                bool cellIn = x < w && inside[y * w + x];
+                bool top = cellIn && (y + 1 >= h || !inside[(y + 1) * w + x]);
+                bool bottom = cellIn && (y == 0 || !inside[(y - 1) * w + x]);
+                if (top && topFrom < 0) topFrom = x;
+                if (!top && topFrom >= 0)
+                {
+                    rangeRuns.Add(new RangeOutlineGraphic.Run { x0 = topFrom, x1 = x, y0 = y + 1, y1 = y + 1, inY = -1 });
+                    topFrom = -1;
+                }
+                if (bottom && bottomFrom < 0) bottomFrom = x;
+                if (!bottom && bottomFrom >= 0)
+                {
+                    rangeRuns.Add(new RangeOutlineGraphic.Run { x0 = bottomFrom, x1 = x, y0 = y, y1 = y, inY = 1 });
+                    bottomFrom = -1;
+                }
             }
-            rangeEdgeTex.SetPixels32(edgePx);
-            rangeEdgeTex.Apply();
-            rangeEdgeImage.texture = rangeEdgeTex;
+        }
+        // ...then columns (the west and east edges). Longitude wraps: column 0's western neighbour is
+        // column w-1, so a range spanning the seam has no line there.
+        for (int x = 0; x < w; x++)
+        {
+            AddRangeColumnRuns(inside, w, h, x, (x - 1 + w) % w, x, 1);
+            AddRangeColumnRuns(inside, w, h, x, (x + 1) % w, x + 1, -1);
+        }
+
+        rangeEdgeImage.SetRuns(rangeRuns, w, h);
+    }
+
+    /// One column's outline runs on one side: the tiles of column `x` that are in range while the
+    /// neighbouring column `nx` is not, as a line at `lineX` drawn toward `inX`. Each end is pulled in
+    /// by a line's width at an outer corner (the row's top/bottom run already covers that square) and
+    /// pushed out at an inner corner (or the two lines would meet with a notch between them).
+    void AddRangeColumnRuns(bool[] inside, int w, int h, int x, int nx, float lineX, sbyte inX)
+    {
+        int runFrom = -1;
+        for (int y = 0; y <= h; y++)
+        {
+            bool edge = y < h && inside[y * w + x] && !inside[y * w + nx];
+            if (edge && runFrom < 0) runFrom = y;
+            if (edge || runFrom < 0) continue;
+
+            // The run is tiles runFrom..y-1. Below its start / above its end: map edge or out of range =
+            // an outer corner; in range (its neighbour then necessarily in range too) = an inner one.
+            sbyte startAdj = (sbyte)(runFrom == 0 || !inside[(runFrom - 1) * w + x] ? 1 : -1);
+            sbyte endAdj = (sbyte)(y >= h || !inside[y * w + x] ? 1 : -1);
+            rangeRuns.Add(new RangeOutlineGraphic.Run
+            {
+                x0 = lineX, x1 = lineX, y0 = runFrom, y1 = y,
+                inX = inX, adj0 = startAdj, adj1 = endAdj
+            });
+            runFrom = -1;
         }
     }
 

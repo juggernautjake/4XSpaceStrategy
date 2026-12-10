@@ -302,6 +302,9 @@ public static class SurfaceBuildManager
         { why = "City blocks need a Planet Capitol — until the Colony Ship Base is upgraded, the colony builds Habitats"; return false; }
         if (t == SurfaceBuildingType.SurfaceShipyard && b.shipyardLevel >= 1)
         { why = "this world already has a shipyard — upgrade its tier from the Production tab"; return false; }
+        // The same rule OfferedOn hides the card by, for every path that bypasses the tray.
+        if (t == SurfaceBuildingType.GeothermalPlant && !GameMode.DevMode && !GeothermalMap.Active(b))
+        { why = "this world has no geothermal activity — no plates and no hotspots, so no heat to tap"; return false; }
 
         return true;
     }
@@ -329,6 +332,9 @@ public static class SurfaceBuildManager
         if (GameMode.DevMode || b == null) return true;
         if (t == SurfaceBuildingType.Habitat) return !HasCapitol(b);
         if (t == SurfaceBuildingType.CityBlock) return HasCapitol(b);
+        // No geothermal activity at all (no plates, no hotspots): the plant is not offered (2026-12-09).
+        // The world-level test, not the survey-locked index, so the tray does not change as surveys land.
+        if (t == SurfaceBuildingType.GeothermalPlant) return GeothermalMap.Active(b);
         return true;
     }
 
@@ -1973,7 +1979,14 @@ public static class SurfaceBuildManager
     public static float PopGrowthPerSec(CelestialBody b)
     {
         float sum = 0f;
-        foreach (var p in On(b)) sum += p.Info.popGrowthPerSec * p.OutputMult * PowerGrid.PowerFactor(b, p);
+        // x synergy (2026-12-09): a farm in an Irrigation Hub's area grows more (SupportBuildings).
+        // Only for buildings that grow anything: the synergy lookup is not free, and most add 0.
+        foreach (var p in On(b))
+        {
+            float g = p.Info != null ? p.Info.popGrowthPerSec : 0f;
+            if (g == 0f) continue;
+            sum += g * p.OutputMult * PowerGrid.PowerFactor(b, p) * (1f + SurfaceSynergy.Bonus(b, p));
+        }
         return sum;
     }
 

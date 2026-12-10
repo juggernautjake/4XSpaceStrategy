@@ -86,7 +86,8 @@ public static class Carrying
 
         foreach (var p in SurfaceBuildManager.On(b))
             if (p.Type == SurfaceBuildingType.Farm)
-                supply += FoodPerFarm * p.OutputMult;
+                // x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
+                supply += FoodPerFarm * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
 
         // The abstract colony-level Farm from the Production tab. Counted at baseline siting, since it
         // isn't on the grid and has no ground to be good or bad.

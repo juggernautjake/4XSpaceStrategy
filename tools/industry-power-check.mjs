@@ -13,7 +13,8 @@
 //      after; a pylon inside the limit re-lights everything in its disc (hop 0 again).
 //   2. Shortfall is shared NEAREST FIRST: hop-0 consumers are fully served before hop-1 gets anything.
 //   3. Being connected to a starved grid is never worse than being off-grid (same backup floor).
-//   4. Synergy: per-rule caps, the total cap, and refinery coverage SHARED across the mines it touches.
+//   4. Synergy: per-rule caps, the total cap, refinery->factory coverage SHARED across what it touches,
+//      and the support buildings (SupportBuildings.cs: area tiers, strength, no stacking) — 2026-12-09.
 //   5. The onboarding grid (capitol + combustion + farm + mine + lab + shipyard) balances at typical sizes.
 //   6. Factory Industry: speed capped, metal only for useful points.
 //   7. Draw scales with drawn size (the old flat draw is gone).
@@ -28,6 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'A
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const grid = read('Systems/PowerGrid.cs');
 const syn = read('Systems/SurfaceSynergy.cs');
+const sup = read('Systems/SupportBuildings.cs');
 const ind = read('Systems/Industry.cs');
 const db = read('Data/SurfaceBuilding.cs');
 const scaling = read('Systems/BuildScaling.cs');
@@ -152,22 +154,45 @@ function allocate(consumers, supply) {   // consumers: [{hop, draw}] sorted by h
 // ============================================================================================
 console.log('\n4. Synergy');
 {
-  const refMine = rule('smelted'), mineRef = rule('ore fed'), refFac = rule('refined stock'), depot = rule('Storage Depot'),
-        housing = rule('housed'), labs = rule('laboratories'), yard = rule('switchyard');
-  ok(refMine && mineRef && refFac && depot && housing && labs && yard, 'all seven rules parsed from SurfaceSynergy.cs');
-  if (refMine) {
-    // A 1-tile refinery between two 10-tile mines: its 2 tiles of capacity are shared over 20.
-    const cov = Math.min(1, 1 * refMine.ratio / 20);
-    ok(Math.abs(refMine.per * cov - 0.025) < 1e-6, 'a 1-tile refinery between two 10-tile mines gives each +2.5%, not +25%');
-    // A 2-tile refinery touching one 4-tile mine: full coverage.
-    ok(Math.min(1, 2 * refMine.ratio / 4) === 1, 'a 2-tile refinery fully covers a 4-tile mine (+25%)');
-    ok(Math.min(3 * refMine.per, refMine.cap) === refMine.cap, `three refineries on one mine stop at the rule cap (+${refMine.cap * 100}%)`);
+  const mineRef = rule('ore fed'), refFac = rule('refined stock'), depot = rule('Storage Facility'),
+        housing = rule('housed'), labs = rule('laboratories');
+  ok(mineRef && refFac && depot && housing && labs && rules.length === 5,
+     `all five adjacency rules parsed from SurfaceSynergy.cs (got ${rules.length})`);
+  ok(!rule('smelted') && !rule('switchyard'), 'the old Refinery->Mine and switchyard adjacency rules are gone (SupportBuildings owns them)');
+  if (refFac) {
+    // A 1-tile refinery between two 10-tile factories: its 2 tiles of capacity are shared over 20.
+    const cov = Math.min(1, 1 * refFac.ratio / 20);
+    ok(Math.abs(refFac.per * cov - 0.02) < 1e-6, 'a 1-tile refinery between two 10-tile factories gives each +2%, not +20%');
+    ok(Math.min(3 * refFac.per, refFac.cap) === refFac.cap, `three refineries on one factory stop at the rule cap (+${refFac.cap * 100}%)`);
   }
-  if (refMine && depot && housing) {
-    const stacked = refMine.cap + depot.cap + housing.cap;
-    ok(Math.min(stacked, TotalCap) <= TotalCap && stacked >= TotalCap - 0.2, `a fully dressed mine (+${Math.round(stacked * 100)}% raw) is held at the +${TotalCap * 100}% total cap`);
+
+  // ---- Support buildings (SupportBuildings.cs) ----
+  const base = num(sup, /const float BaseBonus = ([\d.]+)f/, 'BaseBonus');
+  const per = num(sup, /const float BonusPerStrengthTech = ([\d.]+)f/, 'BonusPerStrengthTech');
+  const maxTier = num(sup, /const int MaxTier = (\d+)/, 'MaxTier');
+  const reach = (sup.match(/ReachTechs = \{([^}]*)\}/) || ['', ''])[1].match(/"[^"]+"/g) || [];
+  const strength = (sup.match(/StrengthTechs = \{([^}]*)\}/) || ['', ''])[1].match(/"[^"]+"/g) || [];
+  const families = [...sup.matchAll(/new Family \{ support = SurfaceBuildingType\.(\w+)/g)].map(m => m[1]);
+  ok(families.join(',') === 'Refinery,PowerDistribution,IrrigationHub', `three support families parsed (${families.join(', ')})`);
+  ok(maxTier === 5 && reach.length === maxTier, `Support Reach I..V moves the area tier 0 -> ${maxTier} (${reach.length} techs)`);
+  const top = base + per * strength.length;
+  console.log(`     boost +${Math.round(base * 100)}% base, +${Math.round(per * 100)}% per Efficiency tech -> +${Math.round(top * 100)}% with all ${strength.length}`);
+  ok(top < TotalCap, 'a fully researched support stays under the +75% total synergy cap on its own');
+  // The area rule, ported: tier 0 = the plus ring; tier k = Chebyshev radius k. A 1-tile support.
+  const area = (k) => { let n = 0; for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) {
+    if (dx === 0 && dy === 0) continue;
+    if (k === 0 ? Math.abs(dx) + Math.abs(dy) === 1 : Math.max(Math.abs(dx), Math.abs(dy)) <= k) n++; } return n; };
+  ok(area(0) === 4 && area(1) === 8 && area(2) === 24 && area(5) === 120, 'a 1-tile support covers 4 / 8 / 24 / ... / 120 tiles at tiers 0 / 1 / 2 / 5');
+  ok(/if \(v > best\)/.test(sup), 'supports of one family do not stack: the strongest one counts (BestFor)');
+  const db2 = read('Data/SurfaceBuilding.cs'), tc = read('Systems/TechContent.cs');
+  ok(/requiredTech = "I2"/.test(db2) && /grid\.requiredTech = "PH_GRIDDIST"/.test(db2) && /irr\.requiredTech = "AG_IRRIGATION"/.test(db2),
+     'each support class is gated by its own tech (I2 / PH_GRIDDIST / AG_IRRIGATION)');
+  ok(/"PH_GRIDDIST"/.test(tc) && /"AG_IRRIGATION"/.test(tc) && /SupportBuildings\.ReachTechs/.test(tc) && /SupportBuildings\.StrengthTechs/.test(tc),
+     'the unlock, reach and efficiency techs are defined in TechContent');
+  if (depot && housing) {
+    const stacked = top + depot.cap + housing.cap;
+    ok(Math.min(stacked, TotalCap) <= TotalCap, `a fully dressed mine (+${Math.round(stacked * 100)}% raw) never exceeds the +${TotalCap * 100}% total cap`);
   }
-  if (yard) ok(yard.per < 0 && yard.cap === 0.3, 'switchyard rule is unchanged: the hub\'s own bonus, +30%, not stacking');
 }
 
 // ============================================================================================

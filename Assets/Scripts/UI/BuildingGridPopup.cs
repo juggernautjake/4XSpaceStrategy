@@ -250,8 +250,9 @@ public class BuildingGridPopup : MonoBehaviour
             water += SurfaceOutput.Water(b, p);
             energy += SurfaceOutput.Energy(b, p);
             research += SurfaceOutput.Research(b, p);
-            growth += i.popGrowthPerSec * p.OutputMult * PowerGrid.PowerFactor(b, p);
-            if (p.Type == SurfaceBuildingType.Farm) food += Carrying.FoodPerFarm * p.OutputMult * Carrying.FarmTechMult();
+            float syn = 1f + SurfaceSynergy.Bonus(b, p);   // a farm's Irrigation Hub (SupportBuildings)
+            growth += i.popGrowthPerSec * p.OutputMult * PowerGrid.PowerFactor(b, p) * syn;
+            if (p.Type == SurfaceBuildingType.Farm) food += Carrying.FoodPerFarm * p.OutputMult * Carrying.FarmTechMult() * syn;
             storage += SurfaceOutput.Storage(p);
             if (ColonyFacilities.IsHousing(p.Type)) labor += SurfaceLabor.HousingEach;
             if (i.powerDraw > 0f && net != null) draw += PowerGrid.DrawOf(b, p);
@@ -340,9 +341,17 @@ public class BuildingGridPopup : MonoBehaviour
         var gives = SurfaceSynergy.Gives(b, sel);
         if (gives.Count > 0)
         {
+            // Counted by name and boost: a support building's area can take in a dozen farms.
             var bits = new List<string>();
+            var counts = new Dictionary<string, int>();
+            var order = new List<string>();
             foreach (var g in gives)
-                bits.Add($"{g.Key.Info.name} <color=#8FD0FF>+{g.Value.bonus * 100f:0}%</color>");
+            {
+                string key = $"{g.Key.Info.name} <color=#8FD0FF>+{g.Value.bonus * 100f:0}%</color>";
+                if (counts.TryGetValue(key, out int k)) counts[key] = k + 1;
+                else { counts[key] = 1; order.Add(key); }
+            }
+            foreach (var key in order) bits.Add(counts[key] > 1 ? $"{counts[key]}× {key}" : key);
             sb.Append($"\n<size=12><color=#9FB4C8>Boosts</color> <color=#C8D6E5>{string.Join(", ", bits)}</color></size>");
         }
 

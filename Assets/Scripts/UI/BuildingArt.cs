@@ -409,6 +409,27 @@ public static class BuildingArt
                 c.HLine(0, 15, 14, Grey);
                 break;
 
+            // The farms' support building (2026-12-09): a pump house on a water channel, with a little
+            // green either side — the Refinery's tanks and the switchyard's busbar, for fields. Variant 0
+            // runs the channel across the tile, variant 1 down it, so a painted hub reads as a network.
+            case SurfaceBuildingType.IrrigationHub:
+                c.Fill(Ground);
+                if (v == 0)
+                {
+                    c.Rect(0, 7, 16, 3, Water); c.HLine(0, 15, 8, WaterLight);
+                    c.Rect(3, 1, 7, 5, Concrete); c.Rect(3, 1, 7, 1, Steel); c.Rect(5, 3, 2, 3, Dark);
+                    Tank(c, 12, 3, 2);
+                    c.Rect(1, 11, 4, 4, Green); c.Rect(10, 12, 5, 3, Green); c.HLine(1, 4, 13, DarkGreen);
+                }
+                else
+                {
+                    c.Rect(6, 0, 3, 16, Water); c.VLine(7, 0, 15, WaterLight);
+                    c.Disc(12, 11, 3, Water); c.Disc(12, 11, 1, WaterLight);     // a settling pond
+                    c.Rect(1, 2, 4, 5, Concrete); c.Rect(1, 2, 4, 1, Steel);
+                    c.Rect(10, 2, 5, 4, Green); c.Rect(1, 10, 4, 5, Green); c.VLine(3, 10, 14, DarkGreen);
+                }
+                break;
+
             case SurfaceBuildingType.HydroPlant:
                 if (v == 0) { c.Rect(0, 0, 16, 8, Water); c.HLine(0, 15, 3, WaterLight); c.Rect(0, 8, 16, 3, Concrete); c.Rect(4, 11, 8, 5, Grey); }
                 else { c.Rect(0, 0, 8, 16, Water); c.VLine(3, 0, 15, WaterLight); c.Rect(8, 0, 3, 16, Concrete); c.Rect(11, 4, 5, 8, Grey); }

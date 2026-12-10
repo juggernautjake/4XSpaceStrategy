@@ -244,6 +244,43 @@ public static class TechContent
             "Archives, universities and think-tanks that study how a civilisation runs itself.",
             "Unlocks the Cultural Institute: Society research.").InPool(ResearchPool.Society));
 
+        // ================= SUPPORT BUILDINGS (2026-12-09, SupportBuildings.cs) =================
+        // Each support class has its own unlock (the Refinery keeps "I2" Refineries from the original tree);
+        // REACH and EFFICIENCY are shared by all three, one line each, so a player who invests in support
+        // networks gets them for mines, plants and farms alike rather than buying the same idea three times.
+        all.Add(N("PH_GRIDDIST", "Switchyards", TechBranch.Power, 1, 60, new[] { "PH_PWR_FISSION" },
+            "Switching stations and busbars that let a cluster of plants run as one.",
+            "Unlocks Power Distribution: the power plants' support building (+20% to plants in its area)."));
+        all.Add(N("AG_IRRIGATION", "Irrigation Networks", TechBranch.Expansion, 1, 60, null,
+            "Pumps, channels and scheduled watering for the colony's fields.",
+            "Unlocks the Irrigation Hub: Farmland's support building (+20% to farms in its area)."));
+        prev = "F1";
+        for (int i = 1; i <= SupportBuildings.MaxTier; i++)
+        {
+            string area = i == 1 ? "a square 1 tile all round (the corners filled in)" : $"a square {i} tiles all round";
+            var t = N(SupportBuildings.ReachTechs[i - 1], "Support Reach " + Roman(i), TechBranch.Industry,
+                i == 1 ? 1 : i <= 3 ? 2 : 3, 60 + 60 * i, new[] { prev },
+                "Longer runs of pipe, conveyor and cable carry a support building's service further from it.",
+                $"Refineries, Power Distribution hubs and Irrigation Hubs reach {area}.");
+            all.Add(t);
+            prev = t.id;
+        }
+        prev = "F1";
+        for (int i = 1; i <= SupportBuildings.StrengthTechs.Length; i++)
+        {
+            float pct = (SupportBuildings.BaseBonus + SupportBuildings.BonusPerStrengthTech * i) * 100f;
+            var t = N(SupportBuildings.StrengthTechs[i - 1], "Support Efficiency " + Roman(i), TechBranch.Industry,
+                i == 1 ? 1 : i == 2 ? 2 : 3, 70 + 70 * i, new[] { prev },
+                "Better smelters, switchgear and pumps: each support building does more for what it serves.",
+                $"Support buildings boost their targets +{pct:0}% (from +{SupportBuildings.BaseBonus * 100f:0}%).");
+            all.Add(t);
+            prev = t.id;
+        }
+        // Geothermal plants (2026-12-09): no longer free from turn one. Early and cheap, off Applied Materials.
+        all.Add(N("EN_GEOTHERMAL", "Geothermal Tapping", TechBranch.Industry, 1, 50, new[] { "F1" },
+            "Bore casings and heat exchangers that survive the crust's own heat.",
+            "Unlocks the Geothermal Plant (only on worlds with geothermal activity).").InPool(ResearchPool.Engineering));
+
         // ================= HIDDEN RARE TECHNOLOGIES =================
         Hidden(all, "HID_CRYSTAL", "Crystalline Armor", ResearchPool.Engineering,
             "Lattice armour grown, not forged. Shrugs off energy weapons.",

@@ -16,6 +16,8 @@ using UnityEngine;
 //              synergy x Industry research. The only building that turns ore into metal, and the only one
 //              that must sit on a seam.
 //
+//   (2026-12-09: the Refinery is now a SUPPORT BUILDING — +20% to every Mine in its AREA, strongest one
+//    only, area and boost growing with research; see SupportBuildings.cs. The figures below are history.)
 //   REFINERY   PROCESSES what the mines dig. It no longer needs ore under it (it reads no index: a smelter
 //              needs ore NEXT to it, not beneath it), so it never competes with a mine for seam tiles.
 //              Its own output is small (0.4 metal/s, slag and regolith reclaim); its value is the +25% it
@@ -175,14 +177,14 @@ public static class Industry
         if (info == null) return null;
         switch (info.type)
         {
+            // Mines, refineries, plants, farms and the irrigation hub: their support-building line
+            // (SupportBuildings — the area and boost at the player's current research).
             case SurfaceBuildingType.Mine:
-                return "<color=#C9A94D>Extracts metal. Touch a Refinery: +25% (up to +50%).</color>";
-            case SurfaceBuildingType.Refinery:
-                return "<color=#C9A94D>Smelts the ore of the mines it touches: +25% each (1 tile serves 2 mine tiles).</color>";
+                return "<color=#C9A94D>Extracts metal.</color> " + SupportBuildings.RoleLine(info);
             case SurfaceBuildingType.Factory:
                 return $"<color=#C9A94D>Makes Industry: +{SpeedPerPoint * 100f:0}% build speed here per point, up to " +
                        $"+{MaxSpeedBonus * 100f:0}%; eats {MetalPerPoint:0.##} metal/s per point while building.</color>";
-            default: return null;
+            default: return SupportBuildings.RoleLine(info);
         }
     }
 }

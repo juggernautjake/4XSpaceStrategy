@@ -17,8 +17,8 @@ using UnityEngine.UI;
 //
 //   AREA OF EFFECT  Hover a utility, select it, or hold one while placing it, and its reach is drawn
 //                 on the ground: a power plant's or pylon's lit area (PowerGrid.CoverageOf — the real
-//                 rule, not a picture of it), and a Power Distribution hub's boost ring (the generators
-//                 touching it run better; SurfaceBuildManager.AdjacencyBonus).
+//                 rule, not a picture of it), and a support building's area (SupportBuildings: the
+//                 Mines / plants / farms it boosts).
 //
 //   POWER FLOW    Click anything standing on a grid and the grid shows itself working: its
 //                 transmission spans drawn between plants and pylons, a feed line to every building it
@@ -503,7 +503,6 @@ public class SurfaceFx : MonoBehaviour
     }
 
     static readonly Color PowerReach = new Color(0.25f, 0.72f, 1f, 1f);     // the power overlay's electric blue
-    static readonly Color HubReach = new Color(0.45f, 0.85f, 1f, 1f);
 
     /// The tiles this structure affects, and the colour to draw them in. False if it has no area.
     bool AreaOf(SurfaceBuildingType t, List<Vector2Int> footprint, PlacedBuilding placed, HashSet<Vector2Int> into, out Color col)
@@ -532,17 +531,17 @@ public class SurfaceFx : MonoBehaviour
             return into.Count > 0;
         }
 
-        if (info.adjacencyPowerBonus > 0f)
+        var fam = SupportBuildings.OfSupport(t);
+        if (fam != null)
         {
-            // A distribution hub boosts the generators that TOUCH it: its ring of edge-neighbours.
-            col = HubReach;
-            var mine = new HashSet<Vector2Int>(footprint);
-            foreach (var f in footprint)
-                foreach (var d in new[] { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) })
-                {
-                    var n = new Vector2Int(((f.x + d.x) % W + W) % W, f.y + d.y);
-                    if (n.y >= 0 && n.y < H && !mine.Contains(n)) into.Add(n);
-                }
+            // A support building (Refinery, Power Distribution, Irrigation Hub) boosts its targets in its
+            // AREA (SupportBuildings: the touching tiles, then a square with research). Only for a STANDING
+            // one — a support in hand has its area drawn by the Planet View's support overlay instead
+            // (PlanetViewSupportOverlay), with the other supports of its kind beside it.
+            if (placed == null) return false;
+            col = Color.Lerp(SupportBuildings.Tint(fam), Color.white, 0.4f);
+            SupportBuildings.AddArea(W, H, footprint, SupportBuildings.ReachTier(cur), true, into);
+            foreach (var f in footprint) into.Remove(new Vector2Int(((f.x % W) + W) % W, f.y));
             return into.Count > 0;
         }
         return false;

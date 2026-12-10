@@ -303,7 +303,7 @@ public static class TechDatabase
         _all.Add(T("I1", "Automated Mining", TechBranch.Industry, 1, 70, 1, new[] { "F1" },
             "Robotic miners boost every ore and metal yield.").With(oreYield: 0.25f, unlock: "Enables the Miner ship."));
         _all.Add(T("I2", "Refineries", TechBranch.Industry, 1, 110, 1, new[] { "I1" },
-            "Efficient refining lowers build costs.").With(buildCostCut: 0.10f, unlock: "Enables the Hauler."));
+            "Efficient refining lowers build costs.").With(buildCostCut: 0.10f, unlock: "Enables the Hauler. Unlocks the Refinery: the mines' support building (+20% to Mines in its area)."));
         _all.Add(T("I3", "Modular Shipyards", TechBranch.Industry, 2, 150, 2, new[] { "I2", "F4" },
             "Prefabricated modules speed construction; enables level-3 shipyards.").With(buildTimeCut: 0.15f));
         var i4 = T("I4", "Nanofabrication", TechBranch.Industry, 3, 240, 3, new[] { "I3" },
