@@ -229,8 +229,9 @@ public class GameHUD : MonoBehaviour
         // THREE POOLS (2026-12-08): each with its own colour mark, then the TOTAL income. Hover breaks it
         // down (ResearchBreakdown). Letters, not glyphs: the TMP default font has no pictographs (see
         // SpeedLabel), so the "icon" is a coloured tag the same colour as the pool everywhere else.
+        // (2026-12-09) The pools carry their ResourceIcons symbol now (PoolTag), and the resources theirs.
         float rpIncome = ResearchManager.IncomePerSecond();
-        string rpRate = rpIncome > 0.005f ? $" <color=#8FD0FF>(+{rpIncome:0.0}/day)</color>" : "";
+        string rpRate = rpIncome > 0.005f ? $" <color=#{ResourceIcons.HexOf(ResourceKind.Research)}>(+{rpIncome:0.0}/day)</color>" : "";
         statusText.text = $"{EmpireResources()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   " +
             $"{PoolTag(ResearchPool.Physics)} <b>{ResearchManager.PoolPoints(ResearchPool.Physics)}</b> " +
             $"{PoolTag(ResearchPool.Society)} <b>{ResearchManager.PoolPoints(ResearchPool.Society)}</b> " +
@@ -254,16 +255,19 @@ public class GameHUD : MonoBehaviour
                $"{OneResource("Water", ResourceType.Water, cap, empWaterNet)}";
     }
 
+    /// "[icon] 812/3000 +1.2" — the resource's symbol (ResourceIcons) instead of its name; the hover
+    /// (ResearchBreakdown) still spells the names out.
     static string OneResource(string label, ResourceType t, float cap, float net)
     {
         float v = PlayerEconomy.Get(t);
+        string icon = ResourceIcons.Tag(ResourceIcons.Of(t));
         string rate = Mathf.Abs(net) < 0.05f ? ""
             : net > 0f ? $" <size=10><color=#4DFF6E>+{net:0.0}</color></size>"
                        : $" <size=10><color=#FF6659>{net:0.0}</color></size>";
         bool full = v >= cap - 0.01f;
         return full
-            ? $"<color=#FFBF4D>{label} {v:F0}/{cap:F0} FULL</color>{rate}"
-            : $"{label} {v:F0}<size=10><color=#7C8CA0>/{cap:F0}</color></size>{rate}";
+            ? $"{icon}<color=#FFBF4D>{v:F0}/{cap:F0} {label} FULL</color>{rate}"
+            : $"{icon}{v:F0}<size=10><color=#7C8CA0>/{cap:F0}</color></size>{rate}";
     }
 
     void RefreshEmpireRates()
@@ -275,8 +279,9 @@ public class GameHUD : MonoBehaviour
         if (changed) UpdateStatus();
     }
 
-    /// The pool's mark: a short coloured tag, used in the HUD, the research window and tooltips.
-    public static string PoolTag(ResearchPool p) => $"<color=#{PoolHex(p)}><b>{PoolShort(p)}</b></color>";
+    /// The pool's mark: its symbol (ResourceIcons: atom / book / spanner) and a short coloured tag, used in
+    /// the HUD, the research window and tooltips.
+    public static string PoolTag(ResearchPool p) => $"{ResourceIcons.Tag(ResourceIcons.Of(p))}<color=#{PoolHex(p)}><b>{PoolShort(p)}</b></color>";
     public static string PoolShort(ResearchPool p) => p == ResearchPool.Physics ? "PHY" : p == ResearchPool.Society ? "SOC" : "ENG";
     public static string PoolHex(ResearchPool p) => p == ResearchPool.Physics ? "5AB4FF" : p == ResearchPool.Society ? "5AD88C" : "FFAA4D";
 
@@ -284,7 +289,7 @@ public class GameHUD : MonoBehaviour
     {
         var sb = new System.Text.StringBuilder();
         float total = ResearchManager.IncomePerSecond();
-        sb.Append($"<b>Research</b>  total +{total:0.0}/day · {ResearchManager.ResearchPoints} banked\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Research)} <b>Research</b>  total +{total:0.0}/day · {ResearchManager.ResearchPoints} banked\n");
         foreach (ResearchPool p in System.Enum.GetValues(typeof(ResearchPool)))
             sb.Append($"{PoolTag(p)} {p}: <b>{ResearchManager.PoolPoints(p)}</b> banked · +{ResearchManager.IncomePerSecond(p):0.0}/day " +
                       $"<color=#9FB4C8>({ResearchManager.Focus(p) * 100f:0}% focus)</color>\n");
@@ -293,11 +298,11 @@ public class GameHUD : MonoBehaviour
         // The empire's economy: every owned world's books added together (WorldEconomy.Empire).
         var e = WorldEconomy.Empire(out int worlds);
         sb.Append($"\n\n<b>Empire economy</b> <color=#9FB4C8>— {worlds} world{(worlds == 1 ? "" : "s")} added together, per day</color>\n");
-        sb.Append($"Metal <color=#4DFF6E>+{e.metal:0.0}</color> <color=#FF6659>-{e.metalUpkeep:0.0}</color> = {WorldEconomy.Signed(e.metal - e.metalUpkeep)}\n");
-        sb.Append($"Energy <color=#4DFF6E>+{e.energyMade:0.0}</color> <color=#FF6659>-{e.energyUsed:0.0}</color> = {WorldEconomy.Signed(e.EnergyNet)}\n");
-        sb.Append($"Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}\n");
-        sb.Append($"Food: farms feed {e.foodMade:0}, people eat {e.foodEaten:0}\n");
-        sb.Append($"Storage: {PlayerEconomy.Capacity(ResourceType.Metal):0} per resource across all worlds");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Metal)} Metal <color=#4DFF6E>+{e.metal:0.0}</color> <color=#FF6659>-{e.metalUpkeep:0.0}</color> = {WorldEconomy.Signed(e.metal - e.metalUpkeep)}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Energy)} Energy <color=#4DFF6E>+{e.energyMade:0.0}</color> <color=#FF6659>-{e.energyUsed:0.0}</color> = {WorldEconomy.Signed(e.EnergyNet)}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food: farms feed {e.foodMade:0}, people eat {e.foodEaten:0}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Storage)} Storage: {PlayerEconomy.Capacity(ResourceType.Metal):0} per resource across all worlds");
         return sb.ToString();
     }
 

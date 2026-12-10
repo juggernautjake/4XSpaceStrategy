@@ -857,7 +857,7 @@ public class ResearchWindow : MonoBehaviour
                                 : $"<color=#8FD0FF>Queued #{TechManager.QueuePosition(t.id) + 1} · {pct}</color>";
         }
         int price = TechManager.PriceOf(t);
-        return $"<color=#{GameHUD.PoolHex(t.Pool)}>{price} {GameHUD.PoolShort(t.Pool)}</color> · {TimeAtIncome(t.Pool, price)}";
+        return $"{ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}<color=#{GameHUD.PoolHex(t.Pool)}>{price}</color> · {TimeAtIncome(t.Pool, price)}";
     }
 
     // How long the pool's CURRENT income takes to earn the price. One second of game time is one day, so
@@ -1080,7 +1080,7 @@ public class ResearchWindow : MonoBehaviour
                     return (true, order.Active ? $"Researching now (#{pos}) — abandon" : $"Queued (#{pos}) — remove");
                 }
                 bool can = TechManager.CanQueue(t, out string reason);
-                return (can, can ? $"Queue ({TechManager.PriceOf(t)} {GameHUD.PoolShort(t.Pool)} · {t.CapacityCost} capacity)" : $"Locked — {reason}");
+                return (can, can ? $"Queue ({ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}{TechManager.PriceOf(t)} {GameHUD.PoolShort(t.Pool)} · {t.CapacityCost} capacity)" : $"Locked — {reason}");
             }
         });
     }
@@ -1089,7 +1089,7 @@ public class ResearchWindow : MonoBehaviour
     {
         int price = TechManager.PriceOf(t);
         float inc = ResearchManager.IncomePerSecond(t.Pool);
-        return $"<color=#9FB4C8>Cost:</color> <b>{price}</b> {GameHUD.PoolTag(t.Pool)} " +
+        return $"<color=#9FB4C8>Cost:</color> {GameHUD.PoolTag(t.Pool)} <b>{price}</b> " +
                $"<color=#9FB4C8>(have {ResearchManager.PoolPoints(t.Pool)} · +{inc:0.0}/day)</color> · " +
                $"{TimeAtIncome(t.Pool, price)} to earn at current income";
     }
@@ -1332,7 +1332,7 @@ public class ResearchWindow : MonoBehaviour
         if (t.shipyardPower != 0) p.Add($"+{t.shipyardPower} build power per shipyard");
         if (t.researchCap != 0) p.Add($"+{t.researchCap} research capacity per centre");
         if (t.surveySpeed != 0f) p.Add($"+{t.surveySpeed * 100f:F0}% survey speed");
-        if (t.capitalRange != 0) p.Add($"+{t.capitalRange} capital range");
+        if (t.capitalRange != 0) p.Add($"+{t.capitalRange} city limits, -{DesignBalance.Current.transmissionLossCutPerTech * 100f:F0}% transmission loss");
         if (t.shareBonus != 0f) p.Add($"+{t.shareBonus * 100f:F0}% shared between connected cities");
         if (t.sensorRange != 0f) p.Add($"+{t.sensorRange * 100f:F0}% sensor range");
         if (t.fleetLogistics != 0) p.Add("+Fleet Logistics level");

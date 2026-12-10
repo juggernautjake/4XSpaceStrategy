@@ -64,6 +64,25 @@ using UnityEngine;
 //   BuildScaling always said; the draw used to ignore size entirely, so a 20-tile mine drew what a
 //   1-tile mine drew and power never constrained anything).
 //
+// ---- CITY LIMITS: THE SEATS' REACH IS THE BUILD RANGE (merged 2026-12-09) ----
+//
+//   "Merge the building systems Power Grid and Capitol Build Range into one mechanic." A city seat (the
+//   Planet Capitol / Colony Ship Base, a City Center, a founded Town) and a substation (Logistics Hub,
+//   grown City / Town) light EXACTLY the circle CapitalRange says may be built on — CapitalRange.CircleOf /
+//   AddCircleCells, one formula — so the player sees one boundary, the "city limits", not two. Seats and
+//   grown cities generate, so their circle founds a grid; a Logistics Hub is a SUBSTATION, which projects
+//   its circle like a Power Node once it is itself energised (it must be built inside the limits, so in
+//   practice it always is).
+//
+//   Power delivered far from a seat costs more: DrawOf(b, p) multiplies a consumer's draw by 1 +
+//   CapitalRange.TransmissionLoss (0 inside half the radius, up to +50% at the edge, less with Power
+//   Transmission research). That is the one draw the grid's demand, the books and the readouts all use.
+//
+//   Unchanged: plants still light their own disc (2-4 tiles x tier); POWER NODES still relay anywhere
+//   (they are exempt from the build gate) — their job is now to LINK separate cities' grids, and to reach
+//   an off-limits outpost (a Road-side relay, an old save's corner building) — and buildings still pass
+//   power on by contact up to MaxContactHops.
+//
 // ---- DERIVED, NOT MAINTAINED; AND MEMOISED ACROSS FRAMES ----
 //
 //   There is no merge code and no split code: one function derives every grid on a world from the
@@ -209,6 +228,7 @@ public static class PowerGrid
     public static void Invalidate()
     {
         topo.Clear();
+        CapitalRange.Invalidate();
         SurfaceSynergy.Invalidate();
         Industry.Invalidate();
     }
@@ -253,14 +273,17 @@ public static class PowerGrid
     {
         long h = 1469598103934665603L;
         h = Mix(h, b.surface.width); h = Mix(h, b.surface.height); h = Mix(h, all.Count);
-        // The seats' reach follows the capital's hard range (ReachOf), which research and the sandbox move.
+        // The seats' reach follows the city limits (CapitalRange.CircleOf), which research and the sandbox move.
         h = Mix(h, CapitalRange.HardRange(b));
+        h = Mix(h, DesignBalance.Current.townRange);
+        h = Mix(h, DesignBalance.Current.extenderRange);
         for (int i = 0; i < all.Count; i++)
         {
             var p = all[i];
             if (p == null) { h = Mix(h, -1); continue; }
             h = Mix(h, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p));
             h = Mix(h, p.type); h = Mix(h, p.level); h = Mix(h, p.x); h = Mix(h, p.y); h = Mix(h, p.rotation);
+            h = Mix(h, p.founded ? 1L : 0L);
             if (p.HasDrawnShape)
             {
                 h = Mix(h, p.cellsX.Count);
@@ -272,10 +295,16 @@ public static class PowerGrid
 
     // ---- Coverage ----
 
-    /// Does this class throw light onto ground OUTSIDE its own footprint? Only generators, and the relay.
+    /// Does this class throw light onto ground OUTSIDE its own footprint? Generators, the Power Node relay,
+    /// and the Logistics Hub substation (which carries the city limits — CapitalRange).
     public static bool Projects(SurfaceBuildingInfo info)
-        => info != null && info.powerRange > 0f
-        && (info.energyPerSec > 0f || info.type == SurfaceBuildingType.PowerNode);
+        => info != null
+        && (IsRelay(info.type)
+            || (info.powerRange > 0f && info.energyPerSec > 0f));
+
+    /// Projects only once it is itself energised: the Power Node, and the Logistics Hub substation.
+    public static bool IsRelay(SurfaceBuildingType t)
+        => t == SurfaceBuildingType.PowerNode || t == SurfaceBuildingType.LogisticsHub;
 
     /// The tiles one building lights: a Euclidean disc of powerRange x tier around every footprint cell
     /// for a projector, and exactly its own footprint for everything else. (A pylon's disc is shown even
@@ -288,20 +317,28 @@ public static class PowerGrid
         var cells = SurfaceBuildingDatabase.Footprint(p);
         foreach (var c in cells)
             if (c.x >= 0 && c.y >= 0 && c.x < b.surface.width && c.y < b.surface.height) set.Add(c);
-        if (Projects(p.Info)) AddDisc(b, cells, ReachOf(b, p), set);
+        if (Projects(p.Info)) AddReach(b, p, cells, set);
         return set;
     }
 
-    /// How far a projector lights ground. THE SEATS OF GOVERNMENT (2026-12-08 outline §2: "capitals define a
-    /// build radius and power supply range") light their whole hard build range — a square, so the disc
-    /// is its circumscribed circle (x1.42), and it follows Civic Planning and the Administration rather
-    /// than the seat's tier. Everything else: powerRange x tier, as before.
+    /// What a projector lights: a city seat or substation its city-limits circle (exactly the buildable
+    /// circle), anything else its own disc around every footprint cell.
+    static void AddReach(CelestialBody b, PlacedBuilding p, List<Vector2Int> cells, HashSet<Vector2Int> into)
+    {
+        if (CapitalRange.CircleOf(b, p, out var centre, out float radius))
+            CapitalRange.AddCircleCells(b, centre, radius, into);
+        else
+            AddDisc(b, cells, ReachOf(b, p), into);
+    }
+
+    /// How far a projector lights ground. CITY SEATS AND SUBSTATIONS (merged 2026-12-09) light their
+    /// city-limits circle — this is its radius from the footprint's centre (CapitalRange.CircleOf), and it
+    /// follows Power Transmission research and the Administration rather than the seat's tier. Everything
+    /// else: powerRange x tier around each footprint cell, as before.
     public static float ReachOf(CelestialBody b, PlacedBuilding p)
     {
         if (p == null || p.Info == null) return 0f;
-        if (CapitalRange.IsSeat(p.Type) && b != null) return CapitalRange.HardRange(b) * 1.42f;
-        // A new city's seat (a City Center, a founded Town — 2026-12-09) lights its own anchor range the same way.
-        if (CapitalRange.IsCitySeat(p) && b != null) return CapitalRange.AnchorRange(b, p) * 1.42f;
+        if (b != null && CapitalRange.CircleOf(b, p, out _, out float radius)) return radius;
         return p.Info.powerRange * p.LevelMult;
     }
 
@@ -376,13 +413,13 @@ public static class PowerGrid
         {
             var info = all[i].Info;
             isGen[i] = info.energyPerSec > 0f && info.powerRange > 0f;
-            isNode[i] = info.type == SurfaceBuildingType.PowerNode;
+            isNode[i] = IsRelay(info.type);
             if (isGen[i])
             {
                 anyGen = true;
                 live[i] = true;
                 disc[i] = new HashSet<Vector2Int>();
-                AddDisc(b, own[i], ReachOf(b, all[i]), disc[i]);
+                AddReach(b, all[i], own[i], disc[i]);
             }
         }
         if (!anyGen) return t;   // NO PLANT, NO GRID
@@ -424,7 +461,7 @@ public static class PowerGrid
                 {
                     live[i] = true;
                     disc[i] = new HashSet<Vector2Int>();
-                    AddDisc(b, own[i], ReachOf(b, all[i]), disc[i]);
+                    AddReach(b, all[i], own[i], disc[i]);
                     grew = true;
                 }
             if (!grew) break;
@@ -550,14 +587,14 @@ public static class PowerGrid
                 // grid runs on has to be the number the card shows.
                 net.generation += SurfaceOutput.Energy(b, p);   // the one formula (incl. range + roads, 2026-12-08)
             foreach (var p in net.capacitors) net.storage += p.Info.powerStorage * p.LevelMult;
-            foreach (var p in net.consumers) net.draw += DrawOf(p);
+            foreach (var p in net.consumers) net.draw += DrawOf(b, p);
             net.served = net.SteadyServed;
-            Allocate(t, net, net.SteadySupply);
+            Allocate(b, t, net, net.SteadySupply);
         }
     }
 
     /// Share `supply` (per second) over the grid's consumers, NEAREST FIRST. See the header.
-    static void Allocate(Topology t, PowerNet net, float supply)
+    static void Allocate(CelestialBody b, Topology t, PowerNet net, float supply)
     {
         net.servedOf.Clear();
         if (net.draw <= 0.0001f || supply >= net.draw - 0.0001f) return;   // everyone at 1
@@ -569,7 +606,7 @@ public static class PowerGrid
             int h = HopIn(t, net.consumers[i]);
             int j = i;
             float tier = 0f;
-            while (j < count && HopIn(t, net.consumers[j]) == h) { tier += DrawOf(net.consumers[j]); j++; }
+            while (j < count && HopIn(t, net.consumers[j]) == h) { tier += DrawOf(b, net.consumers[j]); j++; }
             float s = tier > 0.0001f ? Mathf.Clamp01(left / tier) : 1f;
             for (int k = i; k < j; k++) net.servedOf[net.consumers[k]] = s;
             left = Mathf.Max(0f, left - tier);
@@ -645,7 +682,8 @@ public static class PowerGrid
         return null;
     }
 
-    /// What a consumer draws: base draw x tech level x the cost curve of its drawn size.
+    /// A consumer's BASE draw: powerDraw x tech level x the cost curve of its drawn size — before
+    /// transmission loss. The grid, the books and the readouts use DrawOf(b, p).
     public static float DrawOf(PlacedBuilding p)
     {
         if (p == null || p.Info == null || p.Info.powerDraw <= 0f) return 0f;
@@ -653,9 +691,26 @@ public static class PowerGrid
         return p.Info.powerDraw * p.LevelMult * size;
     }
 
-    /// What a new building of this class and size would draw.
+    /// What a consumer actually draws where it stands: its base draw x (1 + transmission loss) — power
+    /// carried towards the edge of the city limits costs more (CapitalRange.TransmissionLoss). THE draw.
+    public static float DrawOf(CelestialBody b, PlacedBuilding p)
+    {
+        float d = DrawOf(p);
+        if (d <= 0f || b == null) return d;
+        return d * (1f + CapitalRange.TransmissionLoss(b, p));
+    }
+
+    /// What a new building of this class and size would draw (base, before transmission loss).
     public static float DrawFor(SurfaceBuildingInfo info, int tiles, bool drawn)
         => info == null ? 0f : info.powerDraw * (drawn ? BuildScaling.CostMultiplier(Mathf.Max(1, tiles)) : 1f);
+
+    /// What a new building of this class and size would draw on these cells, transmission loss included.
+    public static float DrawFor(CelestialBody b, SurfaceBuildingInfo info, IEnumerable<Vector2Int> cells, int tiles, bool drawn)
+    {
+        float d = DrawFor(info, tiles, drawn);
+        if (d <= 0f || b == null || cells == null) return d;
+        return d * (1f + CapitalRange.TransmissionLossAt(b, cells));
+    }
 
     /// The fraction of ITS demand a consumer is getting (1 for anything that draws nothing; 0 off-grid).
     public static float ServedOf(CelestialBody b, PlacedBuilding p)
@@ -770,7 +825,7 @@ public static class PowerGrid
             return pr.Connected
                 ? $"<color=#4DC8FF>extends Grid {pr.net.index}</color>"
                 : "<color=#FF6659>a relay has to start from power — on lit ground, or touching a powered building</color>";
-        string what = info.powerDraw > 0f ? $"draws {DrawFor(info, tiles, drawn):0.0}" : $"banks {info.powerStorage:0}";
+        string what = info.powerDraw > 0f ? $"draws {DrawFor(b, info, cells, tiles, drawn):0.0}" : $"banks {info.powerStorage:0}";
         if (pr.Connected)
         {
             if (pr.hop == 0) return $"{what} · <color=#4DC8FF>Grid {pr.net.index}, lit directly</color>";
@@ -904,7 +959,7 @@ public static class PowerGrid
             {
                 float pulled = Drain(net, need - made);
                 net.served = need <= 0.0001f ? 1f : Mathf.Clamp01((made + pulled) / need);
-                Allocate(t, net, (made + pulled) / dt);
+                Allocate(b, t, net, (made + pulled) / dt);
             }
         }
     }

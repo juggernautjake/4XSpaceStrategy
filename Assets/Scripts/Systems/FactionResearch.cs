@@ -10,7 +10,7 @@ using UnityEngine;
 // Every rival civilisation (a FactionAI profile) keeps its own three pools and researched set and studies
 // the same tech tree the player does. Each research step it:
 //   1. scores its NEEDS per pool — Engineering when it has few hulls/weapons or a hostile neighbour
-//      count is high, Society when it has room to expand (fewer worlds than its cap, low capital range),
+//      count is high, Society when it has room to expand (fewer worlds than its cap, low city limits),
 //      Physics when its sensors and drives lag;
 //   2. multiplies by its PERSONALITY (Energy favours Physics weapons/shields/power; Kinetic favours
 //      Engineering guns and armour; Economic favours Society and industry; Balanced none);
@@ -179,9 +179,10 @@ public static class FactionResearch
         return n;
     }
 
-    /// Civic Planning techs this rival has researched (its capitals' build range, as for the player).
+    /// Power Transmission techs (ids SO_CIVIC*, once Civic Planning) this rival has researched — its city
+    /// limits and transmission loss, as for the player.
     public static int CivicPlanning(Faction f) => CountOf(f, "SO_CIVIC");
-    /// Civic Planning and Logistics Networks let it hold more worlds (+1 each).
+    /// Power Transmission and Logistics Networks let it hold more worlds (+1 each).
     public static int ExtraWorlds(Faction f) => CountOf(f, "SO_CIVIC") + CountOf(f, "SO_LOGI");
     /// Drives and FTL make it expand sooner (+10% per propulsion tech, up to +60%).
     public static float ExpansionSpeed(Faction f) => 1f + Mathf.Min(0.6f, 0.1f * (CountOf(f, "PH_FTL") + CountOf(f, "PH_THR")));

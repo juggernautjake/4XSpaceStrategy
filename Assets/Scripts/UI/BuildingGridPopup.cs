@@ -254,7 +254,7 @@ public class BuildingGridPopup : MonoBehaviour
             if (p.Type == SurfaceBuildingType.Farm) food += Carrying.FoodPerFarm * p.OutputMult * Carrying.FarmTechMult();
             storage += SurfaceOutput.Storage(p);
             if (ColonyFacilities.IsHousing(p.Type)) labor += SurfaceLabor.HousingEach;
-            if (i.powerDraw > 0f && net != null) draw += PowerGrid.DrawOf(p);
+            if (i.powerDraw > 0f && net != null) draw += PowerGrid.DrawOf(b, p);
             industry += Industry.PointsOf(b, p);
         }
 
@@ -269,26 +269,27 @@ public class BuildingGridPopup : MonoBehaviour
         else sb.Append($"{count} on this world <color=#7C8CA0>· not on a power grid</color>");
 
         var outs = new List<string>();
-        if (energy > 0.005f) outs.Add(Rate(energy, "energy/s"));
-        if (metal > 0.005f) outs.Add(Rate(metal, "metal/s"));
-        if (water > 0.005f) outs.Add(Rate(water, "water/s"));
-        if (research > 0.005f) outs.Add(Rate(research, "research/s"));
-        if (industry > 0.005f) outs.Add($"<color=#4DFF6E>+{industry:0.0} industry</color>");
-        if (growth > 0.0005f) outs.Add(Rate(growth, "pop/s", "0.00"));
-        if (food > 0.005f) outs.Add($"<color=#4DFF6E>feeds {food:0}</color>");
-        if (storage > 0.5f) outs.Add($"<color=#4DFF6E>+{storage:0} storage</color>");
-        if (labor > 0.005f) outs.Add($"<color=#4DFF6E>+{labor:0.0} labor</color>");
+        // Symbol + number (ResourceIcons, 2026-12-09); flows per second (= per day), as the header says.
+        if (energy > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Energy, energy, "0.0"));
+        if (metal > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Metal, metal, "0.0"));
+        if (water > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Water, water, "0.0"));
+        if (research > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Research, research, "0.0"));
+        if (industry > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Industry, industry, "0.0"));
+        if (growth > 0.0005f) outs.Add(ResourceIcons.Gain(ResourceKind.Population, growth, "0.00"));
+        if (food > 0.005f) outs.Add($"{ResourceIcons.Tag(ResourceKind.Food)}<color=#4DFF6E>feeds {food:0}</color>");
+        if (storage > 0.5f) outs.Add(ResourceIcons.Gain(ResourceKind.Storage, storage, "0"));
+        if (labor > 0.005f) outs.Add(ResourceIcons.Gain(ResourceKind.Labor, labor, "0.0"));
         if (info != null && info.powerRange > 0f && info.energyPerSec <= 0f) outs.Add("<color=#9FB4C8>carries power</color>");
 
-        sb.Append("\n<color=#9FB4C8>Output</color>  ");
+        sb.Append("\n<color=#9FB4C8>Output</color> <size=10><color=#7C8CA0>/day</color></size>  ");
         sb.Append(outs.Count > 0 ? string.Join("<color=#5A6A7A>  ·  </color>", outs) : "<color=#7C8CA0>none</color>");
 
         sb.Append("\n<color=#9FB4C8>Upkeep</color>  ");
         var ups = new List<string>();
-        if (draw > 0.005f) ups.Add($"<color=#FF6659>-{draw:0.0} energy/s</color>");
+        if (draw > 0.005f) ups.Add(ResourceIcons.Cost(ResourceKind.Energy, draw, "0.0"));
         else if (info != null && info.powerDraw > 0f) ups.Add("<color=#FFBF4D>needs power — no grid reaches it</color>");
         if (industry > 0.005f && Industry.Busy(b))
-            ups.Add($"<color=#FF6659>-{Industry.MetalDemand(b):0.0} metal/s</color> <color=#7C8CA0>(all factories here, while building)</color>");
+            ups.Add($"{ResourceIcons.Cost(ResourceKind.Metal, Industry.MetalDemand(b), "0.0")} <color=#7C8CA0>(all factories here, while building)</color>");
         sb.Append(ups.Count > 0 ? string.Join("<color=#5A6A7A>  ·  </color>", ups) : "<color=#7C8CA0>none</color>");
 
         AppendIndustry(sb, b, sel);
@@ -422,7 +423,7 @@ public class BuildingGridPopup : MonoBehaviour
             int fed = 0; float fedDraw = 0f;
             foreach (var c in net.consumers)
                 foreach (var cell in SurfaceBuildingDatabase.Footprint(c))
-                    if (lit.Contains(cell)) { fed++; fedDraw += PowerGrid.DrawOf(c); break; }
+                    if (lit.Contains(cell)) { fed++; fedDraw += PowerGrid.DrawOf(b, c); break; }
             mine = $"This pylon lights {lit.Count} tiles and reaches {fed} building{(fed == 1 ? "" : "s")} " +
                    $"drawing {fedDraw:0.0}/s. Power available on its grid: " +
                    (bal >= 0f ? $"<color=#4DFF6E>{bal:0.0}/s spare</color>." : $"<color=#FF6659>none, {-bal:0.0}/s short</color>.");
@@ -431,10 +432,12 @@ public class BuildingGridPopup : MonoBehaviour
             mine = $"This capacitor holds {sel.stored:0}/{info.powerStorage * sel.LevelMult:0}.";
         else if (info.powerDraw > 0f)
         {
-            float d = PowerGrid.DrawOf(sel);
+            float d = PowerGrid.DrawOf(b, sel);
             float served = PowerGrid.ServedOf(b, sel);
             float f = PowerGrid.PowerFactor(b, sel);
+            float loss = CapitalRange.TransmissionLoss(b, sel);
             mine = $"This building draws <color=#FF6659>{d:0.0}/s</color>";
+            if (loss > 0.005f) mine += $" (incl. +{loss * 100f:0}% transmission loss — it stands far from its city's seat)";
             if (served < 0.999f)
                 mine += $", gets <color=#FFBF4D>{served * 100f:0}%</color> of it (nearer buildings are served first)";
             mine += $" and is running at <color=#{(f >= 0.999f ? "4DFF6E" : "FFBF4D")}>{f * 100f:0}%</color>.";

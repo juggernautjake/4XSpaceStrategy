@@ -118,6 +118,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     RawImage mapImage, overlayImage;
     RectTransform mapRT, pieceLayer, ghostLayer;
     SurfaceFx surfaceFx;
+    ResourceMapMarkers resourceMarkers;   // resource symbols on the best ground of each active index overlay
     BuildingGridPopup gridPopup;
     PowerGridBadges gridBadges;   // grid tags on the map + the grid list, while the power overlay is up
 
@@ -157,9 +158,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         /// index below, the grid above. One image cannot be on both sides of them.
         public RawImage power;
 
-        /// The capital-range wash and outline (RefreshRangeOverlay), mirrored so the range does not stop
-        /// dead at the seam while the buildings carry on across it.
+        /// The city-limits wash (RefreshRangeOverlay), mirrored so the limits do not stop dead at the
+        /// seam while the buildings carry on across it.
         public RawImage range;
+
+        /// The city-limits outline, its own layer so its pulse is a colour change (TickRangeOverlay).
+        public RawImage rangeEdge;
 
         /// The blacked-out grid of an unsurveyed world. EVERY layer that covers the map has to be
         /// mirrored or the seam becomes a hole in it: without this one the wrapped strip showed the
@@ -523,19 +527,20 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
 
         var k = WorldEconomy.Of(body);
-        SetIfChanged(econMetal, EconBlock("METAL", "FFAE38", k.metal, k.metalUpkeep, ResourceType.Metal));
-        SetIfChanged(econEnergy, EconBlock("ENERGY", "F5F58C", k.energyMade, k.energyUsed, ResourceType.Energy));
-        SetIfChanged(econWater, EconBlock("WATER", "61C2FF", k.water, k.waterUpkeep, ResourceType.Water));
+        // Each column header carries its resource's symbol and signature colour (ResourceIcons, 2026-12-09).
+        SetIfChanged(econMetal, EconBlock("METAL", k.metal, k.metalUpkeep, ResourceType.Metal));
+        SetIfChanged(econEnergy, EconBlock("ENERGY", k.energyMade, k.energyUsed, ResourceType.Energy));
+        SetIfChanged(econWater, EconBlock("WATER", k.water, k.waterUpkeep, ResourceType.Water));
         // Food is a CAPACITY (people the farms can feed), not a flow, so it says feeds / eats.
         SetIfChanged(econFood, body.settled
-            ? $"<b><color=#7BFF61>FOOD</color></b> <color=#9FB4C8>people fed</color>\n" +
+            ? $"{ResourceIcons.Header(ResourceKind.Food, "FOOD")} <color=#9FB4C8>people fed</color>\n" +
               $"<color=#4DFF6E>+{k.foodMade:0}</color> <color=#9FB4C8>grown</color>  <color=#FF6659>-{k.foodEaten:0}</color> <color=#9FB4C8>eaten</color>\n" +
               $"<color=#9FB4C8>spare</color> <b>{WorldEconomy.Signed(k.FoodNet, "0")}</b>"
-            : "<b><color=#7BFF61>FOOD</color></b>\n<color=#9FB4C8>nobody to feed yet</color>");
+            : $"{ResourceIcons.Header(ResourceKind.Food, "FOOD")}\n<color=#9FB4C8>nobody to feed yet</color>");
         // Research has no upkeep and no per-world store: it banks empire-wide, in three pools.
         float rp = k.research * TechEffects.ResearchRateMult;
         SetIfChanged(econResearch,
-            $"<b><color=#8FD0FF>RESEARCH</color></b> <color=#9FB4C8>banked</color> {ResearchManager.ResearchPoints}\n" +
+            $"{ResourceIcons.Header(ResourceKind.Research, "RESEARCH")} <color=#9FB4C8>banked</color> {ResearchManager.ResearchPoints}\n" +
             $"<color=#4DFF6E>+{rp:0.0}</color> <color=#9FB4C8>made</color>  <color=#7E8B9C>no upkeep</color>\n" +
             $"<color=#9FB4C8>net</color> <b>{WorldEconomy.Signed(rp)}</b>/day");
     }
@@ -543,11 +548,11 @@ public partial class PlanetViewWindow : MonoBehaviour
     static void SetIfChanged(TMP_Text t, string s) { if (t != null && t.text != s) t.text = s; }
 
     /// "METAL  stored 812/5000 / +1.2 made  -0.4 used / net +0.8/day" — made green, used red.
-    string EconBlock(string name, string hex, float made, float used, ResourceType r)
+    string EconBlock(string name, float made, float used, ResourceType r)
     {
         WorldEconomy.Stored(body, r, out float held, out float cap);
         string usedTxt = used > 0.005f ? $"<color=#FF6659>-{used:0.0}</color>" : "<color=#7E8B9C>-0</color>";
-        return $"<b><color=#{hex}>{name}</color></b> <color=#9FB4C8>stored</color> {held:0}<size=9><color=#7C8CA0>/{cap:0}</color></size>\n" +
+        return $"{ResourceIcons.Header(ResourceIcons.Of(r), name)} <color=#9FB4C8>stored</color> {held:0}<size=9><color=#7C8CA0>/{cap:0}</color></size>\n" +
                $"<color=#4DFF6E>+{made:0.0}</color> <color=#9FB4C8>made</color>  {usedTxt} <color=#9FB4C8>used</color>\n" +
                $"<color=#9FB4C8>net</color> <b>{WorldEconomy.Signed(made - used)}</b>/day";
     }
@@ -559,22 +564,22 @@ public partial class PlanetViewWindow : MonoBehaviour
         var k = WorldEconomy.Of(body);
         var sb = new System.Text.StringBuilder();
         sb.Append($"<b>{body.name} — planet stats</b>  <color=#9FB4C8>(per day; 1 second = 1 day)</color>\n");
-        sb.Append($"Metal: <color=#4DFF6E>+{k.metal:0.00}</color> from {k.mines} mine{(k.mines == 1 ? "" : "s")}, {k.refineries} refiner{(k.refineries == 1 ? "y" : "ies")}" +
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Metal)} Metal: <color=#4DFF6E>+{k.metal:0.00}</color> from {k.mines} mine{(k.mines == 1 ? "" : "s")}, {k.refineries} refiner{(k.refineries == 1 ? "y" : "ies")}" +
                   $" · <color=#FF6659>-{k.metalUpkeep:0.00}</color> factories while building, terraforming\n");
-        sb.Append($"Energy: <color=#4DFF6E>+{k.energyMade:0.00}</color> generated · <color=#FF6659>-{k.energyUsed:0.00}</color> drawn by consumers on the grid");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Energy)} Energy: <color=#4DFF6E>+{k.energyMade:0.00}</color> generated · <color=#FF6659>-{k.energyUsed:0.00}</color> drawn by consumers on the grid");
         float bank = PowerGrid.TotalStorage(body);
         if (bank > 0f) sb.Append($" · batteries {PowerGrid.TotalStored(body):0}/{bank:0}");
         sb.Append("\n");
-        sb.Append($"Water: <color=#4DFF6E>+{k.water:0.00}</color> · <color=#FF6659>-{k.waterUpkeep:0.00}</color> terraforming\n");
-        if (body.settled) sb.Append($"Food: farms feed {k.foodMade:0}, people eat {k.foodEaten:0}\n");
-        sb.Append($"Research: <color=#4DFF6E>+{k.research * TechEffects.ResearchRateMult:0.00}</color> from labs\n");
-        if (k.factories > 0) sb.Append($"Industry: {k.industry:0.0} from {k.factories} factor{(k.factories == 1 ? "y" : "ies")} · builds at x{k.buildSpeed:0.00}\n");
-        sb.Append($"Storage here: {CityLogistics.WorldStorage(body):0} of the empire's {PlayerEconomy.Capacity(ResourceType.Metal):0}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water: <color=#4DFF6E>+{k.water:0.00}</color> · <color=#FF6659>-{k.waterUpkeep:0.00}</color> terraforming\n");
+        if (body.settled) sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food: farms feed {k.foodMade:0}, people eat {k.foodEaten:0}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Research)} Research: <color=#4DFF6E>+{k.research * TechEffects.ResearchRateMult:0.00}</color> from labs\n");
+        if (k.factories > 0) sb.Append($"{ResourceIcons.Tag(ResourceKind.Industry)} Industry: {k.industry:0.0} from {k.factories} factor{(k.factories == 1 ? "y" : "ies")} · builds at x{k.buildSpeed:0.00}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Storage)} Storage here: {CityLogistics.WorldStorage(body):0} of the empire's {PlayerEconomy.Capacity(ResourceType.Metal):0}\n");
 
         var e = WorldEconomy.Empire(out int worlds);
         sb.Append($"\n<b>Empire</b> <color=#9FB4C8>({worlds} world{(worlds == 1 ? "" : "s")} added together — the HUD's numbers)</color>\n");
-        sb.Append($"Metal net {WorldEconomy.Signed(e.metal - e.metalUpkeep)} · Energy net {WorldEconomy.Signed(e.EnergyNet)} · " +
-                  $"Water net {WorldEconomy.Signed(e.water - e.waterUpkeep)} · Research {WorldEconomy.Signed(e.research * TechEffects.ResearchRateMult)}");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Metal)} {WorldEconomy.Signed(e.metal - e.metalUpkeep)} · {ResourceIcons.Tag(ResourceKind.Energy)} {WorldEconomy.Signed(e.EnergyNet)} · " +
+                  $"{ResourceIcons.Tag(ResourceKind.Water)} {WorldEconomy.Signed(e.water - e.waterUpkeep)} · {ResourceIcons.Tag(ResourceKind.Research)} {WorldEconomy.Signed(e.research * TechEffects.ResearchRateMult)} <color=#9FB4C8>net per day</color>");
         return sb.ToString();
     }
 
@@ -643,14 +648,16 @@ public partial class PlanetViewWindow : MonoBehaviour
     // overlayTex because the two are drawn at once now, at different depths.
     RawImage powerOverlayImage;
     Texture2D powerTex;
-    // The capital-range layer — see RefreshRangeOverlay.
+    // The city-limits layers — see RefreshRangeOverlay: the wash, and the pulsing outline above it.
     RawImage rangeOverlayImage;
     Texture2D rangeTex;
+    RawImage rangeEdgeImage;
+    Texture2D rangeEdgeTex;
+    Color32[] rangeEdgeOut;
     long rangeKey;
     float rangeRecheckIn;
     float rangeFade = 1f;
     CelestialBody rangeBody;
-    byte[] rangeZone;
     Color32[] rangeOut;
     float powerRepaintIn;   // see Update: the power overlay repaints on a timer, not every frame
     Color[] powerPx;        // reused scratch for that repaint — see RefreshPowerOverlay
@@ -828,7 +835,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         hostViewport.gameObject.AddComponent<RectMask2D>();
         AddPaneBackdrop(hostViewport);   // first, so the map draws over it
 
-        var mapGO = UIFactory.NewUI(hostViewport, "Map");
+        // The map sits in its own clip (NewMapClip) so a map narrower than its pane can be cropped to
+        // exactly one world wide — the "porthole" that lets it spin endlessly at every zoom.
+        mapClip = NewMapClip(hostViewport);
+        var mapGO = UIFactory.NewUI(mapClip, "Map");
         mapImage = mapGO.AddComponent<RawImage>();
         mapRT = mapImage.rectTransform;
         // Centre-anchored and free-floating inside the viewport: its size is the zoom, its position is
@@ -914,13 +924,19 @@ public partial class PlanetViewWindow : MonoBehaviour
         // half-transparent (see PowerOverlayAlpha), which is what lets the ground index below it and the
         // buildings above it both stay readable through the wash.
         // ============================================================================================
-        // The capital range (RefreshRangeOverlay): a light-grey wash with a black edge, under the power
-        // grid and the pieces. Up on its own whenever the Build tab is.
+        // The city limits (RefreshRangeOverlay): a light-grey wash with a pulsing dark-blue edge, under the
+        // power grid and the pieces. Up on its own whenever the Build tab is.
         var rgGO = UIFactory.NewUI(mapRT, "RangeOverlay");
         rangeOverlayImage = rgGO.AddComponent<RawImage>();
         UIFactory.Stretch(rangeOverlayImage.rectTransform);
         rangeOverlayImage.raycastTarget = false;
         rgGO.SetActive(false);
+
+        var reGO = UIFactory.NewUI(mapRT, "RangeEdge");
+        rangeEdgeImage = reGO.AddComponent<RawImage>();
+        UIFactory.Stretch(rangeEdgeImage.rectTransform);
+        rangeEdgeImage.raycastTarget = false;
+        reGO.SetActive(false);
 
         var pwGO = UIFactory.NewUI(mapRT, "PowerOverlay");
         powerOverlayImage = pwGO.AddComponent<RawImage>();
@@ -938,8 +954,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         // drift apart structurally. They sit BELOW the markers/ghost in sibling order because those are
         // deliberately not mirrored — a selection ring or the piece riding the cursor belongs to where
         // you are actually pointing, not to a copy of it one world away.
+        // ONE mirror (2026-12-09), moved to whichever side the gap is on (SyncWrapMirrors): the visible
+        // strip is never wider than one world, so one copy always closes it — and every structure is
+        // drawn twice instead of three times.
         BuildWrapMirror(-1);
-        BuildWrapMirror(+1);
 
         // The living surface: building animations, areas of effect and the power-flow view (SurfaceFx).
         // Above the pieces so smoke rises over the roofs; below the hover frame and markers.
@@ -950,6 +968,14 @@ public partial class PlanetViewWindow : MonoBehaviour
         surfaceFx.Held = () => tab == Tab.Build ? selected : null;
         surfaceFx.HeldRotation = () => rotation;
         surfaceFx.Wraps = () => WrapEnabled;   // effects get twins across the seam, like the mirrors
+        surfaceFx.WrapSide = () => wrapSide;   // ...on the side the one mirror is on
+
+        // Resource symbols on the best ground of every index overlay that is up (ResourceMapMarkers): above
+        // the overlays, pieces and effects, below the building card, hover frame and markers. Host map only;
+        // the wrap mirror does not carry them.
+        resourceMarkers = ResourceMapMarkers.Create(mapRT);
+        resourceMarkers.Body = () => body;
+        resourceMarkers.Visible = () => IsOpen && hostViewport.gameObject.activeInHierarchy;
 
         // The selected building's card (its grid's count, output and upkeep). A child of the host
         // viewport, not the map, so it is never clipped by the map's own edges and stays on top of it.
@@ -1099,6 +1125,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (overlayTex != null) Destroy(overlayTex);
         if (powerTex != null) Destroy(powerTex);
         if (rangeTex != null) Destroy(rangeTex);
+        if (rangeEdgeTex != null) Destroy(rangeEdgeTex);
         if (markerGlowTex != null) Destroy(markerGlowTex);
         if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
         BuildPlacement.Cancel();   // static state must not outlive the window that drives it
@@ -1363,6 +1390,9 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     float tilePx;                  // the planet pane's px per cell — DERIVED by ApplyView(body)
     Vector2 mapPan;                // the planet map's offset in its frame — DERIVED by ApplyView(body)
+    RectTransform mapClip;         // the host map's porthole clip (NewMapClip)
+    int wrapCopy;                  // which copy of the world the real map is drawn as: -1, 0 or +1 widths
+    int wrapSide = 1;              // which side the single wrap mirror sits on: -1 west, +1 east
     Vector2 lastViewportSize;      // re-tile when the window is laid out or resized
 
     // The scroll arrows' press-and-hold: which pane, which way.
@@ -1506,7 +1536,11 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         // Whole-pixel offsets, for the same reason as SnapPx: a map parked on a half pixel smears.
         var pos = new Vector2(Mathf.Round((0.5f - v.centre.x) * size.x), Mathf.Round((0.5f - v.centre.y) * size.y));
+        // The host map is drawn as whichever copy of the world the cursor is over (HostCopyFor), so the
+        // hover frame, ghost, markers and every other unmirrored layer are always under the pointer.
+        if (b == body) pos.x += HostCopyFor(pos.x, size.x) * size.x;
         content.anchoredPosition = pos;
+        SetPorthole(content, fr, size);
 
         if (b == body) { tilePx = px; mapPan = pos; SyncWrapMirrors(); }
         else if (moonImg.TryGetValue(b, out var img) && img != null) SyncMoonMirrors(img, fr);
@@ -1524,16 +1558,11 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         float cx = v.centre.x, cy = v.centre.y;
 
-        if (!PaneWrapEnabled(fr, size)) cx = 0.5f;
-        else
-        {
-            float wrapPx = fr.width / Mathf.Max(1, cellsWide);          // px/cell where map width == frame width
-            float pxNow = size.x / Mathf.Max(1, cellsWide);
-            float freedom = Mathf.Clamp01((pxNow - wrapPx) / Mathf.Max(0.0001f, wrapPx));
-            float off = Mathf.Repeat(cx, 1f) - 0.5f;                     // -0.5 .. 0.5 from the centre meridian
-            off = Mathf.Clamp(off, -0.5f * freedom, 0.5f * freedom);
-            cx = Mathf.Repeat(0.5f + off, 1f);
-        }
+        // 2026-12-09: longitude wraps at EVERY zoom. A map narrower than its frame is cropped to one
+        // world wide (SetPorthole), so it spins in place rather than showing a second copy beside itself.
+        // (The old ramp, which only freed the pan once the map was twice its frame's width, read as a wall.)
+        if (PaneWrapEnabled(fr, size)) cx = Mathf.Repeat(cx, 1f);
+        else cx = 0.5f;
 
         if (size.y <= fr.height + 0.5f) cy = 0.5f;
         else
@@ -1947,6 +1976,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         m.range.raycastTarget = false;
         rg.SetActive(false);
 
+        var re = UIFactory.NewUI(m.root, "RangeEdge");
+        m.rangeEdge = re.AddComponent<RawImage>();
+        UIFactory.Stretch(m.rangeEdge.rectTransform);
+        m.rangeEdge.raycastTarget = false;
+        re.SetActive(false);
+
         var p = UIFactory.NewUI(m.root, "PowerOverlay");
         m.power = p.AddComponent<RawImage>();
         UIFactory.Stretch(m.power.rectTransform);
@@ -1980,7 +2015,9 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (m.root.gameObject.activeSelf != on) m.root.gameObject.SetActive(on);
             if (!on) continue;
 
-            float dx = (i == 0 ? -w : w);
+            // The gap opens on the side the map has slid away from: map shifted east -> gap in the west.
+            wrapSide = mapRT.anchoredPosition.x > 0f ? -1 : 1;
+            float dx = wrapSide * w;
             m.root.offsetMin = new Vector2(dx, 0f);
             m.root.offsetMax = new Vector2(dx, 0f);
 
@@ -2023,6 +2060,15 @@ public partial class PlanetViewWindow : MonoBehaviour
                 m.range.texture = rangeOverlayImage.texture;
                 m.range.color = rangeOverlayImage.color;
             }
+
+            // The outline's pulse is its colour, so copying the colour every frame carries the pulse over.
+            if (m.rangeEdge != null && rangeEdgeImage != null)
+            {
+                bool ev = rangeEdgeImage.gameObject.activeSelf && rangeEdgeImage.texture != null;
+                if (m.rangeEdge.gameObject.activeSelf != ev) m.rangeEdge.gameObject.SetActive(ev);
+                m.rangeEdge.texture = rangeEdgeImage.texture;
+                m.rangeEdge.color = rangeEdgeImage.color;
+            }
         }
     }
 
@@ -2031,7 +2077,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// copy of the planet beside the first.
     bool WrapEnabled =>
         body != null && body.surface != null && hostViewport != null && mapRT != null &&
-        mapRT.rect.width >= hostViewport.rect.width - 0.5f;
+        mapRT.rect.width > 0.5f;
 
     /// Scroll the planet's map horizontally by `dx` pixels (the MAP moves; the view goes the other way).
     public void ScrollMap(float dx) => ScrollPane(body, new Vector2(-dx, 0f));
@@ -2268,6 +2314,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         live.Tick();
         queueLive.Tick();
+        RefreshHostCopy();   // before PollHover: the real map must already be the copy under the cursor
         PollHover();
         PollPaneZoom();
         PollPanePan();
@@ -2914,7 +2961,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // the brush stops responding.
             string ch = ColorUtility.ToHtmlStringRGB(
                 BuildPlacement.AtResourceCeiling ? UITheme.Bad : UITheme.SubText);
-            sb.Append($"  <color=#{ch}><b>{m} metal · {e} energy</b></color>");
+            sb.Append($"  <color=#{ch}><b>{ResourceIcons.Price(m, e)}</b></color>");
 
             if (BuildPlacement.AtResourceCeiling)
                 sb.Append($"\n<color=#FF6659><b>Cannot afford another tile</b> — {BuildPlacement.ShortfallFor(tiles + 1)}</color>");
@@ -2939,7 +2986,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             string shex = ColorUtility.ToHtmlStringRGB(Vivid(sinfo != null ? sinfo.color : Color.white));
             sb.Append($"\n<color=#{shex}>•</color> <b>{(sinfo != null ? sinfo.name : "Construction")}</b> " +
                       $"<size=10><color=#9FB4C8>under construction · {site.Progress * 100f:F0}% · {site.Tiles} tiles</color></size>");
-            sb.Append($"\n<color=#4DFF6E>Not finished — full refund: +{site.metalPaid} metal · +{site.energyPaid} energy</color>");
+            sb.Append($"\n<color=#4DFF6E>Not finished — full refund:</color> {ResourceIcons.Refund(site.metalPaid, site.energyPaid)}");
         }
         else if (hit == null)
             sb.Append("\n<size=10><color=#9FB4C8>nothing built here</color></size>");
@@ -2952,7 +2999,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // What taking the WHOLE structure would give back: 85% of its cost, rounded up per resource.
             SurfaceBuildManager.RefundOfCut(hit, hit.TileCount, 0, out int wm, out int we);
             sb.Append($"\n<size=10><color=#9FB4C8>Fully built — whole structure refunds " +
-                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}%:</color> <color=#4DFF6E>+{wm} metal · +{we} energy</color></size>");
+                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}%:</color> <color=#4DFF6E>{ResourceIcons.Refund(wm, we)}</color></size>");
 
             // WHAT REMOVING THIS TILE ALONE WOULD DO — the live version of the split warning, so the
             // player can see a cut coming while they are still choosing where to make it rather than
@@ -4173,7 +4220,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             string fromWord = info.drawMode == BuildDrawMode.Fixed ? "" : "from ";
             string price = free
                 ? "<color=#4DFF6E>free</color>"
-                : $"<color=#{hex}>costs {fromWord}{m} metal · {e} energy</color>";
+                : $"<color=#{hex}>Cost {fromWord}{ResourceIcons.Tag(ResourceKind.Metal)}{m} {ResourceIcons.Tag(ResourceKind.Energy)}{e}</color>";
             string line = $"{price} · {FootprintWords(info)} · {idx}{pw}";
 
             // ---- WHY IT CAN'T BE BUILT, ON THE CARD ----
@@ -4279,39 +4326,42 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         var gains = new List<string>();
         var costs = new List<string>();
-        if (info.metalPerSec > 0f) gains.Add(TrayGain(info.metalPerSec * outMult * TechEffects.OreYieldMult, "metal/day"));
-        if (info.energyPerSec > 0f) gains.Add(TrayGain(info.energyPerSec * outMult, "energy/day"));
-        if (info.waterPerSec > 0f) gains.Add(TrayGain(info.waterPerSec * outMult, "water/day"));
-        if (info.researchPerSec > 0f) gains.Add(TrayGain(info.researchPerSec * outMult * TechEffects.ResearchRateMult, "research/day"));
+        // Symbol + number (ResourceIcons, 2026-12-09): "Gives [metal]+1.6 [labor]+0.5 / Upkeep [energy]-0.4".
+        // Flows are per day; Food is people fed, Storage and Labor are capacities — the footnote says so.
+        if (info.metalPerSec > 0f) gains.Add(TrayGain(ResourceKind.Metal, info.metalPerSec * outMult * TechEffects.OreYieldMult));
+        if (info.energyPerSec > 0f) gains.Add(TrayGain(ResourceKind.Energy, info.energyPerSec * outMult));
+        if (info.waterPerSec > 0f) gains.Add(TrayGain(ResourceKind.Water, info.waterPerSec * outMult));
+        if (info.researchPerSec > 0f) gains.Add(TrayGain(ResourceKind.Research, info.researchPerSec * outMult * TechEffects.ResearchRateMult));
         if (info.type == SurfaceBuildingType.Farm)
-            gains.Add(TrayGain(Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult(), "food (people fed)"));
+            gains.Add(TrayGain(ResourceKind.Food, Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult(), "0.#"));
         if (info.type == SurfaceBuildingType.Factory)
-            gains.Add(TrayGain(Industry.PerFactory * outMult, "Industry"));
-        if (info.popGrowthPerSec > 0f) gains.Add(TrayGain(info.popGrowthPerSec, "pop growth"));
+            gains.Add(TrayGain(ResourceKind.Industry, Industry.PerFactory * outMult));
+        if (info.popGrowthPerSec > 0f) gains.Add(TrayGain(ResourceKind.Population, info.popGrowthPerSec));
         float storage = info.type == SurfaceBuildingType.StorageFacility
             ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
-        if (storage > 0f) gains.Add(TrayGain(storage, "storage", "0"));
+        if (storage > 0f) gains.Add(TrayGain(ResourceKind.Storage, storage, "0"));
         float labor = LaborOf(info, tiles);
-        if (labor > 0f) gains.Add(TrayGain(labor, "Labor", "0.#"));
+        if (labor > 0f) gains.Add(TrayGain(ResourceKind.Labor, labor, "0.#"));
 
         float draw = PowerGrid.DrawFor(info, tiles, drawn);
-        if (draw > 0f) costs.Add(TrayCost(draw, "energy/day"));
+        if (draw > 0f) costs.Add(TrayCost(ResourceKind.Energy, draw));
         if (info.type == SurfaceBuildingType.Factory)
-            costs.Add(TrayCost(Industry.PerFactory * outMult * Industry.MetalPerPoint, "metal/day while building"));
+            costs.Add(TrayCost(ResourceKind.Metal, Industry.PerFactory * outMult * Industry.MetalPerPoint) + " <size=10><color=#7E8B9C>while building</color></size>");
 
         var sb = new System.Text.StringBuilder();
         sb.Append("<color=#9FB4C8>Gives</color> ");
         sb.Append(gains.Count > 0 ? string.Join("  ", gains) : "<color=#7E8B9C>nothing directly</color>");
         sb.Append("\n<color=#9FB4C8>Upkeep</color> ");
         sb.Append(costs.Count > 0 ? string.Join("  ", costs) : "<color=#7E8B9C>none</color>");
-        if (drawn && tiles > 1) sb.Append($"\n<size=10><color=#7E8B9C>at its smallest ({tiles} tiles), ideal ground; bigger builds give more</color></size>");
-        else if (drawn) sb.Append("\n<size=10><color=#7E8B9C>per tile on ideal ground; bigger builds give more</color></size>");
-        else if (info.index != SurfaceIndexKind.None) sb.Append("\n<size=10><color=#7E8B9C>on ideal ground</color></size>");
+        if (drawn && tiles > 1) sb.Append($"\n<size=10><color=#7E8B9C>per day, at its smallest ({tiles} tiles), ideal ground; bigger builds give more</color></size>");
+        else if (drawn) sb.Append("\n<size=10><color=#7E8B9C>per day, per tile on ideal ground; bigger builds give more</color></size>");
+        else if (info.index != SurfaceIndexKind.None) sb.Append("\n<size=10><color=#7E8B9C>per day, on ideal ground</color></size>");
+        else if (gains.Count > 0 || costs.Count > 0) sb.Append("\n<size=10><color=#7E8B9C>rates per day</color></size>");
         return sb.ToString();
     }
 
-    static string TrayGain(float v, string what, string fmt = "0.##") => $"<color=#4DFF6E>+{v.ToString(fmt)} {what}</color>";
-    static string TrayCost(float v, string what, string fmt = "0.##") => $"<color=#FF6659>-{v.ToString(fmt)} {what}</color>";
+    static string TrayGain(ResourceKind k, float v, string fmt = "0.##") => ResourceIcons.Gain(k, v, fmt);
+    static string TrayCost(ResourceKind k, float v, string fmt = "0.##") => ResourceIcons.Cost(k, v, fmt);
 
     /// The Labor one finished building of this class adds (SurfaceLabor.BaseMax's table, at full condition).
     /// Kept case-for-case with BaseMax: the City block, City Center and Storage Depot were missing, so their
@@ -5591,9 +5641,14 @@ public partial class PlanetViewWindow : MonoBehaviour
             string nm = labelOverride ?? SurfaceIndex.Name(k);
             if (k == SurfaceIndexKind.None) return (true, on ? $"• {nm}" : nm);
             if (!SurfaceIndex.Unlocked(body, k)) return (false, $"{nm} — {SurfaceIndex.LockReason(body, k)}");
-            return (true, on ? $"• {nm} (showing)" : $"Show {nm}");
+            // The resource this index finds leads the caption, as on the map's index buttons (ResourceIcons).
+            return (true, on ? $"{IndexResourceTag(k)} • {nm} (showing)" : $"{IndexResourceTag(k)} Show {nm}");
         }, group);
     }
+
+    /// The inline symbol of the resource an index finds, or "" (cached strings, no allocation).
+    static string IndexResourceTag(SurfaceIndexKind k)
+        => ResourceIcons.ForIndex(k, out var res) ? ResourceIcons.Tag(res) : "";
 
     // The power-grid overlay toggle — the Power tab's map view, now one of the Survey overlays. Picking
     // it clears any index ramp; picking an index clears it. Only meaningful on a settled world of yours,
@@ -6535,25 +6590,34 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     // ============================================================================================
-    // THE CAPITAL RANGE, SHOWN WHILE BUILDING (2026-12-09)
+    // THE CITY LIMITS, SHOWN WHILE BUILDING (2026-12-09; circles and a pulsing blue edge since the
+    // build range and the power grid were merged into one mechanic — see CapitalRange)
     //
-    // "When in build mode, turn on the highlight of the capitol building's range, and change the
-    // highlight color to a light gray. Give the capitol's range a black outline."
+    // "Make the merged highlighted city limit be a circle and not a square. Have the black line around
+    // the perimeter pulse in and out instead of solid, and have a dark blue color."
     //
     // Up whenever the Build tab is (placing, painting or demolishing), on a world with a seat, outside
-    // Dev Mode (which ignores the range). Every buildable cell — CapitalRange.ZoneAt Inside or Soft — gets
-    // a light-grey wash; the soft band's is fainter, so "you may build here, at a price" stays subtle.
-    // The edge of the buildable region gets a crisp black line, one texel at the power overlay's
-    // supersampling, drawn on the inside of the boundary cells. Longitude wraps for the neighbour test
-    // (as the power rim does); the pole rows are the map's end, not a range edge, so no line there.
+    // Dev Mode (which ignores the limits). TWO layers, both painted only when the limits change:
+    //   * the WASH ("RangeOverlay"): light grey over the union of every city circle
+    //     (CapitalRange.SignedDistance <= 0), fainter over the soft band. The signed distance is sampled
+    //     at every texel (PowerSub texels per tile) and the last half-texel is blended, so the circle's
+    //     edge is anti-aliased rather than stepped;
+    //   * the EDGE ("RangeEdge"): a line about two texels wide on the boundary of the buildable region,
+    //     anti-aliased the same way. White in the texture, coloured by its RawImage — so the PULSE
+    //     (TickRangeEdge: dark blue #1E3A8A breathing between 60% and 100% alpha, and a little brighter,
+    //     every 1.6 s) is one colour write a frame, and the wrap mirrors copy that colour in SyncWrapMirrors.
+    // Longitude wraps (CapitalRange measures wrapped distance); the poles are the map's end, and a circle
+    // cut by one just stops there.
     //
-    // Repainted only when what it is a function of changes — the buildings (their type, origin and
-    // rotation), the hard range and the soft band — checked twice a second. A world's range moves when
-    // something is built, not per frame.
+    // Repainted only when what it is a function of changes — CapitalRange.LimitsSignature (the seats,
+    // substations and their ranges) and the soft band — checked twice a second.
     // ============================================================================================
     static readonly Color32 RangeInsideFill = new Color32(214, 216, 220, 60);
-    static readonly Color32 RangeSoftFill = new Color32(214, 216, 220, 26);
-    static readonly Color32 RangeEdge = new Color32(0, 0, 0, 235);
+    const float RangeSoftAlpha = 26f;
+    static readonly Color RangeEdgeDim = new Color(0.118f, 0.227f, 0.541f, 1f);      // #1E3A8A
+    static readonly Color RangeEdgeBright = new Color(0.20f, 0.36f, 0.78f, 1f);
+    const float RangeEdgePulsePeriod = 1.6f;
+    const float RangeEdgeHalfTexels = 0.75f;
 
     bool RangeOverlayActive =>
         tab == Tab.Build && body != null && body.surface != null && body.surface.tiles != null
@@ -6569,7 +6633,11 @@ public partial class PlanetViewWindow : MonoBehaviour
             rangeRecheckIn = 0f;
             if (want) rangeFade = 0f;
         }
-        if (!want) return;
+        if (!want)
+        {
+            if (rangeEdgeImage != null && rangeEdgeImage.gameObject.activeSelf) rangeEdgeImage.gameObject.SetActive(false);
+            return;
+        }
 
         // Fades in over a fraction of a second when the Build tab opens rather than slamming on with the
         // tab (polish 2026-12-09). The wrap mirrors copy this colour, so they fade with it.
@@ -6586,13 +6654,32 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (rangeBody != body) { rangeBody = body; rangeRecheckIn = 0f; }
 
         rangeRecheckIn -= Time.unscaledDeltaTime;
-        if (rangeRecheckIn > 0f && rangeOverlayImage.texture != null) return;
-        rangeRecheckIn = 0.5f;
+        if (rangeRecheckIn <= 0f || rangeOverlayImage.texture == null)
+        {
+            rangeRecheckIn = 0.5f;
+            long key = RangeKey();
+            if (key != rangeKey || rangeTex == null || rangeOverlayImage.texture != rangeTex)
+            {
+                rangeKey = key;
+                RefreshRangeOverlay();   // the wrap mirrors pick the textures up in next frame's SyncWrapMirrors
+            }
+        }
 
-        long key = RangeKey();
-        if (key == rangeKey && rangeTex != null && rangeOverlayImage.texture == rangeTex) return;
-        rangeKey = key;
-        RefreshRangeOverlay();   // the wrap mirrors pick the texture up in next frame's SyncWrapMirrors
+        TickRangeEdge();
+    }
+
+    /// The outline's pulse: only its RawImage colour changes, every frame — no texture work, no allocation.
+    void TickRangeEdge()
+    {
+        if (rangeEdgeImage == null) return;
+        // Never shown without its own texture: a RawImage with none draws a solid white quad.
+        bool edgeOn = rangeEdgeTex != null && rangeEdgeImage.texture == rangeEdgeTex;
+        if (rangeEdgeImage.gameObject.activeSelf != edgeOn) rangeEdgeImage.gameObject.SetActive(edgeOn);
+        if (!edgeOn) return;
+        float wave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * (2f * Mathf.PI / RangeEdgePulsePeriod));
+        Color edgeCol = Color.Lerp(RangeEdgeDim, RangeEdgeBright, wave * 0.6f);
+        edgeCol.a = rangeFade * Mathf.Lerp(0.6f, 1f, wave);
+        rangeEdgeImage.color = edgeCol;
     }
 
     long RangeKey()
@@ -6600,75 +6687,74 @@ public partial class PlanetViewWindow : MonoBehaviour
         long k = 1469598103934665603L;
         k = KeyMix(k, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
         k = KeyMix(k, body.surface.width); k = KeyMix(k, body.surface.height);
-        k = KeyMix(k, CapitalRange.HardRange(body));
+        // Everything the circles are a function of (the seats, substations, their ranges, the map width).
+        // Any other building going up leaves it alone, so it does not force a whole-map repaint.
+        k = KeyMix(k, CapitalRange.LimitsSignature(body));
         k = KeyMix(k, DesignBalance.Current.softBand);
-        k = KeyMix(k, DesignBalance.Current.extenderRange);
-        k = KeyMix(k, DesignBalance.Current.townRange);
-        foreach (var p in SurfaceBuildManager.On(body))
-        {
-            if (p == null) continue;
-            // Only what the range is a function of (CapitalRange.Anchors): seats, founded cities and the
-            // extender classes. Any other building going up must not force a whole-map repaint.
-            var pt = p.Type;
-            if (!CapitalRange.IsAnchor(p) && pt != SurfaceBuildingType.LogisticsHub
-                && pt != SurfaceBuildingType.City && pt != SurfaceBuildingType.Town) continue;
-            k = KeyMix(k, p.type * 1009L + p.rotation + (p.founded ? 7L : 0L));
-            k = KeyMix(k, p.x * 73856093L ^ p.y * 19349663L);
-        }
         return k;
     }
 
     void RefreshRangeOverlay()
     {
         int w = body.surface.width, h = body.surface.height;
-
-        // 0 = outside, 1 = soft band, 2 = inside the hard range.
-        if (rangeZone == null || rangeZone.Length != w * h) rangeZone = new byte[w * h];
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                var z = CapitalRange.ZoneAt(body, x, y);
-                rangeZone[y * w + x] = z == RangeZone.Inside ? (byte)2 : z == RangeZone.Soft ? (byte)1 : (byte)0;
-            }
-
         int sub = PowerSub(w, h);
         int tw = w * sub, th = h * sub;
         if (rangeOut == null || rangeOut.Length != tw * th) rangeOut = new Color32[tw * th];
-        var outp = rangeOut;
+        if (rangeEdgeOut == null || rangeEdgeOut.Length != tw * th) rangeEdgeOut = new Color32[tw * th];
+        var washPx = rangeOut;
+        var edgePx = rangeEdgeOut;
         var clear = new Color32(0, 0, 0, 0);
+        float soft = Mathf.Max(0, DesignBalance.Current.softBand);
+        float inv = 1f / sub;
+        float far = soft + 2f * inv;           // past this nothing is drawn (wash or edge)
+        float insideA = RangeInsideFill.a;
 
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
+        for (int ty = 0; ty < th; ty++)
+        {
+            float py = (ty + 0.5f) * inv;
+            for (int tx = 0; tx < tw; tx++)
             {
-                byte zc = rangeZone[y * w + x];
-                bool inRange = zc != 0;
-                Color32 fill = zc == 2 ? RangeInsideFill : zc == 1 ? RangeSoftFill : clear;
+                int idx = ty * tw + tx;
+                // Tiles from the edge of the union of circles at this texel's centre: < 0 inside.
+                float sd = CapitalRange.SignedDistance(body, (tx + 0.5f) * inv, py);
+                if (sd > far) { washPx[idx] = clear; edgePx[idx] = clear; continue; }
 
-                bool openL = inRange && rangeZone[y * w + ((x - 1 + w) % w)] == 0;
-                bool openR = inRange && rangeZone[y * w + ((x + 1) % w)] == 0;
-                bool openD = inRange && y > 0 && rangeZone[(y - 1) * w + x] == 0;
-                bool openU = inRange && y < h - 1 && rangeZone[(y + 1) * w + x] == 0;
-                bool anyOpen = openL || openR || openD || openU;
+                // Coverage of the hard limits and of limits + soft band, blended over the last half-texel.
+                float covIn = Mathf.Clamp01(0.5f - sd * sub);
+                float covAll = Mathf.Clamp01(0.5f - (sd - soft) * sub);
+                float washA = insideA * covIn + RangeSoftAlpha * Mathf.Max(0f, covAll - covIn);
+                washPx[idx] = new Color32(RangeInsideFill.r, RangeInsideFill.g, RangeInsideFill.b,
+                                          (byte)Mathf.Clamp(Mathf.RoundToInt(washA), 0, 255));
 
-                for (int sy = 0; sy < sub; sy++)
-                    for (int sx = 0; sx < sub; sx++)
-                    {
-                        bool onEdge = anyOpen &&
-                            ((openL && sx == 0) || (openR && sx == sub - 1) ||
-                             (openD && sy == 0) || (openU && sy == sub - 1));
-                        outp[(y * sub + sy) * tw + (x * sub + sx)] = onEdge ? RangeEdge : fill;
-                    }
+                // The line sits ON the boundary of everything buildable, fading over its last texel.
+                float edgeDist = Mathf.Abs(sd - soft) * sub;
+                float edgeA = Mathf.Clamp01(RangeEdgeHalfTexels + 0.5f - edgeDist);
+                edgePx[idx] = new Color32(255, 255, 255, (byte)Mathf.Clamp(Mathf.RoundToInt(edgeA * 255f), 0, 255));
             }
+        }
 
         if (rangeTex == null || rangeTex.width != tw || rangeTex.height != th)
         {
             if (rangeTex != null) Destroy(rangeTex);
             rangeTex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
-            { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
         }
-        rangeTex.SetPixels32(outp);
+        rangeTex.SetPixels32(washPx);
         rangeTex.Apply();
         rangeOverlayImage.texture = rangeTex;
+
+        if (rangeEdgeImage != null)
+        {
+            if (rangeEdgeTex == null || rangeEdgeTex.width != tw || rangeEdgeTex.height != th)
+            {
+                if (rangeEdgeTex != null) Destroy(rangeEdgeTex);
+                rangeEdgeTex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
+                { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
+            }
+            rangeEdgeTex.SetPixels32(edgePx);
+            rangeEdgeTex.Apply();
+            rangeEdgeImage.texture = rangeEdgeTex;
+        }
     }
 
     // ============================================================================================
@@ -7688,7 +7774,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // renders as a tofu box. This is the same swatch glyph the rest of the UI settled on.
         // The founding capitol costs nothing (SurfaceBuildManager.Founding), so it says so.
         bool free = pendingType.Value == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
-        string price = free ? "free" : $"{m} metal · {e} energy";
+        string price = free ? "free" : ResourceIcons.Price(m, e);
         bool settles = free || (ColonyLanding.AwaitingOn(body) && pendingType.Value == SurfaceBuildingType.ColonyShipBase);
         var csb = new System.Text.StringBuilder();
         csb.Append($"<color=#{hex}>•</color> Build <b>{info.name}</b> here?\n");
@@ -8726,7 +8812,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                       $"{join.TileCount} + {tiles} = <b>{join.TileCount + tiles}</b> tiles\n");
         else
             sb.Append($"<color=#{hex}>•</color> <b>{info.name}</b> — {tiles} tile{(tiles == 1 ? "" : "s")}\n");
-        sb.Append($"<size=10><color=#9FB4C8>{m} metal · {e} energy · " +
+        sb.Append($"<size=10><color=#9FB4C8>{ResourceIcons.Price(m, e)} · " +
                   $"{GameMode.BuildTimeText(info.buildTime * mult * TechEffects.BuildTimeMult)} · " +
                   $"x{BuildScaling.OutputMultiplier(tiles):0.0} output</color></size>");
         string underDrawn = UnderwaterNote(BuildPlacement.Cells, info);
@@ -8966,10 +9052,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         else
         {
             sb.Append($"<color=#FF6659>•</color> Demolish <b>{tiles} tile{(tiles == 1 ? "" : "s")}</b>\n");
-            sb.Append($"<size=10><color=#4DFF6E>+{m} metal · +{e} energy</color> <color=#9FB4C8>back</color></size>");
+            sb.Append($"<size=10><color=#4DFF6E>{ResourceIcons.Refund(m, e)}</color> <color=#9FB4C8>back</color></size>");
             if (demoSites > 0)
                 sb.Append($"\n<size=10><color=#9FB4C8>{demoSites} unfinished site{(demoSites == 1 ? "" : "s")}: full refund " +
-                          $"(+{demoSiteM}m +{demoSiteE}e) · built: {SurfaceBuildManager.DemolishRefund * 100f:F0}%</color></size>");
+                          $"({ResourceIcons.Refund(demoSiteM, demoSiteE)}) · built: {SurfaceBuildManager.DemolishRefund * 100f:F0}%</color></size>");
             else
                 sb.Append($"\n<size=10><color=#9FB4C8>fully built: {SurfaceBuildManager.DemolishRefund * 100f:F0}% back, rounded up</color></size>");
             if (destroyed > 0)
@@ -9250,14 +9336,33 @@ public partial class PlanetViewWindow : MonoBehaviour
         return $"<color=#{UnderwaterHex}>{where} \u00b7 {note}</color>";
     }
 
-    /// "Just outside capital range: output 80%" when any of these cells is in the soft band (2026-12-08).
+    /// The placement hover's city-limits words: "Just outside the city limits: output 80%" when any of
+    /// these cells is in the soft band (2026-12-08), and — for anything that draws power — the
+    /// transmission loss it would pay here, "Transmission loss +18% power upkeep here" (2026-12-09): the
+    /// same multiplier PowerGrid.DrawOf charges once it stands (CapitalRange.TransmissionLossAt).
     string RangeNote(IEnumerable<Vector2Int> cells, SurfaceBuildingInfo info)
     {
-        if (body == null || cells == null || info == null || CapitalRange.Exempt(info.type)) return null;
-        foreach (var c in cells)
-            if (CapitalRange.ZoneAt(body, c.x, c.y) == RangeZone.Soft)
-                return $"<color=#{ColorUtility.ToHtmlStringRGB(UITheme.Warn)}>{CapitalRange.ZoneNote(body, info, c.x, c.y)}</color>";
-        return null;
+        if (body == null || cells == null || info == null) return null;
+        string softNote = null;
+        if (!CapitalRange.Exempt(info.type))
+            foreach (var c in cells)
+                if (CapitalRange.ZoneAt(body, c.x, c.y) == RangeZone.Soft)
+                {
+                    softNote = $"<color=#{ColorUtility.ToHtmlStringRGB(UITheme.Warn)}>{CapitalRange.ZoneNote(body, info, c.x, c.y)}</color>";
+                    break;
+                }
+        string lossNote = null;
+        if (info.powerDraw > 0f)
+        {
+            float tl = CapitalRange.TransmissionLossAt(body, cells);
+            if (tl >= 0.005f)
+            {
+                string lossHex = tl >= 0.25f ? ColorUtility.ToHtmlStringRGB(UITheme.Warn) : "8FB8FF";
+                lossNote = $"<color=#{lossHex}>Transmission loss +{tl * 100f:0}% power upkeep here</color>";
+            }
+        }
+        if (softNote == null) return lossNote;
+        return lossNote == null ? softNote : softNote + "\n" + lossNote;
     }
 
     /// A structure's footprint, drawn with its pixel art: one RawImage per cell showing that cell's slice
@@ -9352,6 +9457,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         x = y = -1;
         if (b?.surface == null || mapRect == null) return false;
+        if (!InsidePorthole(mapRect, screenPos, cam)) return false;   // the cropped-off margin is not map
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(mapRect, screenPos, cam, out Vector2 lp)) return false;
 
         // The local point is relative to the rect's pivot; normalize against the rect's own bounds.
@@ -10833,7 +10939,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             frame.gameObject.AddComponent<RectMask2D>();
             AddPaneBackdrop(frame);   // first, so the map draws over it
 
-            var contentGO = UIFactory.NewUI(frame, "MoonMap");
+            var contentGO = UIFactory.NewUI(NewMapClip(frame), "MoonMap");
             var img = contentGO.AddComponent<RawImage>();
             img.raycastTarget = true;   // a click on a moon map is UI, not a click-away that closes the window
             // TEXTURED, like the host planet's map — this is a real scrollable map of a real world that
@@ -10981,7 +11087,101 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// Same rule as the host map: wrapping only means something once the map is at least as wide as the
     /// frame showing it. Below that the whole moon already fits and there is no edge to run off.
     static bool PaneWrapEnabled(Rect frame, Vector2 size)
-        => size.x > 0.5f && size.x >= frame.width - 0.5f;
+        => size.x > 0.5f;
+
+    // ---- Endless east-west scrolling at every zoom (2026-12-09) -------------------------------------
+    //
+    // THE PORTHOLE. Each map sits in a clip (a RectMask2D) the same size as its pane. When the map is
+    // narrower than the pane — the whole-world fit — the clip's left/right padding crops it to exactly one
+    // world wide, so scrolling spins the planet inside its box instead of sliding a second copy in beside
+    // it. Padding is a property write on an existing mask: no extra draw, no texture work.
+    //
+    // THE COPY UNDER THE CURSOR. The visible strip is never wider than one world, so the real map plus ONE
+    // mirror always covers it. Which of the two is the "real" one is free, since the world repeats: the
+    // host map is placed as whichever copy the cursor is over (HostCopyFor). Everything that is not
+    // mirrored — hover frame, held-piece ghost, placement guides, markers, popups — therefore always lies
+    // under the pointer, and crossing the seam just moves the map by exactly one world, which looks
+    // identical. Cost: one comparison a frame (RefreshHostCopy) and a re-position when it changes.
+
+    /// A stretched child of `frame` with its own RectMask2D, to hold a map and crop it (SetPorthole).
+    static RectTransform NewMapClip(RectTransform frame)
+    {
+        var clip = UIFactory.NewUI(frame, "MapClip").GetComponent<RectTransform>();
+        UIFactory.Stretch(clip);
+        clip.gameObject.AddComponent<RectMask2D>();
+        return clip;
+    }
+
+    /// Crop the clip around `content` to one map width when the map is narrower than its frame.
+    static void SetPorthole(RectTransform content, Rect fr, Vector2 size)
+    {
+        if (content == null) return;
+        var clip = content.parent != null ? content.parent.GetComponent<RectMask2D>() : null;
+        if (clip == null) return;
+        // Ceil, not Floor: the strip shown must never be wider than one world, or the map plus its single
+        // mirror leaves a sub-pixel sliver of backdrop at the edge away from the mirror (at Fit, pos.x == 0).
+        float pad = Mathf.Max(0f, Mathf.Ceil((fr.width - size.x) * 0.5f));
+        var cur = clip.padding;
+        if (!Mathf.Approximately(cur.x, pad) || !Mathf.Approximately(cur.z, pad) || cur.y != 0f || cur.w != 0f)
+            clip.padding = new Vector4(pad, 0f, pad, 0f);
+    }
+
+    /// Is the screen point inside the visible (un-cropped) part of the clip that holds `mapRect`?
+    static bool InsidePorthole(RectTransform mapRect, Vector2 screenPos, Camera cam)
+    {
+        var clipRT = mapRect.parent as RectTransform;
+        if (clipRT == null) return true;
+        var clip = clipRT.GetComponent<RectMask2D>();
+        if (clip == null) return true;
+        var pad = clip.padding;
+        if (pad.x <= 0f && pad.z <= 0f) return true;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(clipRT, screenPos, cam, out Vector2 lp)) return false;
+        var r = clipRT.rect;
+        return lp.x >= r.xMin + pad.x && lp.x <= r.xMax - pad.z;
+    }
+
+    /// Which copy (-1, 0, +1 world widths from `baseX`) the host map should be drawn as: the one under
+    /// the cursor when it is over the map, otherwise the last one chosen if it still covers the middle
+    /// of the pane, otherwise the base copy.
+    int HostCopyFor(float baseX, float mapW)
+    {
+        if (mapW < 1f || hostViewport == null || !WrapEnabled) { wrapCopy = 0; return 0; }
+        if (PointerOverHostMap() && !OverMapChrome(Input.mousePosition)
+            && RectTransformUtility.ScreenPointToLocalPointInRectangle(hostViewport, Input.mousePosition, null, out Vector2 lp))
+        {
+            // hostViewport and mapRT share a centre (mapRT is centre-anchored in a clip that stretches
+            // to the viewport), so local x is directly comparable with the map's anchored x.
+            wrapCopy = CopyAt(lp.x, baseX, mapW);
+        }
+        else if (Mathf.Abs(baseX + wrapCopy * mapW) > mapW * 0.5f + 0.5f)
+            wrapCopy = 0;
+        return wrapCopy;
+    }
+
+    /// Once a frame: if the cursor has crossed onto the other copy of the world, re-place the map.
+    void RefreshHostCopy()
+    {
+        if (body == null || mapRT == null || !HostShown || !WrapEnabled || !PointerOverHostMap()) return;
+        // Over a Confirm / placement panel or other chrome floating on the map, the cursor is not on the
+        // ground: keep the copy, or reaching for a panel that straddles the seam would flip the map one
+        // world over and the panel (re-placed from mapPan every frame) would jump out from under it.
+        if (OverMapChrome(Input.mousePosition)) return;
+        float w = mapRT.sizeDelta.x;
+        if (w < 1f) return;
+        float baseX = mapRT.anchoredPosition.x - wrapCopy * w;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(hostViewport, Input.mousePosition, null, out Vector2 lp)) return;
+        if (CopyAt(lp.x, baseX, w) != wrapCopy) ApplyView(body);
+    }
+
+    /// The copy of the world whose span holds local x `lx`, with `lx` first held inside the visible strip
+    /// (never wider than one world): that keeps the chosen copy within one world of the pane's centre,
+    /// which is what lets the single mirror always cover the rest.
+    int CopyAt(float lx, float baseX, float mapW)
+    {
+        float half = Mathf.Min(hostViewport.rect.width, mapW) * 0.5f;
+        lx = Mathf.Clamp(lx, -half, half);
+        return Mathf.Clamp(Mathf.RoundToInt((lx - baseX) / mapW), -1, 1);
+    }
 
     /// Give a moon's map the same two wrap mirrors the host map has, and keep them in step.
     ///

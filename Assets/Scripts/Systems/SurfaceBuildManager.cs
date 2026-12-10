@@ -127,7 +127,8 @@ public static class SurfaceBuildManager
             }
         }
 
-        // CAPITAL RANGE (2026-12-08): growth radiates from the capitol. Per CELL, like the index rule above,
+        // CITY LIMITS (2026-12-08; merged with power reach 2026-12-09): growth radiates from the cities, as
+        // far as their power is carried (CapitalRange). Per CELL, like the index rule above,
         // so the brush refuses the tile under the cursor rather than a whole shape at the end.
         if (!GameMode.DevMode && !CapitalRange.CellAllowed(b, info, x, y, out why)) return false;
 
@@ -504,14 +505,15 @@ public static class SurfaceBuildManager
         float eff = EfficiencyAt(b, t, x, y, rotation);
 
         var parts = new List<string>();
-        if (info.metalPerSec > 0f) parts.Add($"{info.metalPerSec * eff * TechEffects.OreYieldMult:0.00} metal/s");
-        if (info.energyPerSec > 0f) parts.Add($"{info.energyPerSec * eff:0.00} energy/s");
-        if (info.waterPerSec > 0f) parts.Add($"{info.waterPerSec * eff:0.00} water/s");
-        if (info.researchPerSec > 0f) parts.Add($"{info.researchPerSec * eff:0.00} research/s ({ResearchMixText(info)})");
-        if (info.popGrowthPerSec > 0f) parts.Add($"{info.popGrowthPerSec * eff:0.0} growth/s");
-        if (info.storageCapacity > 0f) parts.Add($"+{info.storageCapacity:0} storage");
+        // Symbol + number (ResourceIcons, 2026-12-09) — this string is only ever shown in TMP text.
+        if (info.metalPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{info.metalPerSec * eff * TechEffects.OreYieldMult:0.00}/s");
+        if (info.energyPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Energy)}{info.energyPerSec * eff:0.00}/s");
+        if (info.waterPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Water)}{info.waterPerSec * eff:0.00}/s");
+        if (info.researchPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Research)}{info.researchPerSec * eff:0.00}/s ({ResearchMixText(info)})");
+        if (info.popGrowthPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Population)}{info.popGrowthPerSec * eff:0.0}/s growth");
+        if (info.storageCapacity > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{info.storageCapacity:0}");
         if (t == SurfaceBuildingType.Factory)
-            parts.Add($"{Industry.PerFactory * eff:0.0} Industry (+{Industry.PerFactory * eff * Industry.SpeedPerPoint * 100f:0}% build speed)");
+            parts.Add($"{ResourceIcons.Tag(ResourceKind.Industry)}{Industry.PerFactory * eff:0.0} (+{Industry.PerFactory * eff * Industry.SpeedPerPoint * 100f:0}% build speed)");
 
         // Power, from the placing player's point of view: what it will feed the grid, what it will take
         // out of it, and how far it will carry it. Quoted here rather than only on the card because

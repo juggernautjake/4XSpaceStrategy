@@ -12,7 +12,7 @@ using UnityEngine;
 //              (Industry.MetalDemand), plus terraforming.
 //   Water    — farms and the like.
 //   Energy   — production is every generator's output (switchyard synergy included, as the grid
-//              computes it); upkeep is every on-grid consumer's draw (PowerGrid.DrawOf, size-scaled).
+//              computes it); upkeep is every on-grid consumer's draw (PowerGrid.DrawOf(b, p): size-scaled, transmission loss included).
 //   Research — labs, before the empire's research-rate research.
 //   Industry — factories' points, and the build speed they buy here (Industry).
 //   Food     — how many people the farms can feed, against how many there are (Carrying). A capacity,
@@ -46,7 +46,7 @@ public static class WorldEconomy
             k.research += SurfaceOutput.Research(b, p);
             k.energyMade += SurfaceOutput.Energy(b, p);
             // Only consumers on a grid draw — exactly what PowerGrid adds to a net's load.
-            if (info.powerDraw > 0f && PowerGrid.NetOf(b, p) != null) k.energyUsed += PowerGrid.DrawOf(p);
+            if (info.powerDraw > 0f && PowerGrid.NetOf(b, p) != null) k.energyUsed += PowerGrid.DrawOf(b, p);
 
             if (p.Type == SurfaceBuildingType.Mine) k.mines++;
             else if (p.Type == SurfaceBuildingType.Refinery) k.refineries++;

@@ -293,7 +293,7 @@ public class TerraformWindow : MonoBehaviour
                 {
                     int m = TerraformProjects.MetalCost(p, body), e = TerraformProjects.EnergyCost(p, body), w = TerraformProjects.WaterCost(p, body);
                     float dur = TerraformProjects.Duration(p, body);
-                    costLine.text = $"<color=#9FB4C8>{m} metal · {e} energy" + (w > 0 ? $" · {w} water" : "") +
+                    costLine.text = $"<color=#9FB4C8>{ResourceIcons.Tag(ResourceKind.Metal)}{m} {ResourceIcons.Tag(ResourceKind.Energy)}{e}" + (w > 0 ? $" {ResourceIcons.Tag(ResourceKind.Water)}{w}" : "") +
                                     $" · {GameMode.BuildTimeText(dur)} · <color=#4DFF6E>+{p.ceilingGain:F0}% ceiling</color></color>";
 
                     var tm = TerraformManager.Instance;

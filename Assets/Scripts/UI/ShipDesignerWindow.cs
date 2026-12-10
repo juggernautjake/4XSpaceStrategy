@@ -724,7 +724,7 @@ public class ShipDesignerWindow : MonoBehaviour
     static string ComponentTip(ComponentDef c)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append($"<b>{c.name}</b> — {c.blurb}\n<color=#9FB4C8>Per tile:</color> {c.metal} metal · {c.energy} energy");
+        sb.Append($"<b>{c.name}</b> — {c.blurb}\n<color=#9FB4C8>Per tile:</color> {ResourceIcons.Price(c.metal, c.energy)}");
         if (c.power > 0) sb.Append($" · draws {c.power:0.#} power"); else if (c.power < 0) sb.Append($" · makes {-c.power:0.#} power");
         if (c.supply > 0) sb.Append($" · supply {c.supply:0.##}/day");
         if (c.IsWeapon) sb.Append($"\n{c.family}: {c.damage:0.#} dmg × {c.fireRate:0.#}/day · accuracy {c.accuracy * 100f:0}% · tracking {c.tracking * 100f:0}% · range {c.range:0}");
@@ -1360,7 +1360,7 @@ public class ShipDesignerWindow : MonoBehaviour
                        : ShipDesignLibrary.CanSupport(h) ? "can serve as support"
                        : $"not yet{(string.IsNullOrEmpty(h.supportTech) ? "" : $" (needs {TechDatabase.Get(h.supportTech)?.name})")}";
         sb.Append($"{L("Support Command")}{support}\n");
-        sb.Append($"{L("Cost")}{s.metal} metal · {s.energy} energy\n");
+        sb.Append($"{L("Cost")}{ResourceIcons.Price(s.metal, s.energy)}\n");
         s.ToUnit(out int uHp, out int uArmor, out int uAttack, out int uSpeed, out _);
         sb.Append($"<size=10><color=#9FB4C8>As a built ship: HP {uHp} · armour {uArmor} · attack {uAttack} · speed {uSpeed}</color></size>\n");
 
@@ -1417,7 +1417,7 @@ public class ShipDesignerWindow : MonoBehaviour
         else problemsText.text = "<color=#4DFF6E>No problems — ready to save.</color>";
 
         // The top bar's cost, and the interior-space bar under the grid.
-        costText.text = $"<color=#9FB4C8>Cost</color> <b>{s.metal}</b> metal · <b>{s.energy}</b> energy   <color=#9FB4C8>Upkeep</color> {s.supply:0.##}/day";
+        costText.text = $"<color=#9FB4C8>Cost</color> <b>{ResourceIcons.Price(s.metal, s.energy)}</b>   <color=#9FB4C8>Upkeep</color> {s.supply:0.##}/day";
         int used = working.InteriorUsed, limit = working.InteriorBudget;
         spaceFill.anchorMax = new Vector2(limit > 0 ? Mathf.Clamp01(used / (float)limit) : 1f, 1f);
         spaceFillImg.color = used <= limit ? new Color(0.20f, 0.55f, 0.30f, 1f) : new Color(0.65f, 0.20f, 0.18f, 1f);
@@ -1476,7 +1476,7 @@ public class ShipDesignerWindow : MonoBehaviour
 
         sb.Append("<b>HOVERED SYSTEM</b>\n");
         sb.Append($"<color=#{ShipComponentArt.Hex(c)}><b>{c.name}</b></color> · {n} tile{(n == 1 ? "" : "s")} · {ShipDesign.MountName(c)} at {prim.x + 1}, {prim.y + 1}\n");
-        sb.Append($"{L("Cost")}{c.metal * n} metal · {c.energy * n} energy\n");
+        sb.Append($"{L("Cost")}{ResourceIcons.Price(c.metal * n, c.energy * n)}\n");
         if (c.power > 0f) sb.Append($"{L("Power")}draws {c.power * n:0.#}\n");
         else if (c.power < 0f) sb.Append($"{L("Power")}makes {-c.power * n:0.#}\n");
         if (c.supply > 0f) sb.Append($"{L("Supply Cost")}{c.supply * n:0.##}/day\n");
@@ -1525,7 +1525,7 @@ public class ShipDesignerWindow : MonoBehaviour
         sb.Append("<size=10><color=#9FB4C8>Before role and research bonuses (the totals above include them).</color></size>\n");
 
         sb.Append($"\n<b>HOVERED TILE</b>\n{c.name} {(part.primary ? ShipDesign.MountName(c) : "sub-grid")} at {where}\n");
-        sb.Append($"{L("Cost")}{c.metal} metal · {c.energy} energy\n");
+        sb.Append($"{L("Cost")}{ResourceIcons.Price(c.metal, c.energy)}\n");
         sb.Append($"{L("Interior")}{(ShipDesign.IsArmour(c) ? "none" : "1 tile")} · mass {ShipDesign.TileMass(c):0.##}\n");
         if (c.hp > 0f) sb.Append($"{L("Health")}+{c.hp:0}\n");
         if (c.armor > 0f) sb.Append($"{L("Resistance")}armour {c.armor:0} · ×{c.vsKinetic:0.#} kin / ×{c.vsEnergy:0.#} en / ×{c.vsExplosive:0.#} exp\n");

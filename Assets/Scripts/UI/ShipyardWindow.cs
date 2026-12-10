@@ -421,7 +421,7 @@ public class ShipyardWindow : MonoBehaviour
             int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
             bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce);
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
-            string costText = $"<color=#{costHex}>{cm} metal · {ce} energy</color>   " +
+            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
                               $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
                               $"<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
@@ -457,7 +457,7 @@ public class ShipyardWindow : MonoBehaviour
             int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
             bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce);
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
-            string costText = $"<color=#{costHex}>{cm} metal · {ce} energy</color>   " +
+            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
                               $"<color=#8FD0FF>{info.buildPower} build power</color>   " +
                               $"<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText)
@@ -645,8 +645,8 @@ public class ShipyardWindow : MonoBehaviour
     {
         var parts = new List<string>();
         if (i.researchAura > 0f) parts.Add($"+{i.researchAura:0.#} research/s");
-        if (i.supplyBonus > 0f) parts.Add($"+{i.supplyBonus:0.#} metal & energy/s");
-        if (i.mineBonus > 0f) parts.Add($"+{i.mineBonus:0.#} metal/s mining");
+        if (i.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{i.supplyBonus:0.#}/s supply");
+        if (i.mineBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{i.mineBonus:0.#}/s mining");
         if (i.terraformAura > 0f) parts.Add($"+{i.terraformAura:0.#}× terraform speed");
         if (i.relayBoost > 0f) parts.Add($"+{i.relayBoost * 100f:0}% fleet range & speed");
         if (i.deepSpace) parts.Add("runs on starlight — deploy anywhere");

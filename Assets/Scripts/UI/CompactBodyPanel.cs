@@ -99,7 +99,7 @@ public class CompactBodyPanel : MonoBehaviour
             $"<color=#{sub}>Type</color>  {TerraformDiagnosis.Pretty(b)}\n" +
             $"<color=#{sub}>Owner</color>  {owner}\n" +
             $"<color=#{sub}>Habitability</color>  {b.habitability:F0}%\n" +
-            $"<color=#{sub}>Resources</color>  {metal:F0} metal · {energy:F0} energy · {water:F0} water\n\n" +
+            $"<color=#{sub}>Resources</color>  {ResourceIcons.Tag(ResourceKind.Metal)}{metal:F0}  {ResourceIcons.Tag(ResourceKind.Energy)}{energy:F0}  {ResourceIcons.Tag(ResourceKind.Water)}{water:F0}\n\n" +
             $"<color=#{sub}>Double-click the world, or use the button below, to open the full Planetary View.</color>";
     }
 

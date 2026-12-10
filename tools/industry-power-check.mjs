@@ -207,7 +207,7 @@ console.log('\n7. Draw');
   ok(Math.abs(draw.Mine * costMult(6) / (draw.Mine * costMult(1)) - costMult(6)) < 1e-6, `a 6-tile mine draws ${costMult(6).toFixed(2)}x a 1-tile one`);
   ok(/BuildScaling\.CostMultiplier\(p\.TileCount\)/.test(grid), 'PowerGrid.DrawOf applies the cost curve');
   const wsrc = read('Systems/WorldEconomy.cs'), card = read('UI/BuildingGridPopup.cs');
-  ok(/PowerGrid\.DrawOf\(p\)/.test(wsrc) && /PowerGrid\.DrawOf\(p\)/.test(card), 'the books and the card read the same draw');
+  ok(/PowerGrid\.DrawOf\(b, p\)/.test(wsrc) && /PowerGrid\.DrawOf\(b, p\)/.test(card), 'the books and the card read the same draw (transmission loss included)');
   ok(!/powerDraw \* p\.LevelMult/.test(wsrc + card), 'nothing still computes the old flat draw');
 }
 

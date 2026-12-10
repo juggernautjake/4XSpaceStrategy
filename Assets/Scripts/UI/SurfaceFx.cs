@@ -876,6 +876,10 @@ public class SurfaceFx : MonoBehaviour
     /// Is the map wrapping (wider than its pane, mirrors up)? Wired by the Planet View.
     public System.Func<bool> Wraps;
 
+    /// Which side the Planet View's single wrap mirror is on (-1 west, +1 east). Every twin goes there.
+    public System.Func<int> WrapSide;
+    int seamSide;
+
     RectTransform seamLayer;
     readonly List<Graphic> seamTwins = new List<Graphic>();
 
@@ -909,6 +913,7 @@ public class SurfaceFx : MonoBehaviour
         int used = 0, usedAoe = 0;
         if (on)
         {
+            seamSide = WrapSide != null ? WrapSide() : 0;
             float w = root.rect.width;
             usedAoe = TwinLayer(aoeLayer, w, usedAoe, seamAoeTwins, seamAoeLayer);
             used = TwinLayer(flowLayer, w, used, seamTwins, seamLayer);
@@ -931,7 +936,9 @@ public class SurfaceFx : MonoBehaviour
             // The twin goes on the side the nearer mirror is: an effect in the west half shows again past
             // the east edge, and vice versa. A pane is never wider than the map while it wraps, so one twin
             // per effect covers every seam that can be on screen.
-            float dx = srt.anchoredPosition.x < 0f ? mapW : -mapW;
+            // With the Planet View's single, moving mirror (2026-12-09) every twin goes on its side; the old
+            // nearer-mirror rule is kept for a host that does not say.
+            float dx = seamSide != 0 ? seamSide * mapW : (srt.anchoredPosition.x < 0f ? mapW : -mapW);
 
             var twin = TwinAt(used, src, pool, parent);
             if (twin == null) continue;

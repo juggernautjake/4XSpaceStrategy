@@ -302,7 +302,7 @@ public partial class PlanetViewWindow
             SimpleAudio.Instance?.PlayTick();
             RecomputeHoverValidity();
             if (at.x >= 0)
-                BuildPlacement.FlashGood(at, $"Undone — {undone} site{(undone == 1 ? "" : "s")}, +{refundM} metal · +{refundE} energy back");
+                BuildPlacement.FlashGood(at, $"Undone — {undone} site{(undone == 1 ? "" : "s")}, {ResourceIcons.Refund(refundM, refundE)} back");
             return;
         }
 

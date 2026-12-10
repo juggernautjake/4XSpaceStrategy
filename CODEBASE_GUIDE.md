@@ -549,6 +549,38 @@ nothing ticks it, and the save no longer carries it.
 - **`Assign(g, units)` / `Members(g)` / `GroupOf(unit)`**, `Export/Import`.
 - **`ControlGroupInput`** — `Ctrl+1..9` bind, `1..9` select + fly camera, `Shift+1..9` add.
 
+### MusicDirector.cs  *(procedural songs + battle layer, 2026-12-09)*
+No audio assets. Created by `SimpleAudio.Awake` next to `AmbientDrone`. One AudioSource with a silent
+stereo carrier clip; all synthesis runs live in **`OnAudioFilterRead`** (audio thread: no allocation,
+no Unity API besides `Mathf`, own xorshift RNG, every buffer allocated in `Awake`).
+- **Main thread (`Update`)** picks the song (shuffled bag, no immediate repeat), runs the 20–60s silence
+  gaps, sets the output gain (Music slider × `BaseGain`; 0 when music-muted, master-muted, or
+  `LoadingFiesta.Active`; ×0.7 while paused) and the battle **`Intensity`**. It talks to the audio
+  thread only through volatile fields (`reqSong/reqSeed/reqFast/reqSerial`, `stopSerial`,
+  `outTarget`, `intensityTarget`; back: `finishedSerial`).
+- **Audio thread**: a sixteenth-note sequencer + band — crossfading 2×4-voice pad (polyBLEP saw /
+  triangle / glass), bass (`BassPatterns`), battle pulse bass, arp, lead (flute / FM e-piano / soft
+  square, seeded 2-bar phrases snapped to chord tones on strong beats), 3 FM bells, synth
+  kick/snare/hat, ping-pong delay, 4-line FDN reverb, soft clip. Every note is enveloped and
+  retriggers from its current level (no clicks); layer levels glide over ~2.5s.
+- **Song shape**: `PlanSections` gives each play a random plan (intro → build → full → break →
+  lift/full → … → outro); layer mix per section in `SecMix`; intro fades in (9s, or 2.5s for a battle
+  start), outro fades out. A song reaching its outro mid-battle loops a Full section instead.
+- **Battle**: `ScanCombat` (every 0.25s) sums `SimpleAudio.Audibility(CombatManager.PosOf(u))` over
+  units with `CombatManager.InCombat(u)`; the player's own engaged ships count ≥0.5 each and floor the
+  result at 0.55 from any view. Rises ~2s, holds 5s, falls over ~25s. Intensity fades in the pulse bass,
+  drums, a faster arp, brighter filter, +7% tempo and (latched above 0.5, released below 0.3) the song's
+  `battleProg`. In a silence gap, intensity > 0.3 starts a `battleFriendly` song immediately.
+- **Settings**: `Volume` / `Muted` (`audio.musicVolume`, `audio.musicMuted` PlayerPrefs); Settings
+  window has Music slider, Mute music, Now playing, Next track (`Skip()`). SimpleAudio now persists
+  Master/Effects/Hum/Ambient/Mute too (`audio.master` etc., loaded in `Awake`).
+- **Dev Mode keys**: `Ctrl+Shift+N` next track, `Ctrl+Shift+J` force battle intensity on/off.
+- **Add a song**: append a `MusicSong` to `Songs` — root (MIDI, pitch class matters), `scale`
+  (Ionian/Dorian/Aeolian/Lydian/Mixolydian arrays), `bpm`, `prog` + `battleProg` (0-based scale
+  degrees; avoid the mode's diminished degree), `barsPerChord`, `sevenths/ninths`, `padWave`,
+  `padBright`, `bassPattern`, `arpPattern/arpRate`, `leadWave/leadDensity`, `bellDensity`, `drumBase`,
+  `swing`, `reverb`, `delayMix`, the `*Level` trims and `battleFriendly`. Nothing else to register.
+
 ---
 
 ## Visual (`Assets/Scripts/Visual/`)
@@ -896,6 +928,46 @@ Button, Toggle, LabeledSlider, Slider, InputField, ScrollView`, plus `Stretch/Ad
 > build mode owns Escape). Escape order: context menu → topmost window → pause menu; with the pause menu
 > up, a window opened from it closes first.
 
+### ResourceIcons.cs + ResourceMapMarkers.cs  *(the resource symbols, 2026-12-09)*
+**One icon and ONE signature colour per resource, used everywhere.** `enum ResourceKind` and its colours:
+Metal steel-grey ingot `B8C6D4` · Energy yellow bolt `FFD23F` · Water blue droplet `4FB3FF` · Food green wheat
+`72D94A` · Research lavender flask `C29BFF` · Industry orange gear `FF8A3D` · Labor tan hard-hat worker `E8B57E` ·
+Storage brown crate `C79A5E` · Population rose two-people `FF9FC6` · PowerDraw amber plug `E9C13A` · research pools
+Physics blue atom `5AB4FF` · Society green book `5AD88C` · Engineering orange spanner `FFAA4D` (= `GameHUD.PoolHex`).
+- Drawn in code like PixelIcons: 16×16 character grids (`'#'` colour, `h` highlight, `l` pale, `s`/`d` shade, `w`
+  white, `g` grey), doubled to 32×32, plus an automatic 1px near-black outline so they read on any background.
+  Bilinear + mipmaps (they are shown at 12–26px). **To change an icon, edit its `…Rows` grid; to change a colour,
+  edit `colours` — never hard-code a resource colour elsewhere** (use `HexOf` / `ColorOf`).
+- API: `TextureOf(k)`, `SpriteOf(k)` (UI Image), `ColorOf(k)`, `HexOf(k)` ("RRGGBB"), `Label(k)`, `SpriteName(k)`,
+  `Tag(k)` (cached `<sprite name="metal">`), `Of(ResourceType)`, `Of(ResearchPool)`, `ForIndex(SurfaceIndexKind, out k)`
+  (Mineral→Metal, Water→Water, Fertile→Food, Geothermal/Wind/Solar→Energy). Readout helpers, icon FIRST then number:
+  `Price(m, e[, w])` "[metal]40 [energy]30", `Refund(m, e)` "[metal]+34 [energy]+26", `Gain(k, v)` (green +),
+  `Cost(k, v)` (red −), `Amount`, `Header(k, "METAL")`. They allocate: in a per-frame `LiveSet` binding inline
+  `{ResourceIcons.Tag(ResourceKind.Metal)}{m}` into the existing interpolation instead.
+- **Inline icons in text.** `UIFactory.Text` calls `ResourceIcons.Apply(t)`, which assigns a runtime
+  `TMP_SpriteAsset` (atlas of all icons, material on the `TextMeshPro/Sprite` shader — borrowed from the default
+  EmojiOne asset if `Shader.Find` misses in a build). So `<sprite name="energy">` works in every runtime text,
+  tooltips and button labels included; emoji still fall through to TMP Settings' default sprite asset. Sprites are
+  NOT tinted by `<color>` runs. The icon is sized to the current font's ascent (faceInfo left at pointSize 0), so it
+  follows `<size=…>`. Built against the TMP 3.2 / ugui 2.0 source: tables are filled while `material` is null and the
+  internal `m_Version` is set first (FromJsonOverwrite, reflection fallback) so TMP's legacy `UpgradeSpriteAsset`
+  (which would wipe the tables and NRE on the null `spriteInfoList`) can never run; unicode 0xFFFE = name-only.
+  If anything fails, `SpriteAsset` is null, a warning is logged once and tags show as text.
+- **Where they appear:** HUD status strip (icon + stock/cap + net; pool icons via `GameHUD.PoolTag`), HUD hover;
+  Planet View stats strip headers + hover; tray cards ("Cost [m]40 [e]30", "Gives [m]+1.6 [labor]+1 / Upkeep
+  [e]-0.4", per day); placement running total, confirm/demolish panels, demolish/undo refunds; build-hover yield
+  (`SurfaceBuildManager.PredictedYield`); building card (`BuildingGridPopup` Output/Upkeep); shipyard catalogue,
+  ship designer costs, refit/class costs (Inspector), terraform costs, compact body panel; research node prices,
+  queue button and cost line (pool icons); index buttons (a 13px "finds" badge + tooltip line) and the Survey tab's
+  index toggles.
+- **`ResourceMapMarkers`** (layer "ResourceMarkers" on the host map, above overlays/pieces/SurfaceFx, below the
+  building card, hover frame and markers): while an index overlay is on (`IndexToggles`) and its level-2 survey is
+  complete, the best ground gets that index's resource symbol — block-wise local maxima, best first, spaced across the
+  horizontal wrap, never the bottom quarter of the floor→best range, ≤40 icons shared between active indexes. Rebuilt
+  only when its key (world, surface, active indexes + completion, Dev Mode) changes (checked 4×/s); pooled Images in
+  normalised map space, sized ~1.5 cells clamped 14–26px, resized only when the map size changes. Not mirrored
+  across the wrap seam (deliberate).
+
 ### QueueDragHandle.cs
 The "≡" grip on a queue widget. Drag it to reorder the build/research queue; dragging the row body
 still scrolls the list. Reordering moves the MODEL then re-sorts existing rows by sibling index — it
@@ -973,11 +1045,14 @@ Drawing: overlays are ONE point-filtered texture the size of the grid (a texel p
 GameObject per tile — a 40×20 world is 800 cells. Structures and the ghost are a few quads on top.
 
 2026-12-09 surface visuals:
-- **Capital range overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layer "RangeOverlay" under the power
-  grid, mirrored across the seam): up automatically whenever the Build tab is, on a world with a seat (not in
-  Dev Mode). Light-grey wash over `CapitalRange.ZoneAt` Inside (fainter over Soft) and a 1-texel black line on
-  the edge of the buildable region, supersampled at `PowerSub`. Repainted only when `RangeKey` (buildings,
-  hard range, soft band) changes, checked twice a second. There is no manual toggle yet.
+- **City limits overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layers "RangeOverlay" (wash) and
+  "RangeEdge" (outline) under the power grid, both mirrored across the seam — `WrapMirror.range` / `rangeEdge`):
+  up automatically whenever the Build tab is, on a world with a seat (not in Dev Mode). Both textures sample
+  `CapitalRange.SignedDistance` per texel (`PowerSub` texels per tile, bilinear) so the union of circles is
+  anti-aliased: light-grey wash inside (fainter over the soft band), and a ~2-texel line on the buildable
+  boundary, white in the texture. `TickRangeEdge` pulses ONLY the edge RawImage's colour every frame (dark blue
+  #1E3A8A, alpha 0.6–1.0 x the fade-in, 1.6 s period); `SyncWrapMirrors` copies it. Repainted only when
+  `RangeKey` (`CapitalRange.LimitsSignature` + soft band) changes, checked twice a second. No manual toggle yet.
 - **Selection glow** (`AddSelectionGlow` / `BuildSelectionGlow`, replaced the pulsing ring): a bilinear texture
   over the footprint's box + 1 tile, yellow at the polyomino's edge fading out over `SelGlowReach` (0.8 tile),
   plus a thin inner rim; cached per selection (`markerGlowKey`) so zoom rebuilds reuse it; `AnimateMarker`
@@ -1116,11 +1191,11 @@ they cost nothing to save and survive a reload untouched (the same guarantee ter
   other card, `CanPlaceType` refuses it; upgrading the Colony Ship Base (now an **Upgrade to** button in the
   Infrastructure list, `HasUpgrade`/`CanUpgrade`/`Upgrade`) swaps the tray. Existing habitats keep working.
 - **New cities** (2026-12-09): `Town` is placeable (Fixed 2x2, Civil, 320/220) on a world that `HasCity` (capitol,
-  City Center or grown City), even outside capital range. A tray-built Town is `PlacedBuilding.founded` (set in
-  `SurfaceBuildQueue.Complete`): a small seat anchoring `townRange` (3), lighting it, never promoted by CityGrowth,
+  City Center or grown City), even outside the city limits. A tray-built Town is `PlacedBuilding.founded` (set in
+  `SurfaceBuildQueue.Complete`): a small seat whose city limits are `townRange` (3), never promoted by CityGrowth,
   and upgradable to a **City Center** once `b.population >= townUpgradePop` (40 units). Grown towns (founded=false,
   every old save) behave as before. `CityCenter` (Fixed 2x2, `SO_CITYCENTER` "Urban Charters", 600/450) ≈ 85-90% of a
-  capitol, anchors the full hard range (`CapitalRange.AnchorRange`/`IsCitySeat`; `IsSeat` still means THE seat).
+  capitol, carries the full city limits (`CapitalRange.AnchorRange`/`IsCitySeat`; `IsSeat` still means THE seat).
 - Painted buildings count per tile where something counts "structures": `ColonyFacilities.Units` (TotalStructures,
   HousingSources), `Carrying.CityCap` scales painted housing by `SizeMult`.
 - `allowMultiple` — opts out of `OneOfEachPerWorld`. Power infrastructure only: a grid you may build one
@@ -1136,8 +1211,16 @@ listed as such. A grid = a connected component of energised buildings (every one
   then union-find. The topology is cached per world and rebuilt only when the buildings' structural
   signature changes (records, types, tiers, cells) or `Invalidate()` is called; the numbers (generation,
   draw, served) are refreshed once a frame without allocating. Every mutation still calls `Invalidate()`.
-- **Draw scales with size**: `DrawOf(p)` = powerDraw × LevelMult × `BuildScaling.CostMultiplier(tiles)` for
-  a drawn footprint. Per-tile draws were cut to match (Mine 0.4, Farm 0.15, Factory 0.8, Refinery 0.6, Lab
+- **City limits ARE the seats' reach (merged with the build range 2026-12-09).** A seat (capitol / colony base),
+  City Center, founded Town, grown City/Town and Logistics Hub light exactly their `CapitalRange` circle
+  (`AddReach` → `CapitalRange.CircleOf` / `AddCircleCells`), so the build boundary and the power boundary are one
+  line. The Logistics Hub is a **substation**: `IsRelay` (with the Power Node) — it projects its circle once
+  energised. Power Nodes are unchanged (exempt from the build gate, 7-tile relay disc): they link separate cities'
+  grids and reach off-limits outposts. `ReachOf` returns the circle's radius for those classes.
+- **Draw scales with size, and with distance**: `DrawOf(p)` (base) = powerDraw × LevelMult ×
+  `BuildScaling.CostMultiplier(tiles)` for a drawn footprint; **`DrawOf(b, p)`** = that × (1 +
+  `CapitalRange.TransmissionLoss`) is THE draw — the grid's demand/Allocate, `WorldEconomy`, the building popup.
+  `DrawFor(b, info, cells, tiles, drawn)` is the placement version (`ProspectText` quotes it). Per-tile draws were cut to match (Mine 0.4, Farm 0.15, Factory 0.8, Refinery 0.6, Lab
   0.5, Centre 1.0; Shipyard 1.5 and Spaceport 1.5 are whole fixed structures).
 - **Shortfall is shared NEAREST FIRST** (`Allocate`): hop-0 consumers are served in full before hop 1 gets
   anything, and so on — a short grid browns out from the ends of its chains. `ServedOf(b, p)` is a
@@ -1280,7 +1363,7 @@ and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tu
 `DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
 `persistentDataPath/design-balance.json`. `balanceVersion` (const `DesignBalance.Version`, 1): a saved sandbox file
 older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap).
-Capital range/soft band/cap, town range/upgrade pop, storage, sharing, roads, research focus, fleet
+City limits (capital range)/cap/soft band, transmission loss (start, max, cut per tech), town range/upgrade pop, storage, sharing, roads, research focus, fleet
 logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
 supportTech, unlockTech, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
 is unused since the freeform designer), `modelType` = the existing UnitType drawn for it), ship mass numbers
@@ -1299,7 +1382,7 @@ table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinal
   FleetLogisticsLevel`. **Don't use `Tech.With` on new nodes** — it rewrites every effect field and the unlock note.
 - Hidden techs: `TechManager.IsVisible`, `CheckReveals` (CoreSystemsTicker, 4×/s), `Reveal`, `AddInsight` (debris;
   reaching 1 researches it), `Grant` (starting list), saved revealed/insight.
-- `TechContent.AddTo` — the outline's tree: Society (roads, storage, Civic Planning I–IV = +1 capital range each, hubs,
+- `TechContent.AddTo` — the outline's tree: Society (roads, storage, Power Transmission I–IV (ids SO_CIVIC1-4, once Civic Planning) = +1 city limits and −20% transmission loss each, hubs,
   Logistics Networks I–III, cargo, trade, Planetary Administration), Engineering (hulls corvette→titan, Fleet Logistics
   I–III, kinetic/explosive weapons, hangars, planetcracker, bombard, flak/PDC, armour line, bays, deep core mining,
   Orbital Foundry), Physics (Sensors I–IV, Deep Space Array, four FTL types, lasers/ion, shields, tracking PD, thruster
@@ -1402,12 +1485,24 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   are met and it costs ≤ 1.5x, else ≤ 75% insight); `HullTechFor` gates the catalogue warships (Fighter Mk II/III too)
   in `UnitManager.CanBuildShip`. `TechManager.AddInsight` stops at 90% while requirements are unmet.
 
-### Surface: capital range, cities, roads, toolbox
-- **CapitalRange** — hard range from the seat (6 + Civic Planning I–IV + 3 with an Administration, clamped to
-  `capitalRangeCap` 10), City Centers (same hard range) and founded Towns (`townRange` 3) anchor their own; extenders
-  (Logistics Hub 3, grown City 2, grown Town 1); soft band (`softBand`, 0 by default since 2026-12-09) at `softOutputMult`. Gate in `SurfaceBuildManager.CellBuildable`; output in
-  `SurfaceOutput.Run/Energy`. Exempt: seat, settlements, roads, power nodes. The capitol and colony base now light
-  `capitalPowerRange` (6) tiles.
+### Surface: city limits (capital range + power reach), cities, roads, toolbox
+- **CapitalRange = CITY LIMITS = POWER REACH** (build range and power grid merged 2026-12-09). Each seat carries a
+  **Euclidean circle**: radius = range + half the footprint box, from the box's centre; a cell is inside when its
+  centre is (longitude wraps). Ranges: seat and City Center `HardRange` (6 + Power Transmission I–IV + 3 with an
+  Administration, clamped to `capitalRangeCap` 10); founded Town `townRange` 3; substations Logistics Hub
+  `extenderRange` 3, grown City 2, grown Town 2 (was build 1 / power 2). Buildable = union of circles (+ `softBand`,
+  0 by default, output `softOutputMult` there only while a soft band exists). The SAME circles are lit by the grid
+  (PowerGrid). Circles are cached per world against `Signature` (anchor buildings, ranges, map width; `Invalidate`
+  via `PowerGrid.Invalidate`), each building's fit (`FitOf`: nearest-tile excess and distance/radius) against the same.
+  **Transmission loss** (why the limit exists): extra draw = `transmissionLossMax` (0.5) × smoothstep from
+  `transmissionLossStart` (0.5 of the radius) to the edge × `LossScale` (1 − 0.2 per Power Transmission tech);
+  measured to the best circle (so a Logistics Hub makes its ground cheap again); buildings outside every circle
+  pay the full edge loss. `TransmissionLoss(b, p)`, `TransmissionLossAt(b, cells)`; placement hover line via
+  `PlanetViewWindow.RangeNote` ("Transmission loss +18% power upkeep here"). Techs SO_CIVIC1..4 are now named
+  **Power Transmission I–IV** (ids unchanged; `TechEffects.CivicTechs`, `FactionResearch.CivicPlanning` for rivals).
+  Gate in `SurfaceBuildManager.CellBuildable` (rival AI too, via FindSpot/ForcePlace). Exempt: seat, settlements,
+  City Center/Town founders, roads, power nodes. Old saves: buildings now outside a circle stay and keep their
+  output; nothing new may be built there.
 - **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (a Planet Capitol's base is
   5k, district storage on top), road networks (union-find over Road cells), no road storage sharing (a world
   pools its cities; the share % is for trade partners, `ReachableShare`), specialisation bonus, road build speed (`Industry.SpeedMult`).

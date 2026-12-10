@@ -42,7 +42,7 @@ public partial class InspectorWindow
             // research and metal the world was not making and missed every lab it was.
             var k = WorldEconomy.Of(b);
             float research = k.research * TechEffects.ResearchRateMult;
-            return $"<color=#9FB4C8>Per day:</color>  {k.metal:0.0} metal · {k.EnergyNet:0.0} net energy · {k.water:0.0} water · {research:0.0} research\n" +
+            return $"<color=#9FB4C8>Per day:</color>  {ResourceIcons.Tag(ResourceKind.Metal)}{k.metal:0.0} · {ResourceIcons.Tag(ResourceKind.Energy)}{k.EnergyNet:0.0} net · {ResourceIcons.Tag(ResourceKind.Water)}{k.water:0.0} · {ResourceIcons.Tag(ResourceKind.Research)}{research:0.0}\n" +
                    "<color=#9FB4C8>From the structures on the surface — see the Planet View for each one.</color>";
         });
 
@@ -202,7 +202,7 @@ public partial class InspectorWindow
                 int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
                 bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
                 string hex = ColorUtility.ToHtmlStringRGB(afford ? UITheme.SubText : UITheme.Bad);
-                return $"<color=#{hex}>{m} metal · {e} energy</color>   <color=#8FD0FF>{info.buildPower} build power</color>   " +
+                return $"<color=#{hex}>{ResourceIcons.Tag(ResourceKind.Metal)}{m} {ResourceIcons.Tag(ResourceKind.Energy)}{e}</color>   <color=#8FD0FF>{info.buildPower} build power</color>   " +
                        $"<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
             });
 
@@ -522,7 +522,7 @@ public partial class InspectorWindow
             string growth = info.popGrowthPerSec > 0f ? $"{info.popGrowthPerSec:0.0} population growth per day\n" : "";
             return growth +
                    "<color=#9FB4C8>Resources and research come from the structures on the surface. This world makes:</color>\n" +
-                   $"{k.metal:0.0} metal · {k.water:0.0} water · {k.research * TechEffects.ResearchRateMult:0.0} research per day";
+                   $"{ResourceIcons.Tag(ResourceKind.Metal)}{k.metal:0.0} · {ResourceIcons.Tag(ResourceKind.Water)}{k.water:0.0} · {ResourceIcons.Tag(ResourceKind.Research)}{k.research * TechEffects.ResearchRateMult:0.0} per day";
         });
     }
 }

@@ -25,7 +25,7 @@ public enum SurfaceBuildingType
     // Appended, like everything else here, for the same reason.
     ResearchCenter,
     // 2026-12-08 core-systems outline. Road is painted from the toolbox only (toolboxOnly); the Storage
-    // Facility is the 1x1 storage tile; the Logistics Hub extends capital range; the Deep Core Mine
+    // Facility is the 1x1 storage tile; the Logistics Hub extends the city limits; the Deep Core Mine
     // harvests World Material; the last three are the limited (one per empire) high-tier buildings.
     Road, StorageFacility, LogisticsHub, DeepCoreMine, PlanetaryAdministration, OrbitalFoundry, DeepSpaceArray,
     // 2026-12-09: the specialised research buildings, one per research field (see researchMix).
@@ -570,7 +570,7 @@ public static class SurfaceBuildingDatabase
         // ever, so every saved town loads unchanged.
         var town = new SurfaceBuildingInfo(SurfaceBuildingType.Town, SurfaceBuildingCategory.Civil,
             "Town",
-            $"The start of a new city. Needs a Planet Capitol, City Center or City already on this world, and may be founded anywhere on it — even outside capital range. Anchors its own build range of {DesignBalance.Current.townRange} tiles and lights it, stores and grows a little. Upgrade it into a City Center once the world reaches {Population.Short(DesignBalance.Current.townUpgradePop)} people. (Towns that grew from settlements house people and help a little, but found nothing.)",
+            $"The start of a new city. Needs a Planet Capitol, City Center or City already on this world, and may be founded anywhere on it — even outside the city limits. Carries its own city limits of {DesignBalance.Current.townRange} tiles (power reach and room to build), stores and grows a little. Upgrade it into a City Center once the world reaches {Population.Short(DesignBalance.Current.townUpgradePop)} people. (Towns that grew from settlements house people and help a little, but found nothing.)",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 320, 220, 40f, new Color(0.74f, 0.78f, 0.90f));
         town.popGrowthPerSec = 0.7f;
         town.metalPerSec = 0.15f;
@@ -719,9 +719,10 @@ public static class SurfaceBuildingDatabase
         // inside the old radius — a trap laid for the player by their own progress.
         //
         // 2026-12-08: THE CORE-SYSTEMS OUTLINE REVERSES THIS. "Capitals define a build radius and power
-        // supply range" — the capital now lights its whole hard build range (PowerGrid.ReachOf reads
-        // CapitalRange.HardRange live, so Civic Planning and the sandbox move it; this powerRange is only
-        // the value for anything that asks the database directly). What keeps plants worth building is OUTPUT: the capitol still makes only 0.8-1.2/s,
+        // supply range" — and since 2026-12-09 the two are ONE circle, the city limits: the capital lights
+        // exactly the ground that may be built on (PowerGrid.AddReach -> CapitalRange.CircleOf, live, so
+        // Power Transmission research and the sandbox move it; this powerRange is only the value for anything
+        // that asks the database directly, e.g. an unbuilt ghost's preview). What keeps plants worth building is OUTPUT: the capitol still makes only 0.8-1.2/s,
         // so it lights the ground and a real plant is still what feeds an industrial district. Both seats
         // still match, for the reason above.
         Reactor(SurfaceBuildingType.ColonyShipBase, 0.8f, DesignBalance.Current.capitalPowerRange);
@@ -731,8 +732,8 @@ public static class SurfaceBuildingDatabase
         // grid whether you planned one or not — and that grid is usually the one you end up hanging
         // your industry off.
         Project(SurfaceBuildingType.City, 1.5f);
-        // A town carries a small plant too (2026-12-09). A FOUNDED town lights its whole anchor range, like
-        // a seat (PowerGrid.ReachOf); this 2 tiles is what a grown one lights.
+        // A town carries a small plant too (2026-12-09). A FOUNDED town lights its own city limits
+        // (townRange), a grown one a 2-tile substation circle (CapitalRange) — this 2 is the database value.
         Reactor(SurfaceBuildingType.Town, 0.4f, 2f);
         // The Spaceport no longer projects: it is a consumer, not a supply (2026-10-09).
 
@@ -893,7 +894,7 @@ public static class SurfaceBuildingDatabase
         var bal = DesignBalance.Current;
 
         var road = new SurfaceBuildingInfo(SurfaceBuildingType.Road, SurfaceBuildingCategory.Civil, "Road",
-            "Graded road. Construction vehicles haul materials four times faster along it. Cities joined by an unbroken road build faster and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside capital range too.",
+            "Graded road. Construction vehicles haul materials four times faster along it. Cities joined by an unbroken road build faster and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside the city limits too.",
             S(0, 0), SurfaceIndexKind.None, 2, 0, 1.5f, new Color(0.55f, 0.52f, 0.46f));
         road.requiredTech = "SO_ROADS"; road.toolboxOnly = true; road.baseHealth = 40;
         _all[(int)SurfaceBuildingType.Road] = road;
@@ -905,9 +906,10 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.StorageFacility] = store;
 
         var hub = new SurfaceBuildingInfo(SurfaceBuildingType.LogisticsHub, SurfaceBuildingCategory.Civil, "Logistics Hub",
-            $"A depot with its own crews. Building may reach {bal.extenderRange} tiles out from it, as it does from the capital — the way to grow past capital range. Must itself be inside range.",
+            $"A substation and depot with its own crews. Carries the city limits {bal.extenderRange} tiles out from it — power reaches that far, so building may too, and power near it is cheap again. The way to grow past the capitol's reach. Must itself be inside the limits.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 90, 40, 14f, new Color(0.80f, 0.70f, 0.40f));
-        hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.storageCapacity = 500f; hub.aquaticWater = true;
+        hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.powerRange = bal.extenderRange;   // a substation (PowerGrid.IsRelay)
+        hub.storageCapacity = 500f; hub.aquaticWater = true;
         _all[(int)SurfaceBuildingType.LogisticsHub] = hub;
 
         var core = new SurfaceBuildingInfo(SurfaceBuildingType.DeepCoreMine, SurfaceBuildingCategory.Industry, "Deep Core Mine",
@@ -917,7 +919,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.DeepCoreMine] = core;
 
         var admin = new SurfaceBuildingInfo(SurfaceBuildingType.PlanetaryAdministration, SurfaceBuildingCategory.Civil, "Planetary Administration",
-            "A seat of government for the whole world. +3 capital range on this world. Limited: one per empire — and a target worth defending.",
+            "A seat of government for the whole world. +3 tiles of city limits (power reach) on this world. Limited: one per empire — and a target worth defending.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 400, 260, 60f, new Color(0.95f, 0.85f, 0.55f));
         admin.requiredTech = "SO_ADMIN"; admin.powerDraw = 1.0f; admin.empireUnique = true; admin.aquaticWater = true;
         _all[(int)SurfaceBuildingType.PlanetaryAdministration] = admin;
@@ -1000,7 +1002,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.CityBlock] = block;
 
         var centre = new SurfaceBuildingInfo(SurfaceBuildingType.CityCenter, SurfaceBuildingCategory.Civil, "City Center",
-            "The hall and services of a new city: nearly a Planet Capitol. Anchors the full capital build range around itself — even founded outside the capital's range — lights that ground, stores and grows. Needs a Planet Capitol (or another city) already on this world. A founded Town upgrades into one.",
+            "The hall and services of a new city: nearly a Planet Capitol. Carries the full city limits around itself — power reach and room to build, even founded outside the capitol's — stores and grows. Needs a Planet Capitol (or another city) already on this world. A founded Town upgrades into one.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 600, 450, 70f, new Color(0.92f, 0.82f, 0.52f));
         centre.popGrowthPerSec = 1.2f;      // capitol 1.4
         centre.storageCapacity = 1050f;     // capitol 1200
@@ -1009,7 +1011,7 @@ public static class SurfaceBuildingDatabase
         centre.aquaticWater = true;
         centre.baseHealth = 140;
         _all[(int)SurfaceBuildingType.CityCenter] = centre;
-        // Generates like the seats (capitol 1.2/s), and lights its anchor range (PowerGrid.ReachOf); this
+        // Generates like the seats (capitol 1.2/s), and lights its city limits (CapitalRange.CircleOf); this
         // powerRange is only for anything that asks the database directly.
         Reactor(SurfaceBuildingType.CityCenter, 1.05f, bal.capitalPowerRange);
 

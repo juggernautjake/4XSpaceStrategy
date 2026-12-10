@@ -7,7 +7,7 @@ using TMPro;
 // SANDBOX / CREATIVE MODE (2026-12-08 outline §10) — Dev Mode only
 //
 // Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B. Four sections:
-//   BALANCE  — live sliders over DesignBalance: capital range and soft band, storage, sharing, roads,
+//   BALANCE  — live sliders over DesignBalance: city limits, transmission loss and soft band, storage, sharing, roads,
 //              fleet logistics, planet HP, sensors, debris; a hull's size range and interior space;
 //              a role's bonuses. Save writes persistentDataPath/design-balance.json (read on every start),
 //              Reset deletes it. Edits apply immediately to everything that reads DesignBalance.
@@ -80,13 +80,16 @@ public class SandboxWindow : MonoBehaviour
         statusText = UIFactory.WrapText(list, "", UITheme.SmallSize, UITheme.Good);
 
         Section("BALANCE");
-        Int("Capital hard range (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
-        Int("Capital range cap (tiles)", d.capitalRangeCap, 2, 30, v => d.capitalRangeCap = v);
+        Int("City limits / power reach (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
+        Int("City limits cap (tiles)", d.capitalRangeCap, 2, 30, v => d.capitalRangeCap = v);
         Int("Soft band past it (tiles)", d.softBand, 0, 6, v => d.softBand = v);
-        Int("Founded Town range (tiles)", d.townRange, 1, 10, v => d.townRange = v);
+        Int("Founded Town city limits (tiles)", d.townRange, 1, 10, v => d.townRange = v);
+        Float("Transmission loss starts at (of radius)", d.transmissionLossStart, 0f, 0.95f, v => d.transmissionLossStart = v, "F2");
+        Float("Transmission loss at the edge", d.transmissionLossMax, 0f, 2f, v => d.transmissionLossMax = v, "F2");
+        Float("Loss cut per Power Transmission tech", d.transmissionLossCutPerTech, 0f, 0.5f, v => d.transmissionLossCutPerTech = v, "F2");
         Int("Town -> City Center pop (units)", d.townUpgradePop, 1, 400, v => d.townUpgradePop = v);
         Float("Soft band output", d.softOutputMult, 0.2f, 1f, v => d.softOutputMult = v);
-        Int("Logistics Hub range", d.extenderRange, 1, 10, v => d.extenderRange = v);
+        Int("Logistics Hub reach (tiles)", d.extenderRange, 1, 10, v => d.extenderRange = v);
         Float("Capital minimum storage", d.capitalMinStorage, 1000f, 20000f, v => d.capitalMinStorage = v, "F0");
         Float("Storage Facility storage", d.storageFacilityStorage, 100f, 5000f, v => d.storageFacilityStorage = v, "F0");
         Float("Road-connected share", d.shareBase, 0f, 0.5f, v => d.shareBase = v, "F2");

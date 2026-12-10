@@ -115,7 +115,10 @@ public class SimpleAudio : MonoBehaviour
         // voices glide between chords. Keeping both would just muddy the bed with a second, static
         // chord that never moves — and the whole point is that the harmony breathes.
         AmbientDrone.Create();
+        // The songs: a procedural band on its own source, with its own volume/mute (MusicDirector).
+        MusicDirector.Create();
 
+        LoadVolumes();
         ApplyVolume();
         ambientTimer = Random.Range(5f, 9f);
     }
@@ -262,12 +265,49 @@ public class SimpleAudio : MonoBehaviour
     // Master scales everything (via AudioListener). Effects scales the clean UI/selection/alert
     // one-shots. Hum scales the deep constant drone; Ambient scales the occasional chirps/chatter —
     // two separate knobs so you can turn the hum up and the random noises down. Mute overrides all.
-    public void SetVolume(float v) { MasterVolume = Mathf.Clamp01(v); ApplyVolume(); }
-    public void SetEffectsVolume(float v) { EffectsVolume = Mathf.Clamp01(v); ApplyVolume(); }
-    public void SetHumVolume(float v) { HumVolume = Mathf.Clamp01(v); ApplyVolume(); }
-    public void SetAmbientVolume(float v) { AmbientVolume = Mathf.Clamp01(v); ApplyVolume(); }
-    public void ToggleMute() { Muted = !Muted; ApplyVolume(); }
-    public void SetMuted(bool m) { Muted = m; ApplyVolume(); }
+    public void SetVolume(float v) { MasterVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
+    public void SetEffectsVolume(float v) { EffectsVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
+    public void SetHumVolume(float v) { HumVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
+    public void SetAmbientVolume(float v) { AmbientVolume = Mathf.Clamp01(v); ApplyVolume(); SaveVolumes(); }
+    public void ToggleMute() { Muted = !Muted; ApplyVolume(); SaveVolumes(); FlushPrefs(); }
+    public void SetMuted(bool m) { Muted = m; ApplyVolume(); SaveVolumes(); FlushPrefs(); }
+
+    // ---- Persistence (PlayerPrefs) ----
+    // Sliders call these every drag frame, so they only SET the keys; the disk write happens on a
+    // mute change and on quit (Unity also flushes PlayerPrefs itself when the app exits).
+    const string MasterKey = "audio.master", EffectsKey = "audio.effects", HumKey = "audio.hum",
+                 AmbientKey = "audio.ambient", MutedKey = "audio.muted";
+
+    void LoadVolumes()
+    {
+        try
+        {
+            MasterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(MasterKey, MasterVolume));
+            EffectsVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(EffectsKey, EffectsVolume));
+            HumVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(HumKey, HumVolume));
+            AmbientVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(AmbientKey, AmbientVolume));
+            Muted = PlayerPrefs.GetInt(MutedKey, Muted ? 1 : 0) != 0;
+        }
+        catch { }
+    }
+
+    void SaveVolumes()
+    {
+        try
+        {
+            PlayerPrefs.SetFloat(MasterKey, MasterVolume);
+            PlayerPrefs.SetFloat(EffectsKey, EffectsVolume);
+            PlayerPrefs.SetFloat(HumKey, HumVolume);
+            PlayerPrefs.SetFloat(AmbientKey, AmbientVolume);
+            PlayerPrefs.SetInt(MutedKey, Muted ? 1 : 0);
+        }
+        catch { }
+    }
+
+    static void FlushPrefs() { try { PlayerPrefs.Save(); } catch { } }
+
+    void OnApplicationQuit() { FlushPrefs(); }
+
     void ApplyVolume()
     {
         AudioListener.volume = Muted ? 0f : MasterVolume;

@@ -8,8 +8,10 @@ public class SettingsWindow : MonoBehaviour
     public static SettingsWindow Instance;
 
     GameObject root;
-    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT;
-    Slider volS, effS, humS, ambS, rS, gS, bS;
+    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT;
+    Slider volS, effS, humS, ambS, musicS, rS, gS, bS;
+    TMPro.TMP_Text nowPlayingT;
+    string shownTrack;
     Image swatch;
     bool suppress;
 
@@ -38,6 +40,12 @@ public class SettingsWindow : MonoBehaviour
         humS = UIFactory.LabeledSlider(col, "Deep Hum (constant drone)", 0f, 1f, 1.0f, v => { if (!suppress) SimpleAudio.Instance?.SetHumVolume(v); }, "F2");
         BuildDroneStyleButtons(col);
         ambS = UIFactory.LabeledSlider(col, "Ambient Chirps & Space Noises", 0f, 1f, 0.6f, v => { if (!suppress) SimpleAudio.Instance?.SetAmbientVolume(v); }, "F2");
+
+        // The songs (MusicDirector): their own knob and mute, persisted. Master mute still silences them.
+        musicS = UIFactory.LabeledSlider(col, "Music", 0f, 1f, MusicDirector.Volume, v => { if (!suppress) MusicDirector.SetVolume(v); }, "F2");
+        musicMuteT = UIFactory.Toggle(col, "Mute music", MusicDirector.Muted, on => { if (!suppress) MusicDirector.SetMuted(on); });
+        nowPlayingT = UIFactory.Label(col, "", UITheme.SmallSize, UITheme.SubText, 18);
+        UIFactory.Button(col, "Next track", () => MusicDirector.Skip(), 26);
 
         UIFactory.Label(col, "BACKGROUND / VIEW", UITheme.SmallSize, UITheme.Accent, 18);
         spaceT = UIFactory.Toggle(col, "Show space background", true, on => { if (!suppress) SpaceBackground.Instance?.SetEnabled(on); });
@@ -132,6 +140,22 @@ public class SettingsWindow : MonoBehaviour
             droneBlurb.text = $"<size=10><color=#7C8CA0>{DroneTuning.Blurb(cur)}</color></size>";
     }
 
+    // The track name changes on its own while the window is open; refresh it only when it does
+    // (NowPlaying hands back constant strings, so the comparison is a reference check, no allocation).
+    void Update()
+    {
+        if (root != null && root.activeSelf && Time.frameCount % 15 == 0) RefreshNowPlaying();
+    }
+
+    void RefreshNowPlaying()
+    {
+        if (nowPlayingT == null) return;
+        string track = MusicDirector.NowPlaying;
+        if ((object)track == (object)shownTrack) return;
+        shownTrack = track;
+        nowPlayingT.text = "<size=10><color=#7C8CA0>Now playing: " + track + "</color></size>";
+    }
+
     void ApplyColor()
     {
         if (suppress) return;
@@ -162,6 +186,10 @@ public class SettingsWindow : MonoBehaviour
         suppress = true;
         var a = SimpleAudio.Instance;
         if (a != null) { muteT.isOn = a.Muted; volS.value = a.MasterVolume; effS.value = a.EffectsVolume; humS.value = a.HumVolume; ambS.value = a.AmbientVolume; }
+        if (musicS != null) musicS.value = MusicDirector.Volume;
+        if (musicMuteT != null) musicMuteT.isOn = MusicDirector.Muted;
+        shownTrack = null;
+        RefreshNowPlaying();
         SyncDroneStyle();
         // Loading a save can change this underneath us, so re-read rather than trusting the widget.
         if (cityGrowthT != null) cityGrowthT.isOn = GameConfig.OrganicCityGrowth;

@@ -313,6 +313,23 @@ public class IndexIconBar : MonoBehaviour
             // index's colour at least says which button it is.
             if (icon.texture == null) icon.color = SurfaceIndex.Outline(kind);
 
+            // WHAT IT FINDS (2026-12-09): the resource this index yields, as its ResourceIcons symbol in the
+            // bottom-right corner — the same ingot / bolt / droplet / wheat as the stats strip, the tray
+            // cards and the markers this overlay drops on the map (ResourceMapMarkers).
+            if (ResourceIcons.ForIndex(kind, out var yields))
+            {
+                var badgeGO = UIFactory.NewUI(cell, "Yields");
+                var badge = badgeGO.AddComponent<Image>();
+                badge.sprite = ResourceIcons.SpriteOf(yields);
+                badge.preserveAspect = true;
+                badge.raycastTarget = false;
+                var brt = badge.rectTransform;
+                brt.anchorMin = brt.anchorMax = new Vector2(1f, 0f);
+                brt.pivot = new Vector2(1f, 0f);
+                brt.sizeDelta = new Vector2(13f, 13f);
+                brt.anchoredPosition = new Vector2(3f, -3f);
+            }
+
             var btn = cell.gameObject.AddComponent<Button>();
             btn.targetGraphic = plate;
             var captured = kind;
@@ -377,7 +394,10 @@ public class IndexIconBar : MonoBehaviour
         var r = Survey.RevealOf(body, k);
         string prog = r.complete ? ""
                     : $"\n<color=#8FA3B5>Survey pass {r.pass + 1} of {Survey.Bands}</color>";
-        return $"<b>{SurfaceIndex.Name(k)}</b>\n{SurfaceIndex.Why(k)}{prog}";
+        string finds = ResourceIcons.ForIndex(k, out var yieldKind)
+            ? $"\n<color=#9FB4C8>Finds</color> {ResourceIcons.Tag(yieldKind)} <color=#{ResourceIcons.HexOf(yieldKind)}>{ResourceIcons.Label(yieldKind)}</color> <color=#9FB4C8>— the best ground is marked on the map with this symbol</color>"
+            : "";
+        return $"<b>{SurfaceIndex.Name(k)}</b>\n{SurfaceIndex.Why(k)}{finds}{prog}";
     }
 
     // ---- Hover mask ------------------------------------------------------------------------------

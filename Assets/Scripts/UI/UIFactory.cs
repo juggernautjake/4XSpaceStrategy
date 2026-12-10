@@ -182,6 +182,8 @@ public static class UIFactory
         t.alignment = align;
         t.richText = true;
         t.raycastTarget = false;
+        // Inline resource symbols: `<sprite name="metal">` (ResourceIcons.Tag) works in every runtime text.
+        ResourceIcons.Apply(t);
         return t;
     }
 

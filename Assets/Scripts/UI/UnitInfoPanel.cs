@@ -261,8 +261,8 @@ public class UnitInfoPanel : MonoBehaviour
     {
         var parts = new List<string>();
         if (i.researchAura > 0f) parts.Add($"+{i.researchAura:0.#} research/s");
-        if (i.supplyBonus > 0f) parts.Add($"+{i.supplyBonus:0.#} metal & energy/s");
-        if (i.mineBonus > 0f) parts.Add($"+{i.mineBonus:0.#} metal/s mining");
+        if (i.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{i.supplyBonus:0.#}/s supply");
+        if (i.mineBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{i.mineBonus:0.#}/s mining");
         if (i.terraformAura > 0f) parts.Add($"+{i.terraformAura:0.#}× terraform speed at its world");
         if (i.relayBoost > 0f) parts.Add($"+{i.relayBoost * 100f:0}% fleet range & speed");
         return string.Join("   ", parts);

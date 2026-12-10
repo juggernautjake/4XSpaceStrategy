@@ -266,8 +266,9 @@ public partial class InspectorWindow
             var cities = Card(p);
             Header(cities, "Cities, storage and roads");
             var ct = UIFactory.WrapText(cities, "", UITheme.SmallSize, UITheme.Text);
-            live.Text(ct, () => CityLogistics.Readout(b) + $"\n<color=#9FB4C8>Capital range {CapitalRange.HardRange(b)} tiles" +
-                (DesignBalance.Current.softBand > 0 ? $" (+{DesignBalance.Current.softBand} at reduced output)" : "") + ".</color>");
+            live.Text(ct, () => CityLogistics.Readout(b) + $"\n<color=#9FB4C8>City limits (power reach) {CapitalRange.HardRange(b)} tiles" +
+                (DesignBalance.Current.softBand > 0 ? $" (+{DesignBalance.Current.softBand} at reduced output)" : "") +
+                $"; power costs up to +{DesignBalance.Current.transmissionLossMax * CapitalRange.LossScale(b) * 100f:0}% more near the edge.</color>");
         }
 
         // SURVEY STATUS, both levels — the same line and numbers as the Planet View's Survey card

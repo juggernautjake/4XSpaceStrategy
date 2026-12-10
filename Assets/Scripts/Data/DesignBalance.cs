@@ -74,12 +74,14 @@ public class DesignBalanceData
     //   1 (2026-12-09): capital range 6 + 2 soft band -> 6 total (softBand 0), capitalRangeCap 10.
     public int balanceVersion = DesignBalance.Version;
 
-    // ---- Capital range (outline §2) --------------------------------------------------------------
+    // ---- City limits / power reach (outline §2; build range and power grid merged 2026-12-09) ---------
     // 2026-12-09: "shrink it to 6 grid lengths out from the sides ... hard cap 10 for range after tech
-    // upgrades". 6 is now the WHOLE reach by default (no soft band); Civic Planning I-IV add +1 each and the
-    // Planetary Administration +3, but a seat never reaches past capitalRangeCap.
-    public int capitalRange = 6;            // hard range in tiles, Chebyshev distance from the capitol
-    public int capitalRangePerTech = 1;     // each Civic Planning tech
+    // upgrades". 6 is now the WHOLE reach by default (no soft band); Power Transmission I-IV (ids SO_CIVIC1-4,
+    // once "Civic Planning") add +1 each and the Planetary Administration +3, but a seat never reaches past
+    // capitalRangeCap. Since the merge the reach is a CIRCLE (CapitalRange): radius = range + half the
+    // seat's footprint, from the footprint's centre — and it is also where the city's grid lights the ground.
+    public int capitalRange = 6;            // city limits in tiles past the seat's footprint (Euclidean circle)
+    public int capitalRangePerTech = 1;     // each Power Transmission tech
     public int capitalRangeCap = 10;        // the most a seat's hard range can ever be, techs and Administration included
     public int softBand = 0;                // tiles past the hard range that are allowed, at a price (kept tunable; 0 = off)
     public float softCostMult = 1.35f;      // build cost inside the soft band
@@ -90,6 +92,12 @@ public class DesignBalanceData
     // Center (placed, or a Town upgraded) reaches the normal hard range. Population is in UNITS (100,000).
     public int townRange = 3;               // a founded Town's own hard build range
     public int townUpgradePop = 40;         // world population (units) before a Town may become a City Center
+    // Transmission loss (2026-12-09): WHY the limits are where they are. A consumer's power draw is x1
+    // within transmissionLossStart of its serving circle's radius, rising smoothly to x(1 + transmissionLossMax)
+    // at the edge; each Power Transmission tech removes transmissionLossCutPerTech of what is left of it.
+    public float transmissionLossStart = 0.5f;      // fraction of the radius before power gets dearer
+    public float transmissionLossMax = 0.5f;        // extra draw at the very edge (+50%)
+    public float transmissionLossCutPerTech = 0.2f; // each Power Transmission tech: -20% of the loss
 
     // ---- Storage and Labor (outline §2, §7) -----------------------------------------------------
     public float capitalMinStorage = 5000f;

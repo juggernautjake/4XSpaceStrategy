@@ -56,7 +56,7 @@ public partial class InspectorWindow
                         UnitManager.RefitPrice(u, dd, out int cm, out int ce);
                         bool ok = um.CanRefit(u, dd, out string why);
                         string label = dd.name == u.designName ? $"Refit to latest {dd.name}" : $"Refit to {dd.name}";
-                        return (ok, ok ? $"{label}  ({cm} metal, {ce} energy)" : $"{label} — {why}");
+                        return (ok, ok ? $"{label}  ({ResourceIcons.Tag(ResourceKind.Metal)}{cm} {ResourceIcons.Tag(ResourceKind.Energy)}{ce})" : $"{label} — {why}");
                     });
                 }
             }
@@ -299,7 +299,7 @@ public partial class InspectorWindow
 
         Header(p, "CLASS");
         var cls = Card(p);
-        Stat(cls, "Build cost", () => $"{ColonyManager.DiscCost(info.costMetal)} metal · {ColonyManager.DiscCost(info.costEnergy)} energy");
+        Stat(cls, "Build cost", () => $"{ResourceIcons.Tag(ResourceKind.Metal)}{ColonyManager.DiscCost(info.costMetal)} {ResourceIcons.Tag(ResourceKind.Energy)}{ColonyManager.DiscCost(info.costEnergy)}");
         Stat(cls, "Build power", () => $"{info.buildPower}");
         Stat(cls, "Build time", () => $"{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}");
         Note(cls, info.description);
@@ -326,8 +326,8 @@ public partial class InspectorWindow
         var fx = Card(p);
         var parts = new List<string>();
         if (info.researchAura > 0f) parts.Add($"+{info.researchAura:0.#} research per second");
-        if (info.supplyBonus > 0f) parts.Add($"+{info.supplyBonus:0.#} metal & energy per second");
-        if (info.mineBonus > 0f) parts.Add($"+{info.mineBonus:0.#} metal per second from mining");
+        if (info.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{info.supplyBonus:0.#} per second (supply)");
+        if (info.mineBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{info.mineBonus:0.#} per second from mining");
         if (info.terraformAura > 0f) parts.Add($"+{info.terraformAura:0.#}× terraform speed at the world it orbits");
         if (info.relayBoost > 0f) parts.Add($"+{info.relayBoost * 100f:0}% fleet travel range & speed while active");
         if (info.deepSpace) parts.Add("Runs on starlight — can be deployed anywhere, no world needed");

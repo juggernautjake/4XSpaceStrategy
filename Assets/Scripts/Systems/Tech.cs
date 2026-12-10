@@ -50,7 +50,7 @@ public class Tech
     public string revealHint;    // shown in the reveal notification: what found it
     /// Granted free at the start of every game (the outline's "early game" list), or by an empire choice.
     public bool starting;
-    public int capitalRange;     // +tiles on every capital's hard range (Civic Planning)
+    public int capitalRange;     // +tiles on every seat's city limits, and less transmission loss (Power Transmission)
     public float shareBonus;     // +fraction connected cities share (Logistics Networks)
     public float sensorRange;    // +fractional sensor range
     public int sensorTier;       // sensors level this reaches (re-surveys need DesignBalance.resurveySensorTier)
@@ -84,7 +84,7 @@ public static class TechEffects
     // 2026-12-08 core-systems outline.
     // Counted techs, multiplied by DesignBalance per-tech values when READ — so the Sandbox's balance
     // sliders change a running game at once instead of waiting for a restart (2026-12-09 review).
-    public static int CivicTechs = 0;             // Civic Planning techs researched
+    public static int CivicTechs = 0;             // Power Transmission techs researched (ids SO_CIVIC1..4, once Civic Planning)
     public static int ShareTechs = 0;             // Logistics Networks techs researched
     public static int SensorTechs = 0;            // Sensors techs researched
     public static int CapitalRangeBonus => CivicTechs * DesignBalance.Current.capitalRangePerTech;   // tiles, PLAYER capitals only
