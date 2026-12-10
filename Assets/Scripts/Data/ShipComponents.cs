@@ -62,6 +62,28 @@ public class ComponentDef
     /// No longer offered in the designer palette (still loads, still works). The legacy FTL drives.
     public bool legacy;
 
+    // ---- Tech tree v2 block data (2026-12-10, docs/tech-tree-v2.md §2.8, phase B1) ----
+    /// The block's tier in its family, 1..4 (autocannon 1, railgun 2, gauss 3; composite 1 ... secret plates 4).
+    /// Art only: ShipBlockStyle.ForOwner draws tier = mark + the owner's in-place upgrades, clamped 1..5.
+    public int mark = 1;
+    /// -1 = every species; else the SpeciesDatabase index (0 Terrans, 1 Aquarii, 2 Pyrothians, 3 Cryithn,
+    /// 4 Sylvans) whose civ tech unlocks it. Other species never see it (ShipComponents.UnlockedFor).
+    public int species = -1;
+    /// In-place upgrade chain whose researched techs raise the drawn tier (ShipComponents.UpgradeTechs):
+    /// "kinetic", "energy", "explosive", "plating", "reactor", "sensor", "ftl"; null = none.
+    public string upgradeFamily;
+    // Stat flags for the v2 blocks that ShipDesignStats / ShipRepair do NOT read yet (phase B5):
+    /// Tile mass multiplier (Slag Plating 1.3) — for ShipDesign.TileMass.
+    public float massMult = 1f;
+    /// Repair speed multiplier for a ship carrying it (Modular Plating 1.5) — for ShipRepair.
+    public float repairMult = 1f;
+    /// Hull fraction healed per day out of combat (Bio-Hydraulic 0.01, Grown Hull 0.02) — for ShipRepair.
+    public float selfRepair;
+    /// Squadron re-grow speed multiplier (Leviathan Brood Bay 2) — for the hangar replenish step.
+    public float squadronRegrow = 1f;
+    /// Accuracy added to the ship's ENERGY weapons (Crystal Lens Array 0.02) — for ShipDesignStats.
+    public float energyAccuracy;
+
     public bool IsWeapon => kind == ComponentKind.Weapon;
     public DamageKind Damage => family == WeaponFamily.Energy ? DamageKind.Energy
                               : family == WeaponFamily.Kinetic || family == WeaponFamily.Bombard ? DamageKind.Kinetic
@@ -76,9 +98,111 @@ public static class ShipComponents
     public static List<ComponentDef> All { get { if (_all == null) Build(); return _all; } }
     public static ComponentDef Get(string id) { if (_byId == null) Build(); return id != null && _byId.TryGetValue(id, out var c) ? c : null; }
 
-    /// Only what is researched (or Dev Mode) appears in the designer.
-    public static bool Unlocked(ComponentDef c)
-        => c != null && (string.IsNullOrEmpty(c.tech) || TechContent.Has(c.tech) || GameMode.DevMode);
+    /// Only what is researched (or Dev Mode) appears in the designer. The PLAYER's view: their research and
+    /// their species (SpeciesManager.CurrentIndex). Same as UnlockedFor(c, null).
+    public static bool Unlocked(ComponentDef c) => UnlockedFor(c, null);
+
+    /// Owner-aware gate (tech tree v2, 2026-12-10). owner null or the player = TechContent.Has (twins count) or
+    /// Dev Mode, and the player's species; a rival = FactionResearch (twins count) and its FactionAI species.
+    /// A tech id that is NOT in TechDatabase (a v2 block whose tech is not added yet) is always locked, even in
+    /// Dev Mode, so blocks can name future techs safely. Dev Mode also lifts the species lock for the player.
+    /// Main thread (reads TechManager / FactionResearch).
+    public static bool UnlockedFor(ComponentDef c, Faction owner)
+    {
+        if (c == null) return false;
+        if (!TechExists(c.tech)) return false;
+        bool player = IsPlayer(owner);
+        bool dev = player && GameMode.DevMode;
+        if (c.species >= 0 && !dev && c.species != SpeciesIndexOf(owner)) return false;
+        if (string.IsNullOrEmpty(c.tech) || dev) return true;
+        return OwnerHas(owner, c.tech);
+    }
+
+    /// Why UnlockedFor is false, for messages ("" when it is unlocked).
+    public static string LockReason(ComponentDef c, Faction owner)
+    {
+        if (c == null) return "unknown component";
+        if (UnlockedFor(c, owner)) return "";
+        if (!TechExists(c.tech)) return $"{c.name} is not in the tech tree yet";
+        if (c.species >= 0 && c.species != SpeciesIndexOf(owner))
+        {
+            var sp = SpeciesDatabase.Get(c.species);
+            return $"{c.name} is a {(sp != null ? sp.name : "foreign")} design";
+        }
+        var t = TechDatabase.Get(c.tech);
+        return $"research {(t != null ? t.name : c.tech)} for its {c.name}";
+    }
+
+    /// A tech id the database knows ("" / null = no tech needed = true).
+    public static bool TechExists(string techId) => string.IsNullOrEmpty(techId) || TechDatabase.Get(techId) != null;
+
+    /// null owner = the player (the designer's designs).
+    public static bool IsPlayer(Faction owner) => owner == null || owner.relation == FactionRelation.Player;
+
+    /// The owner's species index: the player's chosen species, a rival's FactionAI profile, else -1.
+    public static int SpeciesIndexOf(Faction owner)
+    {
+        if (IsPlayer(owner)) return SpeciesManager.CurrentIndex;
+        var prof = FactionAI.ProfileFor(owner);
+        return prof != null ? prof.speciesIndex : -1;
+    }
+
+    /// Has this owner researched techId (a twin counts)? Unknown or empty ids = false. No Dev Mode shortcut:
+    /// this is the research truth (upgrade counts use it). Main thread.
+    public static bool OwnerHas(Faction owner, string techId)
+    {
+        if (string.IsNullOrEmpty(techId) || TechDatabase.Get(techId) == null) return false;
+        if (IsPlayer(owner)) return TechContent.Has(techId);
+        if (FactionResearch.Has(owner, techId)) return true;
+        string twin = TechContent.TwinOf(techId);
+        return twin != null && FactionResearch.Has(owner, twin);
+    }
+
+    // ---- In-place upgrades (tech tree v2 §2.8): techs that improve a family's blocks without a new block ----
+    public const string UpKinetic = "kinetic", UpEnergy = "energy", UpExplosive = "explosive", UpPlating = "plating",
+        UpReactor = "reactor", UpSensor = "sensor", UpFtl = "ftl";
+    public const int MaxTier = 5;
+    static readonly string[] NoTechs = new string[0];
+    static readonly string[] KineticUps = { "EN_KINETIC2", "EN_KINETIC3" };
+    static readonly string[] EnergyUps = { "PH_LASER2", "PH_LASER3", "HID_LUMEN" };
+    static readonly string[] ExplosiveUps = { "EN_WARHEAD2", "W5" };
+    static readonly string[] PlatingUps = { "EN_ARMOR_HARD1", "EN_ARMOR_HARD2" };
+    static readonly string[] ReactorUps = { "PH_PWR_CONTAIN" };
+    // Sensors II and IV only: Sensors I and III are the gates of the Sensor Suite and the Deep Sensor Array
+    // themselves, so counting them would draw every deep array at tier 4+.
+    static readonly string[] SensorUps = { "PH_SENS2", "PH_SENS4" };
+    static readonly string[] FtlUps = { "PH_FTLD2", "PH_FTLD3", "PH_FTLD4", "PH_FTLD5" };
+
+    /// The in-place upgrade techs of a family, in order (empty for none / unknown). Do not modify the array.
+    public static string[] UpgradeTechs(string family)
+    {
+        switch (family)
+        {
+            case UpKinetic: return KineticUps;
+            case UpEnergy: return EnergyUps;
+            case UpExplosive: return ExplosiveUps;
+            case UpPlating: return PlatingUps;
+            case UpReactor: return ReactorUps;
+            case UpSensor: return SensorUps;
+            case UpFtl: return FtlUps;
+            default: return NoTechs;
+        }
+    }
+
+    /// How many of the block's in-place upgrade techs this owner has researched (techs not in the database
+    /// yet count 0). Main thread.
+    public static int UpgradesFor(ComponentDef c, Faction owner)
+    {
+        if (c == null || string.IsNullOrEmpty(c.upgradeFamily)) return 0;
+        int n = 0;
+        // A block's own gating tech is already counted in its mark (Spinal Lance / PH_LASER2, Antimatter
+        // Torpedo / W5), so it never counts again as an in-place upgrade.
+        foreach (var t in UpgradeTechs(c.upgradeFamily)) if (t != c.tech && OwnerHas(owner, t)) n++;
+        return n;
+    }
+
+    /// The tier the art draws: mark + upgrades, clamped 1..MaxTier.
+    public static int DrawnTier(int mark, int upgrades) => System.Math.Max(1, System.Math.Min(MaxTier, mark + upgrades));
 
     /// Can this component go on this hull at all (hangars, flagship-only)?
     public static bool AllowedOn(ComponentDef c, HullBalance h, out string why)
@@ -125,6 +249,14 @@ public static class ShipComponents
         var bombard = W("bombard", "Bombardment Battery", WeaponFamily.Bombard, "EN_BOMBARD", 40f, 1f, 0.9f, 0f, 20f, 3f, 40, 10,
             "Hits cities and buildings from orbit; barely scratches the planet itself.");
         bombard.heavyMount = true;
+        // Tech tree v2 (§2.5 / §2.8). Blocks may name techs that are not in TechDatabase yet: UnlockedFor keeps
+        // them hidden until the tech exists. Ids are permanent once saved in a layout.
+        var gauss = W("gauss", "Gauss Cannon", WeaponFamily.Kinetic, "EN_GAUSS", 20f, 3f, 0.80f, 0.20f, 50f, 4f, 40, 18,
+            "Triple coil barrels: railgun punch at autocannon pace. Draws real power.");
+        gauss.mark = 3;
+        var coil = W("rail_tr_coil", "Coilgun Battery", WeaponFamily.Kinetic, "TR_COILGUN", 18f, 3f, 0.78f, 0.18f, 50f, 3f, 28, 10,
+            "Terran magnetic coils: railgun range on a normal turret arc.");
+        coil.mark = 2; coil.species = 0;
 
         // ---- Energy ----
         W("laser", "Laser", WeaponFamily.Energy, "PH_LASER", 8f, 4f, 0.95f, 0.6f, 35f, 3f, 14, 12,
@@ -138,17 +270,41 @@ public static class ShipComponents
         var lance = W("spinal_lance", "Spinal Lance", WeaponFamily.Energy, "PH_LASER2", 70f, 0.8f, 0.96f, 0.5f, 70f, 16f, 80, 60,
             "A beam weapon the length of the hull. Bow edge only; grows with hull size.");
         lance.spinal = true;
+        var plasma = W("plasma_cannon", "Plasma Cannon", WeaponFamily.Energy, "PH_PLASMA", 30f, 1.5f, 0.90f, 0.4f, 40f, 8f, 34, 34,
+            "Hurls bolts of contained plasma. Heavy damage, hungry for power.");
+        plasma.mark = 3;
+        var resonance = W("py_resonance", "Resonance Cannon", WeaponFamily.Energy, "PY_RESONANCE", 22f, 1.5f, 0.90f, 0.5f, 45f, 5f, 34, 28,
+            "Pyrothian harmonic crystals shake shields apart.");
+        resonance.mark = 3; resonance.species = 2; resonance.vsShields = 1.5f;
+        var iceLaser = W("laser_cr_ice", "Cryo-Focused Laser", WeaponFamily.Energy, "CR_ICELASER", 9f, 4f, 0.98f, 0.6f, 45f, 3f, 16, 14,
+            "Cryithn supercooled optics: a laser that almost never misses, and reaches further.");
+        iceLaser.mark = 2; iceLaser.species = 3;
 
         // ---- Explosive ----
         W("missile", "Missile Launcher", WeaponFamily.Explosive, "EN_MISSILE", 14f, 2f, 0.85f, 0.7f, 60f, 0.5f, 20, 6,
             "Guided; tracking cancels most evasion. Point defense can stop it.");
         W("torpedo", "Torpedo Tube", WeaponFamily.Explosive, "EN_TORPEDO", 60f, 0.5f, 0.80f, 0.4f, 45f, 1f, 35, 10,
             "Slow, devastating against large hulls.");
+        var swarm = W("missile_swarm", "Swarm Missile Pod", WeaponFamily.Explosive, "EN_SWARM", 6f, 6f, 0.85f, 0.8f, 55f, 1f, 28, 10,
+            "Clouds of small missiles: hard to dodge, and they swamp point defense.");
+        swarm.mark = 3;
+        var amTorp = W("torpedo_am", "Antimatter Torpedo", WeaponFamily.Explosive, "W5", 90f, 0.4f, 0.80f, 0.4f, 45f, 2f, 50, 30,
+            "An antimatter warhead on a torpedo body. Rare launches, ruinous hits.");
+        amTorp.mark = 3;
+        var seedPod = W("sy_seedpod", "Seed-Pod Launcher", WeaponFamily.Explosive, "SY_SEEDPOD", 10f, 3f, 0.82f, 0.75f, 55f, 0f, 12, 2,
+            "Sylvan grown seeker pods. Cheap, needs no power.");
+        seedPod.mark = 2; seedPod.species = 4;
 
         // ---- Hangar ----
         var hangar = W("hangar", "Hangar Bay", WeaponFamily.Hangar, "EN_HANGAR", 10f, 3f, 0.85f, 0.8f, 80f, 2f, 45, 15,
             "Launches fighter and bomber squadrons. Capital and carrier hulls only.");
         hangar.hangarOnly = true; hangar.hangar = 1f;
+        var heavyDeck = W("hangar_heavy", "Heavy Flight Deck", WeaponFamily.Hangar, "EN_HANGAR2", 12f, 3f, 0.85f, 0.8f, 80f, 3f, 70, 25,
+            "Automated launch and recovery: more squadrons in the air. Capital and carrier hulls only.");
+        heavyDeck.hangarOnly = true; heavyDeck.hangar = 1.6f; heavyDeck.mark = 2;
+        var brood = W("hangar_aq_brood", "Leviathan Brood Bay", WeaponFamily.Hangar, "AQ_LEVIATHAN", 10f, 3f, 0.85f, 0.8f, 80f, 2f, 55, 18,
+            "Aquarii living strike craft that re-grow their losses twice as fast. Capital and carrier hulls only.");
+        brood.hangarOnly = true; brood.hangar = 1.3f; brood.mark = 2; brood.species = 1; brood.squadronRegrow = 2f;
 
         // ---- Planet weapons ----
         var cracker = W("planetcracker", "Planetcracker", WeaponFamily.PlanetBuster, "EN_PLANETBUSTER", 400f, 0.25f, 1f, 0f, 25f, 20f, 200, 120,
@@ -166,6 +322,8 @@ public static class ShipComponents
         flak.pd = PdType.Flak; flak.pdValue = 8f;
         var pdc = C("pd_pdc", "Point Defense Cannon", ComponentKind.PointDefense, "EN_PDC", 18, 4, 0.5f, "Stops missiles and torpedoes.");
         pdc.pd = PdType.Pdc; pdc.pdValue = 8f;
+        var pdLaser = C("pd_laser", "Phased Laser PD", ComponentKind.PointDefense, "PH_PD2", 18, 14, 2f, "A lens turret that burns down anything fast; balanced.");
+        pdLaser.pd = PdType.Tracking; pdLaser.pdValue = 10f; pdLaser.mark = 2;
 
         // ---- Power: cost-effectiveness against raw output ----
         var fis = C("pwr_fission", "Fission Reactor", ComponentKind.Power, "PH_PWR_FISSION", 15, 5, -6f, "Cheap, modest output."); fis.supply = 0.2f;
@@ -173,6 +331,10 @@ public static class ShipComponents
         var am = C("pwr_antimatter", "Antimatter Reactor", ComponentKind.Power, "PH_PWR_AM", 60, 40, -22f, "Huge output; costly fuel."); am.supply = 0.6f;
         var zpe = C("pwr_zpe", "Z.P.E. Core", ComponentKind.Power, "PH_PWR_ZPE", 90, 70, -35f, "Power from the vacuum."); zpe.supply = 0.1f;
         var zpel = C("pwr_zpe_link", "Linked Z.P.E. Core", ComponentKind.Power, "HID_ZPELINK", 110, 90, -45f, "Shares one vacuum well across the fleet."); zpel.supply = 0.1f;
+        var magma = C("pwr_py_magma", "Magma Reactor", ComponentKind.Power, "PY_MAGMA", 32, 14, -16f, "Pyrothian molten-core reactor: fusion-class output on cheap fuel.");
+        magma.supply = 0.05f; magma.mark = 2; magma.species = 2;
+        var supercool = C("pwr_cr_supercool", "Superconducting Core", ComponentKind.Power, "CR_SUPERCOOL", 45, 30, -20f, "Cryithn lossless core: near-antimatter output, almost no fuel.");
+        supercool.supply = 0.05f; supercool.mark = 3; supercool.species = 3;
 
         // ---- Thrusters ----
         Thr("thr_chem", "Chemical Thruster", "PH_THR_CHEM", 10, 2, 0.5f, 3.0f, 0.04f, 0.6f, "Good speed and evasion; thirsty.");
@@ -183,6 +345,8 @@ public static class ShipComponents
         Thr("thr_plasma", "Plasma Thruster", "PH_THR_PLASMA", 30, 18, 3.0f, 4.6f, 0.03f, 0.2f, "Moderate supply, good efficiency.");
         Thr("thr_am", "Antimatter Drive", "PH_THR_AM", 50, 40, 4.0f, 6.0f, 0.04f, 0.4f, "Enormous thrust.");
         Thr("thr_grav", "Gravitic Drive", "PH_THR_GRAV", 60, 60, 5.0f, 6.0f, 0.08f, 0.1f, "Falls in any direction.");
+        var sail = Thr("thr_sy_sail", "Photon Sail", "SY_SAIL", 14, 6, 0f, 2.8f, 0.05f, 0f, "Sylvan light-sails: modest thrust that costs nothing to run.");
+        sail.mark = 1; sail.species = 4;
 
         // ---- Armour: variants better against specific weapons ----
         // Hull Frame (2026-12-09, freeform designer): bare structure to shape and join a hull. Armour-class,
@@ -198,6 +362,18 @@ public static class ShipComponents
         var living = Arm("arm_living", "Living Armor", "HID_LIVING", 26, 8, 12f, 30f, 1.2f, 1.2f, 1.2f, "Heals itself between fights.");
         living.shieldRegen = 0.5f;
         Arm("arm_monolith", "Monolith Plating", "HID_MONOLITH", 45, 5, 22f, 40f, 1.3f, 1.3f, 1.3f, "Dreadnought slab armour.");
+        var adaptive = Arm("arm_adaptive", "Adaptive Composite", "EN_ARMOR5", 26, 4, 13f, 28f, 1.2f, 1.2f, 1.2f, "Hex-cell plating that hardens against whatever hits it.");
+        adaptive.mark = 3;
+        var modular = Arm("arm_tr_modular", "Modular Plating", "TR_MODULAR", 14, 1, 9f, 24f, 1.1f, 1.1f, 1.1f, "Terran standard panels: swapped out fast, so repairs go 50% quicker.");
+        modular.mark = 1; modular.species = 0; modular.repairMult = 1.5f;
+        var hydraulic = Arm("arm_aq_hydraulic", "Bio-Hydraulic Armour", "AQ_HYDRAULICS", 16, 2, 8f, 26f, 1.35f, 1f, 1.1f, "Aquarii fluid-filled plating: soaks kinetic rounds and seals its own breaches.");
+        hydraulic.mark = 1; hydraulic.species = 1; hydraulic.selfRepair = 0.01f;
+        var slag = Arm("arm_py_slag", "Slag Plating", "PY_SLAG", 14, 0, 12f, 26f, 1f, 1.3f, 1f, "Pyrothian furnace slag: thick, cheap and heavy; shrugs off heat.");
+        slag.mark = 1; slag.species = 2; slag.massMult = 1.3f;
+        var carapace = Arm("arm_py_carapace", "Thermal Carapace", "PY_CARAPACE", 34, 6, 16f, 36f, 1f, 1.8f, 1f, "Pyrothian fused-rock shell; energy weapons barely mark it.");
+        carapace.mark = 3; carapace.species = 2;
+        var bark = Arm("arm_sy_bark", "Grown Hull Plating", "SY_BARK", 16, 4, 9f, 30f, 1f, 1f, 1f, "Sylvan living bark: grows back between fights, slower than Living Armor.");
+        bark.mark = 2; bark.species = 4; bark.selfRepair = 0.02f;
 
         // ---- Shields ----
         var sh = C("shield_gen", "Shield Generator", ComponentKind.Shield, "PH_SHIELD1", 20, 15, 3f, "Absorbs incoming fire.");
@@ -206,6 +382,10 @@ public static class ShipComponents
         shc.shield = 15f; shc.shieldRegen = 6f;
         var lumen = C("shield_lumen", "Lumen Emitter", ComponentKind.Shield, "HID_LUMEN", 40, 40, 4f, "Shield emitters built into the hull.");
         lumen.shield = 80f; lumen.shieldRegen = 5f;
+        var phased = C("shield_phased", "Phased Barrier", ComponentKind.Shield, "PH_SHIELD3", 34, 30, 5f, "A lattice of phase-shifted fields: the strongest standard shield.");
+        phased.shield = 90f; phased.shieldRegen = 4f; phased.mark = 3;
+        var film = C("shield_aq_film", "Water-Film Shield", ComponentKind.Shield, "AQ_FILM", 22, 16, 3f, "Aquarii charged water skin: a little stronger and quicker to recover.");
+        film.shield = 45f; film.shieldRegen = 5f; film.mark = 2; film.species = 1;
         // ---- FTL drives (2026-12-10, Systems/FtlRules.cs) ----
         // One drive per drive method, offered once the method is researched, on every hull but the squadrons.
         // Rating 1 per tile; a hull needs max(1, ceil(size x ftlDrivePerSize)) for full efficiency (FtlRules).
@@ -234,11 +414,19 @@ public static class ShipComponents
         sen.sensor = 30f;
         var sen2 = C("sensor_deep", "Deep Sensor Array", ComponentKind.Sensor, "PH_SENS3", 22, 18, 2f, "Long-range survey sensors.");
         sen2.sensor = 70f; sen2.survey = 0.15f;
+        var array = C("sensor_array", "Phased Sensor Array", ComponentKind.Sensor, "PH_SENS_ARRAY", 30, 26, 3f, "Flat phased panels: the longest sight of any sensor.");
+        array.sensor = 110f; array.survey = 0.15f; array.mark = 3;
+        var sonar = C("sensor_aq_sonar", "Echo-Location Array", ComponentKind.Sensor, "AQ_SONAR", 12, 8, 1f, "Aquarii pulse sonar adapted to space: sees a little further and helps surveys.");
+        sonar.sensor = 40f; sonar.survey = 0.10f; sonar.mark = 1; sonar.species = 1;
+        var lens = C("sensor_cr_lens", "Crystal Lens Array", ComponentKind.Sensor, "CR_LENS", 14, 12, 1f, "Cryithn grown lenses: better sight, and the ship's energy weapons aim truer.");
+        lens.sensor = 45f; lens.energyAccuracy = 0.02f; lens.mark = 1; lens.species = 3;
         // Survey Scopes (2026-12-10; was the "Science Lab", a Bay): a receiver dish / telescope, so it sits on the
         // designer's Sensors tab. The id stays "science_lab" so saved layouts load. Still a science module:
         // ShipBays.IsScience reads its survey / anomaly, not its kind. No sensor range of its own.
         var lab = C("science_lab", "Survey Scopes", ComponentKind.Sensor, "PH_SCIENCE", 16, 14, 1.5f, "Receiver dishes and survey telescopes: faster surveys and a better chance of finding anomalies.");
         lab.survey = 0.25f; lab.anomaly = 0.05f;
+        var drones = C("scope_drone", "Survey Drone Bay", ComponentKind.Sensor, "E5", 26, 22, 2f, "Survey scopes with autonomous drones: much faster surveys and more anomalies found.");
+        drones.survey = 0.45f; drones.anomaly = 0.08f; drones.mark = 2;
 
         // ---- Bays ----
         var con = C("bay_construction", "Construction Bay", ComponentKind.Bay, "EN_CONBAY", 25, 5, 1f, "Adds Labor where the ship is.");
@@ -251,6 +439,10 @@ public static class ShipComponents
         // the equal of a catalogue Transport's supply run; up to three count.
         var cargo = C("bay_cargo", "Cargo Bay", ComponentKind.Bay, "EN_CARGOBAY", 20, 5, 0.5f, "Holds and handling gear: a Cargo Ship's supply run grows with them.");
         cargo.cargo = 1f;
+        var coreDrill = C("bay_core_drill", "Core Drill Bay", ComponentKind.Bay, "EN_DEEPCORE", 45, 12, 2f, "A deep-core drill head: twice a Mining Bay's ore.");
+        coreDrill.mining = 2f; coreDrill.mark = 2;
+        var container = C("bay_container", "Container Hold", ComponentKind.Bay, "SO_TRADE", 28, 6, 0.5f, "Standard trade containers: half again a Cargo Bay's haul.");
+        container.cargo = 1.5f; container.mark = 2;
 
         // ---- Control (2026-12-09) ----
         // Every hull but the Fighter / Bomber squadrons needs one: it is what runs the ship's systems. Always
@@ -267,9 +459,45 @@ public static class ShipComponents
         cmd.command = 2f; cmd.flagshipOnly = true; cmd.control = 1f;
         var cmd2 = C("command_net", "Fleet Coordination Net", ComponentKind.Command, "EN_FLEET2", 40, 30, 2f, "+accuracy for the whole fleet.");
         cmd2.command = 1f; cmd2.flagshipOnly = true; cmd2.tracking = 0.05f;
+        var nexus = C("command_nexus", "Command Nexus", ComponentKind.Command, "EN_FLEET3", 60, 45, 3f, "The fleet's nerve centre: much more support capacity. Also serves as the ship's Control Room.");
+        nexus.command = 3f; nexus.flagshipOnly = true; nexus.control = 1f; nexus.mark = 4;
+        var cic = C("command_tr_cic", "Combat Information Centre", ComponentKind.Command, "TR_COMMAND", 45, 30, 2f, "Terran integrated command: leads the fleet, sharpens its aim and runs twice a Control Room's systems.");
+        cic.command = 2f; cic.control = 2f; cic.tracking = 0.05f; cic.flagshipOnly = true; cic.mark = 3; cic.species = 0;
+
+        // Marks of the blocks that predate tech tree v2 (§2.8 table); anything not named stays mark 1.
+        Mark(2, "railgun", "spinal_rail", "ion", "spinal_lance", "torpedo", "arm_reactive", "arm_ablative", "arm_spaced",
+            "shield_cap", "pwr_fusion", "thr_ntr", "thr_elec", "thr_ion", "sensor_deep", "command_bridge");
+        Mark(3, "pwr_antimatter", "thr_plasma", "thr_am", "command_net");
+        Mark(4, "xeno_mount", "arm_crystal", "arm_living", "arm_monolith", "shield_lumen", "pwr_zpe", "pwr_zpe_link", "thr_grav");
 
         _byId = new Dictionary<string, ComponentDef>();
-        foreach (var c in _all) _byId[c.id] = c;
+        foreach (var c in _all)
+        {
+            _byId[c.id] = c;
+            if (c.upgradeFamily == null) c.upgradeFamily = DefaultUpgradeFamily(c);
+        }
+    }
+
+    static void Mark(int mark, params string[] ids)
+    {
+        foreach (var id in ids)
+            foreach (var c in _all) if (c.id == id) { c.mark = mark; break; }
+    }
+
+    /// The in-place upgrade chain a block belongs to by what it is (weapon family, plating, reactor, sensor, FTL).
+    static string DefaultUpgradeFamily(ComponentDef c)
+    {
+        if (c.ftlDrive > 0f) return UpFtl;
+        switch (c.kind)
+        {
+            case ComponentKind.Weapon:
+                return c.family == WeaponFamily.Kinetic ? UpKinetic : c.family == WeaponFamily.Energy ? UpEnergy
+                     : c.family == WeaponFamily.Explosive ? UpExplosive : null;
+            case ComponentKind.Armor: return c.armor > 0f ? UpPlating : null;
+            case ComponentKind.Power: return UpReactor;
+            case ComponentKind.Sensor: return c.sensor > 0f ? UpSensor : null;
+            default: return null;
+        }
     }
 
     static ComponentDef Thr(string id, string name, string tech, int metal, int energy, float power, float thrust, float evasion, float supply, string blurb)

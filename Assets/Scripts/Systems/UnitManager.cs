@@ -325,7 +325,7 @@ public class UnitManager : MonoBehaviour
         foreach (var part in d.parts)
         {
             var c = ShipComponents.Get(part.id);
-            if (c != null && !ShipComponents.Unlocked(c)) { reason = $"research {TechDatabase.Get(c.tech)?.name ?? c.tech} for its {c.name}"; return false; }
+            if (c != null && !ShipComponents.Unlocked(c)) { reason = ShipComponents.LockReason(c, null); return false; }
         }
         var problems = d.Problems();
         problems.RemoveAll(ShipDesign.IsWarning);   // underpowered / over control capacity only warn

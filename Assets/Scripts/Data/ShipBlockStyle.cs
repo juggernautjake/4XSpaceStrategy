@@ -25,6 +25,15 @@ using UnityEngine;
 // magazine) are styled from the id text and the ComponentDef's kind — never dropped. Thread safety:
 // lookups lock, so the model generator may read from a worker thread once a style exists; the first
 // For(id) of an id reads ShipComponents, so warm them on the main thread (For(def) needs no lookup).
+//
+// Tier and civ (2026-12-10, docs/tech-tree-v2.md §2.8, phase B2). `level` is DECK HEIGHT, not a tech level;
+// the tech level is `tier` (1..5) = the block's `mark` + its owner's researched in-place `upgrades`, and
+// `civ` is the race whose look to draw (-1 = none known: draw the neutral, current look). For(def) / For(id)
+// give the BASE style (tier = mark, civ = the block's own species or -1) exactly as before. ForOwner(def,
+// owner) reads the owner's research and species, so call it on the MAIN thread and hand the result (or its
+// tier / civ ints) to the art and model builders; WithTier(upgrades, civ) is the thread-safe part (a cached
+// immutable copy). A copy shares its base's `index` (the colours), so caches keyed by index must add tier
+// and civ.
 // ============================================================================================
 public enum BlockMotif
 {
@@ -49,7 +58,11 @@ public enum BlockVariant
     // drives (the exhaust colour)
     Chem, Hot, Blue, Exotic,
     // FTL drives
-    Warp, WarpCompact
+    Warp, WarpCompact,
+    // tech tree v2 blocks (2026-12-10, docs/tech-tree-v2.md §2.8; art until B3/B4 falls back to the motif's default)
+    Gauss, Coil, Plasma, Resonance, IceLaser, Swarm, SeedPod, AmWarhead, HeavyDeck, Brood,
+    Adaptive, Modular, Hydraulic, Slag, Carapace, Bark, Phased, Film, LaserPd, Magma, Supercool, Sail,
+    PhasedArray, Sonar, CrystalLens, Drones, CoreDrill, Container, Nexus, Cic
 }
 
 public sealed class ShipBlockStyle
@@ -69,6 +82,14 @@ public sealed class ShipBlockStyle
     public bool skin;
     /// Suggested 3D top height of the module (tile units), docs/ship-building-v2.md §7.2 stage 2.
     public float height3D = 0.7f;
+    /// The block's tier in its family (ComponentDef.mark, 1..4).
+    public int mark = 1;
+    /// In-place upgrades the owner has researched for the block's upgradeFamily (0 on a base style).
+    public int upgrades;
+    /// The tier to DRAW, 1..ShipComponents.MaxTier (5): mark + upgrades, clamped. Not `level` (deck height).
+    public int tier = 1;
+    /// The race whose look to draw: SpeciesDatabase index 0..4, or -1 = no owner known (neutral look).
+    public int civ = -1;
 
     public bool IsDeck => skin && level == 0;
 
@@ -123,6 +144,47 @@ public sealed class ShipBlockStyle
     /// The style of a component id, known or not (the id text decides for an id with no ComponentDef).
     public static ShipBlockStyle For(string id) => string.IsNullOrEmpty(id) ? Unknown : Lookup(id, null);
 
+    /// The style as this owner's ship draws it: tier from the block's mark + the owner's in-place upgrade research
+    /// (player: TechContent; rival: FactionResearch), civ = the owner's species. owner null = the player.
+    /// MAIN THREAD ONLY (reads research); pass the result, or its tier / civ, into worker-thread builders.
+    public static ShipBlockStyle ForOwner(ComponentDef c, Faction owner)
+    {
+        var b = For(c);
+        if (c == null) return b;
+        int sp = ShipComponents.SpeciesIndexOf(owner);
+        return b.WithTier(ShipComponents.UpgradesFor(c, owner), sp >= 0 ? sp : b.civ);
+    }
+
+    /// ForOwner by component id (an id with no ComponentDef = its base style). Main thread only.
+    public static ShipBlockStyle ForOwner(string id, Faction owner)
+    {
+        var c = ShipComponents.Get(id);
+        return c != null ? ForOwner(c, owner) : For(id);
+    }
+
+    static readonly Dictionary<long, ShipBlockStyle> variants = new Dictionary<long, ShipBlockStyle>();
+
+    /// This style with `upgrades` researched in-place upgrades and race `civ` (tier = mark + upgrades, clamped).
+    /// Thread-safe and cached: the same arguments return the same immutable copy; the base itself when nothing
+    /// changes. Call it on the base (For / ByIndex) — on a copy it re-bases from the copy's mark.
+    public ShipBlockStyle WithTier(int upgrades, int civ)
+    {
+        upgrades = Mathf.Clamp(upgrades, 0, 15);
+        civ = Mathf.Clamp(civ, -1, 15);
+        if (upgrades == this.upgrades && civ == this.civ) return this;
+        long key = ((long)index << 16) | ((long)upgrades << 8) | (long)(civ + 1);
+        lock (gate)
+        {
+            if (index > 0 && variants.TryGetValue(key, out var have)) return have;
+            var v = (ShipBlockStyle)MemberwiseClone();
+            v.upgrades = upgrades;
+            v.civ = civ;
+            v.tier = ShipComponents.DrawnTier(mark, upgrades);
+            if (index > 0) variants[key] = v;
+            return v;
+        }
+    }
+
     /// The style numbered i by an earlier For (null if none).
     public static ShipBlockStyle ByIndex(int i)
     {
@@ -149,6 +211,12 @@ public sealed class ShipBlockStyle
         }
         var def = c != null ? c : ShipComponents.Get(id);
         var made = Resolve(id, def);
+        if (def != null)
+        {
+            made.mark = Mathf.Clamp(def.mark, 1, ShipComponents.MaxTier);
+            made.tier = made.mark;
+            made.civ = def.species >= 0 ? def.species : -1;
+        }
         lock (gate)
         {
             if (byId.TryGetValue(id, out var raced)) return raced;
@@ -185,6 +253,8 @@ public sealed class ShipBlockStyle
             return wd;
         }
         if (s.Contains("targeting")) return Make(id, BlockMotif.Crosshair, BlockVariant.None, HueSensor, Rgb(120, 255, 150));
+        var v2 = ResolveV2(id, s);
+        if (v2 != null) return v2;
 
         ComponentKind kind;
         if (c != null) kind = c.kind;
@@ -278,6 +348,62 @@ public sealed class ShipBlockStyle
                 return Make(id, BlockMotif.ConsoleStrip, BlockVariant.ControlRoom, HueCommand, Rgb(140, 230, 255), height: 1.1f);
             case ComponentKind.Special: return Make(id, BlockMotif.Lens, BlockVariant.None, HueSpecial, Rgb(200, 170, 255));
             default: return Make(id, BlockMotif.Generic, BlockVariant.None, HueSpecial, Rgb(200, 170, 255));
+        }
+    }
+
+    /// The tech tree v2 blocks (§2.5 / §2.8, ShipComponents B1) by exact id: the family motif plus their own
+    /// variant. null = not one of them.
+    static ShipBlockStyle ResolveV2(string id, string s)
+    {
+        switch (s)
+        {
+            // weapons
+            case "gauss": return Make(id, BlockMotif.Barrels, BlockVariant.Gauss, HueKinetic, Rgb(120, 200, 255), height: 0.9f);
+            case "rail_tr_coil": return Make(id, BlockMotif.Barrels, BlockVariant.Coil, HueKinetic, Rgb(140, 220, 255), height: 0.85f);
+            case "plasma_cannon": return Make(id, BlockMotif.Barrels, BlockVariant.Plasma, HueEnergy, Rgb(200, 150, 255), height: 0.9f);
+            case "py_resonance": return Make(id, BlockMotif.Barrels, BlockVariant.Resonance, HueEnergy, Rgb(255, 150, 80), height: 0.9f);
+            case "laser_cr_ice": return Make(id, BlockMotif.Barrels, BlockVariant.IceLaser, HueEnergy, Rgb(170, 230, 255), height: 0.85f);
+            case "missile_swarm": return Make(id, BlockMotif.MissileCells, BlockVariant.Swarm, HueExplosive, Rgb(255, 120, 70), height: 0.75f);
+            case "sy_seedpod": return Make(id, BlockMotif.MissileCells, BlockVariant.SeedPod, HueExplosive, Rgb(180, 255, 120), height: 0.75f);
+            case "torpedo_am": return Make(id, BlockMotif.Torpedo, BlockVariant.AmWarhead, HueExplosive, Rgb(255, 90, 220));
+            case "hangar_heavy": return Make(id, BlockMotif.HangarDoor, BlockVariant.HeavyDeck, HueHangar, Rgb(140, 255, 220), height: 0.8f);
+            case "hangar_aq_brood": return Make(id, BlockMotif.HangarDoor, BlockVariant.Brood, HueHangar, Rgb(120, 240, 255));
+            case "pd_laser": return Make(id, BlockMotif.BallTurret, BlockVariant.LaserPd, HuePd, Rgb(255, 130, 210), height: 0.8f);
+            // plating (skins, raised)
+            case "arm_adaptive": return Make(id, BlockMotif.Plates, BlockVariant.Adaptive, Rgb(118, 132, 150), Rgb(150, 230, 255), true, 1, 0.55f);
+            case "arm_tr_modular": return Make(id, BlockMotif.Plates, BlockVariant.Modular, Rgb(128, 138, 150), Rgb(210, 225, 255), true, 1, 0.55f);
+            case "arm_aq_hydraulic": return Make(id, BlockMotif.Plates, BlockVariant.Hydraulic, Rgb(96, 140, 150), Rgb(140, 240, 255), true, 1, 0.55f);
+            case "arm_py_slag": return Make(id, BlockMotif.Plates, BlockVariant.Slag, Rgb(78, 68, 64), Rgb(255, 130, 60), true, 1, 0.6f);
+            case "arm_py_carapace": return Make(id, BlockMotif.Plates, BlockVariant.Carapace, Rgb(92, 72, 62), Rgb(255, 150, 70), true, 1, 0.65f);
+            case "arm_sy_bark": return Make(id, BlockMotif.Plates, BlockVariant.Bark, Rgb(110, 96, 72), Rgb(170, 240, 120), true, 1, 0.55f);
+            // shields, reactors, drives
+            case "shield_phased": return Make(id, BlockMotif.DomeArc, BlockVariant.Phased, HueShield, Rgb(170, 200, 255), height: 0.85f);
+            case "shield_aq_film": return Make(id, BlockMotif.DomeArc, BlockVariant.Film, HueShield, Rgb(130, 240, 240), height: 0.8f);
+            case "pwr_py_magma": return Make(id, BlockMotif.RingCore, BlockVariant.Magma, HuePower, Rgb(255, 120, 50), height: 0.9f);
+            case "pwr_cr_supercool": return Make(id, BlockMotif.RingCore, BlockVariant.Supercool, HuePower, Rgb(150, 220, 255), height: 0.9f);
+            case "thr_sy_sail": return Make(id, BlockMotif.NozzleBell, BlockVariant.Sail, HueThruster, Rgb(255, 240, 170));
+            // sensors and scopes
+            case "sensor_array": return Make(id, BlockMotif.Dish, BlockVariant.PhasedArray, HueSensor, Rgb(150, 255, 200), height: 0.9f);
+            case "sensor_aq_sonar": return Make(id, BlockMotif.Dish, BlockVariant.Sonar, HueSensor, Rgb(120, 230, 255), height: 0.9f);
+            case "sensor_cr_lens": return Make(id, BlockMotif.Dish, BlockVariant.CrystalLens, HueSensor, Rgb(190, 240, 255), height: 0.9f);
+            case "scope_drone": return Make(id, BlockMotif.Scope, BlockVariant.Drones, HueScope, Rgb(200, 255, 232), height: 0.8f);
+            // bays
+            case "bay_core_drill": return Make(id, BlockMotif.Drill, BlockVariant.CoreDrill, HueBay, Rgb(255, 170, 90));
+            case "bay_container": return Make(id, BlockMotif.CrateGrid, BlockVariant.Container, HueBay, Rgb(255, 200, 110));
+            // command (gold trim, like the Command Bridge)
+            case "command_nexus":
+            {
+                var nx = Make(id, BlockMotif.ConsoleStrip, BlockVariant.Nexus, HueCommand, Rgb(140, 230, 255), height: 1.2f);
+                nx.SetAccent(Rgb(236, 196, 96));
+                return nx;
+            }
+            case "command_tr_cic":
+            {
+                var ci = Make(id, BlockMotif.ConsoleStrip, BlockVariant.Cic, HueCommand, Rgb(120, 210, 255), height: 1.1f);
+                ci.SetAccent(Rgb(236, 196, 96));
+                return ci;
+            }
+            default: return null;
         }
     }
 }
