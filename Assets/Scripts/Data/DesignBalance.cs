@@ -169,6 +169,34 @@ public class DesignBalanceData
     public float desalWaterPerDay = 2.5f;        // a Desalination Plant at 100% Hydro Index, fully powered
     public float pumpWaterPerDay = 1.0f;         // a Hydro Pump at 100% Hydro Index, fully powered
 
+    // ---- The Food stockpile and the Sylvan way (2026-12-10, Systems/SpeciesCosts.cs, Systems/SylvanWays.cs) ----
+    // FOOD: each owned world's food SURPLUS (Carrying.FoodSupply - FoodDemand, in population units, never
+    // negative) banks foodStockPerSurplus food per unit per day into the empire stockpile (same ceiling as
+    // metal / energy / water). SYLVANS pay for things in Food: a base (metal, energy) price keeps its energy,
+    // keeps metalShare of its metal and turns the rest into food at sylvanFoodPerMetal. Buildings of
+    // sylvanLargeTiles+ tiles, and ships / stations / yards, keep more of their metal.
+    public float foodStockPerSurplus = 0.25f;    // food per day per population unit of surplus
+    public float sylvanStartFood = 900f;         // a Sylvan empire's opening food stockpile
+    public float sylvanFoodPerMetal = 1.0f;      // food per unit of metal a Sylvan price swaps out
+    public float sylvanMetalShare = 0.25f;       // share of the metal an ordinary building still costs
+    public float sylvanLargeMetalShare = 0.45f;  // ... a large building (sylvanLargeTiles or more)
+    public float sylvanShipMetalShare = 0.55f;   // ... a ship, a station, a shipyard tier
+    public int sylvanLargeTiles = 4;
+    public float sylvanFarmMult = 1.5f;          // a Sylvan farm (Grove Garden) feeds this many times as many
+    public float sylvanMineMult = 0.7f;          // a Sylvan mine (Root Tap, Deep Taproot) digs this share
+    public float sylvanSolarMult = 1.4f;         // a Leaf Array (Sylvan Solar Array): their strongest power
+    public float sylvanWindMult = 1.2f;          // Whisper Reeds (Sylvan Wind Farm)
+    public float sylvanHydroMult = 1.2f;         // a Root Weir (Sylvan Hydro Plant)
+    public float sylvanBuildingFood = 0.8f;      // people fed by every other Sylvan building (x its size)
+    public float sylvanCapitolHousing = 45f;     // the Mother Tree (a Sylvan Planet Capitol) on top of a capitol's
+    public float sylvanCapitolGrowth = 2.2f;
+    public float sylvanCapitolFood = 6f;
+    public float sylvanGreatTreeHousing = 12f;   // a Great Tree (a Sylvan City / City Center) on top
+    public float sylvanGreatTreeGrowth = 0.8f;
+    public float sylvanGreatTreeFood = 4f;
+    public float sylvanSeedlingGrowth = 0.3f;    // a Great Seedling (a Sylvan Town) on top
+    public float sylvanSeedlingFood = 1.5f;
+
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys

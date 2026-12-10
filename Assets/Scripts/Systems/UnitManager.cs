@@ -246,8 +246,8 @@ public class UnitManager : MonoBehaviour
         if (info.buildPower > power)
         { reason = $"needs {info.buildPower} build power (your yards total {power})"; return false; }
         int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce))
-        { reason = $"need {cm} metal, {ce} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce, CostKind.Ship))
+        { reason = $"need {SpeciesCosts.Words(cm, ce, CostKind.Ship)}"; return false; }
         return true;
     }
 
@@ -340,7 +340,7 @@ public class UnitManager : MonoBehaviour
         if (DesignPower(d) > power && !GameMode.DevMode) { reason = $"needs {DesignPower(d)} build power (your yards total {power})"; return false; }
         var s = ShipDesignStats.Of(d);
         int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce, CostKind.Ship)) { reason = $"need {SpeciesCosts.Words(cm, ce, CostKind.Ship)}"; return false; }
         return true;
     }
 
@@ -443,7 +443,7 @@ public class UnitManager : MonoBehaviour
         // Every other design gate (hull research, part research, a valid layout) is the build gate's.
         if (!CanBuildDesign(d, out string buildWhy) && !buildWhy.StartsWith("need ")) { reason = buildWhy; return false; }
         RefitPrice(u, d, out int cm, out int ce);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce)) { reason = $"need {cm} metal, {ce} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(cm, ce, CostKind.Ship)) { reason = $"need {SpeciesCosts.Words(cm, ce, CostKind.Ship)}"; return false; }
         return true;
     }
 
@@ -451,7 +451,7 @@ public class UnitManager : MonoBehaviour
     {
         if (!CanRefit(u, d, out _) || !DesignModelType(d, out var type)) return false;
         RefitPrice(u, d, out int cm, out int ce);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, CostKind.Ship)) return false;
         var s = ShipDesignStats.Of(d);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
         int level = Mathf.Max(1, Colony.PlayerMaxShipyardLevel());
@@ -480,7 +480,7 @@ public class UnitManager : MonoBehaviour
         if (!CanBuildDesign(d, out _) || !DesignModelType(d, out var type)) return false;
         var s = ShipDesignStats.Of(d);
         int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, CostKind.Ship)) return false;
         int level = Mathf.Max(1, Colony.PlayerMaxShipyardLevel());
         float speed = 1f + 0.15f * (level - 1);
         s.ToUnit(out int hpv, out int armor, out int attack, out int spd, out int sensor);
@@ -513,7 +513,7 @@ public class UnitManager : MonoBehaviour
         var info = UnitDatabase.Get(type);
         if (!CanBuildShip(type, out _)) return false;
         int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce)) return false;  // free in Dev Mode
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, CostKind.Ship)) return false;  // free in Dev Mode
         // Higher-tier shipyards build faster (~15% per level above 1); Industry tech cuts time further.
         int level = Mathf.Max(1, Colony.PlayerMaxShipyardLevel());
         float speed = 1f + 0.15f * (level - 1);
@@ -564,8 +564,7 @@ public class UnitManager : MonoBehaviour
     public void CancelOrder(BuildOrder o)
     {
         if (o == null || !buildQueue.Remove(o)) return;
-        if (o.metalPaid > 0) PlayerEconomy.Add(ResourceType.Metal, o.metalPaid);
-        if (o.energyPaid > 0) PlayerEconomy.Add(ResourceType.Energy, o.energyPaid);
+        if (o.metalPaid > 0 || o.energyPaid > 0) PlayerEconomy.Refund(o.metalPaid, o.energyPaid, CostKind.Ship);
         Schedule();
         OnBuildChanged?.Invoke();
     }
@@ -689,8 +688,7 @@ public class UnitManager : MonoBehaviour
                 {
                     // The ship was lost, or left the yard before the work was done: nothing to refit, so
                     // the price comes back, and the player is told why.
-                    if (o.metalPaid > 0) PlayerEconomy.Add(ResourceType.Metal, o.metalPaid);
-                    if (o.energyPaid > 0) PlayerEconomy.Add(ResourceType.Energy, o.energyPaid);
+                    if (o.metalPaid > 0 || o.energyPaid > 0) PlayerEconomy.Refund(o.metalPaid, o.energyPaid, CostKind.Ship);
                     NotificationManager.Instance?.Push("Refit abandoned",
                         ship == null || ship.IsDestroyed ? "The ship was lost before its refit finished. Refunded."
                                                          : $"{ship.name} left the shipyard before its refit finished. Refunded — dock it and refit again.",

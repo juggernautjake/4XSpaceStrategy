@@ -166,7 +166,7 @@ public static class Claim
         {
             label = "Claim beacon",
             done = afford,
-            detail = $"{m} metal, {e} energy"
+            detail = SpeciesCosts.Words(m, e, CostKind.Building)
         });
 
         return list;

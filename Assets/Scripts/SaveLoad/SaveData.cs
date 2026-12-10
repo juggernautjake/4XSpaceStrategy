@@ -100,6 +100,11 @@ public class SaveGame
     // Drinking water (2026-12-09, WaterSupply.SaveVersion). 0 in every older save, which is what gives
     // an existing empire its grace stockpile on load instead of dying of thirst.
     public int waterUpkeepVersion;
+    // The Food stockpile (2026-12-10, FoodStock / SpeciesCosts). Appended: an older save reads 0 food and
+    // foodStockVersion 0, which is what tops a Sylvan empire up to its opening food on load (it builds
+    // with food now, and its old save had nowhere to have banked any).
+    public float ecoFood;
+    public int foodStockVersion;
     public List<UnitDTO> units = new List<UnitDTO>();
 
     // In-progress work: hulls on the stocks and technologies under study, with their progress, order

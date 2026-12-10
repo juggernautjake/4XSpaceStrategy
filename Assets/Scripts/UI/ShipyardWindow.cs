@@ -433,9 +433,9 @@ public class ShipyardWindow : MonoBehaviour
             if (c.buttonLabel != null && btnText != c.lastButtonText) { c.lastButtonText = btnText; c.buttonLabel.text = btnText; }
             var s = ShipDesignStats.Of(c.design);
             int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
-            bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce);
+            bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce, CostKind.Ship);
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
-            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
+            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce, CostKind.Ship)}</color>   " +
                               $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
                               $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
@@ -469,9 +469,9 @@ public class ShipyardWindow : MonoBehaviour
             }
 
             int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
-            bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce);
+            bool affordable = GameMode.DevMode || PlayerEconomy.CanAfford(cm, ce, CostKind.Ship);
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
-            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce)}</color>   " +
+            string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce, CostKind.Ship)}</color>   " +
                               $"<color=#8FD0FF>{info.buildPower} build power</color>   " +
                               $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText)

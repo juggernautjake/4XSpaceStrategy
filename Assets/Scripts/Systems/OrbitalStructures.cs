@@ -224,7 +224,8 @@ public static class OrbitalStructures
         if (player && !GameMode.DevMode)
         {
             PriceOf(t, out int cm, out int ce);
-            if (!PlayerEconomy.CanAfford(cm, ce)) { why = $"need {cm} metal, {ce} energy"; return false; }
+            // A space structure: a Sylvan pays the ship share of its metal (SpeciesCosts).
+            if (!PlayerEconomy.CanAfford(cm, ce, CostKind.Ship)) { why = $"need {SpeciesCosts.Words(cm, ce, CostKind.Ship)}"; return false; }
         }
         return true;
     }
@@ -473,7 +474,7 @@ public static class OrbitalStructures
         if (player && !GameMode.DevMode)
         {
             PriceOf(t, out cm, out ce);
-            if (!PlayerEconomy.Spend(cm, ce)) { why = $"need {cm} metal, {ce} energy"; return null; }
+            if (!PlayerEconomy.Spend(cm, ce, CostKind.Ship)) { why = $"need {SpeciesCosts.Words(cm, ce, CostKind.Ship)}"; return null; }
         }
 
         var site = new OrbitalSite
@@ -525,12 +526,11 @@ public static class OrbitalStructures
         float share = site.work > 0f ? LateRefund : 1f;
         if (site.owner == FactionManager.Player && (site.metalPaid > 0 || site.energyPaid > 0))
         {
-            PlayerEconomy.Add(ResourceType.Metal, site.metalPaid * share);
-            PlayerEconomy.Add(ResourceType.Energy, site.energyPaid * share);
+            PlayerEconomy.Refund(site.metalPaid * share, site.energyPaid * share, CostKind.Ship);
             var nm = NotificationManager.Instance;
             if (nm != null)
                 nm.Push($"{site.Name} site abandoned",
-                    $"Refunded {site.metalPaid * share:F0} metal and {site.energyPaid * share:F0} energy.", null, NotifKind.Info);
+                    $"Refunded {SpeciesCosts.Words(Mathf.RoundToInt(site.metalPaid * share), Mathf.RoundToInt(site.energyPaid * share), CostKind.Ship)}.", null, NotifKind.Info);
         }
         sites.Remove(site);
         Changed();

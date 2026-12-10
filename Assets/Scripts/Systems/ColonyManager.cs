@@ -221,15 +221,15 @@ public class ColonyManager : MonoBehaviour
             return false;
         }
         if (IsConstructing(b, BuildingType.City)) { reason = "founding under way"; return false; }
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(CityMetal, CityEnergy))
-        { reason = $"need {CityMetal} metal, {CityEnergy} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(CityMetal, CityEnergy, CostKind.LargeBuilding))
+        { reason = $"need {SpeciesCosts.Words(CityMetal, CityEnergy, CostKind.LargeBuilding)}"; return false; }
         return true;
     }
 
     public bool StartEstablishCity(CelestialBody b)
     {
         if (!CanEstablishCity(b, out _)) return false;
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(CityMetal, CityEnergy)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(CityMetal, CityEnergy, CostKind.LargeBuilding)) return false;
         building.Add(new Construction { body = b, type = BuildingType.City, establishCity = true, duration = CityBuildTime, Label = "Founding city" });
         CompleteDevConstruction();
         return true;
@@ -255,7 +255,8 @@ public class ColonyManager : MonoBehaviour
         nextLevel = b.shipyardLevel + 1;
         if (IsShipyardUpgrading(b)) { reason = "upgrade under way"; return false; }
         int m = ShipyardUpgradeMetal(nextLevel), e = ShipyardUpgradeEnergy(nextLevel);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { reason = $"need {m} metal, {e} energy"; return false; }
+        // A yard tier is ship-building plant: a Sylvan pays the ship share of its metal (SpeciesCosts).
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e, CostKind.Ship)) { reason = $"need {SpeciesCosts.Words(m, e, CostKind.Ship)}"; return false; }
         return true;
     }
 
@@ -269,7 +270,7 @@ public class ColonyManager : MonoBehaviour
     {
         if (!CanUpgradeShipyard(b, out _, out int next)) return false;
         int m = ShipyardUpgradeMetal(next), e = ShipyardUpgradeEnergy(next);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, CostKind.Ship)) return false;
         building.Add(new Construction { body = b, shipyardUpgrade = true, duration = ShipyardUpgradeTime(next), Label = $"Upgrading shipyard to Lv{next}" });
         CompleteDevConstruction();
         return true;
@@ -295,7 +296,7 @@ public class ColonyManager : MonoBehaviour
         nextLevel = b.researchCenterLevel + 1;
         if (IsLabUpgrading(b)) { reason = "upgrade under way"; return false; }
         int m = LabUpgradeMetal(nextLevel), e = LabUpgradeEnergy(nextLevel);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { reason = $"need {m} metal, {e} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e, CostKind.LargeBuilding)) { reason = $"need {SpeciesCosts.Words(m, e, CostKind.LargeBuilding)}"; return false; }
         return true;
     }
 
@@ -309,7 +310,7 @@ public class ColonyManager : MonoBehaviour
     {
         if (!CanUpgradeLab(b, out _, out int next)) return false;
         int m = LabUpgradeMetal(next), e = LabUpgradeEnergy(next);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, CostKind.LargeBuilding)) return false;
         building.Add(new Construction { body = b, labUpgrade = true, duration = LabUpgradeTime(next), Label = $"Upgrading research centre to Lv{next}" });
         CompleteDevConstruction();
         return true;
@@ -351,10 +352,11 @@ public class ColonyManager : MonoBehaviour
         if (c == null || !building.Remove(c)) return;
         if (!GameMode.DevMode)
         {
-            if (c.shipyardUpgrade) { int nl = c.body.shipyardLevel + 1; PlayerEconomy.Add(ResourceType.Metal, ShipyardUpgradeMetal(nl)); PlayerEconomy.Add(ResourceType.Energy, ShipyardUpgradeEnergy(nl)); }
-            else if (c.labUpgrade) { int nl = c.body.researchCenterLevel + 1; PlayerEconomy.Add(ResourceType.Metal, LabUpgradeMetal(nl)); PlayerEconomy.Add(ResourceType.Energy, LabUpgradeEnergy(nl)); }
-            else if (c.establishCity) { PlayerEconomy.Add(ResourceType.Metal, CityMetal); PlayerEconomy.Add(ResourceType.Energy, CityEnergy); }
-            else { var info = BuildingDatabase.Get(c.type); PlayerEconomy.Add(ResourceType.Metal, DiscCost(info.costMetal)); PlayerEconomy.Add(ResourceType.Energy, DiscCost(info.costEnergy)); }
+            // Back as they were paid (SpeciesCosts: a Sylvan gets its food back, not metal).
+            if (c.shipyardUpgrade) { int nl = c.body.shipyardLevel + 1; PlayerEconomy.Refund(ShipyardUpgradeMetal(nl), ShipyardUpgradeEnergy(nl), CostKind.Ship); }
+            else if (c.labUpgrade) { int nl = c.body.researchCenterLevel + 1; PlayerEconomy.Refund(LabUpgradeMetal(nl), LabUpgradeEnergy(nl), CostKind.LargeBuilding); }
+            else if (c.establishCity) { PlayerEconomy.Refund(CityMetal, CityEnergy, CostKind.LargeBuilding); }
+            else { var info = BuildingDatabase.Get(c.type); PlayerEconomy.Refund(DiscCost(info.costMetal), DiscCost(info.costEnergy)); }
         }
     }
 
@@ -473,6 +475,8 @@ public class ColonyManager : MonoBehaviour
         // SurfaceBuildManager.EfficiencyAt) — a mine on a rich seam earns its keep, one on dead rock
         // never will. This is now the ONLY source of surface resource income.
         SurfaceBuildManager.TickOutput(b, dt);
+        // The world's food surplus banks into the empire's Food stockpile (2026-12-10, FoodStock).
+        FoodStock.Tick(b, dt);
 
         // Construction advances on the same colony step, so build time runs on the GAME clock — a paused
         // game builds nothing and a game at 5x builds five times as fast, matching every other timed

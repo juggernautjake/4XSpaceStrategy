@@ -1965,7 +1965,7 @@ Replaced the old per-Farm `Kind.Mover` (a bounding-box ping-pong that ran off no
   | Deep Archive | Cryithn | Research + storage |
   | Cryo Vault | Cryithn | Painted storage, 1.6x a Storage Facility |
   | Sun Grove | Sylvans | Painted power + growth |
-  | Mother Tree | Sylvans | One per world; housing |
+  | Mother Tree → "Elder Tree" | Sylvans | RETIRED for new builds 2026-12-10 (the Sylvan capitol is the Mother Tree now); standing ones keep working |
 
   Housing lists: `Carrying.CityCap`, `ColonyFacilities.IsHousing`, `SurfaceLabor`, `SurfaceSynergy`, `PlanetViewWindow.LaborOf`.
 - **`BuildingAnimator`** is a MonoBehaviour on the SurfaceFx object, attached in `SurfaceFx.Create`. It animates every class except Farm and StorageDepot (`Owns`); `SurfaceFx.RebuildEmitters` skips the classes it owns.
@@ -2098,6 +2098,54 @@ Little haulers, shuttles, lifters and crawlers going about a world's business on
   a JS port of the plan, sim and emit code that parses the sprite grids from SurfaceTrafficArt.cs. It writes per-race
   capital, close-up, night and colony sheets plus the atlas, and prints craft census and hover lines. Keep it in step
   with the C#.
+
+### Species economies, the Sylvans and the Food stockpile  *(Systems/SpeciesEconomy.cs, SylvanWays.cs, SpeciesCosts.cs — 2026-12-10)*
+Every race builds with the SAME SurfaceBuildingType members (so everything that looks for a capitol, town or
+farm keeps working); a race's own economy is a **SpeciesEconomyProfile** looked up by SpeciesDatabase index
+(`SpeciesEconomy.For(sp)`, `.Player`, `.OfWorld(b)` = the owner's race). A race without a profile gets the
+do-nothing default, so its costs, names, art and outputs are exactly as before. Profiles rebuild when
+DesignBalance changes. A profile holds:
+- **Costs** (`SpeciesCosts`): an authored (metal, energy) price keeps its energy and `metalShare` of its metal
+  (`largeMetalShare` for buildings of `largeTiles`+ tiles, `shipMetalShare` for ships / stations / yard tiers —
+  `CostKind`); the rest of the metal becomes Food at `foodPerMetal`. `PlayerEconomy.CanAfford / Spend` convert
+  (two-arg forms = an ordinary building; callers pass `CostKind`), `PlayerEconomy.Refund(m, e, kind)` converts
+  refunds the same way (never refund a Spend with raw `Add(Metal)`). Display: `SpeciesCosts.Words / Tags /
+  Shortfall`, `ResourceIcons.Price(m, e, kind)` / `Refund(m, e, kind)` (the 3-int `Price(m, e, water)` stays raw
+  for terraforming), `SurfaceBuildManager.ShortfallText(m, e, kind)`, `SurfaceBuildJob.Kind`.
+- **Names / blurbs**: `SurfaceBuildingInfo.name` and `.description` are properties that read the player's
+  race's overrides (`BaseName` / `BaseDescription` are the authored words).
+- **Art**: `artSuffix` — BuildingArt draws `@Type kind<suffix>` script entries (BuildingArtScript.cs) in place of
+  the shared drawing (`BuildingArt.BaseArt(t, kind, sp)`; tools/building-preview.py `ART_SUFFIX` mirrors it).
+- **Output**: `typeOutput` / `categoryOutput` multiply SurfaceOutput.Metal / Water / Research / Energy (PowerGrid
+  reads Energy), Deep Core Mine lift, and a farm's food (Carrying).
+- **Availability**: `unavailable[type] = reason` hides a type from the tray (OfferedOn) and refuses it
+  (CanPlaceType); onboarding's power step and FoundStartingCity skip it.
+- **Seats & food**: per-type `housingBonus` (Carrying.HousingCap → SpeciesHousing), `growthBonus`
+  (PopGrowthPerSec), `foodOf`, plus `buildingFood` for every other non-farm building (Carrying.FoodSupply).
+- **Space**: `organicStations` + tints — OrbitalStructureVisuals.BuildModel(…, species) grows a bark hull with leaf
+  pods and a vine ring on gates / beacons / sites.
+- **Start**: `startFood` (PlayerEconomy.NewGame; an old save of a food-paying race is topped up on load).
+
+**To add a race**: write a builder like `SylvanWays.Profile(bal)`, add one `Add(...)` line in
+`SpeciesEconomy.Ensure`, put its numbers in DesignBalance, optionally add `.suffix` art entries.
+
+**The Sylvans (index 4)** — numbers in DesignBalance "The Food stockpile and the Sylvan way":
+- Planet Capitol = **Mother Tree** (+45 housing, +2.2 growth, feeds 6); Town = **Great Seedling** (+0.3 growth,
+  feeds 1.5); City and City Center = **Great Tree** (+12 housing, +0.8 growth, feeds 4); Settlement = Sprout Grove;
+  Colony Ship Base = Seed Ark. CityGrowth's ladder is unchanged. The old placeable MotherTree is `retired`.
+- Every building has a Sylvan name (Grove Garden, Root Tap, Growth Vat, Bough Hollows, Leaf Array, Whisper Reeds,
+  Root Weir …) and feeds 0.8 people x size (not roads). Farms x1.5, mines x0.7, Solar x1.4, Wind x1.2, Hydro x1.2;
+  **no Combustion Plant**.
+- Costs: 25% of the metal (45% for 4+ tiles, 55% for ships / stations / yard tiers), the rest as food 1:1.
+  Opening food 900.
+- Art: `.sylvan` entries for the capitol, City Center, Town, Colony Ship Base and the City, Settlement, Habitat,
+  City Block, Mine and Factory tiles, on top of the bark & canopy style. Construction (vines, tendril crane) and
+  traffic (seed pods) were already Sylvan.
+
+**Food stockpile** (`ResourceType.Food`, appended): each player world's surplus (FoodSupply − FoodDemand, ≥ 0)
+banks `foodStockPerSurplus` (0.25) food per population unit per day (`FoodStock.Tick` in the colony step;
+`WorldEconomy.Books.foodBanked`). Same storage ceiling as the rest; on the HUD bar for every race; saved as
+`SaveGame.ecoFood` (+ `foodStockVersion`).
 
 ### InspectorWindow.cs + InspectorBodyTabs / InspectorUnitTabs / InspectorFacilityTabs / InspectorStarTabs
 **One tabbed window for everything you can click on.** `partial class InspectorWindow`.

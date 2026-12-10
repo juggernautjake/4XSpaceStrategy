@@ -292,6 +292,18 @@ public static class SurfaceBuildManager
             return false;
         }
 
+        // A type the player's race never builds (2026-12-10, SpeciesEconomy profile).
+        string notOurs = SpeciesEconomy.Unavailable(t);
+        if (notOurs != null) { why = notOurs; return false; }
+        // RETIRED classes are never built new (the Storage Depot; the Sylvans' old placeable Mother Tree,
+        // 2026-12-10 — their capitol is the Mother Tree now). Standing ones keep working.
+        if (info.retired)
+        {
+            why = t == SurfaceBuildingType.MotherTree
+                ? "a Sylvan world's Mother Tree is its capitol now — upgrade the Seed Ark into one"
+                : "no longer built";
+            return false;
+        }
         if (t == SurfaceBuildingType.PlanetCapitol && !founding)
         { why = "upgrade this world's Colony Ship Base into a capitol instead"; return false; }
         if (t == SurfaceBuildingType.ColonyShipBase && !landing && !GameMode.DevMode)
@@ -353,6 +365,8 @@ public static class SurfaceBuildManager
         // Mode pass, so the tray stays one race's catalogue.
         var uinfo = SurfaceBuildingDatabase.Get(t);
         if (uinfo != null && uinfo.requiredSpecies >= 0 && uinfo.requiredSpecies != SpeciesManager.CurrentIndex) return false;
+        // ...and a type the player's race never builds (SpeciesEconomy profile, e.g. no Sylvan Combustion Plant).
+        if (!SpeciesEconomy.Available(t)) return false;
         if (GameMode.DevMode || b == null) return true;
         if (t == SurfaceBuildingType.Habitat) return !HasCapitol(b);
         if (t == SurfaceBuildingType.MagmaForge) return GeothermalMap.Active(b);
@@ -448,7 +462,8 @@ public static class SurfaceBuildManager
         }
 
         int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
-        if (!GameMode.DevMode && !founding && !PlayerEconomy.CanAfford(m, e)) { why = ShortfallText(m, e); return false; }
+        var kind = SpeciesCosts.KindForTiles(foot.Count);   // a Sylvan pays a large building in more metal
+        if (!GameMode.DevMode && !founding && !PlayerEconomy.CanAfford(m, e, kind)) { why = ShortfallText(m, e, kind); return false; }
         return true;
     }
 
@@ -491,7 +506,7 @@ public static class SurfaceBuildManager
         if (!GameMode.DevMode && !Founding(b, t))
         {
             MinimumCost(info, out int m, out int e);
-            string short_ = ShortfallText(m, e);
+            string short_ = ShortfallText(m, e, SpeciesCosts.KindFor(info));
             if (short_ != null) { why = short_; return false; }
         }
         return true;
@@ -502,23 +517,12 @@ public static class SurfaceBuildManager
     /// Only the resources actually short are named, and a price above the storage CEILING says so: no
     /// amount of waiting reaches a number the warehouses cannot hold, and "need 3,400 metal" alone would
     /// send the player off to wait for it.
-    public static string ShortfallText(int metal, int energy)
-    {
-        if (GameMode.DevMode) return null;
-        int hm = Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Metal));
-        int he = Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Energy));
-        bool shortM = metal > hm, shortE = energy > he;
-        if (!shortM && !shortE) return null;
-
-        string s = shortM && shortE ? $"need {metal} metal (have {hm}) and {energy} energy (have {he})"
-                 : shortM ? $"need {metal} metal (have {hm})"
-                 : $"need {energy} energy (have {he})";
-
-        float capM = PlayerEconomy.Capacity(ResourceType.Metal), capE = PlayerEconomy.Capacity(ResourceType.Energy);
-        if (metal > capM || energy > capE)
-            s += $" — more than your storage holds ({Mathf.FloorToInt(metal > capM ? capM : capE)}); build Storage Facilities first";
-        return s;
-    }
+    ///
+    /// Prices are AUTHORED (metal, energy); the wording is in what the player's species actually pays
+    /// (SpeciesCosts — a Sylvan is short of food, not of the metal it no longer spends). `kind` is what is
+    /// being bought (an ordinary building unless said otherwise).
+    public static string ShortfallText(int metal, int energy, CostKind kind = CostKind.Building)
+        => SpeciesCosts.Shortfall(metal, energy, kind);
 
     /// What the grid will do to a building that needs it, sited on these cells — or null when there is
     /// nothing to warn about. Not a refusal: an off-grid consumer is a poor building, not an illegal one
@@ -602,7 +606,7 @@ public static class SurfaceBuildManager
 
         int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
         // The founding capitol is free — it is the civilisation's seat, not a purchase.
-        if (!GameMode.DevMode && !Founding(b, t) && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !Founding(b, t) && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(info.Cells))) return false;
 
         if (b.placedBuildings == null) b.placedBuildings = new List<PlacedBuilding>();
         float eff = EfficiencyAt(b, t, x, y, rotation);
@@ -1283,7 +1287,8 @@ public static class SurfaceBuildManager
         Vector2Int at = SeatCell(b, seat);
 
         var plant = TryFoundPlant(b, SurfaceBuildingType.SteamTurbine, at)
-                 ?? TryFoundPlant(b, SurfaceBuildingType.CombustionPlant, at);
+                 ?? (SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)   // not for a race that won't burn (Sylvans)
+                     ? TryFoundPlant(b, SurfaceBuildingType.CombustionPlant, at) : null);
 
         if (plant == null)
         {
@@ -1486,7 +1491,8 @@ public static class SurfaceBuildManager
             { why = $"needs {Population.Short(need)} people on this world (now {Population.Short(have)})"; return false; }
         }
         int m = ColonyManager.DiscCost(p.Info.upgradeMetal), e = ColonyManager.DiscCost(p.Info.upgradeEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { why = ShortfallText(m, e) ?? $"need {m} metal, {e} energy"; return false; }
+        var kind = SpeciesCosts.KindForTiles(p.TileCount);
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e, kind)) { why = ShortfallText(m, e, kind) ?? $"need {SpeciesCosts.Words(m, e, kind)}"; return false; }
         return true;
     }
 
@@ -1505,7 +1511,7 @@ public static class SurfaceBuildManager
         if (!CanUpgrade(b, p, out _)) return false;
         var info = p.Info;
         int m = ColonyManager.DiscCost(info.upgradeMetal), e = ColonyManager.DiscCost(info.upgradeEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
 
         var to = info.upgradesTo.Value;
         p.type = (int)to;
@@ -1560,7 +1566,8 @@ public static class SurfaceBuildManager
         if (p.health >= 0.999f) { why = "undamaged"; return false; }
         if (b == null || b.owner != FactionManager.Player) { why = "this world isn't yours"; return false; }
         RepairCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { why = ShortfallText(m, e) ?? $"need {m} metal, {e} energy"; return false; }
+        var kind = SpeciesCosts.KindForTiles(p.TileCount);
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e, kind)) { why = ShortfallText(m, e, kind) ?? $"need {SpeciesCosts.Words(m, e, kind)}"; return false; }
         return true;
     }
 
@@ -1568,7 +1575,7 @@ public static class SurfaceBuildManager
     {
         if (!CanRepair(b, p, out _)) return false;
         RepairCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
 
         p.health = 1f;
         // A structure back to full condition is drawing and delivering full power again, and the grid's
@@ -1619,7 +1626,8 @@ public static class SurfaceBuildManager
         if (!p.CanUpgrade) { why = "already at max tech level"; return false; }
         if (b == null || b.owner != FactionManager.Player) { why = "this world isn't yours"; return false; }
         LevelUpCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e)) { why = ShortfallText(m, e) ?? $"need {m} metal, {e} energy"; return false; }
+        var kind = SpeciesCosts.KindForTiles(p.TileCount);
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(m, e, kind)) { why = ShortfallText(m, e, kind) ?? $"need {SpeciesCosts.Words(m, e, kind)}"; return false; }
         return true;
     }
 
@@ -1627,7 +1635,7 @@ public static class SurfaceBuildManager
     {
         if (!CanUpgradeLevel(b, p, out _)) return false;
         LevelUpCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
 
         p.level = Mathf.Clamp(p.level + 1, 1, PlacedBuilding.MaxLevel);
         p.health = 1f;   // a rebuilt structure comes back in full repair
@@ -1677,8 +1685,7 @@ public static class SurfaceBuildManager
             // The same rule as DemolishCells: 85% of what the whole structure cost, rounded up.
             int whole = SurfaceBuildingDatabase.Footprint(p).Count;
             RefundOfCut(p, whole, 0, out int rm, out int re);
-            PlayerEconomy.Add(ResourceType.Metal, rm);
-            PlayerEconomy.Add(ResourceType.Energy, re);
+            PlayerEconomy.Refund(rm, re, SpeciesCosts.StandingRefundKind(p.Type, whole));   // never more metal than paid (SpeciesCosts)
         }
     }
 
@@ -1775,7 +1782,6 @@ public static class SurfaceBuildManager
         if (touched.Count == 0) return 0;
 
         int removed = 0;
-        int refundMetal = 0, refundEnergy = 0;
 
         foreach (var p in touched)
         {
@@ -1793,8 +1799,8 @@ public static class SurfaceBuildManager
             if (refund && !GameMode.DevMode)
             {
                 RefundOfCut(p, own.Count, keep.Count, out int rm, out int re);
-                refundMetal += rm;
-                refundEnergy += re;
+                // Per building, converted as it was paid (SpeciesCosts — a large building's metal share).
+                PlayerEconomy.Refund(rm, re, SpeciesCosts.StandingRefundKind(p.Type, own.Count));
             }
 
             // Free the ground either way.
@@ -1854,12 +1860,6 @@ public static class SurfaceBuildManager
                     b.placedBuildings.Add(split);
                 }
             }
-        }
-
-        if (refund && !GameMode.DevMode)
-        {
-            PlayerEconomy.Add(ResourceType.Metal, refundMetal);
-            PlayerEconomy.Add(ResourceType.Energy, refundEnergy);
         }
 
         PowerGrid.Invalidate();
@@ -2009,6 +2009,8 @@ public static class SurfaceBuildManager
         foreach (var p in On(b))
         {
             float g = p.Info != null ? p.Info.popGrowthPerSec : 0f;
+            // A race's seats may grow more (SpeciesEconomy — the Sylvan Mother Tree / Great Trees).
+            g += SpeciesEconomy.GrowthBonus(b, p);
             if (g == 0f) continue;
             sum += g * p.OutputMult * PowerGrid.PowerFactor(b, p) * (1f + SurfaceSynergy.Bonus(b, p));
         }

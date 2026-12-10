@@ -300,7 +300,8 @@ public static class ResourceIcons
     }
 
     public static ResourceKind Of(ResourceType t)
-        => t == ResourceType.Energy ? ResourceKind.Energy : t == ResourceType.Water ? ResourceKind.Water : ResourceKind.Metal;
+        => t == ResourceType.Energy ? ResourceKind.Energy : t == ResourceType.Water ? ResourceKind.Water
+         : t == ResourceType.Food ? ResourceKind.Food : ResourceKind.Metal;
 
     public static ResourceKind Of(ResearchPool p)
         => p == ResearchPool.Physics ? ResourceKind.Physics : p == ResearchPool.Society ? ResourceKind.Society : ResourceKind.Engineering;
@@ -331,14 +332,30 @@ public static class ResourceIcons
     public static string Amount(ResourceKind k, float v, string fmt) => Tag(k) + v.ToString(fmt);
 
     /// A price: "[metal]40 [energy]30".
-    public static string Price(int metal, int energy) => $"{Tag(ResourceKind.Metal)}{metal} {Tag(ResourceKind.Energy)}{energy}";
+    ///
+    /// SPECIES-AWARE (2026-12-10): the AUTHORED (metal, energy) price is shown as what the player's species
+    /// pays (SpeciesCosts — a Sylvan's "[metal]15 [energy]30 [food]45"). `kind` is what is being bought.
+    public static string Price(int metal, int energy) => SpeciesCosts.Tags(metal, energy, CostKind.Building);
 
-    /// A price with water, which is left out when zero: "[metal]40 [energy]30 [water]10".
+    public static string Price(int metal, int energy, CostKind kind) => SpeciesCosts.Tags(metal, energy, kind);
+
+    /// A RAW price with water, which is left out when zero: "[metal]40 [energy]30 [water]10". Not converted
+    /// by species: what calls this (terraforming) charges these exact resources.
     public static string Price(int metal, int energy, int water)
-        => water > 0 ? $"{Price(metal, energy)} {Tag(ResourceKind.Water)}{water}" : Price(metal, energy);
+    {
+        string raw = $"{Tag(ResourceKind.Metal)}{metal} {Tag(ResourceKind.Energy)}{energy}";
+        return water > 0 ? $"{raw} {Tag(ResourceKind.Water)}{water}" : raw;
+    }
 
-    /// Money coming back: "[metal]+34 [energy]+26".
-    public static string Refund(int metal, int energy) => $"{Tag(ResourceKind.Metal)}+{metal} {Tag(ResourceKind.Energy)}+{energy}";
+    /// Money coming back: "[metal]+34 [energy]+26" — as the species was charged (PlayerEconomy.Refund).
+    public static string Refund(int metal, int energy) => Refund(metal, energy, CostKind.Building);
+
+    public static string Refund(int metal, int energy, CostKind kind)
+    {
+        var c = SpeciesCosts.ForPlayer(metal, energy, kind);
+        string s = $"{Tag(ResourceKind.Metal)}+{c.metal} {Tag(ResourceKind.Energy)}+{c.energy}";
+        return c.food > 0 ? $"{s} {Tag(ResourceKind.Food)}+{c.food}" : s;
+    }
 
     /// A gain, the number green: "[energy]+1.2".
     public static string Gain(ResourceKind k, float v, string fmt = "0.##") => $"{Tag(k)}<color=#4DFF6E>+{v.ToString(fmt)}</color>";

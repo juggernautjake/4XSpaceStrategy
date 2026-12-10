@@ -413,9 +413,12 @@ public static class BuildPlacement
         if (GameMode.DevMode) return true;
 
         CostOf(tiles, out int m, out int e);
-        shortMetal = Mathf.Max(0, m - Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Metal)));
-        shortEnergy = Mathf.Max(0, e - Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Energy)));
-        return shortMetal == 0 && shortEnergy == 0;
+        // In what the player's species pays (SpeciesCosts: a Sylvan's food), at this size's kind.
+        var c = SpeciesCosts.ForPlayer(m, e, SpeciesCosts.KindForTiles(tiles));
+        shortMetal = Mathf.Max(0, c.metal - Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Metal)));
+        shortEnergy = Mathf.Max(0, c.energy - Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Energy)));
+        int shortFood = Mathf.Max(0, c.food - Mathf.FloorToInt(PlayerEconomy.Get(ResourceType.Food)));
+        return shortMetal == 0 && shortEnergy == 0 && shortFood == 0;
     }
 
     /// True when one more tile is beyond what the player can pay for — the brush has hit its ceiling.
@@ -428,7 +431,7 @@ public static class BuildPlacement
     public static string ShortfallFor(int tiles)
     {
         CostOf(tiles, out int m, out int e);
-        return SurfaceBuildManager.ShortfallText(m, e) ?? "not enough resources";
+        return SurfaceBuildManager.ShortfallText(m, e, SpeciesCosts.KindForTiles(tiles)) ?? "not enough resources";
     }
 
     // ============================================================================================

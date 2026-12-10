@@ -84,10 +84,16 @@ public static class Carrying
         // A population model needs somewhere to start from.
         float supply = Mathf.Lerp(2f, 18f, Population.Liveability(b));
 
+        // x the race's farm output (2026-12-10, SpeciesEconomy — the Sylvans' Grove Gardens feed more).
+        float farmMult = SpeciesEconomy.OutputMult(SpeciesEconomy.OfWorld(b), SurfaceBuildingType.Farm);
         foreach (var p in SurfaceBuildManager.On(b))
             if (p.Type == SurfaceBuildingType.Farm)
                 // x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
-                supply += FoodPerFarm * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
+                supply += FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
+
+        // A race whose buildings are plants (the Sylvans): each feeds a few people, its seats more
+        // (2026-12-10, SpeciesEconomy.BuildingFood; 0 for races without it).
+        supply += SpeciesEconomy.BuildingFood(b);
 
         // The abstract colony-level Farm from the Production tab. Counted at baseline siting, since it
         // isn't on the grid and has no ground to be good or bad.
@@ -166,9 +172,18 @@ public static class Carrying
     {
         if (b == null) return 0;
         int sum = 0;
-        foreach (var p in SurfaceBuildManager.On(b)) sum += CityCap(p);
+        foreach (var p in SurfaceBuildManager.On(b)) sum += CityCap(p) + SpeciesHousing(b, p);
         if (b.buildings != null && b.buildings.Contains((int)BuildingType.City)) sum += 30;
         return sum + Landless;
+    }
+
+    /// A race's extra housing on a seat (SpeciesEconomy.HousingBonus — the Sylvan Mother Tree and Great
+    /// Trees), scaled like CityCap. 0 for everything else.
+    public static int SpeciesHousing(CelestialBody b, PlacedBuilding p)
+    {
+        float extra = SpeciesEconomy.HousingBonus(b, p);
+        if (extra <= 0f) return 0;
+        return Mathf.RoundToInt(extra * p.LevelMult * p.SizeMult * DensityTolerance(SpeciesManager.Current) * DensityTechMult());
     }
 
     /// People a world supports with no housing at all — tents, ships, whatever the colonists arrived in.

@@ -205,7 +205,18 @@ def command(c, tok, s, ox, oy):
 # ---- base art, styled sprite ---------------------------------------------------------------------
 KIND = {0: 'tile0', 1: 'tile1', 2: 'site', 3: 'slice'}
 _base = {}
-def base_art(t, kind):
+# A race's art-variant entries ("@Type kind.sylvan") replace the shared drawing for that race
+# (C#: BuildingArt.BaseArt(t, kind, sp) via SpeciesEconomy.ArtSuffix). Keep in step with SylvanWays.
+ART_SUFFIX = {4: '.sylvan'}
+def base_art(t, kind, sp=None):
+    suffix = ART_SUFFIX.get(sp)
+    if suffix and (t + ' ' + KIND[kind] + suffix) in SCRIPTS_BY:
+        k2 = (t, kind, suffix)
+        if k2 not in _base:
+            n = site_size(t) if kind == 2 else 48 if kind == 3 else 16
+            c = Px(n, n); run_script(c, SCRIPTS_BY[t + ' ' + KIND[kind] + suffix])
+            _base[k2] = (c, False)
+        return _base[k2]
     if (t, kind) in _base: return _base[(t, kind)]
     n = site_size(t) if kind == 2 else 48 if kind == 3 else 16
     c = Px(n, n); png = False
@@ -283,7 +294,7 @@ _styled = {}
 def styled_sprite(t, kind, sp, do_fit):
     k = (t, kind, sp, do_fit)
     if k in _styled: return _styled[k]
-    base, png = base_art(t, kind); mp = remap_for(sp)
+    base, png = base_art(t, kind, sp); mp = remap_for(sp)
     c = Px(base.W, base.H); wall = [False] * (base.W * base.H)
     for y in range(base.H):
         for x in range(base.W):

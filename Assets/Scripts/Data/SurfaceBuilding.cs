@@ -125,8 +125,39 @@ public class SurfaceBuildingInfo
 {
     public SurfaceBuildingType type;
     public SurfaceBuildingCategory category;
-    public string name;
-    public string description;
+
+    // NAME AND DESCRIPTION ARE SPECIES-AWARE (2026-12-10, Systems/SpeciesEconomy.cs): the player's race's
+    // profile may rename a type and put a line in front of its description — for a Sylvan player a type reads in their words (Planet Capitol -> "Mother Tree", Town -> "Great Seedling",
+    // Mine -> "Root Tap" ...) everywhere the UI reads `name`, with a line of Sylvan flavour in front of
+    // the description. The authored words are BaseName / BaseDescription. No allocation per read: the
+    // Sylvan names are literals and the flavoured description is cached.
+    string baseName, baseDescription, sylvanDescription, sylvanDescriptionOf;
+    public string name
+    {
+        get
+        {
+            var s = SpeciesEconomy.NameOf(type);
+            return s ?? baseName;
+        }
+        set { baseName = value; }
+    }
+    public string description
+    {
+        get
+        {
+            var blurb = SpeciesEconomy.BlurbOf(type);
+            if (blurb == null) return baseDescription;
+            if (sylvanDescription == null || !ReferenceEquals(sylvanDescriptionOf, baseDescription))
+            {
+                sylvanDescription = blurb + baseDescription;
+                sylvanDescriptionOf = baseDescription;
+            }
+            return sylvanDescription;
+        }
+        set { baseDescription = value; }
+    }
+    public string BaseName => baseName;
+    public string BaseDescription => baseDescription;
 
     // Footprint cells, relative to the building's origin, before rotation.
     //
@@ -1213,13 +1244,17 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.SunGrove] = grove;
         Drawn(SurfaceBuildingType.SunGrove, BuildDrawMode.Free, 1);
 
-        // ---- Sylvans: the Mother Tree — the heart of a Sylvan world ----
+        // ---- Sylvans: the Elder Tree (the placeable "Mother Tree" until 2026-12-10) ----
+        // RETIRED FOR NEW BUILDS (2026-12-10): a Sylvan world's Planet Capitol IS the Mother Tree now
+        // (SylvanWays — it carries this building's housing and growth), so this is no longer offered or
+        // placeable. The member stays (its ordinal is in saves) and standing ones keep working as before.
         var mother = new SurfaceBuildingInfo(SurfaceBuildingType.MotherTree, SurfaceBuildingCategory.Civil,
-            "Mother Tree",
-            "SYLVAN. One vast tree that the whole colony grows from: housing in its boughs and the fastest growth a Sylvan world can have. One per world.",
+            "Elder Tree",
+            "SYLVAN. A vast old tree the colony once grew from: housing in its boughs and fast growth. No longer planted — a Sylvan world's Mother Tree is its capitol now — but standing ones keep giving. One per world.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 160, 90, 24f, new Color(0.40f, 0.75f, 0.30f));
         mother.requiredSpecies = 4;
         mother.uniquePerWorld = true;
+        mother.retired = true;
         mother.popGrowthPerSec = 2.2f;
         _all[(int)SurfaceBuildingType.MotherTree] = mother;
         Drawn(SurfaceBuildingType.MotherTree, BuildDrawMode.Fixed, 4);

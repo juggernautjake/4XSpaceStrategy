@@ -425,7 +425,11 @@ public static class TechDiscovery
             case KCivTechs: return CivTechsResearched(species) >= c.argInt;
             case KColony: return c.argInt >= 0 && c.argInt < colonyType.Length && colonyType[c.argInt];
             case KColonies: return colonies >= c.argInt;
-            case KBuilding: return c.argInt >= 0 && TechManager.PlayerHasBuilding((SurfaceBuildingType)c.argInt);
+            case KBuilding: return c.argInt >= 0 && (TechManager.PlayerHasBuilding((SurfaceBuildingType)c.argInt)
+                // 2026-12-10: a Sylvan world's Planet Capitol IS the Mother Tree now (SylvanWays); the old
+                // placeable MotherTree is retired, so "building:MotherTree" also counts a Sylvan capitol.
+                || (c.argInt == (int)SurfaceBuildingType.MotherTree && species == SylvanWays.SpeciesIndex
+                    && TechManager.PlayerHasBuilding(SurfaceBuildingType.PlanetCapitol)));
             case KTerraform: return terraform;
             case KInSys: return c.arg == "blackhole" && inBlackHole;
             case KGate: return ownGate;

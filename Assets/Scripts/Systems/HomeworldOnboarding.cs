@@ -300,6 +300,7 @@ public static class HomeworldOnboarding
     {
         var info = SurfaceBuildingDatabase.Get(t);
         if (b?.surface == null || info == null) return false;
+        if (!SpeciesEconomy.Available(t)) return false;   // a type the player's race never builds (SpeciesEconomy)
         if (info.index != SurfaceIndexKind.None && !GameMode.DevMode &&
             SurfaceIndex.Best(b, info.index) < SurfaceIndex.Floor(info.index)) return false;
 
@@ -344,7 +345,11 @@ public static class HomeworldOnboarding
     /// The plant the power step asks for on this world: the Combustion Plant wherever one can stand.
     static SurfaceBuildingType PowerStepType(CelestialBody b)
     {
-        if (b == null || Possible(b, SurfaceBuildingType.CombustionPlant)) return SurfaceBuildingType.CombustionPlant;
+        // A race that never builds one (SpeciesEconomy: the Sylvans) goes straight to the fallbacks.
+        bool combustionOk = SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant);
+        if (b == null && combustionOk) return SurfaceBuildingType.CombustionPlant;
+        if (b != null && combustionOk && Possible(b, SurfaceBuildingType.CombustionPlant)) return SurfaceBuildingType.CombustionPlant;
+        if (b == null) return SurfaceBuildingType.WindFarm;
         foreach (var t in PowerFallbacks)
             if (SurfaceBuildManager.CanPlaceType(b, t, out _) && Possible(b, t)) return t;
         return SurfaceBuildingType.CombustionPlant;   // nothing fits: Tick skips the step
@@ -417,7 +422,9 @@ public static class HomeworldOnboarding
                 var plant = PowerStepType(World);
                 if (plant == SurfaceBuildingType.CombustionPlant) return "Place a Combustion Plant (Electrical tab).";
                 string pn = SurfaceBuildingDatabase.Get(plant).name;
-                return $"Place a {pn} (Electrical tab) — there is no mineral ground here to fuel a Combustion Plant" +
+                return $"Place a {pn} (Electrical tab)" +
+                       (SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)
+                           ? " — there is no mineral ground here to fuel a Combustion Plant" : " — your people grow their power from sun, wind and water") +
                        (World != null && SurfaceBuildManager.WaterAllowed(World, SurfaceBuildingDatabase.Get(plant))
                            ? $"; the {SurfaceBuildManager.BuilderName(World)} can build it on water." : ".");
             }

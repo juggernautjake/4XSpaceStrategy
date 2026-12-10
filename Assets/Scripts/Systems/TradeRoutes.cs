@@ -76,7 +76,7 @@ public static class TradeRoutes
         if (x == y || SystemOf(x) == SystemOf(y)) { why = "a trade route joins two different star systems"; return false; }
         if (Linked(x, y)) { why = "already linked"; return false; }
         if (routes.Count >= Capacity) { why = $"route capacity {Capacity} reached (Logistics Networks adds more)"; return false; }
-        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(OpenMetal, OpenEnergy)) { why = $"need {OpenMetal} metal, {OpenEnergy} energy"; return false; }
+        if (!GameMode.DevMode && !PlayerEconomy.CanAfford(OpenMetal, OpenEnergy)) { why = $"need {SpeciesCosts.Words(OpenMetal, OpenEnergy, CostKind.Building)}"; return false; }
         return true;
     }
 

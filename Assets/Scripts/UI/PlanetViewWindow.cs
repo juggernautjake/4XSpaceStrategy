@@ -2890,7 +2890,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             bool met = BuildPlacement.MeetsMinimum;
             string mh = ColorUtility.ToHtmlStringRGB(met ? UITheme.Good : UITheme.Bad);
             sb.Append($"  <color=#{mh}><b>{tiles} tile{(tiles == 1 ? "" : "s")}</b></color>");
-            sb.Append($" <color=#9FB4C8>· {m}m {e}e</color>");
+            sb.Append($" <color=#9FB4C8>· {ResourceIcons.Price(m, e, SpeciesCosts.KindForTiles(tiles))}</color>");
             sb.Append(met
                 ? "  <size=10><color=#9FB4C8>Release to build it.</color></size>"
                 : $"  <size=10><color=#FF6659>needs {BuildPlacement.MinTiles - BuildPlacement.MergedTiles} more</color></size>");
@@ -3054,7 +3054,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // the brush stops responding.
             string ch = ColorUtility.ToHtmlStringRGB(
                 BuildPlacement.AtResourceCeiling ? UITheme.Bad : UITheme.SubText);
-            sb.Append($"  <color=#{ch}><b>{ResourceIcons.Price(m, e)}</b></color>");
+            sb.Append($"  <color=#{ch}><b>{ResourceIcons.Price(m, e, SpeciesCosts.KindForTiles(tiles))}</b></color>");
 
             if (BuildPlacement.AtResourceCeiling)
                 sb.Append($"\n<color=#FF6659><b>Cannot afford another tile</b> — {BuildPlacement.ShortfallFor(tiles + 1)}</color>");
@@ -3067,7 +3067,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             {
                 SurfaceBuildManager.MinimumCost(stampInfo, out int stampM, out int stampE);
                 int ss = StampSide(stampInfo);
-                sb.Append($"\n<size=10><color=#9FB4C8>each {ss}x{ss}:</color></size> <b>{ResourceIcons.Price(stampM, stampE)}</b>");
+                sb.Append($"\n<size=10><color=#9FB4C8>each {ss}x{ss}:</color></size> <b>{ResourceIcons.Price(stampM, stampE, SpeciesCosts.KindFor(stampInfo))}</b>");
             }
         }
 
@@ -3090,7 +3090,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             string shex = ColorUtility.ToHtmlStringRGB(Vivid(sinfo != null ? sinfo.color : Color.white));
             sb.Append($"\n<color=#{shex}>•</color> <b>{(sinfo != null ? sinfo.name : "Construction")}</b> " +
                       $"<size=10><color=#9FB4C8>under construction · {site.Progress * 100f:F0}% · {site.Tiles} tiles</color></size>");
-            sb.Append($"\n<color=#4DFF6E>Not finished — full refund:</color> {ResourceIcons.Refund(site.metalPaid, site.energyPaid)}");
+            sb.Append($"\n<color=#4DFF6E>Not finished — full refund:</color> {ResourceIcons.Refund(site.metalPaid, site.energyPaid, site.Kind)}");
         }
         else if (hit == null)
             sb.Append("\n<size=10><color=#9FB4C8>nothing built here</color></size>");
@@ -3103,7 +3103,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // What taking the WHOLE structure would give back: 85% of its cost, rounded up per resource.
             SurfaceBuildManager.RefundOfCut(hit, hit.TileCount, 0, out int wm, out int we);
             sb.Append($"\n<size=10><color=#9FB4C8>Fully built — whole structure refunds " +
-                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}%:</color> <color=#4DFF6E>{ResourceIcons.Refund(wm, we)}</color></size>");
+                      $"{SurfaceBuildManager.DemolishRefund * 100f:F0}%:</color> <color=#4DFF6E>{ResourceIcons.Refund(wm, we, SpeciesCosts.StandingRefundKind(hit.Type, hit.TileCount))}</color></size>");
 
             // WHAT REMOVING THIS TILE ALONE WOULD DO — the live version of the split warning, so the
             // player can see a cut coming while they are still choosing where to make it rather than
@@ -4101,7 +4101,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             "holding is free to build on again. The work already done is lost.");
         live.Button(cancel, () => (true,
             job.metalPaid > 0 || job.energyPaid > 0
-                ? $"Cancel — {job.metalPaid}m {job.energyPaid}e back"
+                ? $"Cancel — {SpeciesCosts.Words(job.metalPaid, job.energyPaid, job.Kind)} back"
                 : "Cancel"));
     }
 
@@ -4313,7 +4313,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             // least 2x2, so quoting a single tile's price showed an affordable card for a building the
             // placement would then refuse for want of four times as much.
             SurfaceBuildManager.MinimumCost(info, out int m, out int e);
-            bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
+            var costKind = SpeciesCosts.KindFor(info);   // what the player's species pays (SpeciesCosts)
+            bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e, costKind);
             string hex = ColorUtility.ToHtmlStringRGB(afford ? UITheme.SubText : UITheme.Bad);
             // The ground it needs, with the number: the highlight floor is the actual rule
             // (SurfaceBuildManager.CellBuildable), so the card states it rather than leaving the player
@@ -4331,7 +4332,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             string fromWord = info.drawMode == BuildDrawMode.Fixed ? "" : "from ";
             string price = free
                 ? "<color=#4DFF6E>free</color>"
-                : $"<color=#{hex}>Cost {fromWord}{ResourceIcons.Tag(ResourceKind.Metal)}{m} {ResourceIcons.Tag(ResourceKind.Energy)}{e}</color>";
+                : $"<color=#{hex}>Cost {fromWord}{ResourceIcons.Price(m, e, costKind)}</color>";
             string line = $"{price} · {FootprintWords(info)} · {idx}{pw}";
 
             // ---- WHY IT CAN'T BE BUILT, ON THE CARD ----
@@ -4350,7 +4351,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                 return $"{line}\n<color=#{bad}><b>Can't build:</b> {blocked}</color>";
             if (!free && !afford)
             {
-                string shortBy = SurfaceBuildManager.ShortfallText(m, e) ?? "not enough metal or energy";
+                string shortBy = SurfaceBuildManager.ShortfallText(m, e, costKind) ?? "not enough resources";
                 return $"{line}\n<color=#{bad}><b>Short:</b> {shortBy}</color>";
             }
             if (info.index != SurfaceIndexKind.None && !GameMode.DevMode)
@@ -4430,7 +4431,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             return false;
         if (!SurfaceBuildManager.CanPlaceType(body, t, out _)) return false;
         SurfaceBuildManager.MinimumCost(info, out int m, out int e);
-        return GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
+        return GameMode.DevMode || PlayerEconomy.CanAfford(m, e, SpeciesCosts.KindFor(info));
     }
 
     /// "Gives +1.6 metal/day · +0.5 Labor   Upkeep -0.4 energy/day" — exactly what ONE of these provides
@@ -4448,12 +4449,17 @@ public partial class PlanetViewWindow : MonoBehaviour
         var costs = new List<string>();
         // Symbol + number (ResourceIcons, 2026-12-09): "Gives [metal]+1.6 [labor]+0.5 / Upkeep [energy]-0.4".
         // Flows are per day; Food is people fed, Storage and Labor are capacities — the footnote says so.
-        if (info.metalPerSec > 0f) gains.Add(TrayGain(ResourceKind.Metal, info.metalPerSec * outMult * TechEffects.OreYieldMult));
+        if (info.metalPerSec > 0f) gains.Add(TrayGain(ResourceKind.Metal, info.metalPerSec * outMult * TechEffects.OreYieldMult
+            * SpeciesEconomy.OutputMult(SpeciesEconomy.Player, info.type)));
         if (info.energyPerSec > 0f) gains.Add(TrayGain(ResourceKind.Energy, info.energyPerSec * outMult));
         if (info.waterPerSec > 0f) gains.Add(TrayGain(ResourceKind.Water, info.waterPerSec * outMult));
         if (info.researchPerSec > 0f) gains.Add(TrayGain(ResourceKind.Research, info.researchPerSec * outMult * TechEffects.ResearchRateMult));
         if (info.type == SurfaceBuildingType.Farm)
-            gains.Add(TrayGain(ResourceKind.Food, Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult(), "0.#"));
+            gains.Add(TrayGain(ResourceKind.Food, Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult()
+                * SpeciesEconomy.OutputMult(SpeciesEconomy.Player, info.type), "0.#"));
+        else if (SpeciesEconomy.Player.buildingFood > 0f && !SpeciesEconomy.Player.noFood.Contains(info.type))   // a race of plants (SpeciesEconomy)
+            gains.Add(TrayGain(ResourceKind.Food, (SpeciesEconomy.Player.foodOf.TryGetValue(info.type, out float seatFood) ? seatFood
+                : SpeciesEconomy.Player.buildingFood * outMult) * Carrying.FarmTechMult(), "0.#"));
         if (info.type == SurfaceBuildingType.Factory)
             gains.Add(TrayGain(ResourceKind.Industry, Industry.PerFactory * outMult));
         string supportGain = SupportBuildings.TrayGain(info);   // Refinery / Power Distribution / Irrigation Hub
@@ -7974,7 +7980,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // renders as a tofu box. This is the same swatch glyph the rest of the UI settled on.
         // The founding capitol costs nothing (SurfaceBuildManager.Founding), so it says so.
         bool free = pendingType.Value == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
-        string price = free ? "free" : ResourceIcons.Price(m, e);
+        string price = free ? "free" : ResourceIcons.Price(m, e, SpeciesCosts.KindForTiles(info.Cells));
         bool settles = free || (ColonyLanding.AwaitingOn(body) && pendingType.Value == SurfaceBuildingType.ColonyShipBase);
         var csb = new System.Text.StringBuilder();
         csb.Append($"<color=#{hex}>•</color> Build <b>{info.name}</b> here?\n");
@@ -9028,7 +9034,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                       $"{join.TileCount} + {tiles} = <b>{join.TileCount + tiles}</b> tiles\n");
         else
             sb.Append($"<color=#{hex}>•</color> <b>{info.name}</b> — {tiles} tile{(tiles == 1 ? "" : "s")}\n");
-        sb.Append($"<size=10><color=#9FB4C8>{ResourceIcons.Price(m, e)} · " +
+        sb.Append($"<size=10><color=#9FB4C8>{ResourceIcons.Price(m, e, SpeciesCosts.KindForTiles(tiles))} · " +
                   $"{GameMode.BuildTimeText(info.buildTime * mult * TechEffects.BuildTimeMult)} · " +
                   $"x{BuildScaling.OutputMultiplier(tiles):0.0} output</color></size>");
         string underDrawn = UnderwaterNote(BuildPlacement.Cells, info);

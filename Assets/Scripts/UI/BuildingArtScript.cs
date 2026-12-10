@@ -619,5 +619,234 @@ rect 15 20 2 3 lit
 px 14 25 lit
 px 18 24 lit
 rect 14 17 4 1 a0
+
+; ---- SYLVAN VARIANTS (2026-12-10, SylvanWays) — kind.sylvan entries replace the shared drawing on a
+; Sylvan world (BuildingArt.BaseArt(t, kind, sp)). Grown, not built: living wood, canopy, roots, glow.
+
+@PlanetCapitol site.sylvan
+line 13 26 2 31 b1
+line 18 26 29 31 b1
+line 14 27 7 31 b2
+line 17 27 24 31 b2
+line 15 28 13 31 b2
+rect 12 13 8 16 b1
+vl 12 13 28 b0
+vl 13 15 27 b0
+vl 19 13 28 b2
+vl 16 16 25 b2
+ell 16 8 15 8 t1
+ell 15 7 13 6 t0
+ell 6 10 5 4 t1
+ell 26 10 5 4 t1
+ell 11 5 6 3 c0
+ell 22 4 5 3 c0
+hl 11 21 12 c1
+rect 14 20 4 6 lit2
+rect 15 21 2 5 lit
+px 16 19 lit
+px 5 9 h0
+px 9 4 h0
+px 20 3 h0
+px 27 8 h0
+px 14 11 g0
+px 23 12 g0
+px 8 13 g0
+px 26 13 g0
+px 3 30 a0
+px 28 30 a0
+
+@CityCenter site.sylvan
+line 14 27 5 31 b1
+line 18 27 27 31 b1
+line 15 28 10 31 b2
+rect 13 14 6 15 b1
+vl 13 14 28 b0
+vl 18 14 28 b2
+ell 16 9 12 7 t1
+ell 15 8 10 5 t0
+ell 9 11 4 3 t1
+ell 23 11 4 3 t1
+ell 13 6 5 3 c0
+rect 15 21 2 5 lit
+px 16 20 lit2
+px 10 6 h0
+px 21 5 h0
+px 25 10 h0
+px 7 12 g0
+px 19 11 g0
+px 16 3 #f096c8
+px 8 9 #f096c8
+px 24 8 #f096c8
+
+@Town site.sylvan
+ell 16 27 9 3 d1
+ell 16 26 7 2 d0
+ell 12 25 4 3 h1
+ell 20 25 4 3 h2
+rect 15 12 3 14 b1
+vl 15 12 25 b0
+vl 17 12 25 b2
+ell 16 9 8 6 t1
+ell 15 8 6 4 t0
+ell 9 15 4 2 t1
+ell 23 13 4 2 t1
+px 16 4 c0
+px 12 7 c0
+px 20 7 c0
+px 16 20 lit
+px 16 22 lit2
+px 8 15 g0
+px 24 13 g0
+px 6 28 a0
+px 26 28 a0
+
+@ColonyShipBase site.sylvan
+ell 16 29 12 2 d1
+ell 16 21 13 7 h2
+ell 16 20 12 6 h1
+ell 14 18 9 3 h0
+hl 5 27 21 b2
+rect 14 19 4 3 lit
+px 15 22 lit2
+vl 22 6 14 b1
+ell 19 7 4 2 t0
+ell 25 9 4 2 t1
+px 22 5 c0
+px 8 20 g0
+px 24 20 g0
+
+@City tile0.sylvan
+rect 6 8 4 7 b1
+vl 6 8 14 b0
+ell 8 6 7 5 t1
+ell 7 5 5 3 t0
+px 7 11 lit
+px 8 13 lit
+px 4 4 h0
+px 11 6 g0
+hl 3 12 15 d1
+
+@City tile1.sylvan
+rect 3 9 3 6 b1
+rect 10 8 3 7 b1
+disc 4 6 3 t1
+disc 11 5 4 t1
+disc 10 4 3 t0
+px 4 11 lit
+px 11 11 lit
+px 12 2 h0
+px 3 4 g0
+
+@Settlement tile0.sylvan
+dome 6 13 4 t1
+dome 6 13 2 t0
+px 6 12 lit
+rect 11 8 1 6 b1
+ell 11 7 3 2 t0
+px 10 6 c0
+hl 2 13 14 d1
+
+@Settlement tile1.sylvan
+dome 10 12 4 t1
+px 10 11 lit
+rect 4 7 1 7 b1
+ell 4 6 2 2 t0
+px 5 5 c0
+hl 2 13 14 d1
+
+@Habitat tile0.sylvan
+rect 3 6 10 8 b1
+vl 3 6 13 b0
+vl 12 6 13 b2
+ell 8 4 7 3 t1
+ell 7 3 5 2 t0
+rect 7 9 2 4 lit2
+px 7 10 lit
+px 5 8 lit
+px 10 8 lit
+hl 2 13 14 d1
+
+@Habitat tile1.sylvan
+rect 2 7 5 7 b1
+rect 9 6 5 8 b1
+ell 4 5 3 2 t1
+ell 11 4 4 2 t1
+px 4 10 lit
+px 11 9 lit
+px 11 11 lit2
+hl 1 14 14 d1
+
+@CityBlock tile0.sylvan
+rect 7 2 2 12 b1
+line 8 6 3 4 b1
+line 8 8 13 6 b1
+ell 4 4 3 2 t1
+ell 12 6 3 2 t1
+ell 8 2 3 2 t0
+disc 4 9 2 h1
+disc 12 11 2 h1
+px 4 9 lit
+px 12 11 lit
+px 8 12 lit2
+hl 3 12 14 d1
+
+@CityBlock tile1.sylvan
+rect 4 3 2 11 b1
+rect 10 4 2 10 b1
+ell 5 3 3 2 t0
+ell 11 4 3 2 t1
+disc 5 8 2 h1
+disc 11 10 2 h1
+px 5 8 lit
+px 11 10 lit
+hl 2 13 14 d1
+
+@Mine tile0.sylvan
+ell 8 12 6 3 d1
+ell 8 12 4 2 d2
+rect 7 3 2 9 b1
+line 8 9 3 13 b1
+line 8 9 13 13 b1
+line 8 10 6 14 b2
+ell 8 3 4 2 t1
+px 4 12 o0
+px 11 13 o0
+px 9 14 o1
+px 8 6 g0
+
+@Mine tile1.sylvan
+ell 8 11 6 3 d1
+rect 4 5 2 7 b1
+rect 10 4 2 8 b1
+line 5 10 2 14 b2
+line 11 10 14 14 b2
+ell 5 4 2 2 t0
+ell 11 3 2 2 t1
+px 7 12 o0
+px 8 13 o1
+px 6 9 g0
+
+@Factory tile0.sylvan
+rect 3 13 11 2 b1
+disc 5 9 4 g2
+disc 5 8 3 g1
+disc 11 10 3 g2
+disc 11 9 2 g1
+px 4 7 g0
+px 10 8 g0
+line 5 4 11 6 t1
+vl 5 3 5 t0
+px 5 10 lit
+px 11 11 lit
+
+@Factory tile1.sylvan
+rect 2 13 12 2 b1
+disc 8 8 5 g2
+disc 8 7 4 g1
+px 6 5 g0
+px 8 9 lit
+px 9 10 lit2
+line 3 3 8 3 t1
+line 8 3 13 5 t1
 ";
 }

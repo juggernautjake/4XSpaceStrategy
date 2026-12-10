@@ -17,7 +17,8 @@ using UnityEngine;
 //   Research — labs, before the empire's research-rate research.
 //   Industry — factories' points, and the build speed they buy here (Industry).
 //   Food     — how many people the farms can feed, against how many there are (Carrying). A capacity,
-//              not a per-second flow, and labelled that way.
+//              not a per-second flow, and labelled that way. The SURPLUS also banks into the empire's
+//              Food stockpile (foodBanked, FoodStock — 2026-12-10).
 // ============================================================================================
 public static class WorldEconomy
 {
@@ -28,6 +29,7 @@ public static class WorldEconomy
         public float metalUpkeep, waterUpkeep;
         public float waterDrunk;        // the drinking part of waterUpkeep (WaterSupply), for the readouts
         public float foodMade, foodEaten;
+        public float foodBanked;        // food/day the surplus adds to the empire's Food stockpile (FoodStock)
         public float industry, buildSpeed;
         public int mines, refineries, factories;
         public float EnergyNet => energyMade - energyUsed;
@@ -77,6 +79,8 @@ public static class WorldEconomy
         {
             k.foodMade = Carrying.FoodSupply(b);
             k.foodEaten = Carrying.FoodDemand(b);
+            // FoodStock.RateOf's arithmetic on the figures already in hand (2026-12-10).
+            k.foodBanked = Mathf.Max(0f, k.foodMade - k.foodEaten) * DesignBalance.Current.foodStockPerSurplus;
         }
         return k;
     }
@@ -106,7 +110,7 @@ public static class WorldEconomy
                 t.metal += k.metal; t.water += k.water; t.research += k.research;
                 t.energyMade += k.energyMade; t.energyUsed += k.energyUsed;
                 t.metalUpkeep += k.metalUpkeep; t.waterUpkeep += k.waterUpkeep; t.waterDrunk += k.waterDrunk;
-                t.foodMade += k.foodMade; t.foodEaten += k.foodEaten;
+                t.foodMade += k.foodMade; t.foodEaten += k.foodEaten; t.foodBanked += k.foodBanked;
                 t.industry += k.industry;
                 t.mines += k.mines; t.refineries += k.refineries; t.factories += k.factories;
             }

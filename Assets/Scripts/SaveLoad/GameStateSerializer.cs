@@ -65,6 +65,8 @@ public static class GameStateSerializer
         game.ecoMetal = PlayerEconomy.Get(ResourceType.Metal);
         game.ecoEnergy = PlayerEconomy.Get(ResourceType.Energy);
         game.ecoWater = PlayerEconomy.Get(ResourceType.Water);
+        game.ecoFood = PlayerEconomy.Get(ResourceType.Food);
+        game.foodStockVersion = 1;
         game.waterUpkeepVersion = WaterSupply.SaveVersion;
         game.units = UnitManager.Instance != null ? UnitManager.Instance.ExportUnitDTOs() : new List<UnitDTO>();
         game.buildQueue = UnitManager.Instance != null ? UnitManager.Instance.ExportBuildQueue() : new List<BuildOrderDTO>();
@@ -477,7 +479,13 @@ public static class GameStateSerializer
         if (game.ecoMetal <= 0f && game.ecoEnergy <= 0f && game.ecoWater <= 0f)
             PlayerEconomy.NewGame(home, SpeciesManager.Current);   // older save without economy: seed a start
         else
-            PlayerEconomy.Import(game.ecoMetal, game.ecoEnergy, game.ecoWater);
+        {
+            PlayerEconomy.Import(game.ecoMetal, game.ecoEnergy, game.ecoWater, game.ecoFood);
+            // A save from before the Food stockpile: a race that builds with food now (the Sylvans) is given
+            // its opening food so it is not stalled on load (SpeciesEconomy / SpeciesCosts).
+            if (game.foodStockVersion < 1 && SpeciesCosts.PlayerUsesFood && game.ecoFood <= 0f)
+                PlayerEconomy.SetStock(ResourceType.Food, SpeciesEconomy.Player.startFood);
+        }
         // A save from before drinking water gets a grace stockpile on the first tick (WaterSupply).
         WaterSupply.OnLoaded(game.waterUpkeepVersion);
 

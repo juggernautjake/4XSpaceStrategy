@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-// The player's resource stockpile (Metal / Energy / Water), used to build ships. Starting resources
+// The player's resource stockpile (Metal / Energy / Water / Food), used to build ships. Starting resources
 // are set from the home planet type, the chosen species, and the difficulty level.
 public static class PlayerEconomy
 {
@@ -56,15 +56,42 @@ public static class PlayerEconomy
         OnChanged?.Invoke();
     }
 
-    public static bool CanAfford(int metal, int energy) => Get(ResourceType.Metal) >= metal && Get(ResourceType.Energy) >= energy;
+    // PRICES ARE AUTHORED IN (metal, energy) AND PAID IN THE PLAYER'S SPECIES' TERMS (2026-12-10,
+    // SpeciesCosts): identical for every species but the Sylvans, who pay most of the metal in Food. The
+    // two-argument forms are an ordinary building's price; ships, stations, yards and large buildings pass
+    // their CostKind. A REFUND goes back through the same conversion (Refund), never as raw metal - or a
+    // Sylvan could buy in food and cancel for metal.
+    public static bool CanAfford(int metal, int energy) => CanAfford(metal, energy, CostKind.Building);
 
-    public static bool Spend(int metal, int energy)
+    public static bool CanAfford(int metal, int energy, CostKind kind)
     {
-        if (!CanAfford(metal, energy)) return false;
-        stock[ResourceType.Metal] = Get(ResourceType.Metal) - metal;
-        stock[ResourceType.Energy] = Get(ResourceType.Energy) - energy;
+        var c = SpeciesCosts.ForPlayer(metal, energy, kind);
+        return Get(ResourceType.Metal) >= c.metal && Get(ResourceType.Energy) >= c.energy
+            && (c.food <= 0 || Get(ResourceType.Food) >= c.food);
+    }
+
+    public static bool Spend(int metal, int energy) => Spend(metal, energy, CostKind.Building);
+
+    public static bool Spend(int metal, int energy, CostKind kind)
+    {
+        if (!CanAfford(metal, energy, kind)) return false;
+        var c = SpeciesCosts.ForPlayer(metal, energy, kind);
+        stock[ResourceType.Metal] = Get(ResourceType.Metal) - c.metal;
+        stock[ResourceType.Energy] = Get(ResourceType.Energy) - c.energy;
+        if (c.food > 0) stock[ResourceType.Food] = Get(ResourceType.Food) - c.food;
         OnChanged?.Invoke();
         return true;
+    }
+
+    /// Give back (part of) a price paid through Spend. `metal` / `energy` are in the AUTHORED units the
+    /// purchase was priced in (what jobs record as metalPaid / energyPaid), converted exactly as Spend
+    /// converted them.
+    public static void Refund(float metal, float energy, CostKind kind = CostKind.Building)
+    {
+        SpeciesCosts.SplitForPlayer(metal, energy, kind, out float m, out float e, out float f);
+        if (m != 0f) Add(ResourceType.Metal, m);
+        if (e != 0f) Add(ResourceType.Energy, e);
+        if (f != 0f) Add(ResourceType.Food, f);
     }
 
     /// The least any new game starts with — see NewGame.
@@ -108,6 +135,10 @@ public static class PlayerEconomy
         stock[ResourceType.Metal] = Mathf.Max(StartFloorMetal, metal * mult);
         stock[ResourceType.Energy] = Mathf.Max(StartFloorEnergy, energy * mult);
         stock[ResourceType.Water] = Mathf.Max(StartFloorWater, water * mult);
+        // FOOD (2026-12-10): banked from every world's surplus (FoodStock). A race that BUILDS with it opens
+        // with its profile's stockpile (SpeciesEconomy — the Sylvans), so its first builds are affordable.
+        stock[ResourceType.Food] = species != null
+            ? Mathf.Max(0f, SpeciesEconomy.For(SpeciesDatabase.All.IndexOf(species)).startFood) : 0f;
         OnChanged?.Invoke();
     }
 
@@ -116,7 +147,7 @@ public static class PlayerEconomy
     public static string Summary()
     {
         float cap = Capacity(ResourceType.Metal);
-        return $"{One("Metal", ResourceType.Metal, cap)}   {One("Energy", ResourceType.Energy, cap)}   {One("Water", ResourceType.Water, cap)}";
+        return $"{One("Metal", ResourceType.Metal, cap)}   {One("Energy", ResourceType.Energy, cap)}   {One("Water", ResourceType.Water, cap)}   {One("Food", ResourceType.Food, cap)}";
     }
 
     static string One(string label, ResourceType t, float cap)
@@ -129,9 +160,12 @@ public static class PlayerEconomy
     }
 
     // Save/load.
-    public static void Import(float metal, float energy, float water)
+    public static void Import(float metal, float energy, float water) => Import(metal, energy, water, 0f);
+
+    public static void Import(float metal, float energy, float water, float food)
     {
         stock[ResourceType.Metal] = metal; stock[ResourceType.Energy] = energy; stock[ResourceType.Water] = water;
+        stock[ResourceType.Food] = Mathf.Max(0f, food);
         OnChanged?.Invoke();
     }
 

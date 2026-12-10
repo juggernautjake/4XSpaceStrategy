@@ -235,7 +235,7 @@ public static class TechContentSpecies
         all.Add(N("SY_ROOTS", "Root Networks", TechBranch.Logistics, 2, 180, new[] { "SO_LOGI1" },
             "Root and fungus webs that join every settlement on a world, carrying water, sugar and news between them.",
             "+5% of trade partners' stock shared (as a Logistics Networks tech); Mother Trees +20% output.")
-            .Civ(species: 4).InPool(ResearchPool.Society).Fx(shareBonus: 0.05f).Boost(SurfaceBuildingType.MotherTree, 1.20f));
+            .Civ(species: 4).InPool(ResearchPool.Society).Fx(shareBonus: 0.05f).Boost(SurfaceBuildingType.PlanetCapitol, 1.20f));   // 2026-12-10: the Mother Tree IS the Sylvan capitol now (SylvanWays)
         all.Add(N("SY_BARK", "Grown Hulls", TechBranch.Defense, 2, 200, new[] { "EN_HULL2", "SY_CANOPY" },
             "Hull plating grown from heartwood around a frame: it heals its own scars between fights, if slowly.",
             "Designer: Grown Hull Plating (armour 9, hull 30; re-grows 2% of the hull a day).")

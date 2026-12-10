@@ -158,7 +158,10 @@ public static class OrbitalStructureVisuals
     // ---- Models -------------------------------------------------------------------------------------
 
     /// The structure's model under `parent`, scaled to ModelSize. `owner` tints the hull slightly.
-    public static GameObject BuildModel(UnitType type, Transform parent, Color owner)
+    /// `species` (SpeciesDatabase index, -1 = the player's) picks the race's finish: a race whose
+    /// SpeciesEconomy profile has organicStations (the Sylvans) gets a grown hull — bark-tinted, with leaf
+    /// pods and a vine ring (2026-12-10).
+    public static GameObject BuildModel(UnitType type, Transform parent, Color owner, int species = -1)
     {
         var root = new GameObject("Model_" + type);
         root.transform.SetParent(parent, false);
@@ -170,6 +173,8 @@ public static class OrbitalStructureVisuals
         if (type == UnitType.WormholeGate) BuildGate(body.transform, hull);
         else if (type == UnitType.FlingBeacon) BuildBeacon(body.transform, hull);
         else BuildGenericStation(body.transform, hull);
+        var prof = SpeciesEconomy.For(species < 0 ? SpeciesManager.CurrentIndex : species);
+        if (prof.organicStations) GrowOrganicFinish(body.transform, prof);
         OwnMaterials(root);
         return root;
     }
@@ -266,6 +271,28 @@ public static class OrbitalStructureVisuals
         charge.tipGlow = glowGo.transform;
     }
 
+    /// The grown finish: every lit hull part re-tinted toward the race's bark, then leaf pods round the
+    /// hub and a vine ring. Lit materials come from the shared Lit cache (not owned), so nothing leaks.
+    static void GrowOrganicFinish(Transform t, SpeciesEconomyProfile prof)
+    {
+        var bark = Lit(prof.stationTint);
+        foreach (var r in t.GetComponentsInChildren<MeshRenderer>(true))
+        {
+            var m = r.sharedMaterial;
+            if (m != null && litCache.ContainsValue(m)) r.sharedMaterial = bark;
+        }
+        var leaf = Lit(prof.stationAccent);
+        for (int i = 0; i < 5; i++)
+        {
+            float a = i * Mathf.PI * 2f / 5f;
+            Part(PrimitiveType.Sphere, t, "LeafPod" + i, new Vector3(Mathf.Cos(a) * 0.62f, 0.12f * ((i & 1) == 0 ? 1f : -1f), Mathf.Sin(a) * 0.62f),
+                 new Vector3(0.26f, 0.12f, 0.18f), leaf);
+        }
+        var vine = TorusObject(t, "VineRing", Lit(Color.Lerp(prof.stationTint, prof.stationAccent, 0.5f)));
+        vine.transform.localScale = new Vector3(0.7f, 1.6f, 0.7f);
+        vine.transform.localRotation = Quaternion.Euler(70f, 0f, 20f);
+    }
+
     static void BuildGenericStation(Transform t, Color hull)
     {
         var metal = Lit(hull);
@@ -298,7 +325,7 @@ public static class OrbitalStructureVisuals
         if (tokenRoot == null || u == null) return;
         var holder = new GameObject("Structure");
         holder.transform.SetParent(tokenRoot, false);
-        BuildModel(u.type, holder.transform, FactionManager.OwnerColor(u.owner));
+        BuildModel(u.type, holder.transform, FactionManager.OwnerColor(u.owner), SpeciesEconomy.SpeciesOfFaction(u.owner));
         var f = holder.AddComponent<StructureModelFollower>();
         f.unit = u;
     }
@@ -446,7 +473,7 @@ public class OrbitalSiteRenderer : MonoBehaviour
         v.root.transform.SetParent(transform, false);
         v.size = OrbitalStructureVisuals.ModelSize(s.type);
 
-        var model = OrbitalStructureVisuals.BuildModel(s.type, v.root.transform, FactionManager.OwnerColor(s.owner));
+        var model = OrbitalStructureVisuals.BuildModel(s.type, v.root.transform, FactionManager.OwnerColor(s.owner), SpeciesEconomy.SpeciesOfFaction(s.owner));
         OrbitalStructureVisuals.MakeGhost(model, new Color(0.45f, 0.85f, 1f, 0.3f));
         v.model = model.transform;
 

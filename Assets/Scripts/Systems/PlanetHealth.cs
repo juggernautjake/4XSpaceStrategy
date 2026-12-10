@@ -187,7 +187,7 @@ public static class PlanetHealth
             foreach (var p in b.placedBuildings)
             {
                 if (p == null || p.Type != SurfaceBuildingType.DeepCoreMine) continue;
-                float lift = bal.deepCoreMinePerDay * SurfaceOutput.Run(b, p) * dtDays;
+                float lift = bal.deepCoreMinePerDay * SurfaceOutput.Run(b, p) * SpeciesEconomy.OutputMult(b, p) * dtDays;
                 lift = Mathf.Min(lift, Material(b));
                 if (lift <= 0f) continue;
                 For(b).materialMined += lift;

@@ -249,7 +249,7 @@ public class GameHUD : MonoBehaviour
     // storage (PlayerEconomy.Capacity), and beside each is the empire's NET rate: every owned world's books
     // added together (WorldEconomy.Empire) — the same numbers each Planet View's stats strip shows for its
     // own world. Rates are re-read once a second (Update), not on every economy tick.
-    float empMetalNet, empEnergyNet, empWaterNet;
+    float empMetalNet, empEnergyNet, empWaterNet, empFoodNet;
     float nextEmpireRefresh;
 
     string EmpireResources()
@@ -259,7 +259,9 @@ public class GameHUD : MonoBehaviour
                $"{OneResource("Energy", ResourceType.Energy, cap, empEnergyNet)}   " +
                $"{OneResource("Water", ResourceType.Water, cap, empWaterNet)}" +
                // Drinking water (WaterSupply): a dry stockpile is a crisis, so it says so on the bar.
-               (WaterSupply.Dry ? " <size=10><color=#FF6659><b>DRY</b></color></size>" : "");
+               (WaterSupply.Dry ? " <size=10><color=#FF6659><b>DRY</b></color></size>" : "") +
+               // Food (2026-12-10): the banked surplus, which the Sylvans build with (SpeciesCosts).
+               $"   {OneResource("Food", ResourceType.Food, cap, empFoodNet)}";
     }
 
     /// "[icon] 812/3000 +1.2" — the resource's symbol (ResourceIcons) instead of its name; the hover
@@ -280,9 +282,10 @@ public class GameHUD : MonoBehaviour
     void RefreshEmpireRates()
     {
         var e = WorldEconomy.Empire(out _);
-        float m = e.metal - e.metalUpkeep, en = e.EnergyNet, w = e.water - e.waterUpkeep;
-        bool changed = Mathf.Abs(m - empMetalNet) > 0.01f || Mathf.Abs(en - empEnergyNet) > 0.01f || Mathf.Abs(w - empWaterNet) > 0.01f;
-        empMetalNet = m; empEnergyNet = en; empWaterNet = w;
+        float m = e.metal - e.metalUpkeep, en = e.EnergyNet, w = e.water - e.waterUpkeep, f = e.foodBanked;
+        bool changed = Mathf.Abs(m - empMetalNet) > 0.01f || Mathf.Abs(en - empEnergyNet) > 0.01f || Mathf.Abs(w - empWaterNet) > 0.01f
+                    || Mathf.Abs(f - empFoodNet) > 0.01f;
+        empMetalNet = m; empEnergyNet = en; empWaterNet = w; empFoodNet = f;
         if (changed) UpdateStatus();
     }
 
@@ -309,7 +312,9 @@ public class GameHUD : MonoBehaviour
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Energy)} Energy <color=#4DFF6E>+{e.energyMade:0.0}</color> <color=#FF6659>-{e.energyUsed:0.0}</color> = {WorldEconomy.Signed(e.EnergyNet)}\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Water)} Water <color=#4DFF6E>+{e.water:0.0}</color> <color=#FF6659>-{e.waterUpkeep:0.0}</color> = {WorldEconomy.Signed(e.water - e.waterUpkeep)}" +
                   (e.waterDrunk > 0f ? $" <color=#9FB4C8>({e.waterDrunk:0.0} drunk by your people{(WaterSupply.Dry ? " — the reservoirs are DRY" : "")})</color>" : "") + "\n");
-        sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food: farms feed {e.foodMade:0}, people eat {e.foodEaten:0}\n");
+        sb.Append($"{ResourceIcons.Tag(ResourceKind.Food)} Food (Biomass): farms feed {e.foodMade:0}, people eat {e.foodEaten:0}; " +
+                  $"the surplus banks <color=#4DFF6E>+{e.foodBanked:0.0}</color> food/day into the stockpile" +
+                  (SpeciesCosts.PlayerUsesFood ? " — your people grow their buildings and ships from it" : "") + "\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Storage)} Storage: {PlayerEconomy.Capacity(ResourceType.Metal):0} per resource across all worlds");
         return sb.ToString();
     }

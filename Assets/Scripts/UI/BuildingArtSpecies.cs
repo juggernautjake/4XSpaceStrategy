@@ -227,6 +227,29 @@ public static partial class BuildingArt
         return e;
     }
 
+    /// The unstyled art for one kind AS THIS SPECIES BUILDS IT (2026-12-10): a race with an art suffix
+    /// (SpeciesEconomy profile; ".sylvan") draws its own drawing-script entry where one exists
+    /// ("@PlanetCapitol site.sylvan" — the Mother Tree; the Great Seedling, Great Tree, Seed Ark, Sprout
+    /// Groves, Bough Hollows, Canopy Homes, Root Taps and Growth Vats), so its seats are TREES rather than
+    /// re-coloured civic buildings. Everything else is the shared art (the species remap still restyles it).
+    static BaseArtEntry BaseArt(SurfaceBuildingType t, int kind, int sp)
+    {
+        string suffix = SpeciesEconomy.ArtSuffix(sp);
+        if (suffix == null) return BaseArt(t, kind);
+        long key = ((long)(int)t << 8) | (long)kind | ((long)(sp + 1) << 40);
+        if (baseArt.TryGetValue(key, out var e)) return e;
+        string script = ScriptFor(t, KindName(kind) + suffix);
+        if (script == null) e = BaseArt(t, kind);
+        else
+        {
+            int n = kind == KindSite ? SiteSize(t) : kind == KindSlice ? 48 : 16;
+            e = new BaseArtEntry { px = new Px(n, n) };
+            RunScript(e.px, script);
+        }
+        baseArt[key] = e;
+        return e;
+    }
+
     // ---- Styled sprite: shadow stripped, remapped, outlined, fitted ---------------------------------
 
     static readonly Dictionary<long, Px> styled = new Dictionary<long, Px>();
@@ -235,7 +258,7 @@ public static partial class BuildingArt
     {
         long key = ((long)(int)t << 16) | ((long)kind << 8) | ((long)sp << 4) | (fit ? 1L : 0L);
         if (styled.TryGetValue(key, out var done)) return done;
-        var e = BaseArt(t, kind);
+        var e = BaseArt(t, kind, sp);
         var map = RemapFor(sp);
         int n = e.px.W, m = e.px.H;
         var c = new Px(n, m);

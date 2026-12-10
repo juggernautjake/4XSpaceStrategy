@@ -65,6 +65,10 @@ public class SurfaceBuildJob
     public bool Delivered => deliveryLeft == 0f;
 
     public int Tiles => cells != null ? cells.Count : 0;
+
+    /// What kind of purchase this job was for SpeciesCosts (a Sylvan pays large buildings in more metal).
+    /// metalPaid / energyPaid are in AUTHORED units; PlayerEconomy.Refund converts them back with this.
+    public CostKind Kind => SpeciesCosts.KindForTiles(Tiles);
     public float Progress => duration > 0f ? Mathf.Clamp01(elapsed / duration) : 1f;
     public float Remaining => Mathf.Max(0f, duration - elapsed);
 
@@ -153,8 +157,7 @@ public static class SurfaceBuildQueue
             foreach (var job in kv.Value)
             {
                 if (job == null) continue;
-                PlayerEconomy.Add(ResourceType.Metal, job.metalPaid);
-                PlayerEconomy.Add(ResourceType.Energy, job.energyPaid);
+                PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
             }
     }
 
@@ -231,9 +234,9 @@ public static class SurfaceBuildQueue
         // exactly as it discounts a placed one.
         int cm = Mathf.RoundToInt(ColonyManager.DiscCost(info.costMetal) * mult);
         int ce = Mathf.RoundToInt(ColonyManager.DiscCost(info.costEnergy) * mult);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce))
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, SpeciesCosts.KindForTiles(tiles)))
         {
-            why = $"not enough resources — {cm} metal and {ce} energy for {tiles} tiles";
+            why = $"not enough resources — {SpeciesCosts.Words(cm, ce, SpeciesCosts.KindForTiles(tiles))} for {tiles} tiles";
             return null;
         }
 
@@ -282,9 +285,10 @@ public static class SurfaceBuildQueue
         if (!SurfaceBuildManager.CanPlace(b, t, x, y, rotation, out why)) return null;
 
         int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce))
+        var fixedKind = SpeciesCosts.KindForTiles(info.Cells);
+        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, fixedKind))
         {
-            why = SurfaceBuildManager.ShortfallText(cm, ce) ?? $"not enough resources — {cm} metal and {ce} energy";
+            why = SurfaceBuildManager.ShortfallText(cm, ce, fixedKind) ?? $"not enough resources — {SpeciesCosts.Words(cm, ce, fixedKind)}";
             return null;
         }
 
@@ -362,8 +366,7 @@ public static class SurfaceBuildQueue
     {
         var list = For(b);
         if (list == null || job == null || !list.Remove(job)) return;
-        PlayerEconomy.Add(ResourceType.Metal, job.metalPaid);
-        PlayerEconomy.Add(ResourceType.Energy, job.energyPaid);
+        PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
         SurfaceLabor.Invalidate();
         OnChanged?.Invoke();
     }
@@ -495,8 +498,7 @@ public static class SurfaceBuildQueue
                 NotificationManager.Instance?.Push($"{name} complete", $"Built on {b.name}.", null, NotifKind.Info);
                 return;
             }
-            PlayerEconomy.Add(ResourceType.Metal, job.metalPaid);
-            PlayerEconomy.Add(ResourceType.Energy, job.energyPaid);
+            PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
             NotificationManager.Instance?.Push($"{name} could not be completed",
                 $"The site on {b.name} is no longer buildable. Materials refunded.", null, NotifKind.Danger);
             return;
@@ -523,8 +525,7 @@ public static class SurfaceBuildQueue
         // possible combination, because they would never learn it had happened.
         //
         // Refunded rather than re-queued: if the ground is permanently gone, re-queueing loops forever.
-        PlayerEconomy.Add(ResourceType.Metal, job.metalPaid);
-        PlayerEconomy.Add(ResourceType.Energy, job.energyPaid);
+        PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
         NotificationManager.Instance?.Push($"{name} could not be completed",
             $"The site on {b.name} is no longer buildable. Materials refunded.", null, NotifKind.Danger);
     }

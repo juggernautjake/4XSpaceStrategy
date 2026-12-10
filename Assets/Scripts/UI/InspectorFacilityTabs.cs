@@ -201,9 +201,9 @@ public partial class InspectorWindow
             live.Text(cost, () =>
             {
                 int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
-                bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e);
+                bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e, CostKind.Ship);
                 string hex = ColorUtility.ToHtmlStringRGB(afford ? UITheme.SubText : UITheme.Bad);
-                return $"<color=#{hex}>{ResourceIcons.Tag(ResourceKind.Metal)}{m} {ResourceIcons.Tag(ResourceKind.Energy)}{e}</color>   <color=#8FD0FF>{info.buildPower} build power</color>   " +
+                return $"<color=#{hex}>{ResourceIcons.Price(m, e, CostKind.Ship)}</color>   <color=#8FD0FF>{info.buildPower} build power</color>   " +
                        $"<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
             });
 
