@@ -490,8 +490,13 @@ public partial class PlanetViewWindow : MonoBehaviour
     {
         var t = UIFactory.Text(parent, "", 10, UITheme.Text, TextAlignmentOptions.Left);
         t.raycastTarget = false;
-        t.overflowMode = TextOverflowModes.Overflow;
+        // SHRINK, don't spill (polish 2026-12-09): five cells share whatever is left between the tabs and
+        // the badges, which at 1280-1600 wide is ~70-120px a cell — overflowing text ran into the next
+        // cell's numbers. Auto-size keeps each cell inside its own column (text changes at most 3x a second,
+        // so the fit pass is cheap); Truncate is the last resort below the floor size.
         t.textWrappingMode = TextWrappingModes.NoWrap;
+        t.enableAutoSizing = true; t.fontSizeMin = 7f; t.fontSizeMax = 10f;
+        t.overflowMode = TextOverflowModes.Truncate;
         return t;
     }
 
@@ -504,6 +509,18 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (econStrip.gameObject.activeSelf != show) { econStrip.gameObject.SetActive(show); nextEconRefresh = 0f; }
         if (!show || Time.unscaledTime < nextEconRefresh) return;
         nextEconRefresh = Time.unscaledTime + 0.33f;
+
+        // Make room for the modifier badges by their REAL width (polish 2026-12-09) rather than a fixed 170px:
+        // a world with eight modifiers ran its badges over the RESEARCH cell, and a world with none wasted
+        // the space the cells need on a small screen.
+        if (modifierBadges != null)
+        {
+            var brt = (RectTransform)modifierBadges.transform;
+            float reserve = brt.gameObject.activeInHierarchy && brt.rect.width > 1f ? brt.rect.width + 10f : 0f;
+            float right = -PanelGap - reserve;
+            if (Mathf.Abs(econStrip.offsetMax.x - right) > 0.5f)
+                econStrip.offsetMax = new Vector2(right, econStrip.offsetMax.y);
+        }
 
         var k = WorldEconomy.Of(body);
         SetIfChanged(econMetal, EconBlock("METAL", "FFAE38", k.metal, k.metalUpkeep, ResourceType.Metal));
@@ -631,6 +648,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     Texture2D rangeTex;
     long rangeKey;
     float rangeRecheckIn;
+    float rangeFade = 1f;
+    CelestialBody rangeBody;
     byte[] rangeZone;
     Color32[] rangeOut;
     float powerRepaintIn;   // see Update: the power overlay repaints on a timer, not every frame
@@ -656,6 +675,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The selected building's edge glow (BuildSelectionGlow): one RawImage over its footprint's box, its
     // texture kept while the same building stays selected so a zoom rebuild does not regenerate it.
     RawImage markerGlow;
+    float markerShownAt = -10f;
     Texture2D markerGlowTex;
     long markerGlowKey;
 
@@ -1123,6 +1143,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         EndDraw();
         panning = false;
         paintTool = null; painting = false;
+        fixedPainting = false; demolishing = false; strokeCells.Clear();
         if (ghostLayer != null) ClearGhost();
         lastSig = null;
         if (TooltipManager.Instance != null) TooltipManager.Instance.Hide();
@@ -2270,6 +2291,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (SurfaceSelection.Selected != lastMarkedSelection)
         {
             lastMarkedSelection = SurfaceSelection.Selected;
+            markerShownAt = Time.unscaledTime;   // the glow eases in (AnimateMarker) rather than popping on
             DrawSelectionMarker();
         }
         AnimateMarker();
@@ -2303,6 +2325,15 @@ public partial class PlanetViewWindow : MonoBehaviour
             ToggleDemolishShortcut();
             SimpleAudio.Instance?.PlayTick();
         }
+
+        // CTRL+Z UNDOES THE LAST STROKE while it is still a construction site — full refund
+        // (UndoLastStroke, PlanetViewToolbox.cs). Release-builds made a slip cost money; this makes it free.
+        // Not mid-gesture: the stroke being drawn is not on the queue yet.
+        if (tab == Tab.Build && !pendingType.HasValue && !drawing && !fixedPainting && !painting
+            && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            && Input.GetKeyDown(KeyCode.Z) && !TypingInField()
+            && !(ShipDesignerWindow.Instance != null && ShipDesignerWindow.Instance.IsOpen))   // the designer owns Ctrl+Z while open
+            UndoLastStroke();
 
         // The hover verdict is re-asked a few times a second while a structure is held, so it follows
         // the economy and the queue rather than only the mouse.
@@ -2342,6 +2373,13 @@ public partial class PlanetViewWindow : MonoBehaviour
             && escSwallowedOnFrame != Time.frameCount   // the paint tool already spent this Esc
             && !(tab == Tab.Build && (selected.HasValue || BuildDemolition.IsFor(body)
                                       || (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0)));
+
+        // A build-mode Escape (one of the steps below) is spent here: mark it so the pause menu does not
+        // open on the same keypress (SwallowsEscape).
+        // Never while the pause menu is open: that Esc closes the menu, and marking it here would make
+        // SwallowsEscape stop the menu from closing (when this Update runs before EscapeMenu's).
+        if (BuildEscapeStep() && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen))
+            escSwallowedOnFrame = Time.frameCount;
 
         // Escape backs out of the confirm first, and only then drops the held piece — one step at a
         // time, so cancelling a misclick doesn't also make you re-pick the building.
@@ -2459,7 +2497,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                     statusText.text = DemolitionModeBanner();
 
                 else if (!selected.HasValue)
-                    statusText.text = "<color=#9FB4C8>Pick a structure on the right, then click or drag on the map to site it — you'll be asked to confirm. " +
+                    statusText.text = "<color=#9FB4C8>Pick a structure on the right, then click or drag on the map — releasing builds it, Ctrl+Z takes it back. " +
                                       "X demolishes.  ·  Scroll to zoom · drag the map to pan.</color>";
 
                 // ============================================================================
@@ -2745,7 +2783,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                       "right-drag to un-select · nothing comes down until you confirm</color></size>");
             sb.Append($"\n<size=10><color=#9FB4C8>Refunds: unfinished sites give back everything paid · fully built structures " +
                       $"{SurfaceBuildManager.DemolishRefund * 100f:F0}% (rounded up)</color></size>");
-            sb.Append("\n<size=10><color=#9FB4C8>Esc or X leaves the mode · fixed structures (spaceport, shipyard, capitol) come down whole</color></size>");
+            sb.Append("\n<size=10><color=#9FB4C8>Esc, X or right-click leaves the mode · fixed structures (spaceport, shipyard, capitol) come down whole</color></size>");
             return sb.ToString();
         }
 
@@ -3679,7 +3717,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         Header("STRUCTURES");
         Note(demo
             ? "<color=#FF6659><b>Demolition mode.</b></color> Left-drag over built tiles to select them, right-drag to un-select. Confirm below the selection."
-            : "Click a structure to pick it up, then click or drag on the map. Right-click or Esc puts it down; X demolishes. A card that can't be built says why in red.");
+            : "Click a structure to pick it up, then click or drag on the map — releasing builds it. Right-click or Esc puts it down; Ctrl+Z undoes (full refund while unfinished); X demolishes. A card that can't be built says why in red.");
 
         // A ROW OF COLOURED TABS, not one long list with headings.
         //
@@ -4253,7 +4291,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         float storage = info.type == SurfaceBuildingType.StorageFacility
             ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
         if (storage > 0f) gains.Add(TrayGain(storage, "storage", "0"));
-        float labor = LaborOf(info);
+        float labor = LaborOf(info, tiles);
         if (labor > 0f) gains.Add(TrayGain(labor, "Labor", "0.#"));
 
         float draw = PowerGrid.DrawFor(info, tiles, drawn);
@@ -4276,7 +4314,9 @@ public partial class PlanetViewWindow : MonoBehaviour
     static string TrayCost(float v, string what, string fmt = "0.##") => $"<color=#FF6659>-{v.ToString(fmt)} {what}</color>";
 
     /// The Labor one finished building of this class adds (SurfaceLabor.BaseMax's table, at full condition).
-    static float LaborOf(SurfaceBuildingInfo info)
+    /// Kept case-for-case with BaseMax: the City block, City Center and Storage Depot were missing, so their
+    /// cards said they gave no Labor when they do.
+    static float LaborOf(SurfaceBuildingInfo info, int tiles)
     {
         switch (info.type)
         {
@@ -4285,9 +4325,12 @@ public partial class PlanetViewWindow : MonoBehaviour
             case SurfaceBuildingType.Settlement:
             case SurfaceBuildingType.Town:
             case SurfaceBuildingType.City:
-            case SurfaceBuildingType.Habitat: return SurfaceLabor.HousingEach;
+            case SurfaceBuildingType.Habitat:
+            case SurfaceBuildingType.CityBlock: return SurfaceLabor.HousingEach;
+            case SurfaceBuildingType.CityCenter: return SurfaceLabor.CapitolBase * 0.85f;
             case SurfaceBuildingType.StorageFacility: return DesignBalance.Current.storageFacilityLabor;
             case SurfaceBuildingType.LogisticsHub: return 1f;
+            case SurfaceBuildingType.StorageDepot: return SurfaceLabor.DepotPerTile * Mathf.Max(1, tiles);
             default: return 0f;
         }
     }
@@ -6524,8 +6567,23 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             rangeOverlayImage.gameObject.SetActive(want);
             rangeRecheckIn = 0f;
+            if (want) rangeFade = 0f;
         }
         if (!want) return;
+
+        // Fades in over a fraction of a second when the Build tab opens rather than slamming on with the
+        // tab (polish 2026-12-09). The wrap mirrors copy this colour, so they fade with it.
+        if (rangeFade < 1f)
+        {
+            rangeFade = Mathf.Min(1f, rangeFade + Time.unscaledDeltaTime / 0.2f);
+            var rc = rangeOverlayImage.color;
+            rc.a = rangeFade;
+            rangeOverlayImage.color = rc;
+        }
+
+        // A different world is a different range: repaint now, not at the next half-second check, or the
+        // last world's outline sat on this one for up to half a second.
+        if (rangeBody != body) { rangeBody = body; rangeRecheckIn = 0f; }
 
         rangeRecheckIn -= Time.unscaledDeltaTime;
         if (rangeRecheckIn > 0f && rangeOverlayImage.texture != null) return;
@@ -7509,6 +7567,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             {
                 // The queue gained a row and the map a ghost: QueueSig picks both up next frame.
                 SimpleAudio.Instance?.PlayComplete();
+                RecordUndo(job, true);
                 // Unique classes are done once queued — holding a second shipyard would only show red.
                 if (SurfaceBuildingDatabase.Get(pendingType.Value).uniquePerWorld) selected = null;
             }
@@ -7985,8 +8044,15 @@ public partial class PlanetViewWindow : MonoBehaviour
         float t = Time.unscaledTime;
 
         // The glow breathes in alpha only — the texture is never touched.
+        // ...and eases in over ~0.18 s after a NEW selection (polish 2026-12-09): it used to pop on at full
+        // strength. Keyed on the selection changing, not on the marker being rebuilt, so zooming (which
+        // rebuilds the marker) does not restart the fade.
         if (markerGlow != null)
-            markerGlow.color = new Color(1f, 1f, 1f, 0.62f + 0.38f * (0.5f + 0.5f * Mathf.Sin(t * 3.2f)));
+        {
+            float easeIn = Mathf.Clamp01((t - markerShownAt) / 0.18f);
+            easeIn = easeIn * easeIn * (3f - 2f * easeIn);
+            markerGlow.color = new Color(1f, 1f, 1f, easeIn * (0.62f + 0.38f * (0.5f + 0.5f * Mathf.Sin(t * 3.2f))));
+        }
 
         if (markerArrow != null)
         {
@@ -8037,6 +8103,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         k = KeyMix(k, drawing ? 1 : 0); k = KeyMix(k, drawCells.Count);
         k = KeyMix(k, drawAnchor.x); k = KeyMix(k, drawAnchor.y);
         k = KeyMix(k, drawWhy == null ? 0 : drawWhy.GetHashCode());
+        k = KeyMix(k, paintTool.HasValue ? (int)paintTool.Value : -1);
+        k = KeyMix(k, brushSize); k = KeyMix(k, brushShape);
         // Off the grid the piece rides the cursor in screen space, sized from the map's current scale.
         if (!hasHover)
         {
@@ -8056,6 +8124,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         ghostDrawn = true;
         ghostKey = key;
         ghostRefreshAt = Time.unscaledTime + LayerRefreshSeconds;
+        // The toolbox brush (roads / storage) shows its footprint under the cursor (PlanetViewToolbox.cs).
+        if (!selected.HasValue && paintTool.HasValue && body?.surface != null && HasHoverCell)
+        {
+            DrawBrushPreview();
+            return;
+        }
         if (!selected.HasValue || body?.surface == null) return;
 
         var info = SurfaceBuildingDatabase.Get(selected.Value);
@@ -8334,7 +8408,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         string text = $"<b>{BuildPlacement.RefusalText}</b>";
         var label = UIFactory.Text(go.transform, text, 12,
-            new Color(1f, 0.42f, 0.38f, fade), TextAlignmentOptions.Center);
+            BuildPlacement.RefusalIsGood ? new Color(0.45f, 1f, 0.55f, fade) : new Color(1f, 0.42f, 0.38f, fade),
+            TextAlignmentOptions.Center);
         label.raycastTarget = false;
         label.textWrappingMode = TextWrappingModes.Normal;
         const float MaxRefusalWidth = 280f;
@@ -8790,6 +8865,15 @@ public partial class PlanetViewWindow : MonoBehaviour
         // was on screen.
         if (BuildDemolition.AwaitingSplitConfirm) { demolishing = false; return; }
 
+        // RIGHT-CLICK WITH NOTHING SELECTED LEAVES THE MODE (polish 2026-12-09) — the same way out right-click
+        // is everywhere else in build mode. With tiles selected a right-press is still the un-select brush.
+        if (Input.GetMouseButtonDown(1) && BuildDemolition.Tiles == 0 && !demolishing && !OverFloatingMapControl())
+        {
+            ExitDemolition();
+            SimpleAudio.Instance?.PlayTick();
+            return;
+        }
+
         bool paint = Input.GetMouseButton(0);
         bool erase = Input.GetMouseButton(1);
         if (!paint && !erase) { demolishing = false; return; }
@@ -8853,6 +8937,19 @@ public partial class PlanetViewWindow : MonoBehaviour
         int tiles = BuildDemolition.Tiles;
         bool asking = BuildDemolition.AwaitingSplitConfirm;
 
+        // Composed only when a figure it quotes moves — it was a fresh StringBuilder and string every frame
+        // the selection sat on the map. Position still follows the map every frame.
+        long pk = 1469598103934665603L;
+        pk = KeyMix(pk, m); pk = KeyMix(pk, e); pk = KeyMix(pk, split); pk = KeyMix(pk, extra);
+        pk = KeyMix(pk, destroyed); pk = KeyMix(pk, tiles); pk = KeyMix(pk, asking ? 1 : 0);
+        pk = KeyMix(pk, demoSites); pk = KeyMix(pk, demoSiteM); pk = KeyMix(pk, demoSiteE);
+        if (pk == demolishPanelKey && demolishText != null && demolishText.text.Length > 0)
+        {
+            PositionDemolishPanel();
+            return;
+        }
+        demolishPanelKey = pk;
+
         var sb = new System.Text.StringBuilder();
 
         if (asking)
@@ -8896,6 +8993,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         PositionDemolishPanel();
     }
 
+    long demolishPanelKey;
     TMP_Text demolishConfirmLabel;   // resolved once; GetComponentInChildren walked the button every frame
 
     // ---- What the selection would do, cached ----
@@ -9041,6 +9139,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // The queue gained a row and the map a ghost: QueueSig picks both up next frame, without a
             // rebuild of the whole side panel.
             SimpleAudio.Instance?.PlayComplete();
+            RecordUndo(BuildPlacement.LastJob, true);   // Ctrl+Z takes the stroke back (PlanetViewToolbox.cs)
             // The structure stays held, so laying down a row of habitats is one pick and several draws
             // rather than a trip back to the tray between each. Esc or Cancel puts it down.
             if (selected.HasValue) BuildPlacement.Begin(body, selected.Value);
@@ -9521,6 +9620,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     // queued through the normal fixed path (SurfaceBuildQueue.EnqueueFixed — cost, Labor, every rule).
     // A refusal is flashed at the tile, once per press so a drag along a coast does not chatter.
     bool fixedPainting;
+    bool fixedStrokeFlashed;
 
     static bool PaintsAsBrush(SurfaceBuildingInfo info)
         => info != null && info.drawMode == BuildDrawMode.Fixed && info.shape != null && info.shape.Length == 1
@@ -9534,7 +9634,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             if (!Input.GetMouseButtonDown(0) || !HasHoverCell || OverFloatingMapControl()) return;
             fixedPainting = true; press = true;
+            fixedStrokeFlashed = false;
             strokeCells.Clear();
+            BeginUndoStroke();
         }
         if (!HasHoverCell || body?.surface == null) return;
 
@@ -9546,9 +9648,12 @@ public partial class PlanetViewWindow : MonoBehaviour
             return;
         }
         var job = SurfaceBuildQueue.EnqueueFixed(body, info.type, c.x, c.y, 0, out string why);
-        if (job != null) SimpleAudio.Instance?.PlayTick();
-        else if (press)
+        if (job != null) { SimpleAudio.Instance?.PlayTick(); RecordUndo(job, false); }
+        else if (press || !fixedStrokeFlashed)
         {
+            // The first refusal of the stroke is said even mid-drag (running out of metal halfway along a
+            // row used to just stop painting, silently); later ones are not, so a coastline doesn't chatter.
+            fixedStrokeFlashed = true;
             BuildPlacement.Flash(c, why);
             SimpleAudio.Instance?.PlayTick();
         }
@@ -9664,6 +9769,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // been upgraded would let a chain be committed that then fails to connect.
         int queued = 0;
         string firstWhy = null;
+        BeginUndoStroke();   // the whole run is one Ctrl+Z
         var one = new List<Vector2Int>(1) { Vector2Int.zero };
         var accepted = new List<Vector2Int>();
         float reach = info.powerRange;
@@ -9683,7 +9789,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (!ok) { firstWhy = firstWhy ?? why; continue; }
 
             one[0] = c;
-            if (SurfaceBuildQueue.Enqueue(body, type, one, out why) != null) { queued++; accepted.Add(c); }
+            var queuedJob = SurfaceBuildQueue.Enqueue(body, type, one, out why);
+            if (queuedJob != null) { queued++; accepted.Add(c); RecordUndo(queuedJob, false); }
             else firstWhy = firstWhy ?? why;
         }
 
@@ -10109,7 +10216,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     string ControlsHint(SurfaceBuildingInfo info)
     {
         if (info == null) return "";
-        string cancel = "right-click or Esc puts it down";
+        string cancel = "right-click or Esc puts it down · Ctrl+Z undoes";
         switch (info.drawMode)
         {
             case BuildDrawMode.Fixed:
@@ -10118,8 +10225,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // and advertising a rotate key that visibly does nothing reads as a broken control.
                 var a = new HashSet<Vector2Int>(SurfaceBuildingDatabase.CellsOf(info.type, 0));
                 bool turns = !a.SetEquals(SurfaceBuildingDatabase.CellsOf(info.type, 1));
-                if (PaintsAsBrush(info)) return $"click or drag to paint — each tile is one, built at once · {cancel}";
-                if (SettlesWorld(info.type)) return $"click to place, then Build to confirm{(turns ? " · R rotates" : "")} · {cancel}";
+                if (PaintsAsBrush(info)) return $"click or drag to paint — each tile queues one · {cancel}";
+                if (SettlesWorld(info.type)) return $"click to place, then Build to confirm{(turns ? " · R rotates" : "")} · right-click or Esc puts it down";
                 return $"click to build{(turns ? " · R rotates" : "")} · {cancel}";
             }
             case BuildDrawMode.NodeChain:
@@ -10191,7 +10298,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         var hit = SurfaceBuildManager.At(body, x, y);
         if (hit != null)
         {
-            if (SurfaceSelection.Selected == hit) gridPopup?.Reopen();   // clicked again: card back
+            if (SurfaceSelection.Selected == hit && gridPopup != null) gridPopup.Reopen();   // clicked again: card back
             SurfaceSelection.Select(body, hit);
             SimpleAudio.Instance?.PlaySelect();
         }
@@ -10392,11 +10499,20 @@ public partial class PlanetViewWindow : MonoBehaviour
     public static bool SwallowsEscape
         => Instance != null && Instance.IsOpen
            && (Instance.escSwallowedOnFrame == Time.frameCount
+               || (Instance.BuildEscapeStep() && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen))
                || ((Instance.maximised != null || Instance.paintTool.HasValue) && Input.GetKeyDown(KeyCode.Escape)
                    // ...but never the Esc that closes an open pause menu, or the menu could not be shut.
                    && !(EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen)));
 
     int escSwallowedOnFrame = -1;
+
+    /// True on an Escape press that the build-mode ladder will take (held piece, drawn shape, demolition).
+    bool BuildEscapeStep()
+        => Input.GetKeyDown(KeyCode.Escape)
+           && (pendingType.HasValue
+               || (tab == Tab.Build && body != null
+                   && (selected.HasValue || BuildDemolition.IsFor(body)
+                       || (BuildPlacement.IsFor(body) && BuildPlacement.Tiles > 0))));
 
     // Fractions used by the map-view formats.
     const float MoonRowFrac = 0.42f;    // a single moon row's share of the height (planet takes the rest)

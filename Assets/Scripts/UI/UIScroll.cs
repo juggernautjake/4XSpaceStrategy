@@ -23,14 +23,41 @@ public static class UIScroll
 {
     static readonly List<RaycastResult> _hits = new List<RaycastResult>();
 
+    // One reused event, rebuilt only if the EventSystem changes — these are asked on wheel frames and
+    // should not allocate.
+    static PointerEventData _ped;
+    static EventSystem _pedFor;
+
+    static void RaycastPointer(EventSystem es)
+    {
+        if (_ped == null || _pedFor != es) { _ped = new PointerEventData(es); _pedFor = es; }
+        _ped.position = Input.mousePosition;
+        _hits.Clear();
+        es.RaycastAll(_ped, _hits);
+    }
+
+    /// Is the pointer over a real WINDOW (a UIFactory.Window shell, which carries WindowFit)? The world
+    /// camera keeps its wheel off windows even when their content fits, so scrolling over a panel never
+    /// zooms the map behind it. Small HUD readouts are not windows and still let the wheel through.
+    public static bool PointerOverWindow()
+    {
+        var es = EventSystem.current;
+        if (es == null) return false;
+        RaycastPointer(es);
+        for (int i = 0; i < _hits.Count; i++)
+        {
+            var go = _hits[i].gameObject;
+            if (go != null && go.GetComponentInParent<WindowFit>() != null) return true;
+        }
+        return false;
+    }
+
     public static bool PointerOverScroller()
     {
         var es = EventSystem.current;
         if (es == null) return false;
 
-        var ped = new PointerEventData(es) { position = Input.mousePosition };
-        _hits.Clear();
-        es.RaycastAll(ped, _hits);
+        RaycastPointer(es);
 
         for (int i = 0; i < _hits.Count; i++)
         {

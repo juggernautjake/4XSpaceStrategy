@@ -68,20 +68,47 @@ public class GameHUD : MonoBehaviour
         objectsBtn.gameObject.SetActive(false);
         devBtn = BarButton(bar.transform, "Dev: OFF", 78, () => GameMode.Toggle());
 
-        Spacer(bar.transform, 10);
+        // Flexible gap: the time controls dock to the right edge, and the gap is what gives first when
+        // the screen is narrow (the buttons only start to shrink once it is down to its 10px minimum).
+        var gap = UIFactory.NewUI(bar.transform, "Spacer");
+        var gapLE = gap.AddComponent<LayoutElement>();
+        gapLE.minWidth = 10; gapLE.preferredWidth = 10; gapLE.flexibleWidth = 1;
         BarButton(bar.transform, "Pause", 56, () => TimeControl.TogglePause());
         // Inline time slider.
         var slHolder = UIFactory.NewUI(bar.transform, "TimeSlider");
-        var le = slHolder.AddComponent<LayoutElement>(); le.preferredWidth = 130; le.minWidth = 130;
+        var le = slHolder.AddComponent<LayoutElement>(); le.preferredWidth = 130; le.minWidth = 90;
         timeSlider = UIFactory.Slider(slHolder.transform, 0f, TimeControl.Max, 1f, v => { if (!suppress) TimeControl.Set(v); });
         UIFactory.Stretch(timeSlider.GetComponent<RectTransform>(), 0, 0, 6, 6);
         // Wide enough for "0001-01-01  1.0x" — this carries the DATE now, not just the multiplier.
         speedReadout = UIFactory.Text(bar.transform, "0001-01-01  1.0x", UITheme.SmallSize, UITheme.Accent, TextAlignmentOptions.Center);
         var sle = speedReadout.gameObject.AddComponent<LayoutElement>(); sle.preferredWidth = 122; sle.minWidth = 122;
 
-        statusText = UIFactory.Text(bar.transform, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Right);
+        // ---- THE STATUS STRIP ----
+        // Resources, species and research used to be the last item IN the bar, with whatever width the
+        // ~21 buttons and the time controls left over: about 100px at 1920, for a readout that is 500+
+        // wide now that it carries the empire's net rates. It overflowed leftwards over the buttons. It
+        // gets its own slim strip, centred under the bar and sized to its content, instead.
+        var strip = UIFactory.Panel(canvas, "HUDStatusStrip", new Color(UITheme.HeaderBg.r * 0.8f, UITheme.HeaderBg.g * 0.8f, UITheme.HeaderBg.b * 0.8f, 0.92f));
+        var srt = strip.rectTransform;
+        srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1f);
+        srt.pivot = new Vector2(0.5f, 1f);
+        srt.anchoredPosition = new Vector2(0, -40);
+        srt.sizeDelta = new Vector2(600, StatusStripHeight);
+        var sol = strip.gameObject.AddComponent<Outline>();
+        sol.effectColor = new Color(UITheme.AccentDim.r, UITheme.AccentDim.g, UITheme.AccentDim.b, 0.6f);
+        sol.effectDistance = new Vector2(1f, -1f);
+        var sh = strip.gameObject.AddComponent<HorizontalLayoutGroup>();
+        sh.padding = new RectOffset(16, 16, 2, 2);
+        sh.childControlWidth = true; sh.childControlHeight = true;
+        sh.childForceExpandWidth = false; sh.childForceExpandHeight = true;
+        sh.childAlignment = TextAnchor.MiddleCenter;
+        var sfit = strip.gameObject.AddComponent<ContentSizeFitter>();
+        sfit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+        statusText = UIFactory.Text(strip.transform, "", UITheme.SmallSize + 1, UITheme.SubText, TextAlignmentOptions.Center);
+        statusText.textWrappingMode = TextWrappingModes.NoWrap;
         var stle = statusText.gameObject.AddComponent<LayoutElement>();
-        stle.flexibleWidth = 1; stle.minWidth = 150;
+        stle.minWidth = 420;   // so the strip does not twitch in width as single digits tick over
         // Hover for the research breakdown (three pools, their income and focus); click opens Research.
         statusText.raycastTarget = true;
         var tip = statusText.gameObject.AddComponent<LiveHoverTip>();
@@ -101,11 +128,28 @@ public class GameHUD : MonoBehaviour
         UpdateSpeed();
     }
 
+    /// Height of the resource/research strip that hangs under the bar. Public so the toast stack can sit
+    /// below it rather than over it.
+    public const float StatusStripHeight = 26f;
+
     Button BarButton(Transform parent, string label, float width, System.Action onClick)
     {
         var b = UIFactory.Button(parent, label, onClick, 30);
         var le = b.GetComponent<LayoutElement>();
-        le.preferredWidth = width; le.minWidth = width; le.preferredHeight = 30;
+        // Shrinkable to ~80%: on a narrow screen the bar squeezes its buttons (whose labels auto-size down
+        // to fit) instead of pushing the time controls off the right-hand edge.
+        le.preferredWidth = width; le.minWidth = Mathf.Round(width * 0.8f); le.preferredHeight = 30;
+        var lbl = b.GetComponentInChildren<TMP_Text>();
+        if (lbl != null)
+        {
+            lbl.textWrappingMode = TextWrappingModes.NoWrap;
+            lbl.enableAutoSizing = true;
+            lbl.fontSizeMin = 10f;
+            lbl.fontSizeMax = UITheme.BodySize;
+            lbl.margin = new Vector4(3, 0, 3, 0);
+        }
+        // The bar is built once and never rebuilt, so it can light up under the cursor.
+        UIFactory.HoverTint(b);
         return b;
     }
 

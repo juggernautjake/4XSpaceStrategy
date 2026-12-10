@@ -26,7 +26,9 @@ public class SystemSummaryWindow : MonoBehaviour
     {
         var content = UIFactory.Window(parent, "System", new Vector2(420, 460), out root, out titleText);
         root.GetComponent<RectTransform>().anchoredPosition = Vector2.zero;
-        UIFactory.VerticalLayout(content, 8);
+        // No layout group on `content`: the holder below is placed by its own anchors (stretched, 42px
+        // clear at the bottom for the button). A VerticalLayoutGroup here overrode those anchors and, as
+        // the holder reports no preferred height, collapsed the whole scrolling list to zero.
 
         var holder = UIFactory.NewUI(content, "Holder").GetComponent<RectTransform>();
         UIFactory.Stretch(holder, 0, 0, 0, 42);
@@ -35,6 +37,7 @@ public class SystemSummaryWindow : MonoBehaviour
         bodyText.alignment = TextAlignmentOptions.TopLeft;
 
         var go = UIFactory.Button(content, "Go to system", GoTo, 34);
+        UIFactory.HoverTint(go);   // built once, never rebuilt
         var grt = go.GetComponent<RectTransform>();
         grt.anchorMin = new Vector2(0, 0); grt.anchorMax = new Vector2(1, 0); grt.pivot = new Vector2(0.5f, 0);
         grt.sizeDelta = new Vector2(-8, 34); grt.anchoredPosition = new Vector2(0, 4);

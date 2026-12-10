@@ -148,6 +148,7 @@ public class UnitTokenRenderer : MonoBehaviour
 
             Vector3 pos;
             float emblemAlpha;
+            int smoothKey;   // which way of being somewhere (and which anchorage slot): a change eases, see UnitToken.Smooth
             if (u.location != null)
             {
                 Vector3 basePos = u.location.visualObject != null ? u.location.visualObject.transform.position
@@ -161,6 +162,7 @@ public class UnitTokenRenderer : MonoBehaviour
                 // unreadable band over a busy world is the same bug seen from further away.
                 pos = basePos + Vector3.up * lift + FleetFormation.AnchorOffset(idx, count, ring, 1.1f);
                 emblemAlpha = (u.location.owner == u.owner) ? 0.95f : 0.4f;   // transparent = presence, not ownership
+                smoothKey = 1000 + idx;
             }
             else if (u.status == UnitStatus.Traveling)
             {
@@ -173,15 +175,17 @@ public class UnitTokenRenderer : MonoBehaviour
                     + FleetFormation.Offset(u, u.travelTo - u.travelFrom, u.TravelProgress)
                     + Vector3.up * 1.2f;
                 emblemAlpha = 0.85f;
+                smoothKey = 1;
             }
             else
             {
                 // Parked in deep space.
                 pos = u.parkPosition + Vector3.up * 1.2f;
                 emblemAlpha = 0.85f;
+                smoothKey = 2;
             }
 
-            tok.transform.position = pos;
+            tok.transform.position = tok.Smooth(pos, smoothKey, Time.unscaledDeltaTime);
             tok.transform.rotation = cam.transform.rotation;   // billboard
             tok.SetEmblemAlpha(emblemAlpha);
             tok.SetSelected(UnitSelection.IsSelected(u));
@@ -230,6 +234,30 @@ public class UnitToken : MonoBehaviour
     public void Init(Unit u, MeshRenderer emblem)
     {
         unit = u; this.emblem = emblem; baseScale = transform.localScale.x;
+    }
+
+    // ---- easing between ways of being somewhere (2026-12-09 polish) ----
+    //
+    // Arriving (course -> anchorage slot), leaving (slot -> course) and a slot reshuffle when another
+    // ship leaves the world all used to TELEPORT the token. On such a change the gap between where it
+    // was drawn and where it now belongs is carried and decays over a few tenths of a second, so the
+    // icon glides into place. Only the gap is eased, never the base position, so a token on an orbiting
+    // world never lags its world.
+    Vector3 carry, lastDrawn;
+    int lastKey = int.MinValue;
+
+    public Vector3 Smooth(Vector3 raw, int key, float dt)
+    {
+        if (lastKey != int.MinValue && key != lastKey)
+        {
+            carry = lastDrawn - raw;
+            if (carry.sqrMagnitude > 400f) carry = Vector3.zero;   // a jump across the map: just go
+        }
+        lastKey = key;
+        carry *= Mathf.Exp(-7f * Mathf.Max(0f, dt));
+        if (carry.sqrMagnitude < 1e-6f) carry = Vector3.zero;
+        lastDrawn = raw + carry;
+        return lastDrawn;
     }
 
     public void SetEmblemAlpha(float a)

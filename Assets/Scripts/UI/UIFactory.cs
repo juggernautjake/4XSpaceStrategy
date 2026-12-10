@@ -80,15 +80,29 @@ public static class UIFactory
         titleText = Text(barRT, title, UITheme.HeaderSize, UITheme.Accent, TextAlignmentOptions.Left);
         Stretch(titleText.rectTransform, 12, 40, 0, 0);
 
+        UnityEngine.UI.Button closeButtonRef = null;
         if (closeButton)
         {
             var close = Button(barRT, "X", null);
+            closeButtonRef = close;
             var crt = close.GetComponent<RectTransform>();
             crt.anchorMin = new Vector2(1, 0.5f); crt.anchorMax = new Vector2(1, 0.5f);
             crt.pivot = new Vector2(1, 0.5f); crt.sizeDelta = new Vector2(30, 26);
             crt.anchoredPosition = new Vector2(-4, 0);
             close.onClick.AddListener(() => rootGO.SetActive(false));
+            // The one button on every window that is never rebuilt, so it can show hover safely — in red,
+            // because it is the button that makes things go away.
+            HoverTint(close, new Color(0.55f, 0.18f, 0.18f, 1f));
         }
+
+        // A hairline of accent under the title bar: separates the bar from the content without a heavier
+        // border, and gives every window the same finished edge.
+        var rule = Panel(rt, "TitleRule", new Color(UITheme.Accent.r, UITheme.Accent.g, UITheme.Accent.b, 0.35f));
+        rule.raycastTarget = false;
+        var ruleRT = rule.rectTransform;
+        ruleRT.anchorMin = new Vector2(0, 1); ruleRT.anchorMax = new Vector2(1, 1);
+        ruleRT.pivot = new Vector2(0.5f, 1); ruleRT.sizeDelta = new Vector2(0, 1);
+        ruleRT.anchoredPosition = new Vector2(0, -34);
 
         // Content area — generous horizontal inset so nothing hugs (or hides under) the frame.
         var content = NewUI(rt, "Content").GetComponent<RectTransform>();
@@ -107,6 +121,16 @@ public static class UIFactory
 
         // Keep the window within the screen at any resolution.
         rootGO.AddComponent<WindowFit>();
+
+        // Open animation and "Escape closes the topmost window" (see WindowChrome).
+        // The close button is invoked rather than the root hidden directly, so a window that hung extra
+        // teardown on its X (PlanetViewWindow does) gets it from Escape too.
+        var chrome = rootGO.AddComponent<WindowChrome>();
+        chrome.closeButton = closeButtonRef;
+        // The Planet View is the screen the player is working IN, not a dialog over it — and its build
+        // mode spends Escape on a ladder of its own (drop the piece, clear the shape, leave demolition)
+        // that does not all report back to EscapeMenu. Escape must never close it from under that.
+        chrome.isMainView = title == "Planet View";
 
         // Dev-Mode layout watchdog: logs any clipped text / off-screen / too-small control in this window
         // with its element path, so "the button/slider/text isn't fully visible" bugs are found and fixed
@@ -276,6 +300,19 @@ public static class UIFactory
         go.AddComponent<ButtonHoverSound>();   // soft hover cue
         AddLayout(go, height);
         return btn;
+    }
+
+    /// Give a button a hover state. OPT-IN, for buttons that are built once and never rebuilt — the HUD
+    /// bar, the menus, a window's X. (See Button for why rebuilt buttons must not tint on hover: a
+    /// rebuilt button under a resting cursor drops its hover for a frame and the tint strobes.)
+    /// `hover` defaults to UITheme.ButtonHover.
+    public static void HoverTint(UnityEngine.UI.Button b, Color? hover = null)
+    {
+        if (b == null) return;
+        var c = b.colors;
+        c.highlightedColor = hover.HasValue ? hover.Value : UITheme.ButtonHover;
+        c.fadeDuration = 0.08f;
+        b.colors = c;
     }
 
     public static UnityEngine.UI.Toggle Toggle(Transform parent, string label, bool isOn, Action<bool> onChanged, float height = 28f)
@@ -464,13 +501,30 @@ public static class UIFactory
 public class HoverTip : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
 {
     public string text;
+    bool showing;
 
     public void OnPointerEnter(PointerEventData e)
     {
-        if (!string.IsNullOrEmpty(text)) TooltipManager.Instance.ShowAtCursor(text);
+        if (string.IsNullOrEmpty(text)) return;
+        TooltipManager.Instance.ShowAtCursorDelayed(text);
+        showing = true;
     }
 
-    public void OnPointerExit(PointerEventData e) => TooltipManager.Instance.Hide();
+    public void OnPointerExit(PointerEventData e)
+    {
+        if (!showing) return;
+        showing = false;
+        TooltipManager.Instance.Hide();
+    }
+
+    // A control hidden or rebuilt under the cursor gets no pointer-exit, and its tip would hang on screen
+    // until something else happened to hide it.
+    void OnDisable()
+    {
+        if (!showing) return;
+        showing = false;
+        TooltipManager.HideIfAlive();
+    }
 }
 
 /// A hover tip whose text is computed when shown (live numbers), with an optional click action.
@@ -479,14 +533,142 @@ public class LiveHoverTip : MonoBehaviour, IPointerEnterHandler, IPointerExitHan
 {
     public System.Func<string> text;
     public System.Action onClick;
+    bool hovered;
+    float nextRefresh;
 
     public void OnPointerEnter(PointerEventData e)
     {
+        hovered = true;
+        nextRefresh = Time.unscaledTime + 0.5f;
         string s = text != null ? text() : null;
-        if (!string.IsNullOrEmpty(s)) TooltipManager.Instance.ShowAtCursor(s);
+        if (!string.IsNullOrEmpty(s)) TooltipManager.Instance.ShowAtCursorDelayed(s);
     }
 
-    public void OnPointerExit(PointerEventData e) => TooltipManager.Instance.Hide();
+    public void OnPointerExit(PointerEventData e)
+    {
+        if (!hovered) return;
+        hovered = false;
+        TooltipManager.Instance.Hide();
+    }
 
     public void OnPointerClick(PointerEventData e) { onClick?.Invoke(); }
+
+    // The numbers are live, so keep them live while the tip is up — twice a second, not every frame.
+    void Update()
+    {
+        if (!hovered || text == null || Time.unscaledTime < nextRefresh) return;
+        nextRefresh = Time.unscaledTime + 0.5f;
+        var tm = TooltipManager.Instance;
+        if (!tm.IsShowing) return;
+        string s = text();
+        if (!string.IsNullOrEmpty(s)) tm.ShowAtCursor(s);
+    }
+
+    void OnDisable()
+    {
+        if (!hovered) return;
+        hovered = false;
+        TooltipManager.HideIfAlive();
+    }
+}
+
+// ============================================================================================
+// WINDOW CHROME — the behaviour every UIFactory.Window shares.
+//
+//  * OPENING: a quick fade-and-settle (0.14s, unscaled, so it runs while paused) instead of a pop. Only
+//    the root's CanvasGroup alpha and localScale move; activeSelf is untouched, so every `IsOpen` and
+//    `root.activeSelf` test in the game reads exactly as before. A window hidden and re-shown within a
+//    quarter-second (a refresh that toggles it) does not replay the animation, or it would flicker.
+//  * ESCAPE: EscapeMenu asks Topmost() for the most recently opened or touched window with an X and
+//    closes that before it will open the pause menu. "Most recent" stands in for "on top": it is what
+//    the player last looked at, and it does not depend on which canvas or holder a window was built in.
+// ============================================================================================
+public class WindowChrome : MonoBehaviour
+{
+    public UnityEngine.UI.Button closeButton;   // null: the window has no X, and Escape leaves it alone
+    public bool isMainView;                     // see UIFactory.Window
+    public float focusTime;
+
+    static readonly System.Collections.Generic.List<WindowChrome> all = new System.Collections.Generic.List<WindowChrome>();
+
+    const float Duration = 0.14f;
+    const float StartScale = 0.965f;
+
+    CanvasGroup group;
+    float anim = 1f;
+    float hiddenAt = -10f;
+
+    void Awake() { all.Add(this); }
+    void OnDestroy() { all.Remove(this); }
+
+    void OnEnable()
+    {
+        focusTime = Time.unscaledTime;
+        if (Time.unscaledTime - hiddenAt < 0.25f) { Finish(); return; }
+        if (group == null) group = UIFactory.Ensure<CanvasGroup>(gameObject);
+        anim = 0f;
+        Apply(0f);
+    }
+
+    void OnDisable()
+    {
+        hiddenAt = Time.unscaledTime;
+        Finish();
+    }
+
+    void Update()
+    {
+        if (anim >= 1f) return;
+        anim = Mathf.Min(1f, anim + Time.unscaledDeltaTime / Duration);
+        float k = 1f - (1f - anim) * (1f - anim) * (1f - anim);   // ease-out cubic
+        Apply(k);
+    }
+
+    void Apply(float k)
+    {
+        if (group != null) group.alpha = k;
+        // The main view fades but does not scale: it is screen-sized, and its map converts cursor
+        // positions to cells — it should never be measured mid-settle.
+        float sc = isMainView ? 1f : Mathf.LerpUnclamped(StartScale, 1f, k);
+        transform.localScale = new Vector3(sc, sc, 1f);
+    }
+
+    void Finish()
+    {
+        anim = 1f;
+        if (group != null) group.alpha = 1f;
+        transform.localScale = Vector3.one;
+    }
+
+    public void Focus() { focusTime = Time.unscaledTime; }
+
+    // NOT an IPointerDownHandler, deliberately. A press-handler on the window root would catch every press
+    // that bubbles up from inside the window, and uGUI then hands the CLICK only to the object that took
+    // the press — so any child that listens for clicks without also taking presses (map tiles, tree
+    // nodes, LiveHoverTip) would stop receiving clicks. Bring-to-front stays on the title bar.
+
+    /// Can Escape close this window right now?
+    bool Closable => closeButton != null && !isMainView && gameObject.activeInHierarchy
+                     && closeButton.gameObject.activeInHierarchy && closeButton.interactable;
+
+    /// The most recently opened / touched window that Escape may close, among those focused AFTER
+    /// `since` (pass float.NegativeInfinity for any). Null if there is none.
+    public static WindowChrome Topmost(float since)
+    {
+        WindowChrome best = null;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var w = all[i];
+            if (w == null || !w.Closable || w.focusTime < since) continue;
+            if (best == null || w.focusTime >= best.focusTime) best = w;
+        }
+        return best;
+    }
+
+    /// Close it the way its own X does — every listener on that button runs.
+    public void CloseViaButton()
+    {
+        if (closeButton != null) closeButton.onClick.Invoke();
+        else gameObject.SetActive(false);
+    }
 }

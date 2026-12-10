@@ -657,8 +657,12 @@ public class UnitModelRenderer : MonoBehaviour
         // ship that hasn't yet travelled or parked (just spawned, or idling with no course and no dock)
         // keeps the raw import rotation instead — TickShip only re-applies modelRotation once it has a
         // real heading to combine it with.
+        // Seeded from combat's simulated heading when it has one (CombatManager.TrySimHeading), so a
+        // model rebuilt mid-fight (F10, a refit, the procedural-looks switch) keeps facing the way its
+        // firing arcs were already measured, rather than snapping to +Z and losing its broadside.
         if (entry.motion == UnitModelLibrary.Motion.Freeflying)
-            go.transform.rotation = entry.modelRotation;
+            go.transform.rotation = (CombatManager.TrySimHeading(u, out Vector3 seedBow)
+                ? Quaternion.LookRotation(seedBow, Vector3.up) : Quaternion.identity) * entry.modelRotation;
 
         // Normalise whatever scale the artist authored at, so a model never has to be built to a
         // particular size to look right here.
@@ -1386,6 +1390,11 @@ public class UnitModelRenderer : MonoBehaviour
         return offset;
     }
 
+    /// Exponential smoothing factor: the share of the remaining gap closed in `dt` at `rate` per second.
+    /// Replaces a bare `rate * dt` slerp factor, which is frame-rate dependent and reaches 1 (a hard snap
+    /// every frame, read as jitter) at fast-forward; this approaches 1 smoothly instead.
+    static float Damp(float rate, float dt) => 1f - Mathf.Exp(-rate * Mathf.Max(0f, dt));
+
     // A ship: sits where the unit is, points along its course, and idles with a slow bob so it reads
     // as alive rather than as a prop.
     void TickShip(UnitManager um, Unit u, Model m, float dt)
@@ -1461,7 +1470,7 @@ public class UnitModelRenderer : MonoBehaviour
 
                 Quaternion target = want * Quaternion.AngleAxis(m.bank, Vector3.forward) * m.entry.modelRotation;
                 float rate = Mathf.Lerp(1.6f, 6f, Mathf.Clamp01(off / 90f));
-                m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, target, rate * dt);
+                m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, target, Damp(rate, dt));
             }
         }
         else if (u.location != null && u.location.visualObject != null)
@@ -1512,10 +1521,10 @@ public class UnitModelRenderer : MonoBehaviour
             {
                 m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation,
                     Quaternion.LookRotation(along.normalized, Vector3.up)
-                    * Quaternion.AngleAxis(-OrbitBankDeg, Vector3.forward) * m.entry.modelRotation, 2f * dt);
+                    * Quaternion.AngleAxis(-OrbitBankDeg, Vector3.forward) * m.entry.modelRotation, Damp(2f, dt));
             }
             else m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation,
-                Quaternion.LookRotation((host.position - pos).normalized, Vector3.up) * m.entry.modelRotation, 2f * dt);
+                Quaternion.LookRotation((host.position - pos).normalized, Vector3.up) * m.entry.modelRotation, Damp(2f, dt));
             m.idleRotSet = false;
         }
         else if (ParkedInWell(u, m, out var wellHost))
@@ -1538,7 +1547,7 @@ public class UnitModelRenderer : MonoBehaviour
             if (along.sqrMagnitude > 0.0001f)
                 m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation,
                     Quaternion.LookRotation(along.normalized, Vector3.up)
-                    * Quaternion.AngleAxis(-OrbitBankDeg, Vector3.forward) * m.entry.modelRotation, 2f * dt);
+                    * Quaternion.AngleAxis(-OrbitBankDeg, Vector3.forward) * m.entry.modelRotation, Damp(2f, dt));
             m.idleRotSet = false;
         }
         else
@@ -1560,7 +1569,7 @@ public class UnitModelRenderer : MonoBehaviour
             float yaw = (Mathf.PerlinNoise(t * 0.7f, seed + 3.1f) - 0.5f) * 6f;
             float roll = Mathf.Sin(OrbitClock * 0.6f + seed) * 3f;
             Quaternion sway = Quaternion.Euler(0f, yaw, roll);
-            m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, m.idleRot * sway * m.entry.modelRotation, 1.5f * dt);
+            m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, m.idleRot * sway * m.entry.modelRotation, Damp(1.5f, dt));
         }
 
         if (u.status != UnitStatus.Traveling)

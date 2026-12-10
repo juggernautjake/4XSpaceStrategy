@@ -61,6 +61,10 @@ public class GalaxyLOD : MonoBehaviour
     public static float ProxyAlpha { get; private set; }
     public static float DeepAlpha { get; private set; }
 
+    /// World radius a single-star proxy is drawn at right now (it grows with height), so screen-space
+    /// furniture such as the system nameplates can sit above the drawn star rather than inside it.
+    public static float ProxyStarRadius { get; private set; }
+
     /// True while the real systems are being drawn. This is THE authority on which mode is up — anything
     /// that has to appear and disappear together with the planets (ships, most obviously) must key off
     /// this and not off an alpha, or it will hand over on a slightly different frame and be left floating
@@ -164,6 +168,7 @@ public class GalaxyLOD : MonoBehaviour
     FadeGroup coreProxyFade;
     Transform coreProxy;       // the ART child — this is what the zoom ramp scales
     Transform coreProxyRoot;   // the object that owns the collider; this is what Rebuild destroys
+    SphereCollider coreProxyPick;
 
     Transform deepRoot;
     GalaxySpiralVisual deepVisual;
@@ -178,6 +183,10 @@ public class GalaxyLOD : MonoBehaviour
     // How long the enlarged stars take to dissolve in after the mode switch. Long enough to read as a
     // transition rather than a pop, short enough that it is over before you have finished scrolling.
     const float ProxyFadeSeconds = 0.3f;
+    /// Where the dissolve-in starts, so the swap frame is never empty (see Update).
+    const float ProxyFadeFloor = 0.3f;
+    /// How long the proxies take to dissolve OUT once system view is back.
+    const float ProxyFadeOutSeconds = 0.15f;
     float proxyFade;
     float proxyBaseSize = 1f;
     float coreProxyBaseSize = 1f;
@@ -395,16 +404,22 @@ public class GalaxyLOD : MonoBehaviour
         // the target EXACTLY once it arrives, so the very next frame `1 > 1` is false and the fade was
         // slammed back to zero — a permanent 0.3-second sawtooth that blinked every star in the galaxy
         // out for one frame, restarted the dissolve, and pulsed the backdrop along with it.
+        //
+        // POLISH (2026-12-09): the dissolve now starts from ProxyFadeFloor rather than zero and is eased
+        // out, so there is no near-empty frame at the swap (detail is already off on that frame, and a
+        // fade from zero left a beat of bare starfield). Coming back down, the proxies dissolve out over
+        // a short beat instead of blinking off, with their pick spheres already off (see ApplyProxies) so
+        // the returning planets own every click.
         proxyFade = detailOn
-            ? 0f   // returning to system mode: cut instantly, detail is already back on top
-            : Mathf.MoveTowards(proxyFade, 1f, Time.unscaledDeltaTime / ProxyFadeSeconds);
+            ? Mathf.MoveTowards(proxyFade, 0f, Time.unscaledDeltaTime / ProxyFadeOutSeconds)
+            : Mathf.MoveTowards(Mathf.Max(proxyFade, ProxyFadeFloor), 1f, Time.unscaledDeltaTime / ProxyFadeSeconds);
 
         float toDeep = Blend(h, b2);
 
         // NOT multiplied by (1 - toDeep). The system stars stay fully lit inside the deep view: the
         // widest zoom is meant to show you the galaxy AND where you are in it, and fading the stars out
         // left it a pretty but uninformative picture.
-        ProxyAlpha = proxyFade;
+        ProxyAlpha = 1f - (1f - proxyFade) * (1f - proxyFade);   // ease-out: most of the way there at once
         DeepAlpha = toDeep;
 
         Tier = h < BodyMaxHeight ? ViewTier.Body
@@ -430,7 +445,9 @@ public class GalaxyLOD : MonoBehaviour
         SystemMode = want;
         if (SystemContext.SystemParent != null)
             SystemContext.SystemParent.gameObject.SetActive(want);
-        if (!want && MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
+        // Both ways: going down, a proxy's card would otherwise stay pinned — its pick sphere is switched
+        // off under the cursor, and Unity sends no OnMouseExit for a disabled collider.
+        if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
     }
 
     void ApplyProxies(float alpha, float h, float b1)
@@ -444,7 +461,11 @@ public class GalaxyLOD : MonoBehaviour
         if (!on) return;
 
         UpdateProxyScales(h, b1);
-        foreach (var p in proxies) if (p != null) p.SetAlpha(alpha);
+        // Clickable only in galaxy mode: while they dissolve out over a returning system view, the
+        // planets and suns underneath must get every click and hover.
+        bool pickable = !detailOn;
+        foreach (var p in proxies) if (p != null) p.SetAlpha(alpha, pickable);
+        if (coreProxyPick != null && coreProxyPick.enabled != pickable) coreProxyPick.enabled = pickable;
         // The galactic core is hideable like anything else, and like a system proxy it is drawn here
         // rather than by the visualizer, so its concealment has to be honoured on this side too.
         bool coreHidden = builtFor != null && builtFor.center != null
@@ -517,7 +538,7 @@ public class GalaxyLOD : MonoBehaviour
         // pointing at the PREVIOUS galaxy, so hovering the centre after a reload reported the old
         // galaxy's name and system count. One orphan accumulated per rebuild.
         if (coreProxyRoot != null) Destroy(coreProxyRoot.gameObject);
-        coreProxyRoot = null; coreProxy = null; coreProxyFade = null;
+        coreProxyRoot = null; coreProxy = null; coreProxyFade = null; coreProxyPick = null;
         if (deepVisual != null) { Destroy(deepVisual.gameObject); deepVisual = null; deepFade = null; }
 
         builtFor = g;
@@ -644,6 +665,7 @@ public class GalaxyLOD : MonoBehaviour
         // Snug to the horizon rather than the halo. The core is scenery you read, not a target you pick,
         // so it has no business claiming pick priority over the systems around it.
         sc.radius = coreProxyBaseSize * 0.6f;
+        coreProxyPick = sc;
 
         coreProxyRoot = root.transform;
         coreProxy = art;
@@ -678,6 +700,7 @@ public class GalaxyLOD : MonoBehaviour
         // under 1 there — otherwise they would arrive three times their usual on-screen size.
         float refH = Mathf.Max(1f, cProxyRef > 0f ? cProxyRef : b1);
         float f = Mathf.Clamp(Mathf.Max(1f, h) / refH, 0.05f, proxyMaxScale);
+        ProxyStarRadius = proxyBaseSize * f * 0.5f;
         foreach (var m in proxies) if (m != null) m.SetScale(f);
         if (coreProxy != null) coreProxy.localScale = Vector3.one * Mathf.Min(f, coreMaxScale);
     }
@@ -934,7 +957,11 @@ public class GalaxyStarProxy : MonoBehaviour
         return proxy;
     }
 
-    public void SetAlpha(float a)
+    public void SetAlpha(float a) => SetAlpha(a, true);
+
+    /// `pickable` false keeps the pick sphere off whatever the alpha — the dissolve-out over a returning
+    /// system view (GalaxyLOD.ApplyProxies), where the real system must own the cursor.
+    public void SetAlpha(float a, bool pickable)
     {
         // A CONCEALED SYSTEM MUST BE CONCEALED AT EVERY ZOOM.
         //
@@ -963,7 +990,8 @@ public class GalaxyStarProxy : MonoBehaviour
 
         // ...and it must not be clickable while it is invisible, or the hidden system still answers the
         // cursor and opens its overview.
-        if (pick != null) pick.enabled = a > 0.004f;
+        bool pickOn = pickable && a > 0.004f;
+        if (pick != null && pick.enabled != pickOn) pick.enabled = pickOn;
 
         // Two things survive merely disabling the collider, and both leave the concealed system on
         // screen after it has gone. Unity does not fire OnMouseExit for a collider that is disabled
@@ -1018,15 +1046,38 @@ public class GalaxyStarProxy : MonoBehaviour
         if (pick != null) pick.radius = baseColliderRadius * Mathf.Min(f, ColliderMaxScale);
     }
 
+    // The card's text is built at most a few times a second, not every frame: HoverText is a
+    // StringBuilder, a list copy and a sort, and OnMouseOver runs every frame the cursor rests on a star.
+    string hoverCache;
+    float hoverCacheAt = -10f;
+    const float HoverRefresh = 0.5f;
+
     void OnMouseOver()
     {
         if (Concealed) return;
-        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
-        MapHoverPanel.Instance?.ShowAtCursor(HoverText());
+        // Over a window: take OUR card down once, rather than leave it pinned under the window until the
+        // cursor happens to leave the star's sphere. Only ours — the same panel serves the Planet View's
+        // tile readout, which must not be hidden by a star behind that window.
+        if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
+        {
+            if (hoverShown && MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
+            hoverShown = false;
+            return;
+        }
+        if (hoverCache == null || Time.unscaledTime - hoverCacheAt > HoverRefresh)
+        {
+            hoverCache = HoverText();
+            hoverCacheAt = Time.unscaledTime;
+        }
+        if (MapHoverPanel.Instance != null) { MapHoverPanel.Instance.ShowAtCursor(hoverCache); hoverShown = true; }
     }
+
+    bool hoverShown;
 
     void OnMouseExit()
     {
+        hoverCache = null;
+        hoverShown = false;
         if (MapHoverPanel.Instance != null) MapHoverPanel.Instance.Hide();
     }
 

@@ -8,7 +8,11 @@ public class DraggableWindow : MonoBehaviour, IPointerDownHandler, IDragHandler
 
     public void OnPointerDown(PointerEventData e)
     {
-        if (target != null) target.SetAsLastSibling();
+        if (target == null) return;
+        target.SetAsLastSibling();
+        // Grabbing a window counts as "the one I am looking at" for Escape (WindowChrome.Topmost).
+        var chrome = target.GetComponent<WindowChrome>();
+        if (chrome != null) chrome.Focus();
     }
 
     public void OnDrag(PointerEventData e)

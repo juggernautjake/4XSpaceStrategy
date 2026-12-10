@@ -51,22 +51,42 @@ public class ContextMenu : MonoBehaviour
 
     public void Show(Vector2 screenPos, List<Option> options)
     {
-        for (int i = list.childCount - 1; i >= 0; i--) Destroy(list.GetChild(i).gameObject);
+        // Deactivate as well as destroy: Destroy is deferred to end of frame, and the on-screen clamp
+        // below measures the menu NOW — the old rows must already be out of the layout.
+        for (int i = list.childCount - 1; i >= 0; i--)
+        {
+            var old = list.GetChild(i).gameObject;
+            old.SetActive(false);
+            Destroy(old);
+        }
 
         foreach (var o in options)
         {
             var captured = o;
             var btn = UIFactory.Button(list, o.label, () => { Hide(); captured.action?.Invoke(); }, 28);
             btn.interactable = o.enabled;
+            UIFactory.HoverTint(btn);   // built once per opening, never rebuilt under the cursor
         }
 
-        panel.position = new Vector3(screenPos.x, screenPos.y, 0);
         root.SetActive(true);
         panel.SetAsLastSibling();
+
+        // Keep the whole menu on screen: open it up and/or to the left of the cursor when a right-click
+        // near the bottom or right edge would otherwise put options out of reach.
+        LayoutRebuilder.ForceRebuildLayoutImmediate(panel);
+        var cv = panel.GetComponentInParent<Canvas>();
+        float sf = cv != null && cv.scaleFactor > 0f ? cv.scaleFactor : 1f;
+        Vector2 sz = panel.rect.size * sf;
+        float px = screenPos.x, py = screenPos.y;
+        if (px + sz.x > Screen.width - 4f) px = Mathf.Max(4f, px - sz.x);
+        if (py - sz.y < 4f) py = Mathf.Min(Screen.height - 4f, py + sz.y);
+        panel.position = new Vector3(px, py, 0);
         justOpened = true;   // don't let the opening click immediately close it
     }
 
     public void Hide() { if (root != null) root.SetActive(false); }
+
+    public bool IsOpen => root != null && root.activeSelf;
 
     void Update()
     {
@@ -75,7 +95,14 @@ public class ContextMenu : MonoBehaviour
         if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))
         {
             if (!RectTransformUtility.RectangleContainsScreenPoint(panel, Input.mousePosition, null))
+            {
                 Hide();
+                // Dismissed without choosing: the lock-on ring the right-click put up promised an order
+                // that was never given, so it goes too. (Choosing an option goes through the button's own
+                // Hide, which leaves the ring up to mark the order.) A right-click that dismisses one menu
+                // and opens the next re-shows the ring for the new spot — that menu's Show sets justOpened.
+                if (TargetIndicator.Instance != null) TargetIndicator.Instance.Hide();
+            }
         }
     }
 }

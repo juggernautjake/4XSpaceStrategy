@@ -29,6 +29,8 @@ public partial class PlanetViewWindow
     Image roadFrame, storeFrame;
     readonly HashSet<Vector2Int> strokeCells = new HashSet<Vector2Int>();
     bool painting;
+    Vector2Int lastBrushAt = new Vector2Int(int.MinValue, int.MinValue);
+    bool brushStrokeFlashed;
 
     const int ToolboxSlots = 7;
     static readonly string[] ShapeNames = { "SQ", "O", "LN" };
@@ -152,6 +154,36 @@ public partial class PlanetViewWindow
             }
     }
 
+    // ---- The brush's footprint under the cursor (polish 2026-12-09) ----
+    //
+    // The toolbox brush used to paint blind: nothing on the map said how big a 3x3 round brush is or which
+    // of its tiles would take a road. Now the cells under the cursor are washed in the structure's colour
+    // where one can go, RED where it can't (water, out of range, can't afford), and left clear where
+    // something already stands or is queued — painting over your own road is not an error. Drawn on the
+    // ghost layer through DrawGhost's key, so it is rebuilt only when the cell, the brush or the tool moves.
+    readonly List<Vector2Int> brushPreview = new List<Vector2Int>();
+
+    void DrawBrushPreview()
+    {
+        var info = SurfaceBuildingDatabase.Get(paintTool.Value);
+        if (info == null || body?.surface == null) return;
+        brushPreview.Clear();
+        int w = body.surface.width, h = body.surface.height;
+        foreach (var c in BrushCells(hoverCell))
+            if (c.x >= 0 && c.y >= 0 && c.x < w && c.y < h) brushPreview.Add(c);
+        if (brushPreview.Count == 0) return;
+
+        var okTint = Vivid(info.color); okTint.a = 0.45f;
+        var badTint = new Color(1f, 0.25f, 0.2f, 0.55f);
+        foreach (var c in brushPreview)
+        {
+            if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
+            bool fits = SurfaceBuildManager.CanPlace(body, paintTool.Value, c.x, c.y, 0, out _);
+            AddCellQuad(ghostLayer, c.x, c.y, fits ? okTint : badTint);
+        }
+        OutlineGhost(brushPreview);
+    }
+
     void PollPaintTool()
     {
         if (!paintTool.HasValue) { painting = false; return; }
@@ -171,8 +203,13 @@ public partial class PlanetViewWindow
             if (!Input.GetMouseButtonDown(0) || !HasHoverCell || OverFloatingMapControl()) return;
             painting = true; press = true;
             strokeCells.Clear();
+            BeginUndoStroke();
         }
         if (!HasHoverCell) return;
+        // Only when the cursor reaches a new cell: re-walking the brush every frame the button is held
+        // allocated its enumerator per frame and re-tested cells the stroke already holds.
+        if (!press && hoverCell == lastBrushAt) return;
+        lastBrushAt = hoverCell;
 
         string firstWhy = null;
         var firstAt = hoverCell;
@@ -181,19 +218,98 @@ public partial class PlanetViewWindow
         {
             if (c.x < 0 || c.y < 0 || c.x >= w || c.y >= h) continue;
             if (!strokeCells.Add(c)) continue;
-            if (SurfaceBuildManager.At(body, c.x, c.y) != null) continue;
+            // Standing or already queued: painting over your own road is not an error (matches the preview).
+            if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
             var job = SurfaceBuildQueue.EnqueueFixed(body, paintTool.Value, c.x, c.y, 0, out string why);
             if (job == null && firstWhy == null) { firstWhy = why; firstAt = c; }
+            if (job != null) RecordUndo(job, false);
         }
-        // Said where the player is looking, once per press — a drag along a coast must not chatter.
-        if (press && firstWhy != null)
+        // Said where the player is looking, once per STROKE (not only on the press: running out of metal
+        // half way along a road used to stop it silently) — a drag along a coast must not chatter.
+        if (press) brushStrokeFlashed = false;
+        if (firstWhy != null && !brushStrokeFlashed)
         {
+            brushStrokeFlashed = true;
             BuildPlacement.Flash(firstAt, firstWhy);
             SimpleAudio.Instance?.PlayTick();
         }
         // A queued tile needs nothing from here: the queue's shape is watched every frame (QueueSig), which
         // redraws just the construction list and the ghosts. Forcing a full rebuild per tile painted, as
         // this used to, rebuilt the entire side panel — and the map — once per tile of every road drag.
+    }
+}
+
+// ============================================================================================
+// UNDO THE LAST STROKE — Ctrl+Z on the Build tab (polish 2026-12-09)
+//
+// Placement commits on release now (no confirm), so a slip of the mouse queues and pays for a building.
+// Ctrl+Z takes back the most recent stroke — a painted shape, a fixed click, a pylon run, or one press-and-
+// drag of the Storage / Road brush — as long as it is still UNFINISHED: SurfaceBuildQueue.Cancel refunds
+// every unit paid, exactly like demolishing a construction site. A stroke that has already been built is
+// skipped with a pointer to Demolition (85%). Runtime-only, this world only, at most UndoDepth strokes.
+// ============================================================================================
+public partial class PlanetViewWindow
+{
+    const int UndoDepth = 24;
+    readonly List<List<SurfaceBuildJob>> undoStrokes = new List<List<SurfaceBuildJob>>();
+    CelestialBody undoBody;
+    bool undoStrokeOpen;
+
+    /// Start a new undo group (a press of a brush). Jobs recorded until the next call join it.
+    void BeginUndoStroke() { undoStrokeOpen = false; }
+
+    /// Remember a queued job so Ctrl+Z can take it back. `ownStroke` = it is a stroke on its own.
+    void RecordUndo(SurfaceBuildJob job, bool ownStroke)
+    {
+        if (job == null || body == null) return;
+        if (undoBody != body) { undoStrokes.Clear(); undoBody = body; undoStrokeOpen = false; }
+        if (ownStroke || !undoStrokeOpen || undoStrokes.Count == 0)
+        {
+            undoStrokes.Add(new List<SurfaceBuildJob>());
+            if (undoStrokes.Count > UndoDepth) undoStrokes.RemoveAt(0);
+            undoStrokeOpen = !ownStroke;
+        }
+        undoStrokes[undoStrokes.Count - 1].Add(job);
+    }
+
+    void UndoLastStroke()
+    {
+        if (body == null || undoBody != body || undoStrokes.Count == 0)
+        {
+            SimpleAudio.Instance?.PlayTick();
+            return;
+        }
+        undoStrokeOpen = false;
+        var queue = SurfaceBuildQueue.Peek(body);
+        int finishedSkipped = 0;
+        while (undoStrokes.Count > 0)
+        {
+            var stroke = undoStrokes[undoStrokes.Count - 1];
+            undoStrokes.RemoveAt(undoStrokes.Count - 1);
+
+            int undone = 0, refundM = 0, refundE = 0;
+            Vector2Int at = new Vector2Int(-1, -1);
+            foreach (var job in stroke)
+            {
+                if (job == null || queue == null || !queue.Contains(job)) continue;
+                refundM += job.metalPaid; refundE += job.energyPaid;
+                if (at.x < 0 && job.cells != null && job.cells.Count > 0) at = job.cells[0];
+                SurfaceBuildQueue.Cancel(body, job);
+                undone++;
+            }
+            if (undone == 0) { finishedSkipped++; continue; }   // already built: look further back
+
+            SimpleAudio.Instance?.PlayTick();
+            RecomputeHoverValidity();
+            if (at.x >= 0)
+                BuildPlacement.FlashGood(at, $"Undone — {undone} site{(undone == 1 ? "" : "s")}, +{refundM} metal · +{refundE} energy back");
+            return;
+        }
+
+        SimpleAudio.Instance?.PlayTick();
+        if (finishedSkipped > 0)
+            NotificationManager.Instance?.Push("Nothing left to undo",
+                $"Those are already built. Demolish them (X) for a {SurfaceBuildManager.DemolishRefund * 100f:F0}% refund.", null, NotifKind.Info);
     }
 }
 

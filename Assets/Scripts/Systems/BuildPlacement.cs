@@ -117,6 +117,18 @@ public static class BuildPlacement
         RefusalCell = at;
         RefusalText = text;
         refusalUntil = Time.unscaledTime + RefusalSeconds;
+        RefusalIsGood = false;
+    }
+
+    /// The label is good news (an undo and its refund) rather than a refusal: drawn green, not red.
+    public static bool RefusalIsGood { get; private set; }
+
+    /// The same floating label as Flash, for a confirmation rather than a refusal (polish 2026-12-09).
+    public static void FlashGood(Vector2Int at, string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        Refuse(at, Capitalise(text.TrimEnd('.', '!')));
+        RefusalIsGood = true;
     }
 
     public static void ClearRefusal() { RefusalText = null; }
@@ -597,9 +609,14 @@ public static class BuildPlacement
         var job = SurfaceBuildQueue.Enqueue(b, t, painted, expand, out why);
         if (job == null) return false;
 
+        LastJob = job;
         Cancel();
         return true;
     }
+
+    /// The job the last successful Confirm queued — the Planet View's Ctrl+Z reads it to undo a stroke
+    /// (polish 2026-12-09). Runtime-only; may already be finished (Dev Mode builds instantly).
+    public static SurfaceBuildJob LastJob { get; private set; }
 
     /// A world was replaced, or the window closed on the session. Same as Cancel, named for the caller.
     public static void Abandon() => Cancel();

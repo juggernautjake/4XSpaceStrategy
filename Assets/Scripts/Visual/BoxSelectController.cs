@@ -181,7 +181,9 @@ public class BoxSelectController : MonoBehaviour
                 if (sp.x >= min.x && sp.x <= max.x && sp.y >= min.y && sp.y <= max.y) picked.Add(u);
             }
 
-        if (additive) foreach (var u in picked) UnitSelection.Select(u, true);
+        // Shift+drag ADDS. Select(u, true) toggles, so a box that overlapped ships already selected used
+        // to drop them out of the selection — the opposite of what the drag asked for.
+        if (additive) { foreach (var u in picked) if (!UnitSelection.IsSelected(u)) UnitSelection.Select(u, true); }
         else UnitSelection.Set(picked);
 
         if (picked.Count > 0) SimpleAudio.Instance?.PlayUnitSelect(picked[0].type);

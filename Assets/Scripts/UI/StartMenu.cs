@@ -27,6 +27,9 @@ public class StartMenu : MonoBehaviour
         var dim = UIFactory.Panel(canvas, "StartMenu", new Color(0.01f, 0.02f, 0.05f, 0.88f));
         root = dim.gameObject;
         UIFactory.Stretch(dim.rectTransform);
+        // Fade in rather than pop (WindowChrome). Screen-sized, so it is flagged as a main view: it fades
+        // without the scale-settle, and Escape is left to this menu's own handling (it has no X).
+        root.AddComponent<WindowChrome>().isMainView = true;
 
         var box = UIFactory.Panel(dim.transform, "Box", UITheme.PanelBg);
         var brt = box.rectTransform;
@@ -43,9 +46,10 @@ public class StartMenu : MonoBehaviour
         BuildLights(box.transform);
 
         firstButton = UIFactory.Button(box.transform, "New Game", () => GenerationMenu.Instance?.Open(), 44);
-        UIFactory.Button(box.transform, "Load Game", () => SaveLoadMenu.Instance?.Toggle(), 44);
-        UIFactory.Button(box.transform, "Options", () => SettingsWindow.Instance?.Open(), 44);
-        UIFactory.Button(box.transform, "Exit", Exit, 44);
+        UIFactory.HoverTint(firstButton);
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Load Game", () => SaveLoadMenu.Instance?.Open(), 44));
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Options", () => SettingsWindow.Instance?.Open(), 44));
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Exit", Exit, 44), new Color(0.40f, 0.17f, 0.17f, 1f));
 
         root.SetActive(false);
     }

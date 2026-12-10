@@ -73,6 +73,7 @@ public class HomeworldOnboardingUI : MonoBehaviour
         var tle = bannerText.gameObject.AddComponent<LayoutElement>(); tle.flexibleWidth = 1f;
 
         bannerButton = UIFactory.Button(banner.transform, "Open", OpenWorld, 30f);
+        UIFactory.HoverTint(bannerButton);   // built once, never rebuilt — safe to light on hover
         var ble = bannerButton.GetComponent<LayoutElement>();
         if (ble == null) ble = bannerButton.gameObject.AddComponent<LayoutElement>();
         ble.preferredWidth = 170f; ble.flexibleWidth = 0f;
@@ -91,8 +92,8 @@ public class HomeworldOnboardingUI : MonoBehaviour
         confirmTitle = UIFactory.WrapText(c, "", UITheme.SmallSize + 3, UITheme.Text);
         confirmBody = UIFactory.WrapText(c, "", UITheme.SmallSize, UITheme.SubText);
         var crow = ButtonRow(c);
-        UIFactory.Button(crow, "No", CancelConfirm, 28f);
-        UIFactory.Button(crow, "Yes", AcceptConfirm, 28f);
+        UIFactory.HoverTint(UIFactory.Button(crow, "No", CancelConfirm, 28f));
+        UIFactory.HoverTint(UIFactory.Button(crow, "Yes", AcceptConfirm, 28f));
         confirmRoot.SetActive(false);
 
         // ---- Naming ----
@@ -104,8 +105,8 @@ public class HomeworldOnboardingUI : MonoBehaviour
         // The request's wording, uneditable, BELOW the box.
         UIFactory.WrapText(n, "What would you like your Home World to be called?", UITheme.SmallSize, UITheme.SubText);
         var nrow = ButtonRow(n);
-        UIFactory.Button(nrow, "Back", BackToChoosing, 28f);
-        UIFactory.Button(nrow, "Confirm", ConfirmName, 28f);
+        UIFactory.HoverTint(UIFactory.Button(nrow, "Back", BackToChoosing, 28f));
+        UIFactory.HoverTint(UIFactory.Button(nrow, "Confirm", ConfirmName, 28f));
         nameRoot.SetActive(false);
     }
 

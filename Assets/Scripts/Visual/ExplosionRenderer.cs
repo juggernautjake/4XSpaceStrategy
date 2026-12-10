@@ -338,6 +338,10 @@ public class ExplosionRenderer : MonoBehaviour
         // Frame time: an explosion is an animation, not a simulation. (Time.deltaTime is still zero
         // while paused, so a paused game freezes its fireballs mid-bloom rather than skipping them.)
         float dt = Time.deltaTime;
+        // ...but capped at twice real time (2026-12-09 polish). At 5-10x game speed a 1.5 s fireball
+        // used to be over in a fifth of a second — a blink, not an explosion. Nothing here feeds back
+        // into the simulation, so the look can run slower than the clock; paused is still frozen.
+        dt = Mathf.Min(dt, Time.unscaledDeltaTime * 2f);
 
         // ---- galaxy zoom ----
         // MapTierVisibility switches every child off at galaxy zoom and back ON when the camera
@@ -385,7 +389,7 @@ public class ExplosionRenderer : MonoBehaviour
             else
             {
                 p.pos += p.vel * dt;
-                if (p.drag > 0f) p.vel *= 1f - Mathf.Min(0.9f, p.drag * dt);
+                if (p.drag > 0f) p.vel *= Mathf.Exp(-p.drag * dt);   // frame-rate independent (was 1 - drag*dt, which braked harder at low fps)
             }
             p.angle += p.spin * dt;
 

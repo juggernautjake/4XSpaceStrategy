@@ -35,6 +35,7 @@ public class MapHoverPanel : MonoBehaviour
 
     RectTransform panel;
     TMP_Text label;
+    Canvas canvas;
     string shownText;   // what the label holds, so an unchanged re-show skips the relayout
 
     static readonly Vector2 CursorOffset = new Vector2(14f, 6f);
@@ -52,11 +53,13 @@ public class MapHoverPanel : MonoBehaviour
     void Build()
     {
         if (panel != null) return;
-        var canvas = UIFactory.CreateCanvas("MapHoverCanvas", 5001); // above windows and the plain tooltip
+        canvas = UIFactory.CreateCanvas("MapHoverCanvas", 5001); // above windows and the plain tooltip
         canvas.transform.SetParent(transform, false);
 
         // "Somewhat transparent" — noticeably lower alpha than a normal window (UITheme.PanelBg is 0.94).
-        var bg = UIFactory.Panel(canvas.transform, "MapHover", new Color(0.04f, 0.06f, 0.09f, 0.55f));
+        // 0.72 (was 0.55): still see-through, but TextMeshPro ignores the uGUI Shadow below, so at 0.55 the
+        // small readout text was hard to read over bright snow or lava (polish 2026-12-09).
+        var bg = UIFactory.Panel(canvas.transform, "MapHover", new Color(0.04f, 0.06f, 0.09f, 0.72f));
         panel = bg.rectTransform;
         panel.pivot = new Vector2(0f, 0f);   // bottom-left corner is the anchor point
 
@@ -112,7 +115,11 @@ public class MapHoverPanel : MonoBehaviour
             LayoutRebuilder.ForceRebuildLayoutImmediate(panel);
         }
 
-        Vector2 size = panel.rect.size;
+        // rect.size is in CANVAS units; the flip tests below are in screen pixels. The canvas scales with
+        // the screen (reference 1920x1080), so away from 1080p the unscaled size flipped too early (720p)
+        // or let the panel run off the top/right edge (1440p, 4K).
+        float k = canvas != null && canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+        Vector2 size = panel.rect.size * k;
         Vector2 at = (Vector2)Input.mousePosition + CursorOffset;
 
         // Above the cursor by default; below it when there is no room above. The flip is a whole

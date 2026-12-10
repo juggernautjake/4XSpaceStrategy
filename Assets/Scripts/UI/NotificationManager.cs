@@ -48,7 +48,8 @@ public class NotificationManager : MonoBehaviour
         holder.anchorMin = holder.anchorMax = new Vector2(0.5f, 1f);
         holder.pivot = new Vector2(0.5f, 1f);
         holder.sizeDelta = new Vector2(440, 0);
-        holder.anchoredPosition = new Vector2(0, -48);
+        // Below the HUD bar (40) AND the resource strip under it (GameHUD.StatusStripHeight).
+        holder.anchoredPosition = new Vector2(0, -(40f + GameHUD.StatusStripHeight + 8f));
         var vlg = holder.gameObject.AddComponent<VerticalLayoutGroup>();
         vlg.spacing = 6; vlg.childAlignment = TextAnchor.UpperCenter;
         vlg.childControlWidth = true; vlg.childControlHeight = true;
@@ -75,8 +76,26 @@ public class NotificationManager : MonoBehaviour
         if (historyRoot != null && historyRoot.activeSelf) RefreshHistory();
     }
 
+    // At most this many toasts on screen. A burst (a battle, a wave of survey reports) used to stack
+    // toasts down the middle of the screen until they faded; now the oldest bows out early instead.
+    const int MaxToasts = 4;
+
     void SpawnToast(Entry e)
     {
+        int live = 0;
+        for (int i = 0; i < toastContainer.childCount; i++)
+        {
+            var t = toastContainer.GetChild(i).GetComponent<NotificationToast>();
+            if (t != null && !t.Leaving) live++;
+        }
+        for (int i = 0; i < toastContainer.childCount && live >= MaxToasts; i++)
+        {
+            var t = toastContainer.GetChild(i).GetComponent<NotificationToast>();
+            if (t == null || t.Leaving) continue;
+            t.Leave();
+            live--;
+        }
+
         var panel = UIFactory.Panel(toastContainer, "Toast", new Color(0.08f, 0.13f, 0.20f, 0.97f));
         var outline = panel.gameObject.AddComponent<Outline>();
         outline.effectColor = KindColor(e.kind);
@@ -91,7 +110,8 @@ public class NotificationManager : MonoBehaviour
 
         UIFactory.WrapText(panel.transform, $"<b>{e.title}</b>", UITheme.BodySize, KindColor(e.kind));
         UIFactory.WrapText(panel.transform, e.message, UITheme.SmallSize, UITheme.Text);
-        UIFactory.WrapText(panel.transform, "<size=10><i>(click to view)</i></size>", UITheme.SmallSize, UITheme.SubText);
+        UIFactory.WrapText(panel.transform, e.onClick != null ? "<size=10><i>(click to view)</i></size>" : "<size=10><i>(click to dismiss)</i></size>",
+            UITheme.SmallSize, UITheme.SubText);
 
         panel.gameObject.AddComponent<NotificationToast>().life = 6.5f;
     }
@@ -142,19 +162,58 @@ public class NotificationManager : MonoBehaviour
     }
 }
 
-// Auto-dismisses a toast after `life` seconds (real time), fading out at the end.
-public class NotificationToast : MonoBehaviour
+// Auto-dismisses a toast after `life` seconds (real time). Fades and settles in, fades out at the end,
+// and holds while the cursor is over it so it cannot vanish mid-read or out from under a click.
+public class NotificationToast : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler, UnityEngine.EventSystems.IPointerExitHandler
 {
     public float life = 6f;
-    float age;
+    float age, shown;
+    float leaveT = -1f;   // >= 0 once dismissed early (Leave)
+    bool hovered;
     CanvasGroup cg;
 
-    void Awake() { cg = gameObject.AddComponent<CanvasGroup>(); }
+    const float FadeIn = 0.2f;
+    const float FadeOut = 1f;
+    const float LeaveTime = 0.3f;
+
+    public bool Leaving => leaveT >= 0f;
+
+    /// Fade out now rather than at the end of its life (the stack is full).
+    public void Leave() { if (leaveT < 0f) leaveT = 0f; }
+
+    void Awake()
+    {
+        cg = gameObject.AddComponent<CanvasGroup>();
+        cg.alpha = 0f;
+        transform.localScale = new Vector3(0.96f, 0.96f, 1f);
+    }
+
+    public void OnPointerEnter(UnityEngine.EventSystems.PointerEventData e) { hovered = true; }
+    public void OnPointerExit(UnityEngine.EventSystems.PointerEventData e) { hovered = false; }
 
     void Update()
     {
-        age += Time.unscaledDeltaTime;
-        if (cg != null && life - age < 1f) cg.alpha = Mathf.Clamp01(life - age);
+        float dt = Time.unscaledDeltaTime;
+        shown += dt;
+        if (hovered && !Leaving) { if (age > life - FadeOut) age = life - FadeOut; }   // hold at full
+        else age += dt;
+
+        float k = Mathf.Clamp01(shown / FadeIn);
+        float a = 1f - (1f - k) * (1f - k);
+        float left = life - age;
+        if (left < FadeOut) a = Mathf.Min(a, Mathf.Clamp01(left / FadeOut));
+        if (Leaving)
+        {
+            leaveT += dt;
+            a *= Mathf.Clamp01(1f - leaveT / LeaveTime);
+            if (leaveT >= LeaveTime) { Destroy(gameObject); return; }
+        }
+        if (cg != null && cg.alpha != a) cg.alpha = a;
+        if (transform.localScale.x != 1f)
+        {
+            float sc = k >= 1f ? 1f : Mathf.Lerp(0.96f, 1f, 1f - (1f - k) * (1f - k));
+            transform.localScale = new Vector3(sc, sc, 1f);
+        }
         if (age >= life) Destroy(gameObject);
     }
 }

@@ -125,6 +125,7 @@ public class FleetMovementController : MonoBehaviour
 
         line.SetPosition(0, origin);
         line.SetPosition(1, endPoint);
+        StylePath(origin, endPoint);
 
         if (Input.GetMouseButtonDown(0) &&
             !(UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject()))
@@ -145,9 +146,18 @@ public class FleetMovementController : MonoBehaviour
     // Send button), draw the dashed trajectory from the fleet to whatever the cursor is over and show
     // the travel time — NO key required. Holding Shift additionally previews the predicted intercept
     // point. To actually send, right-click and confirm.
+    // Reused every frame — PassivePreview runs each frame ships are selected, and a fresh list per frame
+    // was garbage for the collector the whole time.
+    readonly List<Unit> previewFleet = new List<Unit>();
+
     void PassivePreview()
     {
-        var sel = SelectableFleet();
+        previewFleet.Clear();
+        // Indexed, not foreach: Selected is an IReadOnlyList, whose enumerator is boxed every frame.
+        var allSel = UnitSelection.Selected;
+        for (int si = 0; si < allSel.Count; si++)
+            if (allSel[si].status != UnitStatus.Traveling) previewFleet.Add(allSel[si]);
+        var sel = previewFleet;
         if (sel.Count == 0) { line.enabled = false; marker.SetActive(false); return; }
         if (cam == null) cam = Camera.main;
         if (cam == null) { line.enabled = false; marker.SetActive(false); return; }
@@ -200,7 +210,46 @@ public class FleetMovementController : MonoBehaviour
         line.enabled = true;
         line.SetPosition(0, origin);
         line.SetPosition(1, endPoint);
+        StylePath(origin, endPoint);
         // No cursor-following tooltip: just the dashed trajectory. Right-click brings up the confirm menu.
+    }
+
+    // ============================================================================================
+    // THE PATH, AT EVERY ZOOM (2026-12-09)
+    //
+    // The dashed path was a fixed half-unit wide with eight dashes per WORLD unit, and the intercept
+    // sphere a fixed 1.4 units — sized for one zoom. Zoomed onto a moon the line was a fat bar wider than
+    // the planet; at system and galaxy zoom it thinned to a hairline, and a long path packed thousands of
+    // dashes into a shimmering grey smear. Width, dash length and the marker are now held at a constant
+    // size ON SCREEN, measured at the path's midpoint, and the dashes march toward the destination so
+    // the line reads as a direction at a glance.
+    // ============================================================================================
+    const float PathWidthPx = 3f;
+    const float DashPeriodPx = 22f;
+    const float MarkerPx = 14f;
+    const float DashMarchPerSec = 1.6f;   // dash periods per second
+
+    void StylePath(Vector3 from, Vector3 to)
+    {
+        if (cam == null) return;
+        Vector3 mid = (from + to) * 0.5f;
+        float wpp = WorldPerPixel(mid);
+        line.widthMultiplier = wpp * PathWidthPx;
+        if (pathMat == null) pathMat = line.material;
+        float period = Mathf.Max(0.0001f, wpp * DashPeriodPx);
+        pathMat.mainTextureScale = new Vector2(1f / period, 1f);
+        pathMat.mainTextureOffset = new Vector2(-Time.unscaledTime * DashMarchPerSec, 0f);
+        if (marker.activeSelf)
+            marker.transform.localScale = Vector3.one * (WorldPerPixel(marker.transform.position) * MarkerPx);
+    }
+
+    Material pathMat;
+
+    /// World units per screen pixel at a point, for this perspective camera.
+    float WorldPerPixel(Vector3 at)
+    {
+        float dist = Mathf.Max(0.01f, Vector3.Distance(cam.transform.position, at));
+        return 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
     }
 
     // ============================================================================================

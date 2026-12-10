@@ -32,9 +32,11 @@ using UnityEngine;
 // drawn hull's CURRENT heading — so where a ship points is now a combat question. Checked before the
 // magazine is asked, so an out-of-arc mount never spends a round or a charge, and keeps its cooldown
 // ready for the moment it bears. Rounds still owed from a salvo already paid for leave regardless.
-// Retargeting prefers a hostile some mount can bear on. Catalogue ships, and any ship with no drawn
-// hull (no heading to measure against), fire all-round exactly as before. An idle ship in open space
-// swings its heaviest narrow battery onto its target (WantsHeading, read by UnitModelRenderer).
+// Retargeting prefers a hostile some mount can bear on. Catalogue ships fire all-round exactly as
+// before. A ship with no drawn hull uses a SIMULATED heading (UpdateHeading: it follows the drawn hull
+// while there is one, turns toward its course under way and toward WantsHeading at rest otherwise), so
+// arcs no longer depend on the camera. An idle ship in open space swings its heaviest narrow battery
+// onto its target (WantsHeading, read by UnitModelRenderer).
 //
 // Damage does not land here. A shot is handed to ProjectileRenderer, which flies it and calls back
 // into ResolveHit when it arrives — so a missile crossing a gap really is in the air for that time,
@@ -109,6 +111,16 @@ public class CombatManager : MonoBehaviour
         public FiringArc[][] arcs;    // per mount; null (whole or entry) = all-round. See FiringArcs.
         public bool hasWant;          // this frame: the heaviest narrow battery cannot bear, turn to...
         public Vector3 wantBow;       // ...this bow direction (world, flat). Drawing only.
+
+        // ---- the heading arcs are measured against, worked out once per frame (UpdateHeading) ----
+        public bool headed;           // false = no arcs on this ship: every mount bears
+        public Vector3 bow, starboard;
+        // The SIMULATED heading: follows the drawn hull while there is one, and carries on by itself
+        // (turning toward its course, or toward wantBow when idle) while there is not, so arcs apply
+        // whether or not the camera is drawing the ship. Runtime only, never saved: a loaded ship
+        // starts from its course, or from a fixed per-ship heading.
+        public Vector3 simBow;
+        public bool simSet;
     }
 
     readonly Dictionary<Unit, Mounts> mounts = new Dictionary<Unit, Mounts>();
@@ -192,8 +204,12 @@ public class CombatManager : MonoBehaviour
             if (u.IsDestroyed) continue;
 
             var m = MountsFor(u);
+            bool wantedLast = m.hasWant;     // last frame's wish, for a ship with no drawn hull to turn by
             m.hasWant = false;
             if (m.loadout.Length == 0) continue;
+
+            // Once per frame, ahead of targeting, point defence and the guns, which all read it.
+            UpdateHeading(u, m, wantedLast, dt);
 
             // ---- cooldowns ----
             for (int k = 0; k < m.cooldown.Length; k++)
@@ -239,9 +255,9 @@ public class CombatManager : MonoBehaviour
             Vector3 from = PosOf(u), to = PosOf(m.target);
             Vector3 targetVel = UnitModelRenderer.VelocityOf(m.target);
 
-            // Where the target lies off the bow, if this ship has arcs and a drawn heading at all.
-            Vector3 bow = Vector3.zero, starboard = Vector3.zero;
-            bool headed = m.arcs != null && FiringArcs.TryHeading(u, out bow, out starboard);
+            // Where the target lies off the bow, if this ship has arcs at all (UpdateHeading).
+            Vector3 bow = m.bow, starboard = m.starboard;
+            bool headed = m.headed;
             float bearing = headed ? FiringArcs.Bearing(bow, starboard, to - from) : 0f;
             if (headed) WantHeading(m, bearing, Vector3.Distance(from, to), to - from);
 
@@ -409,8 +425,8 @@ public class CombatManager : MonoBehaviour
         Unit best = null;
         float bestScore = float.NegativeInfinity;
         Vector3 p = PosOf(self);
-        Vector3 hBow = Vector3.zero, hStarboard = Vector3.zero;
-        bool headed = m != null && m.arcs != null && FiringArcs.TryHeading(self, out hBow, out hStarboard);
+        bool headed = m != null && m.headed;
+        Vector3 hBow = headed ? m.bow : Vector3.zero, hStarboard = headed ? m.starboard : Vector3.zero;
 
         for (int i = 0; i < pool.Count; i++)
         {
@@ -486,6 +502,75 @@ public class CombatManager : MonoBehaviour
         m.hasWant = true;
     }
 
+    /// The heading this ship's arcs are measured against this frame.
+    ///
+    /// A drawn hull is the authority (it is the ship the player sees turning, and UnitModelRenderer
+    /// already swings an idle one onto wantBow), and the simulated heading copies it. With no drawn
+    /// hull — a token, or a class with no mesh — the simulated heading carries on by itself: under way
+    /// it turns toward the course at the hull's own turn rate (ShipPhysics.BaseTurnRate), at rest it
+    /// turns toward last frame's wantBow at arcTurnDegPerDay. Both on scaled time, i.e. per game day.
+    /// Before this a ship with no drawn hull fired all-round, so arcs depended on the camera.
+    static void UpdateHeading(Unit u, Mounts m, bool wantedLast, float dt)
+    {
+        m.headed = false;
+        if (m.arcs == null) return;
+
+        if (FiringArcs.TryHeading(u, out Vector3 drawnBow, out Vector3 drawnStarboard))
+        {
+            m.bow = drawnBow;
+            m.starboard = drawnStarboard;
+            m.headed = true;
+            Vector3 flatBow = new Vector3(drawnBow.x, 0f, drawnBow.z);
+            if (flatBow.sqrMagnitude > 1e-6f) { m.simBow = flatBow.normalized; m.simSet = true; }
+            return;
+        }
+
+        Vector3 goal = Vector3.zero;
+        float turnRate = 0f;
+        if (u.status == UnitStatus.Traveling)
+        {
+            goal = u.travelTo - u.travelFrom;
+            turnRate = ShipPhysics.BaseTurnRate(u);
+        }
+        else if (wantedLast)
+        {
+            goal = m.wantBow;
+            turnRate = DesignBalance.Current.arcTurnDegPerDay;
+        }
+        goal.y = 0f;
+
+        if (!m.simSet)
+        {
+            m.simBow = goal.sqrMagnitude > 1e-6f
+                ? goal.normalized
+                : Quaternion.Euler(0f, (u.id * 137) % 360, 0f) * Vector3.forward;
+            m.simSet = true;
+        }
+        else if (goal.sqrMagnitude > 1e-6f && turnRate > 0f)
+        {
+            m.simBow = Vector3.RotateTowards(m.simBow, goal.normalized, turnRate * Mathf.Deg2Rad * dt, 0f);
+            m.simBow.y = 0f;
+            if (m.simBow.sqrMagnitude < 1e-6f) m.simBow = goal.normalized;
+            m.simBow.Normalize();
+        }
+
+        m.bow = m.simBow;
+        m.starboard = Vector3.Cross(Vector3.up, m.simBow);   // +X for a +Z bow: starboard, as Bearing expects
+        m.headed = true;
+    }
+
+    /// The simulated heading (flat, world space), if combat has one for this ship. UnitModelRenderer
+    /// seeds a freshly built hull with it, so a rebuilt or newly drawn model faces the way combat
+    /// thinks it does instead of snapping to +Z.
+    public static bool TrySimHeading(Unit u, out Vector3 bow)
+    {
+        bow = Vector3.zero;
+        if (Instance == null || u == null) return false;
+        if (!Instance.mounts.TryGetValue(u, out var m) || m == null || !m.simSet) return false;
+        bow = m.simBow;
+        return bow.sqrMagnitude > 1e-6f;
+    }
+
     /// Does combat want this idle ship to turn so a narrow battery bears? (UnitModelRenderer.)
     public static bool WantsHeading(Unit u, out Vector3 bowDir)
     {
@@ -523,8 +608,8 @@ public class CombatManager : MonoBehaviour
         if (pr == null) return;
 
         // A screen turret only engages rounds inside its own arc, against the hull's heading now.
-        Vector3 bow = Vector3.zero, starboard = Vector3.zero;
-        bool headed = m.arcs != null && FiringArcs.TryHeading(u, out bow, out starboard);
+        Vector3 bow = m.bow, starboard = m.starboard;
+        bool headed = m.headed;
 
         for (int k = 0; k < m.loadout.Length; k++)
         {

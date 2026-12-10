@@ -315,6 +315,13 @@ WASD pan + mouse-wheel height, fixed 55° pitch, ignores input over UI.
 - **`GalaxyRadius()` / `HeightToFrame(r)` / `ZoomCeiling()`** — the zoom-out limit is derived from the
   galaxy's real extent, so you can always reach the whole map and never further.
 - Panning stays enabled at wide zoom even with a planet selected (the mini-map cursor only owns WASD up close).
+- **Feel (2026-12-09)** — the zoom eases in LOG space (`EaseHeight`, capped at `MaxZoomRate` e-folds/s), and an
+  anchored ease moves X/Z by the same fraction as the height, so the point under the cursor stays pinned every
+  frame and long flights pan early going in / late going out. **`GlideTo` / `GlideCentre`** fly instead of
+  cutting when within `WithinGlide` range (8 heights, min 400 units); `JumpTo`, `ViewWholeGalaxy`, the static
+  `Focus` and `FocusAndZoom` (follow: the zoom lock's `lockBlend` glide at `FocusGlideRate`) all use them. WASD
+  eases a velocity (`panVel`; Shift = 2x, diagonals normalised). The wheel is read only on frames it moves, and
+  never zooms the map over a `UIFactory.Window` (`UIScroll.PointerOverWindow`) or a scroller.
 
 ---
 
@@ -589,6 +596,9 @@ so they draw over it.
 ### NameplateManager.cs  *(UI)*
 Bordered name plates over every surveyed body and every discovered system (anchored to `sys.pivot`, the
 barycentre), with the player's crest or a rival's colour swatch on the left. Screen-space, no raycasts.
+Plates **declutter** by priority (systems, selected world, planets, moons — `Claim`), and system plates sit above
+the galaxy-view proxy (`GalaxyLOD.ProxyStarRadius`). Also draws the map's **hover ring** (the world/sun a click
+would pick) and the **selection ring** round `PlanetUI.Selected` (`UpdateRings`).
 
 ### Seeing, selecting and finding ships  *(2026-10-11)*
 - **`ShipMarkers`** (Visual/ShipMarkers.cs) — a screen-space marker for every ship `VisibilityService.ShownToPlayer`
@@ -875,6 +885,16 @@ Button, Toggle, LabeledSlider, Slider, InputField, ScrollView`, plus `Stretch/Ad
 > **Buttons sit at their normal colour and only light up while pressed.** Hover and post-click
 > selection deliberately do not tint, and navigation is off. Windows rebuild as the economy ticks, and
 > a hover/selected tint restarts its fade on every rebuild — which read as a blue strobe.
+> **`HoverTint(button[, colour])`** opts a button IN to a hover tint — only for buttons that are built
+> once and never rebuilt (HUD bar, Escape/Start menus, a window's X, context-menu rows, dialog buttons).
+>
+> **`WindowChrome`** (on every `Window` root): a 0.14s fade + scale-settle on open (CanvasGroup alpha and
+> localScale only — `activeSelf` is untouched; not replayed if re-shown within 0.25s), and
+> `WindowChrome.Topmost(since)` — the most recently opened/title-bar-grabbed window with an X, which
+> **Escape closes before the pause menu opens** (EscapeMenu; it invokes the X's onClick, so extra X
+> listeners run). Planet View is `isMainView`: fades without scaling and is never Escape-closed (its
+> build mode owns Escape). Escape order: context menu → topmost window → pause menu; with the pause menu
+> up, a window opened from it closes first.
 
 ### QueueDragHandle.cs
 The "≡" grip on a queue widget. Drag it to reorder the build/research queue; dragging the row body
@@ -886,6 +906,10 @@ Drag a window by its title bar; brings it to front on click.
 
 ### TooltipManager.cs
 - **`Instance`** (self-creating). **`ShowAboveRect(target, text)`**, `ShowAtCursor`, `Hide`.
+- Cursor tips follow the cursor and flip/clamp to stay fully on screen. **`ShowAtCursorDelayed`** (used by
+  `HoverTip`/`LiveHoverTip`) waits 0.28s unless a tip is up or was up in the last 0.3s. `HideIfAlive()` for
+  OnDisable paths. HoverTip/LiveHoverTip hide their tip when disabled under the cursor; LiveHoverTip
+  refreshes its text twice a second while hovered.
 
 ### OrbitControlPanel.cs  *(real-time orbit editor)*
 - **`ShowFor(body)`** — follows the selection; loads slider values.
@@ -1179,7 +1203,10 @@ power from.
   spread by a cluster-merge pass (`Spread`). Hidden techs/Ancients filtered exactly as before.
 - Nodes grey until researched (then pool colour); border = queueable now / queued / researching / selected; under
   each: price, pool, `~GameCalendar.Duration(price / IncomePerSecond(pool))` or "no income". Click = select
-  (detail card in the side panel), double-click = queue/remove. Lines are rotated Images; wedges/rings/centre disc
+  (detail card in the side panel), double-click or right-click (`TreeNodeHover`) = queue/remove; hover lifts the
+  node and lights its incoming lines (`SetHovered`). Wheel zoom eases to a target (`StepZoom`); the header, signatures
+  and live captions run at 10 Hz (`panelRefreshAt`, immediately when a signature is nulled). Clicking "Research" while
+  the window is open but under another window brings it to the front (`CoveredByAnotherWindow`). Lines are rotated Images; wedges/rings/centre disc
   are `RadialSectors` (a MaskableGraphic). Pan = a ScrollRect (Unrestricted, `ClampPan`), wheel zoom = `TreeZoom`
   on the viewport (zooms about the cursor); a ScrollRect also stops the galaxy camera zooming (UIScroll).
 - Rebuild discipline: `TreeSignature` (Dev Mode, Ancients, reveals, researched set) rebuilds the nodes, also once
@@ -1232,6 +1259,10 @@ special cases.
 - **`Build(canvas)`** — buttons for New System, Save/Load, Species, Ore Codex, Background, Zone,
   Orbit, Detailed Map, and time controls (❚❚ / 1× / 2× / 5×) + a species/research/speed status readout.
 - `SetSpeed` keeps `TimeController` in sync; context buttons enable on selection.
+- (2026-12-09) The resources / species / research readout lives in its own **status strip** centred
+  under the bar (`StatusStripHeight` = 26; the toast stack sits below it). Bar buttons shrink to ~80%
+  with auto-sizing labels on narrow screens, a flexible gap docks the time controls right, and bar
+  buttons use `UIFactory.HoverTint`.
 
 ### GameBootstrap.cs  *(auto-wiring)*
 - `[RuntimeInitializeOnLoadMethod]` **`Init()`** — spawns the tooltip, canvas, all windows, the
@@ -1321,7 +1352,9 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   abeam / astern. **Combat**: `Systems/FiringArcs.cs` maps a built ship's mounts to its systems (gun entries of
   `designWeapons` matched by id in order to `BuiltStats.weapons`; PD mounts share PD systems round-robin; unmatched or
   catalogue = all-round). `CombatManager` fires a mount / lets PD engage (`ProjectileRenderer.InterceptIncoming(..,
-  ArcGate)`) only inside its arc vs the drawn hull's heading (`ShipLights.TryHeading`; no drawn hull = all-round), before
+  ArcGate)`) only inside its arc vs the drawn hull's heading (`ShipLights.TryHeading`; no drawn hull = a simulated
+  heading, `CombatManager.UpdateHeading`: course at `ShipPhysics.BaseTurnRate` under way, wantBow at `arcTurnDegPerDay`
+  at rest, scaled time = per game day; runtime only; `TrySimHeading` seeds a freshly built model), before
   any ammo is spent; `PickTarget` prefers targets a mount can bear on; `WantsHeading` turns an idle open-space hull
   (`UnitModelRenderer`, `arcTurnDegPerDay`). Future: real ship AI/manoeuvre for arcs (docked/travelling ships don't turn).
 - `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, **mass** (size ×
@@ -1338,7 +1371,11 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   (`EnsureGrid`/`RefreshGrid`), walls made lazily on first paint (`EnsureWalls`); tiles cut off from the main piece are
   tinted amber, enclosed empty pockets shaded; the bar under the canvas = interior used / budget (red when over),
   armour/frame tiles, mass, piece count. `DesignerCell` relays down/up/enter/exit/scroll (also on the viewport). Size
-  changes no tile. Art: **ShipComponentArt** (procedural 24px pixel art per component: `Primary(c)` main image,
+  changes no tile. **Mirror** toggle (polish 2026-12-09): `mirrorAxis2` = row sum through the ship's middle (set on
+  toggle/load, drawn as a gold line); strokes fold to their starting side (`StrokeTo`), `ApplyStroke` paints/erases
+  the mirrored tile too (`MirrorPaint` joins the stroke's system where it touches). Ctrl+click = eyedropper. Hover
+  is coalesced per frame (`hoverPending`; board re-coloured only when the hovered system changes); the cursor tint
+  and readout use `PaintVerdict` (includes the new-system primary rule). Art: **ShipComponentArt** (procedural 24px pixel art per component: `Primary(c)` main image,
   `Filler(c)` sub-grid texture, `Colour(c)`; frame = duller grey).
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back

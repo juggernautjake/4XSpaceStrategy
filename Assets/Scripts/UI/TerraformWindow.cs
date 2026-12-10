@@ -55,10 +55,14 @@ public class TerraformWindow : MonoBehaviour
         summary = UIFactory.Text(content, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.TopLeft);
         var srt = summary.rectTransform;
         srt.anchorMin = new Vector2(0, 1); srt.anchorMax = new Vector2(1, 1);
-        srt.pivot = new Vector2(0.5f, 1); srt.sizeDelta = new Vector2(0, 54);
+        // Four lines (the middle one wraps on a narrow window), so 54px overflowed into the list below.
+        // Taller, and auto-sizing down a little rather than ever spilling.
+        srt.pivot = new Vector2(0.5f, 1); srt.sizeDelta = new Vector2(0, 74);
+        summary.enableAutoSizing = true; summary.fontSizeMin = 10f; summary.fontSizeMax = UITheme.SmallSize;
+        summary.overflowMode = TextOverflowModes.Truncate;
 
         var holder = UIFactory.NewUI(content, "Holder").GetComponent<RectTransform>();
-        UIFactory.Stretch(holder, 0, 0, 58, 0);
+        UIFactory.Stretch(holder, 0, 0, 80, 0);
         UIFactory.ScrollView(holder, out list);
 
         PlanetUI.OnBodySelected += OnBodySelected;
@@ -120,9 +124,17 @@ public class TerraformWindow : MonoBehaviour
         return sb.ToString();
     }
 
+    // Refresh cadence. Everything below builds strings (the signature, the summary, every cost line), and
+    // doing that every frame was a steady stream of garbage for numbers that move once a game day. Five
+    // times a second is still instant to the eye; a forced rebuild (lastSig = null) is never delayed.
+    const float RefreshInterval = 0.2f;
+    float nextRefresh;
+
     void Update()
     {
         if (root == null || !root.activeSelf) return;
+        if (lastSig != null && Time.unscaledTime < nextRefresh) return;
+        nextRefresh = Time.unscaledTime + RefreshInterval;
 
         string sig = Signature();
         if (sig != lastSig) { lastSig = sig; Rebuild(); }
@@ -133,7 +145,8 @@ public class TerraformWindow : MonoBehaviour
             var (can, text) = d.evaluate();
             if (d.button != null) d.button.interactable = can;
             if (d.label != null) d.label.text = text;
-            if (d.group != null) d.group.alpha = can ? 1f : 0.45f;
+            float alpha = can ? 1f : 0.45f;
+            if (d.group != null && d.group.alpha != alpha) d.group.alpha = alpha;   // a write dirties the card
         }
         UpdateJobRows();
     }
@@ -151,10 +164,10 @@ public class TerraformWindow : MonoBehaviour
         titleText.text = $"Terraforming — {body.name}";
         summary.text =
             $"<b>{body.name}</b> · {TerraformDiagnosis.Pretty(body)} · viewed as <b>{s.name}</b>\n" +
-            $"Habitable now <color={Habitability.ScoreColorHex(now)}><b>{now:F0}%</b></color>   " +
-            $"-> ceiling today <color={Habitability.ScoreColorHex(ceiling)}><b>{ceiling:F0}%</b></color>   " +
-            $"-> with every project you've researched <color={Habitability.ScoreColorHex(reachable)}><b>{reachable:F0}%</b></color>   " +
-            $"-> with all known science <color={Habitability.ScoreColorHex(potential)}><b>{potential:F0}%</b></color>\n" +
+            $"Habitable now <color={Habitability.ScoreColorHex(now)}><b>{now:F0}%</b></color>  " +
+            $"->  ceiling today <color={Habitability.ScoreColorHex(ceiling)}><b>{ceiling:F0}%</b></color>  " +
+            $"->  with your research <color={Habitability.ScoreColorHex(reachable)}><b>{reachable:F0}%</b></color>  " +
+            $"->  with all science <color={Habitability.ScoreColorHex(potential)}><b>{potential:F0}%</b></color>\n" +
             $"<size=11><color=#9FB4C8>Colonizable at {Colony.FoundThreshold:F0}%. Projects raise the ceiling; terraformers then raise habitability toward it.</color></size>";
     }
 

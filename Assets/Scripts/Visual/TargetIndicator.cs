@@ -46,7 +46,19 @@ public class TargetIndicator : MonoBehaviour
 
     public void ShowAtPoint(Vector3 p) { followBody = null; point = p; Begin(); }
 
-    void Begin() { active = true; hideAt = Time.unscaledTime + 3.5f; ring.enabled = true; }
+    void Begin() { active = true; hideAt = Time.unscaledTime + 3.5f; shownAt = Time.unscaledTime; ring.enabled = true; }
+
+    float shownAt;
+    Camera cam;
+
+    /// World units per screen pixel at a point (a small constant if there is no camera to measure with).
+    float WorldPerPixel(Vector3 at)
+    {
+        if (cam == null) cam = Camera.main;
+        if (cam == null) return 0.05f;
+        float dist = Mathf.Max(0.01f, Vector3.Distance(cam.transform.position, at));
+        return 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1, Screen.height);
+    }
 
     public void Hide() { active = false; ring.enabled = false; followBody = null; }
 
@@ -63,15 +75,26 @@ public class TargetIndicator : MonoBehaviour
         if (Time.unscaledTime > hideAt) { Hide(); return; }
 
         Vector3 c = followBody != null ? followBody.position : point;
-        float baseR = followBody != null ? Mathf.Max(1.2f, followBody.lossyScale.x * 0.9f) + 1.4f : 1.6f;
-        float pulse = baseR + Mathf.Sin(Time.unscaledTime * 4f) * 0.45f;
+
+        // SIZED ON SCREEN (2026-12-09). The ring was a fixed 1.6-3 world units with a 0.35-unit line:
+        // zoomed onto a moon it was a fat band far bigger than the world it marked, and at system or
+        // galaxy zoom it shrank to a speck nobody saw, so a right-click order gave no visible answer.
+        // It now hugs a targeted world's disc (a little outside it) with a floor of ~16 px, and the line
+        // holds ~2.5 px, whatever the zoom. It also lands with a short shrink-in so the click reads.
+        float wpp = WorldPerPixel(c);
+        float bodyR = followBody != null ? followBody.lossyScale.x * 0.5f * 1.35f : 0f;
+        float baseR = Mathf.Max(bodyR, wpp * 16f);
+        float landing = Mathf.Clamp01((Time.unscaledTime - shownAt) / 0.2f);
+        baseR *= Mathf.Lerp(1.8f, 1f, 1f - (1f - landing) * (1f - landing));
+        float pulse = baseR * (1f + Mathf.Sin(Time.unscaledTime * 4f) * 0.08f);
+        ring.widthMultiplier = wpp * 2.5f;
         float alpha = Mathf.Lerp(0.2f, 0.95f, (hideAt - Time.unscaledTime) / 3.5f);
         var col = new Color(0.4f, 1f, 0.6f, alpha);
         ring.startColor = ring.endColor = col;
         for (int i = 0; i < Seg; i++)
         {
             float a = i * Mathf.PI * 2f / Seg;
-            ring.SetPosition(i, c + new Vector3(Mathf.Cos(a) * pulse, 0.25f, Mathf.Sin(a) * pulse));
+            ring.SetPosition(i, c + new Vector3(Mathf.Cos(a) * pulse, wpp * 2f, Mathf.Sin(a) * pulse));
         }
     }
 }

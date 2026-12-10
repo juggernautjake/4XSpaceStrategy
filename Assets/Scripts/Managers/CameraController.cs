@@ -205,9 +205,9 @@ public class CameraController : MonoBehaviour
             foreach (var sys in g.systems) centre += sys.galaxyPosition;
             centre /= g.systems.Count;
         }
-        RebaseZoom(HeightToFrame(radius));
-        var p = transform.position; p.y = targetHeight; transform.position = p;
-        FocusOn(centre);
+        // Flies out rather than cutting (2026-12-09). The ease is log-space, so the pull-back reads as
+        // one smooth zoom out with the re-centring happening at altitude, not a lurch sideways first.
+        GlideTo(centre, HeightToFrame(radius));
         UpdateClipPlanes();
     }
 
@@ -272,6 +272,7 @@ public class CameraController : MonoBehaviour
         // notification jumps all route through it. Clearing at each of those instead would be four places
         // to remember and one to forget.
         ClearAnchor();
+        panVel = Vector3.zero;   // a WASD coast would carry the camera off what it was just sent to
 
         Vector3 f = transform.forward;
         if (Mathf.Abs(f.y) < 0.001f)
@@ -290,9 +291,10 @@ public class CameraController : MonoBehaviour
     }
 
     // Convenience: focus whatever camera controller exists (or the main camera as a fallback).
+    // Glides when near (control-group recall, research reports) rather than teleporting — see GlideCentre.
     public static void Focus(Vector3 worldPos)
     {
-        if (Instance != null) { Instance.FocusOn(worldPos); return; }
+        if (Instance != null) { Instance.GlideCentre(worldPos); return; }
         var cam = Camera.main;
         if (cam != null) cam.transform.position = new Vector3(worldPos.x, cam.transform.position.y, worldPos.z - 10f);
     }
@@ -338,6 +340,7 @@ public class CameraController : MonoBehaviour
         bool typing = UIFactory.IsTypingInField();
         bool canPan = !menuOpen && !planetViewOpen && !typing;
         if (canPan) HandlePanning();
+        else panVel = Vector3.zero;   // a coast must not resume when the menu closes
 
         // Rotation is allowed even while following a body — spinning around what you are watching is the
         // main reason to want it. Blocked only by a modal menu, the full-screen Planet View, and typing.
@@ -347,10 +350,20 @@ public class CameraController : MonoBehaviour
         // not while the full-screen Planet View is up (its own map owns the wheel there), and — the fix for
         // the weird double action — not while the cursor is over a SCROLLABLE menu, which consumes the wheel
         // to scroll itself. Over a NON-scrolling panel the wheel still zooms the world behind it.
-        bool overScroller = UIScroll.PointerOverScroller();
-        if (!menuOpen && !planetViewOpen && !overScroller) HandleHeightChange();
-        else if (ZoomLog && Input.GetAxis("Mouse ScrollWheel") != 0f)
-            Debug.Log($"[Zoom] scroll IGNORED — menuOpen={menuOpen} planetView={planetViewOpen} overScroller={overScroller}.");
+        //
+        // POLISH (2026-12-09): the UI question is only asked on a frame the wheel actually moved. It is an
+        // EventSystem.RaycastAll plus a GetComponentInParent walk per hit, and asking it every frame of the
+        // game to answer a question about a wheel that is not turning was pure waste. And a real WINDOW
+        // (anything built by UIFactory.Window) now keeps the wheel even when its content fits — scrolling
+        // over the Inspector and having the galaxy lurch behind it read as the window being broken. Small
+        // HUD readouts that are not windows still let the wheel through.
+        if (Input.GetAxis("Mouse ScrollWheel") != 0f)
+        {
+            bool overScroller = UIScroll.PointerOverScroller() || UIScroll.PointerOverWindow();
+            if (!menuOpen && !planetViewOpen && !overScroller) HandleHeightChange();
+            else if (ZoomLog)
+                Debug.Log($"[Zoom] scroll IGNORED — menuOpen={menuOpen} planetView={planetViewOpen} overScroller={overScroller}.");
+        }
 
         // F9 = dump the whole zoom chain. See LogZoomReport.
         if (Input.GetKeyDown(KeyCode.F9))
@@ -471,7 +484,7 @@ public class CameraController : MonoBehaviour
                 // than eased in world space, so it rides along with a moving planet and lands exactly.
                 Vector3 want = followTarget.position - transform.forward * SlantRange;
                 if (lockBlend <= 0f) lockOffset = transform.position - want;
-                lockBlend = Mathf.Min(1f, lockBlend + Time.unscaledDeltaTime * 2.5f);
+                lockBlend = Mathf.Min(1f, lockBlend + Time.unscaledDeltaTime * lockBlendRate);
                 float s = lockBlend * lockBlend * (3f - 2f * lockBlend);
                 transform.position = want + lockOffset * (1f - s);
                 ClearAnchor();
@@ -577,6 +590,28 @@ public class CameraController : MonoBehaviour
         targetHeight = Mathf.Clamp(FillHeight(radius), minHeight, maxHeight);
         if (target == null) return;
 
+        // GLIDE, DON'T CUT (2026-12-09). Focus used to teleport X/Z onto the subject on the click frame and
+        // only ease the height, so F, the Inspector's Focus button and every notification jump read as a
+        // hard cut. Within glide range the camera now flies there: a FOLLOW starts the same lock glide the
+        // zoom lock uses (LateUpdate eases from the current pose onto the follow pose, riding along with a
+        // moving planet), and a non-follow focus lets the anchored ease carry X, Y and Z together. Beyond
+        // glide range — across the galaxy at planet zoom — a fly-over would be a smear through every
+        // system in between, so that keeps the old cut.
+        if (WithinGlide(target.position, targetHeight))
+        {
+            if (follow)
+            {
+                ClearAnchor();
+                panVel = Vector3.zero;
+                // The zoom is measured from the subject while following (see BeginAutoLock).
+                smoothHeight = Mathf.Max(minHeight, transform.position.y - target.position.y);
+                lockBlend = 0f;
+                lockBlendRate = FocusGlideRate;
+            }
+            else AnchorOnCentre(target.position, targetHeight);
+            return;
+        }
+
         FocusOn(target.position);
 
         // Aim the EASE at the target as well, not just the snap.
@@ -606,6 +641,9 @@ public class CameraController : MonoBehaviour
         if (target == null) return;
 
         FocusAndZoom(target, 0f, follow);
+        // FocusAndZoom may have started a glide; a snap is the one caller that must not have one.
+        lockBlend = 1f;
+        ClearAnchor();
 
         // Optional TIGHT framing, for the handoff: make the planet occupy a given fraction of the
         // viewport height, so it lands at the same apparent size as the image being cross-faded out.
@@ -661,6 +699,7 @@ public class CameraController : MonoBehaviour
         float kx = f.x / f.y, kz = f.z / f.y;    // same xz/y slope the cursor anchor uses
         anchorXZ = new Vector2(worldPos.x + atHeight * kx, worldPos.z + atHeight * kz);
         haveAnchor = true;
+        panVel = Vector3.zero;
     }
 
     // ============================================================================================
@@ -732,13 +771,51 @@ public class CameraController : MonoBehaviour
     }
 
     // Jump to a world position at a chosen height (used by the galaxy view's "Go to system").
+    //
+    // Glides there when the trip is short enough to read as a camera move (see WithinGlide), and cuts
+    // otherwise — "Go to system" from the galaxy view and the System / Galaxy view buttons now fly.
     public void JumpTo(Vector3 worldPos, float height)
     {
+        float h = Mathf.Clamp(height, minHeight, maxHeight);
+        if (WithinGlide(worldPos, h)) { GlideTo(worldPos, h); return; }
         ClearFocus();
-        RebaseZoom(height);
+        RebaseZoom(h);
         var p = transform.position; p.y = targetHeight; transform.position = p;
         FocusOn(worldPos);
     }
+
+    /// Ease the camera so `worldPos` ends up centred at `height` — X, Y and Z on the one zoom easing,
+    /// which (being log-space, see SmoothHeightMovement) pans early on the way in and late on the way out.
+    public void GlideTo(Vector3 worldPos, float height)
+    {
+        ClearFocus();
+        targetHeight = Mathf.Clamp(height, minHeight, maxHeight);
+        AnchorOnCentre(worldPos, targetHeight);
+    }
+
+    /// Re-centre on `worldPos` at the current zoom, gliding when it is near enough, cutting when not.
+    public void GlideCentre(Vector3 worldPos)
+    {
+        if (WithinGlide(worldPos, targetHeight)) { GlideTo(worldPos, targetHeight); return; }
+        ClearFocus();
+        FocusOn(worldPos);
+    }
+
+    /// Is `worldPos` close enough to the current view centre to fly to rather than cut? Measured in
+    /// camera heights (so it scales with the zoom) with an absolute floor of about one large system, so a
+    /// hop between worlds of one system always glides.
+    bool WithinGlide(Vector3 worldPos, float toHeight)
+    {
+        Vector3 look = GroundAtScreenCentre();
+        float dx = worldPos.x - look.x, dz = worldPos.z - look.z;
+        float reach = Mathf.Max(Mathf.Max(transform.position.y, toHeight) * GlideMaxTravel, GlideMinReach);
+        return dx * dx + dz * dz <= reach * reach;
+    }
+
+    const float GlideMaxTravel = 8f;      // camera heights
+    const float GlideMinReach = 400f;     // world units: about one large system across
+    /// How fast a Focus glide lands, in lock-blend units per second (~0.55 s).
+    const float FocusGlideRate = 1.8f;
 
     public float Height => transform.position.y;
 
@@ -755,6 +832,8 @@ public class CameraController : MonoBehaviour
         followTarget = null;
         followUnit = null;
         haveAnchor = false;
+        lockBlend = 1f;
+        panVel = Vector3.zero;
     }
 
     /// Same rebase as ClearFocus when it turns following OFF — the reference plane the zoom is measured
@@ -783,6 +862,15 @@ public class CameraController : MonoBehaviour
     /// simply free-look's own geometry, arriving at the moment the player asked to leave follow.
     void EndFollowRebase()
     {
+        // Released MID-GLIDE (a pan or a click-away in the half-second after Focus): the camera is still
+        // between where it was and the subject, so re-centring on the subject would finish the glide in
+        // one frame. Keep the pose it is in and carry its height over instead.
+        if (lockBlend < 1f && transform.position.y > minHeight)
+        {
+            RebaseZoom(transform.position.y);
+            return;
+        }
+
         Vector3 subject = followTarget != null ? followTarget.position : Vector3.zero;
 
         RebaseZoom(smoothHeight);     // the zoom the player chose, not where the orbit happened to be
@@ -823,33 +911,54 @@ public class CameraController : MonoBehaviour
         // Unscaled time so panning speed is constant regardless of the simulation speed (and works
         // while paused). Scale with height so panning stays usable when zoomed far out — the cap is
         // generous enough to cross the whole galaxy at galaxy-scale zoom without feeling glacial.
-        if (h == 0f && v == 0f) return;
+        //
+        // EASED (2026-12-09). The camera used to go from rest to full speed and back on the key frame,
+        // which reads as a stutter at the start and a hard stop at the end of every pan. It now eases its
+        // velocity toward the wanted one — a short ramp in, a slightly longer coast out — so WASD glides.
+        // Diagonals are normalised (W+D used to be 41% faster than W), and Shift doubles the speed.
+        Vector3 wantVel = Vector3.zero;
+        if (h != 0f || v != 0f)
+        {
+            // Panning is the player saying where to look, which overrides where the zoom was heading.
+            // Without this the anchor keeps easing X/Z back and WASD fights it.
+            ClearAnchor();
 
-        // Panning is the player saying where to look, which overrides where the zoom was heading. Without
-        // this the anchor keeps easing X/Z back and WASD fights it.
-        ClearAnchor();
+            // It also RELEASES a followed body. LateUpdate re-centres on the follow target every frame,
+            // so panning while following is a fight the player cannot win — they push the view off the
+            // planet and it snaps straight back. This matters now that a new game opens already following
+            // the homeworld around its orbit: the first WASD press is the moment the player takes over,
+            // and it has to actually hand them the camera.
+            ClearFocus();
 
-        // It also RELEASES a followed body. LateUpdate re-centres on the follow target every frame, so
-        // panning while following is a fight the player cannot win — they push the view off the planet
-        // and it snaps straight back. This matters now that a new game opens already following the
-        // homeworld around its orbit: the first WASD press is the moment the player takes over, and it
-        // has to actually hand them the camera.
-        ClearFocus();
+            // SLOWER WHEN CLOSE (2026-10-09). Pan speed keeps falling with the zoom: a close-up nudges,
+            // the galaxy view still sweeps. The floor is now low enough (0.015) that it no longer binds
+            // above the free-look floor, so the speed in SCREENS per second is the same at every height.
+            float heightFactor = Mathf.Clamp(transform.position.y / 20f, PanCloseFloor, 200f);
+            bool fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
 
-        // SLOWER WHEN CLOSE (2026-10-09). The floor here was 1, so below a height of 20 the camera panned
-        // at full speed however far in it was — zoomed onto a planet in its gravity well, one tap of W
-        // threw the view clean past it. The floor is now a small fraction, so pan speed keeps falling
-        // with the zoom: a close-up nudges, the galaxy view still sweeps.
-        float heightFactor = Mathf.Clamp(transform.position.y / 20f, PanCloseFloor, 200f);
+            // Rotated into the camera's own bearing, so W is always "away from the viewer" whichever way
+            // the view has been spun.
+            Vector3 dir = Vector3.ClampMagnitude(new Vector3(h, 0f, v), 1f);
+            wantVel = Quaternion.Euler(0f, yaw, 0f) * dir * (panSpeed * heightFactor * (fast ? 2f : 1f));
+        }
+        else if (panVel.sqrMagnitude == 0f) return;
 
-        // Rotated into the camera's own bearing, so W is always "away from the viewer" whichever way the
-        // view has been spun. Panning in raw world axes was correct only while yaw was locked at 0; the
-        // moment the player rotates, unrotated WASD sends the camera sideways relative to what they see,
-        // which reads as broken controls rather than as a different heading.
-        Vector3 move = Quaternion.Euler(0f, yaw, 0f) * new Vector3(h, 0f, v);
-        move *= panSpeed * heightFactor * Time.unscaledDeltaTime;
-        transform.Translate(move, Space.World);
+        // A focus started mid-coast owns the camera; the coast just stops.
+        if (following) { panVel = Vector3.zero; return; }
+
+        float rate = wantVel.sqrMagnitude > 0f ? PanAccelRate : PanStopRate;
+        panVel = Vector3.Lerp(panVel, wantVel, 1f - Mathf.Exp(-rate * Time.unscaledDeltaTime));
+        // Settle to an exact stop once the coast is below a hundredth of the current pan speed.
+        float stopAt = panSpeed * Mathf.Clamp(transform.position.y / 20f, PanCloseFloor, 200f) * 0.01f;
+        if (wantVel.sqrMagnitude == 0f && panVel.sqrMagnitude < stopAt * stopAt) { panVel = Vector3.zero; return; }
+
+        transform.Translate(panVel * Time.unscaledDeltaTime, Space.World);
     }
+
+    /// Current WASD pan velocity (world units / s), eased — see HandlePanning.
+    Vector3 panVel;
+    const float PanAccelRate = 16f;   // e-folds per second toward the held direction (~0.15 s to speed)
+    const float PanStopRate = 11f;    // e-folds per second back to rest once released (~0.2 s coast)
 
     // Zoom is PROPORTIONAL: each notch changes the height by a percentage rather than a fixed amount.
     // A fixed step can't serve both a 4-unit close-up of a moon and a 2,500-unit galaxy view — it's
@@ -896,13 +1005,16 @@ public class CameraController : MonoBehaviour
             // be at  pos = hit + h * k  for that same ground to still be under the cursor at height h.
             anchorXZ = new Vector2(g.x + got * kx, g.z + got * kz);
             haveAnchor = true;
+            panVel = Vector3.zero;   // a coasting pan would slide the anchored point out from under the cursor
         }
 
         targetHeight = got;
     }
 
     /// The slowest panning gets, as a fraction of the speed at height 20 (see HandlePanning).
-    const float PanCloseFloor = 0.06f;
+    /// 0.015 (was 0.06): at 0.06 the floor bound below height 1.2, so close-ups panned several screens a
+    /// second — a tap of W near a moon threw it off screen.
+    const float PanCloseFloor = 0.015f;
 
     // ---- Zoom lock ---------------------------------------------------------------------------------
 
@@ -920,6 +1032,8 @@ public class CameraController : MonoBehaviour
     /// snapping the planet to the middle of the screen.
     float lockBlend = 1f;
     Vector3 lockOffset;
+    /// How fast lockBlend runs: 2.5/s (0.4 s) for the zoom lock, FocusGlideRate for an explicit focus.
+    float lockBlendRate = 2.5f;
 
     bool TryAutoLock(float newHeight)
     {
@@ -979,6 +1093,8 @@ public class CameraController : MonoBehaviour
         autoLocked = true;
         autoLockHeight = lockAt;
         lockBlend = 0f;
+        lockBlendRate = 2.5f;
+        panVel = Vector3.zero;
         targetHeight = Mathf.Max(newHeight, ZoomFloor());
     }
 
@@ -1164,23 +1280,53 @@ public class CameraController : MonoBehaviour
         float k = 1f - Mathf.Exp(-ZoomEaseRate * Time.unscaledDeltaTime);
 
         // Ease the ZOOM first, in its own variable, so both paths below read the same value.
-        smoothHeight = Mathf.Lerp(smoothHeight, targetHeight, k);
+        smoothHeight = EaseHeight(smoothHeight, targetHeight, k);
 
         // While following, LateUpdate places the camera outright from this height (see
         // PlaceAtConstantDistance) — writing Y here as well would fight it and reintroduce the wobble.
         if (following && followTarget != null) return;
 
         Vector3 pos = transform.position;
-        pos.y = Mathf.Lerp(pos.y, targetHeight, k);
+        float fromY = pos.y;
+        pos.y = EaseHeight(fromY, targetHeight, k);
 
         if (haveAnchor)
         {
-            pos.x = Mathf.Lerp(pos.x, anchorXZ.x, k);
-            pos.z = Mathf.Lerp(pos.z, anchorXZ.y, k);
+            // X/Z move by the SAME FRACTION of their remaining distance as the height did this frame.
+            // The cursor anchor is linear in height (pos = ground + h·k), so this keeps the point under
+            // the cursor pinned on every frame of the ease, not just at the end. Once the height has
+            // arrived (a pure re-centre, see GlideCentre) the plain easing factor takes over.
+            float dh = targetHeight - fromY;
+            float f = Mathf.Abs(dh) > 0.0001f * Mathf.Max(1f, targetHeight)
+                ? Mathf.Clamp01((pos.y - fromY) / dh)
+                : k;
+            pos.x = Mathf.Lerp(pos.x, anchorXZ.x, f);
+            pos.z = Mathf.Lerp(pos.z, anchorXZ.y, f);
         }
 
         transform.position = pos;
     }
+
+    /// Exponential ease in LOG space: each frame closes the same fraction of the remaining zoom RATIO,
+    /// with a cap on how many e-folds of zoom one second may cover.
+    ///
+    /// The ease used to be linear in height, which is right for a scroll notch and wrong for a big
+    /// change. Pulling back from a planet (h ~ 1) to the galaxy (h ~ 4000) moved the camera ~600 units on
+    /// the FIRST frame — a 600x zoom in one step, i.e. a snap, then a long crawl. In log space every frame
+    /// is the same visual amount of zoom, in and out, at every scale; the cap (MaxZoomRate) stops a long
+    /// fly-in from covering 3x on its first frame. A wheel notch never reaches the cap, so the wheel feels
+    /// as before. Falls back to linear for a non-positive end (a follow height can briefly be tiny).
+    static float EaseHeight(float a, float b, float k)
+    {
+        if (a <= 0.0001f || b <= 0.0001f) return Mathf.Lerp(a, b, k);
+        float cap = MaxZoomRate * Time.unscaledDeltaTime;
+        float step = Mathf.Clamp(Mathf.Log(b / a) * k, -cap, cap);
+        return a * Mathf.Exp(step);
+    }
+
+    /// Fastest the eased zoom may change, in e-folds per second. A wheel notch is ~0.6 e-folds and never
+    /// reaches it; only the long glides (Home, Focus from the galaxy view) do.
+    const float MaxZoomRate = 9f;
 
     /// How fast the camera converges on its zoom target, in e-folds per second.
     const float ZoomEaseRate = 10f;
@@ -1287,7 +1433,8 @@ public class CameraController : MonoBehaviour
     // taken by structure rotation in the Planet View — this is the one button with nothing on it.
     void HandleRotationInput()
     {
-        if (Input.GetMouseButtonDown(2))
+        // A middle press that starts on a window belongs to the window, not to the view behind it.
+        if (Input.GetMouseButtonDown(2) && !UIScroll.PointerOverWindow())
         {
             dragRotating = true;
             lastDragPos = Input.mousePosition;

@@ -41,6 +41,11 @@ public class SettingsWindow : MonoBehaviour
 
         UIFactory.Label(col, "BACKGROUND / VIEW", UITheme.SmallSize, UITheme.Accent, 18);
         spaceT = UIFactory.Toggle(col, "Show space background", true, on => { if (!suppress) SpaceBackground.Instance?.SetEnabled(on); });
+        // The background's own controls sit with its switch (they used to come after the SHIPS section,
+        // where "the solid colour below" pointed at nothing in particular).
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>When off, the solid colour at the bottom of this list is used.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 18);
+        UIFactory.Button(col, "Regenerate Space", () => SpaceBackground.Instance?.Regenerate(), 30);
 
         // Taste, not balance — some people want a world to stay exactly as they built it.
         cityGrowthT = UIFactory.Toggle(col, "Organic city growth", GameConfig.OrganicCityGrowth,
@@ -55,10 +60,8 @@ public class SettingsWindow : MonoBehaviour
         shieldT = UIFactory.Toggle(col, "Show shield bubbles", ShieldBubble.Enabled, on => { if (!suppress) ShipFxPrefs.SetShields(on); });
         damageT = UIFactory.Toggle(col, "Battle damage smoke & fire", ShipLights.DamageEffects, on => { if (!suppress) ShipFxPrefs.SetDamage(on); });
 
-        UIFactory.Label(col, "When OFF, the solid colour below is used.", UITheme.SmallSize, UITheme.SubText, 30);
-        UIFactory.Button(col, "Regenerate Space", () => SpaceBackground.Instance?.Regenerate(), 30);
 
-        UIFactory.Label(col, "Background Colour", UITheme.SmallSize, UITheme.SubText, 18);
+        UIFactory.Label(col, "BACKGROUND COLOUR", UITheme.SmallSize, UITheme.Accent, 18);
         rS = UIFactory.LabeledSlider(col, "Red", 0f, 1f, 0.02f, _ => ApplyColor(), "F2");
         gS = UIFactory.LabeledSlider(col, "Green", 0f, 1f, 0.03f, _ => ApplyColor(), "F2");
         bS = UIFactory.LabeledSlider(col, "Blue", 0f, 1f, 0.06f, _ => ApplyColor(), "F2");
@@ -149,6 +152,9 @@ public class SettingsWindow : MonoBehaviour
         Sync();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
+        // Already open (from before the pause menu): re-raise it for Escape too, or Esc shuts the menu first.
+        var chrome = root.GetComponent<WindowChrome>();
+        if (chrome != null) chrome.Focus();
     }
 
     void Sync()

@@ -32,15 +32,20 @@ public class SaveLoadMenu : MonoBehaviour
 
         UIFactory.Label(content, "Save current game", UITheme.HeaderSize, UITheme.Accent, 22);
         nameInput = UIFactory.InputField(content, "Enter a save name…", DefaultName());
+        // Enter in the name box saves, as it would anywhere else a name is typed.
+        nameInput.onSubmit.AddListener(_ => DoSave());
 
-        UIFactory.Button(content, "Save", DoSave, 32);
+        UIFactory.HoverTint(UIFactory.Button(content, "Save", DoSave, 32));
 
         status = UIFactory.Label(content, "", UITheme.SmallSize, UITheme.Good, 18);
 
         UIFactory.Label(content, "Existing saves", UITheme.HeaderSize, UITheme.Accent, 22);
 
         var holder = UIFactory.NewUI(content, "ListHolder").GetComponent<RectTransform>();
-        UIFactory.AddLayout(holder.gameObject, 340);
+        // Takes whatever height the window has left (and grows when the window is resized) rather than a
+        // fixed 340 — which, added to the rows above, ran past the bottom of the 560px window.
+        var holderLE = UIFactory.AddLayout(holder.gameObject, 220, 120);
+        holderLE.flexibleHeight = 1f;
         UIFactory.ScrollView(holder, out list);
 
         root.SetActive(false);
@@ -58,6 +63,17 @@ public class SaveLoadMenu : MonoBehaviour
         bool show = !root.activeSelf;
         root.SetActive(show);
         if (show) { RefreshList(); root.GetComponent<RectTransform>().SetAsLastSibling(); }
+    }
+
+    /// Show (never hide) — for menu buttons, where a second press must not close the window.
+    public void Open()
+    {
+        if (!root.activeSelf) { status.text = ""; root.SetActive(true); }
+        RefreshList();
+        root.GetComponent<RectTransform>().SetAsLastSibling();
+        // Already open (from before the pause menu): re-raise it for Escape too, or Esc shuts the menu first.
+        var chrome = root.GetComponent<WindowChrome>();
+        if (chrome != null) chrome.Focus();
     }
 
     void DoSave()

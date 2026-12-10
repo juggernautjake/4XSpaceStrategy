@@ -94,9 +94,20 @@ public class ObjectLabelManager : MonoBehaviour
         habT.gameObject.SetActive(on);
     }
 
+    // What the habitability line was last written from. LateUpdate refreshes it every frame (a species
+    // change re-scores worlds live), and rebuilding the string and re-meshing the text for an unchanged
+    // value was a steady per-frame allocation for as long as anything was selected.
+    float habShown = float.NaN;
+    bool habShownHabitable;
+    CelestialBody habShownFor;
+
     void UpdateHab()
     {
         if (body == null) return;
+        if (body == habShownFor && body.habitability == habShown && body.isHabitable == habShownHabitable) return;
+        habShownFor = body;
+        habShown = body.habitability;
+        habShownHabitable = body.isHabitable;
         string label = Habitability.Label(body.habitability, body.isHabitable);
         habT.text = $"Habitability: {body.habitability:F0}/100 ({label})";
         habT.color = Habitability.ScoreColor(body.habitability);
@@ -149,7 +160,9 @@ public class ObjectLabelManager : MonoBehaviour
         if (body != null) nameT.gameObject.SetActive(!NameplateManager.IsShowing(body));
 
         Vector3 center = cam.WorldToScreenPoint(target.position);
-        if (center.z < 0f)
+        // Behind the camera, OR not drawn at all — in the galaxy view the whole system is switched off,
+        // and the labels used to float over the star proxies at the world's old position.
+        if (center.z < 0f || !target.gameObject.activeInHierarchy)
         {
             // Behind the camera: park the labels off-screen this frame.
             Vector3 off = new Vector3(-2000, -2000, 0);

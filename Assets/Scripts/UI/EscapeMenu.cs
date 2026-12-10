@@ -27,6 +27,9 @@ public class EscapeMenu : MonoBehaviour
         var dim = UIFactory.Panel(canvas, "EscapeMenu", new Color(0.01f, 0.02f, 0.04f, 0.72f));
         root = dim.gameObject;
         UIFactory.Stretch(dim.rectTransform);
+        // Fade in rather than pop (WindowChrome). Screen-sized, so it is flagged as a main view: it fades
+        // without the scale-settle, and Escape is left to this menu's own handling (it has no X).
+        root.AddComponent<WindowChrome>().isMainView = true;
 
         // Centred box of options.
         var box = UIFactory.Panel(dim.transform, "Box", UITheme.PanelBg);
@@ -45,11 +48,13 @@ public class EscapeMenu : MonoBehaviour
         BuildLights(box.transform);
 
         firstButton = UIFactory.Button(box.transform, "Resume", Close, 40);
-        UIFactory.Button(box.transform, "New Game", NewGame, 40);
-        UIFactory.Button(box.transform, "Save", () => { SaveLoadMenu.Instance?.Toggle(); }, 40);
-        UIFactory.Button(box.transform, "Load", () => { SaveLoadMenu.Instance?.Toggle(); }, 40);
-        UIFactory.Button(box.transform, "Settings", () => { SettingsWindow.Instance?.Open(); }, 40);
-        UIFactory.Button(box.transform, "Exit", Exit, 40);
+        UIFactory.HoverTint(firstButton);
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "New Game", NewGame, 40));
+        // Open, not Toggle: pressing Save while the window is already up (from Load, say) must not shut it.
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Save", () => { SaveLoadMenu.Instance?.Open(); }, 40));
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Load", () => { SaveLoadMenu.Instance?.Open(); }, 40));
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Settings", () => { SettingsWindow.Instance?.Open(); }, 40));
+        UIFactory.HoverTint(UIFactory.Button(box.transform, "Exit", Exit, 40), new Color(0.40f, 0.17f, 0.17f, 1f));
 
         root.SetActive(false);
     }
@@ -97,8 +102,28 @@ public class EscapeMenu : MonoBehaviour
         if (HomeworldOnboardingUI.SwallowsEscape) return;
         if (PlanetViewWindow.SwallowsEscape) return;   // Esc restoring a maximised map pane
         if (LoadingFiesta.Active) return;   // the fiesta owns every key until it ends
-        if (Input.GetKeyDown(KeyCode.Escape) && (IsOpen || GameRunning)) Toggle();
+        if (!Input.GetKeyDown(KeyCode.Escape)) return;
+        // Escape is the map tools' cancel key too (a fleet move being aimed, a patrol being drawn). When
+        // they run first they have already disarmed; this covers the order where this runs first.
+        if (FleetMovementController.Instance != null && FleetMovementController.Instance.IsTargeting) return;
+        if (PatrolTool.Instance != null && PatrolTool.Instance.IsArming) return;
+
+        // ONE THING PER KEYPRESS, TOP DOWN. An open window closes before the pause menu opens; with the
+        // menu up, a window opened FROM it (Settings, Save / Load) closes before the menu does. Only when
+        // there is nothing left over the game does Escape mean "pause". Not during generation, where
+        // Escape is the intro's Skip (GenesisSequence).
+        bool generating = GameManager.Instance != null && GameManager.Instance.IsGenerating;
+        if (!generating)
+        {
+            if (ContextMenu.Instance != null && ContextMenu.Instance.IsOpen) { ContextMenu.Instance.Hide(); return; }
+            var top = WindowChrome.Topmost(IsOpen ? openedAt : float.NegativeInfinity);
+            if (top != null) { top.CloseViaButton(); return; }
+        }
+
+        if (IsOpen || GameRunning) Toggle();
     }
+
+    float openedAt = float.NegativeInfinity;
 
     public void Toggle() { if (root.activeSelf) Close(); else Open(); }
 
@@ -106,6 +131,7 @@ public class EscapeMenu : MonoBehaviour
     {
         if (!GameRunning) return;   // no game yet -> the start menu is showing
         TimeControl.Pause();
+        openedAt = Time.unscaledTime;
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
         // Give the menu keyboard focus so WASD / arrows navigate the options.

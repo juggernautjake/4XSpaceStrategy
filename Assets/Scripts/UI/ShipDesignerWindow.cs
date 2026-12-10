@@ -39,12 +39,27 @@ public class ShipDesignerWindow : MonoBehaviour
     public static ShipDesignerWindow Instance;
 
     GameObject root;
+    /// Open and on screen. The Planet View asks, so one Ctrl+Z never undoes in both windows.
+    public bool IsOpen => root != null && root.activeSelf;
     TMP_InputField nameField;
     TMP_Text hullLabel, roleLabel, sizeLabel, costText, statusText, powerText, statsText, hoverText, problemsText, hintText, spaceText;
     RectTransform listHolder, paletteHolder, gridHolder, powerFill, spaceFill;
     Image powerFillImg, spaceFillImg;
-    UnityEngine.UI.Button paintButton, moveButton, arcsButton;
+    UnityEngine.UI.Button paintButton, moveButton, arcsButton, mirrorButton;
     bool showAllArcs;
+    // MIRROR (polish 2026-12-09): paint / erase on one side of the ship's long axis and the other side
+    // follows. The axis is a ROW SUM (y + mirrorY = mirrorAxis2): even = on a row (that row is its own
+    // mirror), odd = between two rows. Fixed when the toggle goes on or a design loads, so it doesn't
+    // wander while the ship grows; drawn as a line on the board.
+    bool mirror;
+    int mirrorAxis2 = ShipDesign.CanvasH - 2;
+    int mirrorGroup;     // the stroke's mirrored system
+    int strokeSide;      // which side of the axis the stroke paints (-1 / +1; 0 = not decided yet)
+    Image axisLine, mirrorCursor;
+    // Hover changes are coalesced to one refresh per frame, and the (whole-board) re-colour only runs
+    // when the hovered SYSTEM changes: an exit + enter pair per tile used to repaint the board twice.
+    bool hoverPending;
+    int shownHoverGroup = -1;
     // The wheel's undo step covers a whole burst of turning one system, not one step per notch.
     int wheelGroup = -1;
     float wheelTime;
@@ -157,6 +172,9 @@ public class ShipDesignerWindow : MonoBehaviour
         Btn(row2, "Clear", ClearAll, 56f);
         arcsButton = Btn(row2, "Arcs", () => { showAllArcs = !showAllArcs; RefreshTools(); RefreshGrid(); }, 52f);
         UIFactory.Tooltip(arcsButton.gameObject, "Show every weapon and point-defence firing arc (hover one to see just its own). Mouse wheel over a system turns it.");
+        mirrorButton = Btn(row2, "Mirror", ToggleMirror, 60f);
+        UIFactory.Tooltip(mirrorButton.gameObject, "Symmetry: paint or erase on one side of the ship's long axis (the gold line) and the other side follows. " +
+            "The axis is set through the middle of the ship when you turn this on.");
         var fitButton = Btn(row2, "Fit", FitView, 40f);
         UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
         Spacer(row2, 10f);
@@ -268,6 +286,14 @@ public class ShipDesignerWindow : MonoBehaviour
             if (!Input.GetMouseButton(2)) panning = false;
             else if (ViewPoint(out Vector2 now)) { board.anchoredPosition += now - panLast; panLast = now; ClampPan(); }
         }
+        // Hover moves since last frame: one refresh, and the board only when the hovered system changed.
+        if (hoverPending)
+        {
+            hoverPending = false;
+            var hp = working.At(hover.x, hover.y);
+            if ((hp != null ? hp.group : -1) != shownHoverGroup) RefreshGrid();
+            UpdateHover();
+        }
         // A release outside every cell (or outside the window) still ends the stroke.
         if (stroke != Stroke.None && !Input.GetMouseButton(0) && !Input.GetMouseButton(1)) EndStroke();
         // Ctrl+Z / Ctrl+Shift+Z. Not Ctrl+Y: Y is the fleets' at-will key (ControlGroups.AtWillKey).
@@ -354,16 +380,51 @@ public class ShipDesignerWindow : MonoBehaviour
         UpdateCursor();
     }
 
+    // ---- mirror ----
+    void ToggleMirror()
+    {
+        mirror = !mirror;
+        if (mirror) RecomputeAxis();
+        PlaceAxis();
+        RefreshTools();
+        UpdateCursor();
+        SetStatus(mirror ? "Mirror on: the other side of the gold line follows your brush." : "Mirror off.", true);
+    }
+
+    /// Put the axis through the middle of the ship (rows y0..y1 → y0 + y1), or the canvas's middle row.
+    void RecomputeAxis()
+    {
+        if (working != null && working.Bounds(out _, out int ay0, out _, out int ay1)) mirrorAxis2 = ay0 + ay1;
+        else mirrorAxis2 = ShipDesign.CanvasH - 2;
+        PlaceAxis();
+    }
+
+    void PlaceAxis()
+    {
+        if (axisLine == null) return;
+        axisLine.enabled = mirror;
+        var rt = axisLine.rectTransform;
+        rt.sizeDelta = new Vector2(cellsW * cellSize, 3f);
+        rt.anchoredPosition = new Vector2(0f, -(mirrorAxis2 + 1) * 0.5f * cellSize);
+        axisLine.transform.SetAsLastSibling();
+        if (cursor != null) cursor.transform.SetAsLastSibling();
+        if (mirrorCursor != null) mirrorCursor.transform.SetAsLastSibling();
+    }
+
+    /// -1 / 0 / +1: above the axis, on it, below it.
+    int SideOf(int y) => 2 * y < mirrorAxis2 ? -1 : 2 * y > mirrorAxis2 ? 1 : 0;
+
     void RefreshTools()
     {
         if (paintButton != null) paintButton.GetComponent<Image>().color = paintMode ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (moveButton != null) moveButton.GetComponent<Image>().color = !paintMode ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (arcsButton != null) arcsButton.GetComponent<Image>().color = showAllArcs ? UITheme.ButtonActive : UITheme.ButtonBg;
+        if (mirrorButton != null) mirrorButton.GetComponent<Image>().color = mirror ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (hintText != null)
             hintText.text = paintMode
-                ? "PAINT anywhere: the ship is what you paint (one piece, bow right). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases. " +
+                ? "PAINT anywhere: the ship is what you paint (one piece, bow right). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases; Ctrl+click picks a tile's component. " +
                   "Weapons, point defence and drives must touch open space directly (armour can't cover a muzzle); reactors, shields, bridges may be buried. " +
-                  "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc)."
+                  "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc). Ctrl+Z / Ctrl+Shift+Z undo / redo."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
                   "A weapon's, point defence's or drive's main tile must touch open space. Wheel over a weapon turns its arc; elsewhere it zooms. Middle-drag pans. Right-drag erases.";
     }
@@ -428,6 +489,7 @@ public class ShipDesignerWindow : MonoBehaviour
         nameField.text = working.name;
         ClearHistory();
         needFit = true;
+        if (mirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -440,6 +502,7 @@ public class ShipDesignerWindow : MonoBehaviour
         nameField.text = working.name;
         ClearHistory();
         needFit = true;
+        if (mirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -755,6 +818,20 @@ public class ShipDesignerWindow : MonoBehaviour
         cur.anchorMin = cur.anchorMax = new Vector2(0, 1); cur.pivot = new Vector2(0, 1);
         cur.sizeDelta = new Vector2(cellSize, cellSize);
         cursor.enabled = false;
+
+        // The mirror's axis line and its second cursor (where the brush lands on the far side).
+        axisLine = UIFactory.Panel(board, "MirrorAxis", new Color(1f, 0.78f, 0.30f, 0.75f));
+        axisLine.raycastTarget = false;
+        var art0 = axisLine.rectTransform;
+        art0.anchorMin = art0.anchorMax = new Vector2(0, 1); art0.pivot = new Vector2(0, 0.5f);
+        mirrorCursor = UIFactory.Panel(board, "MirrorCursor", Color.clear);
+        mirrorCursor.raycastTarget = false;
+        var mcr = mirrorCursor.rectTransform;
+        mcr.anchorMin = mcr.anchorMax = new Vector2(0, 1); mcr.pivot = new Vector2(0, 1);
+        mcr.sizeDelta = new Vector2(cellSize, cellSize);
+        mirrorCursor.enabled = false;
+        PlaceAxis();
+
         caption.transform.SetAsLastSibling();
         RefreshGrid();
         UpdateCursor();
@@ -886,6 +963,7 @@ public class ShipDesignerWindow : MonoBehaviour
         var facing = new Dictionary<int, bool>();
         foreach (var sys in working.Systems()) facing[sys[0].group] = working.SystemExposed(sys);
         int hoverGroup = map.TryGetValue(Key(hover.x, hover.y), out var hovered) ? hovered.group : -1;
+        shownHoverGroup = hoverGroup;
         bool split = working.Pieces(out HashSet<int> mainPiece) > 1;
         var pocket = new Color(0.30f, 0.12f, 0.10f, 0.55f);
         var detached = new Color(1f, 0.80f, 0.35f, 1f);
@@ -927,6 +1005,7 @@ public class ShipDesignerWindow : MonoBehaviour
             }
         RefreshWedges(hoverGroup);
         if (cursor != null) cursor.transform.SetAsLastSibling();
+        if (mirrorCursor != null) mirrorCursor.transform.SetAsLastSibling();
     }
 
     // ---- firing-arc wedges ----
@@ -1020,6 +1099,8 @@ public class ShipDesignerWindow : MonoBehaviour
         if (working == null) return;
         if (button == PointerEventData.InputButton.Middle) { BeginPan(); return; }
         hover = new Vector2Int(x, y);
+        strokeSide = mirror ? SideOf(y) : 0;
+        mirrorGroup = 0;
         if (button == PointerEventData.InputButton.Right)
         {
             PushUndo();
@@ -1031,6 +1112,18 @@ public class ShipDesignerWindow : MonoBehaviour
         }
         if (button != PointerEventData.InputButton.Left) return;
         var at = working.At(x, y);
+        // Ctrl+click: the eyedropper — pick up the component under the pointer, in either tool.
+        if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+        {
+            var pick = at != null ? ShipComponents.Get(at.id) : null;
+            if (pick == null) { SetStatus("Ctrl+click a painted tile to pick up its component.", false); return; }
+            selectedComponent = pick.id;
+            if (!paintMode) SetMode(true);
+            BuildPalette();
+            UpdateHover();
+            SetStatus($"Picked {pick.name}.", true);
+            return;
+        }
         if (!paintMode)
         {
             if (at != null && at.primary) { stroke = Stroke.MovePrimary; strokeFrom = new Vector2Int(x, y); UpdateCursor(); }
@@ -1039,8 +1132,14 @@ public class ShipDesignerWindow : MonoBehaviour
         }
         PushUndo();
         stroke = Stroke.Paint;
-        // Pressing inside a system of the selected component grows THAT system; anywhere else starts a new one.
-        if (at != null && at.id == selectedComponent) { strokeGroup = at.group; strokeLast = new Vector2Int(x, y); }
+        // Pressing inside a system of the selected component grows THAT system (and, mirrored, the system
+        // facing it across the axis); anywhere else starts a new one.
+        if (at != null && at.id == selectedComponent)
+        {
+            strokeGroup = at.group; strokeLast = new Vector2Int(x, y);
+            var twin = mirror ? working.At(x, mirrorAxis2 - y) : null;
+            if (twin != null && twin.id == selectedComponent) mirrorGroup = twin.group;
+        }
         else { strokeGroup = 0; strokeLast = new Vector2Int(-1, -1); StrokeTo(x, y); }
         RefreshEdit();
     }
@@ -1048,10 +1147,10 @@ public class ShipDesignerWindow : MonoBehaviour
     void CellEnter(int x, int y)
     {
         hover = new Vector2Int(x, y);
-        if (panning) return;
+        if (panning) { hoverPending = true; return; }
         bool painting = (stroke == Stroke.Paint && Input.GetMouseButton(0)) || (stroke == Stroke.Erase && Input.GetMouseButton(1));
         if (painting) { StrokeTo(x, y); RefreshEdit(); }
-        else { RefreshGrid(); UpdateHover(); }
+        else hoverPending = true;
     }
 
     /// The wheel over a weapon or point-defence system turns its facing 45° a notch (wheel up =
@@ -1081,14 +1180,21 @@ public class ShipDesignerWindow : MonoBehaviour
     {
         if (hover.x != x || hover.y != y) return;
         hover = new Vector2Int(-1, -1);
-        RefreshGrid();
-        UpdateHover();
+        hoverPending = true;   // the next cell's enter (usually this same frame) settles it
     }
 
     /// The pointer can cross several cells in one frame: walk there a step at a time, so a fast stroke
-    /// still paints one connected system rather than refusing the tiles it skipped.
+    /// still paints one connected system rather than refusing the tiles it skipped. With Mirror on, a
+    /// stroke stays on the side of the axis it started on: crossing the line folds back (the mirror
+    /// covers the far side), so the two halves never fight over a tile.
     void StrokeTo(int x, int y)
     {
+        if (mirror)
+        {
+            if (strokeSide == 0) strokeSide = SideOf(y);
+            if (strokeSide != 0 && SideOf(y) == -strokeSide) y = mirrorAxis2 - y;
+            if (!working.InGrid(x, y)) return;
+        }
         if (strokeLast.x < 0) { ApplyStroke(x, y); return; }
         int sx = strokeLast.x, sy = strokeLast.y;
         for (int guard = 0; guard < 400 && (sx != x || sy != y); guard++)
@@ -1101,10 +1207,26 @@ public class ShipDesignerWindow : MonoBehaviour
     void ApplyStroke(int x, int y)
     {
         strokeLast = new Vector2Int(x, y);
-        if (stroke == Stroke.Erase) { working.Remove(x, y); return; }
+        int my = mirrorAxis2 - y;
+        bool twin = mirror && my != y && working.InGrid(x, my);
+        if (stroke == Stroke.Erase) { working.Remove(x, y); if (twin) working.Remove(x, my); return; }
         if (stroke != Stroke.Paint) return;
-        if (working.Paint(selectedComponent, x, y, strokeGroup, out int g, out string why)) strokeGroup = g;
+        if (working.Paint(selectedComponent, x, y, strokeGroup, out int g, out string why))
+        {
+            strokeGroup = g;
+            if (twin) MirrorPaint(x, my);
+        }
         else if (!string.IsNullOrEmpty(why)) SetStatus("Can't place: " + why, false);
+    }
+
+    /// The far side of a mirrored stroke: join the stroke's own system where it touches (so a system
+    /// painted across the axis stays ONE system), else grow / start the mirrored one.
+    void MirrorPaint(int x, int my)
+    {
+        int mg;
+        if (mirrorGroup <= 0 && strokeGroup > 0 && working.Paint(selectedComponent, x, my, strokeGroup, out mg, out _)) { mirrorGroup = mg; return; }
+        if (working.Paint(selectedComponent, x, my, mirrorGroup, out mg, out string mwhy)) mirrorGroup = mg;
+        else if (!string.IsNullOrEmpty(mwhy)) SetStatus("Mirror side: " + mwhy, false);
     }
 
     void EndStroke()
@@ -1130,6 +1252,7 @@ public class ShipDesignerWindow : MonoBehaviour
         if (cursor == null) return;
         bool inGrid = working != null && cells != null && hover.x >= 0 && hover.y >= 0 && hover.x < cellsW && hover.y < cellsH;
         cursor.enabled = inGrid;
+        if (mirrorCursor != null) mirrorCursor.enabled = false;
         if (!inGrid) return;
         var src = cells[hover.x, hover.y].bg.rectTransform;
         cursor.rectTransform.anchoredPosition = src.anchoredPosition;
@@ -1143,12 +1266,14 @@ public class ShipDesignerWindow : MonoBehaviour
             bool ok = to != null && from != null && to.group == from.group && working.PrimaryOk(ShipComponents.Get(to.id), hover.x, hover.y);
             col = ok ? new Color(0.3f, 1f, 0.5f, 0.35f) : new Color(1f, 0.3f, 0.3f, 0.35f);
         }
+        else if (stroke == Stroke.Erase)
+            col = new Color(1f, 0.45f, 0.35f, 0.30f);
         else if (paintMode)
         {
+            bool ok = PaintVerdict(hover.x, hover.y, out _);
             var c = ShipComponents.Get(selectedComponent);
-            bool ok = c != null && working.CanPlace(selectedComponent, hover.x, hover.y, out _);
-            if (ok) { var k = ShipComponentArt.Colour(c); col = new Color(k.r, k.g, k.b, 0.35f); }
-            else col = new Color(1f, 0.3f, 0.3f, 0.3f);
+            if (ok && c != null) { var k = ShipComponentArt.Colour(c); col = new Color(k.r, k.g, k.b, 0.40f); }
+            else col = new Color(1f, 0.3f, 0.3f, 0.32f);
         }
         else
         {
@@ -1156,6 +1281,41 @@ public class ShipDesignerWindow : MonoBehaviour
             col = p != null && p.primary ? new Color(1f, 1f, 1f, 0.25f) : new Color(1f, 1f, 1f, 0.07f);
         }
         cursor.color = col;
+        // Mirror: where the brush lands on the far side, a little fainter.
+        if (mirrorCursor != null && mirror && (paintMode || stroke == Stroke.Erase) && stroke != Stroke.MovePrimary)
+        {
+            int my = mirrorAxis2 - hover.y;
+            if (my != hover.y && working.InGrid(hover.x, my))
+            {
+                var mrt = mirrorCursor.rectTransform;
+                mrt.anchoredPosition = cells[hover.x, my].bg.rectTransform.anchoredPosition;
+                mirrorCursor.color = new Color(col.r, col.g, col.b, col.a * 0.7f);
+                mirrorCursor.enabled = true;
+                mirrorCursor.transform.SetAsLastSibling();
+            }
+        }
+    }
+
+    /// Would a left-press here (no stroke yet) or the current stroke paint this tile? A press inside a
+    /// system of the selected component grows it; anywhere else starts a new system, whose first tile is
+    /// its primary and must meet the facing rule — so the hover tint now matches what the click does.
+    bool PaintVerdict(int x, int y, out string why)
+    {
+        why = null;
+        if (working == null) return false;
+        var c = ShipComponents.Get(selectedComponent);
+        if (c == null) { why = "no component selected"; return false; }
+        if (!working.CanPlace(selectedComponent, x, y, out why)) return false;
+        if (stroke == Stroke.Paint) return true;
+        var at = working.At(x, y);
+        if (at != null && at.id == selectedComponent) return true;
+        if (!working.PrimaryOk(c, x, y))
+        {
+            why = c.spinal ? "a spinal mount needs nothing of the ship ahead of it in its row"
+                           : $"a new {c.name} system starts with its {ShipDesign.MountName(c)}, which must touch open space";
+            return false;
+        }
+        return true;
     }
 
     // ---- the right-hand panel ----
@@ -1287,6 +1447,16 @@ public class ShipDesignerWindow : MonoBehaviour
             if (sel != null) sb.Append(ComponentTip(sel));
             sb.Append("\n\n<color=#9FB4C8>Hover a tile for its system and tile details.</color>");
             return sb.ToString();
+        }
+        // In Paint: what a click here would do, and why not when it can't.
+        if (paintMode && stroke == Stroke.None)
+        {
+            var selc = ShipComponents.Get(selectedComponent);
+            if (selc != null)
+            {
+                if (PaintVerdict(hover.x, hover.y, out string pwhy)) sb.Append($"<color=#4DFF6E>Click paints {selc.name} here</color>\n\n");
+                else sb.Append($"<color=#FF8A80>Can't paint {selc.name} here: {pwhy}</color>\n\n");
+            }
         }
         var part = working.At(hover.x, hover.y);
         string where = $"{hover.x + 1}, {hover.y + 1}";

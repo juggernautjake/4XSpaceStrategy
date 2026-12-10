@@ -65,7 +65,18 @@ public class ResearchWindow : MonoBehaviour
         public readonly List<TreeNode> parents = new List<TreeNode>();
         public Image frame, box, progress;
         public TMP_Text req;
+        // The lines from its prerequisites (or the centre), lit up while the node is hovered.
+        public readonly List<Image> inLines = new List<Image>();
+        public readonly List<Color> inLineCols = new List<Color>();
     }
+
+    TreeNode hoveredNode;
+    // Smooth zoom: the wheel sets a target; Update eases the scale there about the pointer.
+    float zoomTarget = -1f;
+    Vector2 zoomAnchor;
+    // The side panel's signatures, header and live captions refresh ten times a second, not every frame:
+    // each check builds strings over every tech, and nothing on them changes faster than that.
+    float panelRefreshAt;
 
     readonly List<TreeNode> nodes = new List<TreeNode>();
 
@@ -172,7 +183,7 @@ public class ResearchWindow : MonoBehaviour
         lrt.sizeDelta = new Vector2(-130f, 34f); lrt.anchoredPosition = new Vector2(8f, -6f);
 
         var hint = UIFactory.Text(bg.transform,
-            "Drag to pan · mouse wheel to zoom · click a technology for details · double-click to queue or remove it",
+            "Drag to pan · mouse wheel to zoom · click a technology for details · double-click or right-click to queue or remove it",
             UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.BottomLeft);
         var hrt = hint.rectTransform;
         hrt.anchorMin = new Vector2(0, 0); hrt.anchorMax = new Vector2(1, 0); hrt.pivot = new Vector2(0, 0);
@@ -200,6 +211,13 @@ public class ResearchWindow : MonoBehaviour
             catch (System.Exception e) { Debug.LogException(e); }
             if (root == null) return;
         }
+        // Already open but buried under another window (the planet view, the designer…): a click on
+        // "Research" means "show me research", so bring it to the front instead of closing it unseen.
+        if (root.activeSelf && CoveredByAnotherWindow())
+        {
+            root.GetComponent<RectTransform>().SetAsLastSibling();
+            return;
+        }
         bool show = !root.activeSelf;
         root.SetActive(show);
         if (show)
@@ -207,9 +225,25 @@ public class ResearchWindow : MonoBehaviour
             // Null signatures = rebuild everything on the next Update: the nodes are built once per open.
             lastSig = null; lastQueueSig = null; lastTreeSig = null;
             needsFit = true;
+            zoomTarget = -1f;
+            hoveredNode = null;
+            panelRefreshAt = 0f;
             loggedUpdateError = false;
             root.GetComponent<RectTransform>().SetAsLastSibling();
         }
+    }
+
+    /// Is another open UIFactory window (they all carry WindowFit) drawn above this one?
+    bool CoveredByAnotherWindow()
+    {
+        var parentT = root.transform.parent;
+        if (parentT == null) return false;
+        for (int i = root.transform.GetSiblingIndex() + 1; i < parentT.childCount; i++)
+        {
+            var sib = parentT.GetChild(i);
+            if (sib.gameObject.activeSelf && sib.GetComponent<WindowFit>() != null) return true;
+        }
+        return false;
     }
 
     bool loggedUpdateError;
@@ -288,37 +322,50 @@ public class ResearchWindow : MonoBehaviour
         }
     }
 
+    static readonly ResearchPool[] HeaderPools = { ResearchPool.Physics, ResearchPool.Society, ResearchPool.Engineering };
+
     void UpdateOpen()
     {
-
-        var hb = new System.Text.StringBuilder("Research:");
-        foreach (var p in new[] { ResearchPool.Physics, ResearchPool.Society, ResearchPool.Engineering })
-            hb.Append($"   {GameHUD.PoolTag(p)} <b>{ResearchManager.PoolPoints(p)}</b> " +
-                      $"<size=11><color=#9FB4C8>+{ResearchManager.IncomePerSecond(p):0.0}/day</color></size>");
-        header.text = hb.ToString();
-
-        if (!QueueDragHandle.Dragging)
+        // A null signature (open, a click, a queue change) is answered this frame; otherwise 10×/second.
+        bool forced = lastSig == null || lastTreeSig == null || lastQueueSig == null;
+        bool panelDue = forced || Time.unscaledTime >= panelRefreshAt;
+        if (panelDue)
         {
-            string tsig = TreeSignature();
-            if (tsig != lastTreeSig) { lastTreeSig = tsig; RebuildTree(); }
+            panelRefreshAt = Time.unscaledTime + 0.1f;
+            var hb = new System.Text.StringBuilder("Research:");
+            foreach (var p in HeaderPools)
+                hb.Append($"   {GameHUD.PoolTag(p)} <b>{ResearchManager.PoolPoints(p)}</b> " +
+                          $"<size=11><color=#9FB4C8>+{ResearchManager.IncomePerSecond(p):0.0}/day</color></size>");
+            string htext = hb.ToString();
+            if (header.text != htext) header.text = htext;
 
-            string sig = Signature();
-            if (sig != lastSig) { lastSig = sig; Rebuild(); }
-            else if (QueueSig() != lastQueueSig) BuildQueueRows();
+            if (!QueueDragHandle.Dragging)
+            {
+                string tsig = TreeSignature();
+                if (tsig != lastTreeSig) { lastTreeSig = tsig; RebuildTree(); }
+
+                string sig = Signature();
+                if (sig != lastSig) { lastSig = sig; Rebuild(); }
+                else if (QueueSig() != lastQueueSig) BuildQueueRows();
+            }
         }
 
         if (needsFit) FitTree();
+        StepZoom();
         ClampPan();
 
-        // Live captions and enabled states, updated in place — never a rebuild.
-        foreach (var d in dynamics)
+        if (panelDue)
         {
-            var (can, text) = d.evaluate();
-            if (d.button != null) d.button.interactable = can;
-            if (d.label != null) d.label.text = text;
-        }
+            // Live captions and enabled states, updated in place — never a rebuild.
+            foreach (var d in dynamics)
+            {
+                var (can, text) = d.evaluate();
+                if (d.button != null) d.button.interactable = can;
+                if (d.label != null && d.label.text != text) d.label.text = text;
+            }
 
-        UpdateQueueRows();
+            UpdateQueueRows();
+        }
 
         // Node states (availability, queue, progress, time at income) four times a second: frequent enough
         // to look live, cheap enough that 150 CanQueue checks never show up in a profile.
@@ -546,6 +593,7 @@ public class ResearchWindow : MonoBehaviour
     // =====================================================================================================
     void RebuildTree()
     {
+        hoveredNode = null;
         for (int i = treeContent.childCount - 1; i >= 0; i--) Destroy(treeContent.GetChild(i).gameObject);
         LayoutTree();
 
@@ -661,15 +709,20 @@ public class ResearchWindow : MonoBehaviour
         {
             var pc = PoolColor(n.tech.Pool);
             bool done = TechManager.IsResearched(n.tech.id);
+            n.inLines.Clear(); n.inLineCols.Clear();
             if (n.parents.Count == 0)
             {
-                Line(layer, n.pos.normalized * CenterRadius, n.pos, 2f, done ? Fade(pc, 0.6f) : LineIdle);
+                var rootCol = done ? Fade(pc, 0.6f) : LineIdle;
+                n.inLines.Add(Line(layer, n.pos.normalized * CenterRadius, n.pos, 2f, rootCol));
+                n.inLineCols.Add(rootCol);
                 continue;
             }
             foreach (var p in n.parents)
             {
                 bool lit = TechManager.IsResearched(p.tech.id);
-                Line(layer, p.pos, n.pos, 2f, done ? Fade(pc, 0.7f) : lit ? Fade(pc, 0.35f) : LineIdle);
+                var lineCol = done ? Fade(pc, 0.7f) : lit ? Fade(pc, 0.35f) : LineIdle;
+                n.inLines.Add(Line(layer, p.pos, n.pos, 2f, lineCol));
+                n.inLineCols.Add(lineCol);
             }
         }
     }
@@ -701,6 +754,11 @@ public class ResearchWindow : MonoBehaviour
         string id = t.id;
         btn.onClick.AddListener(() => OnNodeClicked(id));
         UIFactory.Tooltip(n.box.gameObject, NodeTooltip(t));
+        var hov = n.box.gameObject.AddComponent<TreeNodeHover>();
+        var node = n;
+        hov.onEnter = () => SetHovered(node, true);
+        hov.onExit = () => SetHovered(node, false);
+        hov.onRightClick = () => { ToggleQueue(id); Select(id); };
 
         // A pool stripe on the left, so even a grey node says who pays for it.
         var stripe = UIFactory.Panel(n.box.transform, "Pool", n.done ? pc : Fade(pc, 0.55f));
@@ -776,9 +834,11 @@ public class ResearchWindow : MonoBehaviour
             else if (order != null) frame = UITheme.Accent;
             else if (can) frame = PoolColor(t.Pool);
             else { frame = Color.clear; show = false; }
+            bool hot = n == hoveredNode;
+            if (hot && !show) { frame = new Color(1f, 1f, 1f, 0.45f); show = true; }
             n.frame.enabled = show;
             n.frame.color = frame;
-            float pad = selected ? 10f : 6f;
+            float pad = selected ? 10f : hot ? 8f : 6f;
             n.frame.rectTransform.sizeDelta = new Vector2(NodeW + pad, NodeH + pad);
 
             n.progress.enabled = order != null;
@@ -815,19 +875,31 @@ public class ResearchWindow : MonoBehaviour
     void OnTreeScroll(PointerEventData e)
     {
         if (treeContent == null) return;
-        float s0 = treeContent.localScale.x;
+        float s0 = zoomTarget > 0f ? zoomTarget : treeContent.localScale.x;
         // Clamped: the new Input System reports ±120 per notch where the old one reports ±1.
         float steps = Mathf.Clamp(e.scrollDelta.y, -3f, 3f);
-        float s1 = Mathf.Clamp(s0 * Mathf.Pow(1.15f, steps), MinZoom, MaxZoom);
+        float s1 = Mathf.Clamp(s0 * Mathf.Pow(1.18f, steps), MinZoom, MaxZoom);
         if (Mathf.Approximately(s0, s1)) return;
-        // Zoom about the cursor: the tree point under it stays under it.
+        // Zoom about the cursor: the tree point under it stays under it (StepZoom eases there).
         if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(treeViewport, e.position, e.enterEventCamera, out Vector2 m))
             m = Vector2.zero;
-        Vector2 p = treeContent.anchoredPosition;
-        Vector2 under = (m - p) / s0;
-        treeContent.localScale = new Vector3(s1, s1, 1f);
-        treeContent.anchoredPosition = m - under * s1;
+        zoomTarget = s1;
+        zoomAnchor = m;
         treeScroll.StopMovement();
+    }
+
+    /// Ease the tree's scale toward zoomTarget, keeping the tree point under zoomAnchor fixed.
+    void StepZoom()
+    {
+        if (zoomTarget <= 0f || treeContent == null) return;
+        float s0 = treeContent.localScale.x;
+        float s1 = Mathf.Abs(s0 - zoomTarget) < 0.002f
+            ? zoomTarget
+            : Mathf.Lerp(s0, zoomTarget, 1f - Mathf.Exp(-16f * Time.unscaledDeltaTime));
+        Vector2 under = (zoomAnchor - treeContent.anchoredPosition) / s0;
+        treeContent.localScale = new Vector3(s1, s1, 1f);
+        treeContent.anchoredPosition = zoomAnchor - under * s1;
+        if (s1 == zoomTarget) zoomTarget = -1f;
     }
 
     // Centre on the Starting Tech circle at a zoom that shows the first few rings legibly. Deferred while
@@ -838,8 +910,11 @@ public class ResearchWindow : MonoBehaviour
         var vp = treeViewport.rect;
         float view = Mathf.Min(vp.width, vp.height);
         if (view < 50f) { needsFit = true; return; }
-        float fitR = ringRadii.Count == 0 ? 400f : ringRadii[Mathf.Min(2, ringRadii.Count - 1)] + 110f;
-        float s = Mathf.Clamp(view / (2f * fitR), 0.45f, 1f);
+        // The centre and the first two rings, at a scale the node names stay readable at (below ~0.6
+        // the 11pt labels shrink past legibility; the wheel zooms out for the overview).
+        float fitR = ringRadii.Count == 0 ? 400f : ringRadii[Mathf.Min(1, ringRadii.Count - 1)] + 110f;
+        float s = Mathf.Clamp(view / (2f * fitR), 0.6f, 1f);
+        zoomTarget = -1f;
         treeContent.localScale = new Vector3(s, s, 1f);
         treeContent.anchoredPosition = Vector2.zero;
         treeScroll.StopMovement();
@@ -854,6 +929,25 @@ public class ResearchWindow : MonoBehaviour
         var p = treeContent.anchoredPosition;
         var c = new Vector2(Mathf.Clamp(p.x, -lim, lim), Mathf.Clamp(p.y, -lim, lim));
         if (c != p) { treeContent.anchoredPosition = c; treeScroll.StopMovement(); }
+    }
+
+    // ---- Hover: lift the node and light the lines from what it needs ----
+    void SetHovered(TreeNode n, bool on)
+    {
+        if (n == null || n.box == null) return;
+        if (!on && hoveredNode != n) return;
+        hoveredNode = on ? n : null;
+        float k = on ? 1.06f : 1f;
+        n.box.rectTransform.localScale = new Vector3(k, k, 1f);
+        n.frame.rectTransform.localScale = new Vector3(k, k, 1f);
+        var pc = PoolColor(n.tech.Pool);
+        for (int i = 0; i < n.inLines.Count; i++)
+        {
+            if (n.inLines[i] == null) continue;
+            n.inLines[i].color = on ? Fade(Color.Lerp(pc, Color.white, 0.35f), 0.95f) : n.inLineCols[i];
+            n.inLines[i].rectTransform.sizeDelta = new Vector2(n.inLines[i].rectTransform.sizeDelta.x, on ? 3f : 2f);
+        }
+        nodeRefreshAt = 0f;   // the hover border shows now
     }
 
     // ---- Selection / queueing from the tree ----
@@ -903,7 +997,7 @@ public class ResearchWindow : MonoBehaviour
         {
             UIFactory.WrapText(card.transform, "<b>SELECTED TECHNOLOGY</b>", UITheme.SmallSize, UITheme.Accent);
             UIFactory.WrapText(card.transform,
-                "Click a technology in the tree to see what it does and needs, and to queue it. Double-click a technology to queue or remove it directly.",
+                "Click a technology in the tree to see what it does and needs, and to queue it. Double-click or right-click a technology to queue or remove it directly.",
                 UITheme.SmallSize, UITheme.SubText);
             return;
         }
@@ -1361,6 +1455,18 @@ public class TreeZoom : MonoBehaviour, IScrollHandler
 {
     public System.Action<PointerEventData> onScroll;
     public void OnScroll(PointerEventData e) { onScroll?.Invoke(e); }
+}
+
+// A tech-tree node's hover (lift + lit prerequisite lines) and right-click (queue / remove).
+public class TreeNodeHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
+{
+    public System.Action onEnter, onExit, onRightClick;
+    public void OnPointerEnter(PointerEventData e) { onEnter?.Invoke(); }
+    public void OnPointerExit(PointerEventData e) { onExit?.Invoke(); }
+    public void OnPointerClick(PointerEventData e)
+    {
+        if (e.button == PointerEventData.InputButton.Right) onRightClick?.Invoke();
+    }
 }
 
 // Filled ring sectors as one mesh: the tech tree's three coloured wedges, its depth guide circles and the

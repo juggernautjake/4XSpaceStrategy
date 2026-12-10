@@ -20,9 +20,9 @@ using UnityEngine;
 //     ever restrict a ship we can account for, so nothing about catalogue ships changes.
 //
 //   * TryHeading(unit) — where the ship is pointing NOW: the drawn hull's bow and starboard (ShipLights,
-//     which already recovers ship space from the model's import rotation). A ship with no drawn hull
-//     (token, de-rendered, off-screen system) has no heading, and every mount bears: combat must not
-//     depend on whether the camera happens to be looking, beyond what the rig can tell us.
+//     which already recovers ship space from the model's import rotation). False with no drawn hull;
+//     CombatManager.UpdateHeading then uses its own SIMULATED heading for the ship, so arcs apply
+//     whether or not the camera is drawing it.
 //
 //   * Bearing / Covers — a target's bearing in degrees clockwise from the bow (+ = starboard, the
 //     designer's +y), and whether any of a mount's arcs contains it.

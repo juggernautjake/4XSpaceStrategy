@@ -261,6 +261,13 @@ public class ControlGroupInput : MonoBehaviour
         // squadron "Third Fleet" would otherwise recall squadron 3, and naming a save file "Home
         // Guard" would hold the selection's position and open the roster on the way past.
         if (UIFactory.IsTypingInField()) return;
+        // ...nor behind the pause / start menu, during the intro, or under the full-screen Planet View —
+        // the same gates ShipHotkeys keeps. A digit pressed there recalled a squadron and flew the
+        // camera off behind the menu.
+        if (GenesisSequence.Running || GenesisCamera.Active) return;
+        if (EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen) return;
+        if (StartMenu.Instance != null && StartMenu.Instance.IsOpen) return;
+        if (PlanetViewWindow.Instance != null && PlanetViewWindow.Instance.IsOpen) return;
 
         bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
@@ -455,7 +462,10 @@ public class ControlGroupInput : MonoBehaviour
 
         if (additive)
         {
-            foreach (var u in members) UnitSelection.Select(u, true);
+            // ADD, not toggle: Select(u, true) toggles, so Shift+digit used to DESELECT any squadron ship
+            // that was already in the selection instead of adding the rest.
+            foreach (var u in members) if (!UnitSelection.IsSelected(u)) UnitSelection.Select(u, true);
+            SimpleAudio.Instance?.PlayUnitSelect(members[0].type);   // same answer a plain recall gives
             return;
         }
 

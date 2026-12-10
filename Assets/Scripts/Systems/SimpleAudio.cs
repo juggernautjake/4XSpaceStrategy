@@ -68,6 +68,7 @@ public class SimpleAudio : MonoBehaviour
         }
 
         sfx = gameObject.AddComponent<AudioSource>(); sfx.playOnAwake = false;
+        BuildVoices();
         hum = gameObject.AddComponent<AudioSource>(); hum.playOnAwake = true; hum.loop = true;
 
         // Ambient lives on its own child so its echo/reverb/low-pass don't touch the clean UI sounds.
@@ -678,6 +679,68 @@ public class SimpleAudio : MonoBehaviour
 
     AudioClip cShieldHit, cShieldDown;
     float shieldSoundNext;
+    float shieldDownNext;
+
+    // ============================================================================================
+    // VOICES FOR PITCHED COMBAT CUES (2026-12-09 polish)
+    //
+    // Every combat cue used to do `sfx.pitch = x; sfx.PlayOneShot(..); sfx.pitch = 1f;` on the ONE
+    // shared source. A one-shot follows its source's pitch for as long as it plays, so the reset to 1
+    // landed before the sound was heard: the pitch scatter never happened, the low "big hull" boom was
+    // never low, and every UI click re-pitched whatever battle sounds were still ringing. Combat cues
+    // now play on a small ring of their own sources, each keeping the pitch it was started with. When
+    // all are busy the quietest-to-lose (the next in the ring) is stolen.
+    // ============================================================================================
+    const int VoiceCount = 12;
+    AudioSource[] voices;
+    int voiceNext;
+
+    void BuildVoices()
+    {
+        var host = new GameObject("CombatVoices");
+        host.transform.SetParent(transform, false);
+        voices = new AudioSource[VoiceCount];
+        for (int n = 0; n < VoiceCount; n++)
+        {
+            var src = host.AddComponent<AudioSource>();
+            src.playOnAwake = false;
+            src.loop = false;
+            src.spatialBlend = 0f;
+            voices[n] = src;
+        }
+    }
+
+    /// One pitched one-shot on a voice of its own. Falls back to the shared source before the ring exists.
+    void PlayVoice(AudioClip clip, float volume, float pitch)
+    {
+        if (clip == null) return;
+        if (voices == null || voices.Length == 0)
+        {
+            if (sfx != null) sfx.PlayOneShot(clip, volume);
+            return;
+        }
+        AudioSource pick = null;
+        for (int n = 0; n < voices.Length; n++)
+        {
+            var cand = voices[(voiceNext + n) % voices.Length];
+            if (cand != null && !cand.isPlaying) { pick = cand; voiceNext = (voiceNext + n + 1) % voices.Length; break; }
+        }
+        if (pick == null)
+        {
+            pick = voices[voiceNext % voices.Length];
+            voiceNext = (voiceNext + 1) % voices.Length;
+            if (pick == null) return;
+            pick.Stop();
+        }
+        pick.clip = clip;
+        pick.pitch = pitch;
+        pick.volume = Mathf.Clamp01(volume * EffectsVolume);
+        pick.Play();
+    }
+
+    /// Death booms are never dropped, but a fleet dying on one frame must not sum into a clipped wall:
+    /// each boom ducks the ones that follow it closely, recovering over about half a second.
+    float boomLoad, boomLoadAt;
 
     // ============================================================================================
     // WHERE A SOUND CAN BE HEARD (2026-12-09)
@@ -741,9 +804,7 @@ public class SimpleAudio : MonoBehaviour
         if (cShieldHit == null || gain <= 0.01f || Time.unscaledTime < shieldSoundNext) return;
         shieldSoundNext = Time.unscaledTime + 0.07f;
         float k = Mathf.Clamp01(strength * 5f);
-        sfx.pitch = Mathf.Lerp(1.2f, 0.85f, k) * Random.Range(0.96f, 1.04f);
-        sfx.PlayOneShot(cShieldHit, Mathf.Lerp(0.10f, 0.26f, k) * gain);
-        sfx.pitch = 1f;
+        PlayVoice(cShieldHit, Mathf.Lerp(0.10f, 0.26f, k) * gain, Mathf.Lerp(1.2f, 0.85f, k) * Random.Range(0.96f, 1.04f));
     }
 
     /// A shield collapsing.
@@ -752,10 +813,9 @@ public class SimpleAudio : MonoBehaviour
 
     void PlayShieldDownAt(float gain)
     {
-        if (cShieldDown == null || gain <= 0.01f) return;
-        sfx.pitch = Random.Range(0.92f, 1.05f);
-        sfx.PlayOneShot(cShieldDown, 0.42f * gain);
-        sfx.pitch = 1f;
+        if (cShieldDown == null || gain <= 0.01f || Time.unscaledTime < shieldDownNext) return;
+        shieldDownNext = Time.unscaledTime + 0.12f;   // a volley that drops three screens is one sound, not a chord
+        PlayVoice(cShieldDown, 0.42f * gain, Random.Range(0.92f, 1.05f));
     }
 
     /// Fire cue for one shot, scaled by how audible `at` is from the camera (see Audibility).
@@ -770,9 +830,7 @@ public class SimpleAudio : MonoBehaviour
         weaponSoundNext[i] = Time.unscaledTime + WeaponSoundGap;
 
         // A little pitch scatter so a burst from one mount does not sound like a looped sample.
-        sfx.pitch = Random.Range(0.93f, 1.08f);
-        sfx.PlayOneShot(cWeapon[i], (cls == WeaponClass.PointDefence ? 0.22f : 0.40f) * gain);
-        sfx.pitch = 1f;
+        PlayVoice(cWeapon[i], (cls == WeaponClass.PointDefence ? 0.22f : 0.40f) * gain, Random.Range(0.93f, 1.08f));
     }
 
     /// A round landing on a hull — the one combat event that had no cue at all until now. Shots were
@@ -793,9 +851,8 @@ public class SimpleAudio : MonoBehaviour
         impactSoundNext = Time.unscaledTime + ImpactGap;
 
         float heavy = Mathf.Clamp01(damage / 60f);
-        sfx.pitch = Mathf.Lerp(1.25f, 0.82f, heavy) * Random.Range(0.95f, 1.05f);
-        sfx.PlayOneShot(cImpact[Random.Range(0, cImpact.Length)], Mathf.Lerp(0.14f, 0.34f, heavy) * gain);
-        sfx.pitch = 1f;
+        PlayVoice(cImpact[Random.Range(0, cImpact.Length)], Mathf.Lerp(0.14f, 0.34f, heavy) * gain,
+                  Mathf.Lerp(1.25f, 0.82f, heavy) * Random.Range(0.95f, 1.05f));
     }
 
     /// A ship coming apart. `hullScale` is the drawn size the explosion was sized by, so the sound and
@@ -810,11 +867,16 @@ public class SimpleAudio : MonoBehaviour
         int i = hullScale >= 2.2f ? 2 : hullScale >= 1.0f ? 1 : 0;
         // Bigger things are also LOWER, not merely louder — pitching the same boom down is most of what
         // sells mass, and it costs nothing.
-        sfx.pitch = i == 2 ? Random.Range(0.72f, 0.82f)
-                  : i == 1 ? Random.Range(0.88f, 0.98f)
-                           : Random.Range(1.02f, 1.16f);
-        sfx.PlayOneShot(cBoom[i], (i == 2 ? 0.95f : i == 1 ? 0.8f : 0.6f) * gain);
-        sfx.pitch = 1f;
+        float pitch = i == 2 ? Random.Range(0.72f, 0.82f)
+                    : i == 1 ? Random.Range(0.88f, 0.98f)
+                             : Random.Range(1.02f, 1.16f);
+        // Duck booms that pile up on top of each other (see boomLoad).
+        float now = Time.unscaledTime;
+        boomLoad *= Mathf.Exp(-(now - boomLoadAt) * 4f);
+        boomLoadAt = now;
+        float duck = 1f / (1f + boomLoad * 0.6f);
+        boomLoad += 1f;
+        PlayVoice(cBoom[i], (i == 2 ? 0.95f : i == 1 ? 0.8f : 0.6f) * gain * duck, pitch);
     }
 
     /// A railgun: almost pure transient. Noise through a fast-decaying envelope with a short tonal

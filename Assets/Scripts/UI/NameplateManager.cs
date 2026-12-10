@@ -210,40 +210,183 @@ public class NameplateManager : MonoBehaviour
         if (hideAll) return;
 
         bool systemZoom = GalaxyLOD.SystemMode;
+        float sf = canvas.scaleFactor > 0f ? canvas.scaleFactor : 1f;
+        placed.Clear();
 
+        // DECLUTTER (2026-12-09). Plates used to be drawn wherever they landed, so a tight inner system
+        // or a crowded patch of the galaxy view stacked names into an unreadable block. Each plate now
+        // claims its screen rectangle, in priority order — systems, then the selected world, then
+        // planets, then moons — and one that would overlap an earlier claim waits until the zoom pulls
+        // them apart. The order is stable (dictionary order), so plates do not flicker between frames.
         foreach (var kv in systemPlates)
         {
             var sys = kv.Key; var p = kv.Value;
             bool show = sys.pivot != null && sys.hideReason == HideReason.None;
             float lift = sys.combinedStar != null ? OrbitSafety.StarRadius(sys.combinedStar) : 2f;
+            // In the galaxy view the star is drawn by its proxy, which grows with height — sit above THAT
+            // rather than inside it (a cluster spreads its suns about one proxy-width further out).
+            if (!systemZoom)
+                lift = Mathf.Max(lift, GalaxyLOD.ProxyStarRadius * (sys.stars != null && sys.stars.Count > 1 ? 2.2f : 1.2f));
             if (show) show = Place(p, sys.pivot.position, lift);
+            if (show) { SetContent(p, sys.name, VisibilityService.Unexplored(sys) ? null : sys.owner); show = Claim(p, sf); }
             p.rt.gameObject.SetActive(show);
-            if (show) SetContent(p, sys.name, VisibilityService.Unexplored(sys) ? null : sys.owner);
         }
 
-        foreach (var kv in bodyPlates)
-        {
-            var b = kv.Key; var p = kv.Value;
-            bool show = systemZoom && b.visualObject != null && b.visualObject.activeInHierarchy;
-            if (show)
+        var selected = PlanetUI.Selected;
+        for (int pass = 0; pass < 3; pass++)
+            foreach (var kv in bodyPlates)
             {
-                var bind = b.visualObject.GetComponent<ConcealBinding>();
-                if (bind != null && bind.Concealed) show = false;
-            }
-            if (show)
-            {
-                var t = b.visualObject.transform;
-                show = Place(p, t.position, Mathf.Max(0.2f, t.lossyScale.x * 0.5f));
-                if (show && b.parentBody != null && b.parentBody.visualObject != null && cam != null)
+                var b = kv.Key; var p = kv.Value;
+                // pass 0: the selected world; pass 1: planets; pass 2: moons.
+                int want = b == selected ? 0 : b.parentBody == null ? 1 : 2;
+                if (want != pass) continue;
+
+                bool show = systemZoom && b.visualObject != null && b.visualObject.activeInHierarchy;
+                if (show)
                 {
-                    Vector3 a = cam.WorldToScreenPoint(t.position);
-                    Vector3 h = cam.WorldToScreenPoint(b.parentBody.visualObject.transform.position);
-                    if (((Vector2)a - (Vector2)h).sqrMagnitude < MoonCrowdPx * MoonCrowdPx) show = false;
+                    var bind = b.visualObject.GetComponent<ConcealBinding>();
+                    if (bind != null && bind.Concealed) show = false;
                 }
+                if (show)
+                {
+                    var t = b.visualObject.transform;
+                    show = Place(p, t.position, Mathf.Max(0.2f, t.lossyScale.x * 0.5f));
+                    if (show && pass == 2 && b.parentBody.visualObject != null && cam != null)
+                    {
+                        Vector3 a = cam.WorldToScreenPoint(t.position);
+                        Vector3 h = cam.WorldToScreenPoint(b.parentBody.visualObject.transform.position);
+                        if (((Vector2)a - (Vector2)h).sqrMagnitude < MoonCrowdPx * MoonCrowdPx) show = false;
+                    }
+                }
+                if (show) { SetContent(p, b.name, b.owner); show = Claim(p, sf); }
+                p.rt.gameObject.SetActive(show);
             }
-            p.rt.gameObject.SetActive(show);
-            if (show) SetContent(p, b.name, b.owner);
+
+        UpdateRings(systemZoom, sf);
+    }
+
+    // ---- Declutter ------------------------------------------------------------------------------------
+
+    readonly List<Rect> placed = new List<Rect>();
+
+    /// Claim this plate's screen rectangle, or report that an earlier (higher-priority) plate has it.
+    bool Claim(Plate p, float sf)
+    {
+        Vector3 at = p.rt.position;                       // bottom-centre (pivot 0.5, 0)
+        float w = p.rt.sizeDelta.x * sf, h = PlateHeight * sf;
+        var r = new Rect(at.x - w * 0.5f - 2f, at.y - 1f, w + 4f, h + 2f);
+        for (int i = 0; i < placed.Count; i++)
+            if (placed[i].Overlaps(r)) return false;
+        placed.Add(r);
+        return true;
+    }
+
+    // ---- Hover and selection rings (2026-12-09) -------------------------------------------------------
+    //
+    // Nothing on the system map answered the cursor: a world gave no sign it was under the pointer until
+    // it was clicked, and a selected world had no mark on it at all beyond its labels. Two screen-space
+    // rings now say both — a faint white one round whatever world or sun a click would pick, and an
+    // accent one, gently breathing, round the selected world (it pops in from a little larger when the
+    // selection changes, so the click visibly lands). Drawn on this canvas, under the plates, with no
+    // raycast targets — they never take a click.
+
+    Image hoverRing, selectRing;
+    CelestialBody ringSelected;
+    float selectPopAt = -10f;
+    float hoverAlpha;
+    Transform lastHover;
+
+    Image MakeRing(string name)
+    {
+        var img = UIFactory.Panel(canvas.transform, name, Color.white);
+        img.sprite = SurfaceMarkerArt.Ring();
+        img.raycastTarget = false;
+        img.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        img.rectTransform.SetAsFirstSibling();   // under every plate
+        img.gameObject.SetActive(false);
+        return img;
+    }
+
+    void UpdateRings(bool systemZoom, float sf)
+    {
+        if (hoverRing == null) hoverRing = MakeRing("HoverRing");
+        if (selectRing == null) selectRing = MakeRing("SelectRing");
+
+        bool planetView = PlanetViewWindow.Instance != null && PlanetViewWindow.Instance.IsOpen;
+        bool live = systemZoom && !planetView && cam != null;
+
+        // ---- selected world ----
+        var sel = PlanetUI.Selected;
+        if (sel != ringSelected) { ringSelected = sel; selectPopAt = Time.unscaledTime; }
+        Transform selT = null;
+        if (live && sel != null && sel.visualObject != null && sel.visualObject.activeInHierarchy)
+        {
+            var bind = sel.visualObject.GetComponent<ConcealBinding>();
+            if (bind == null || !bind.Concealed) selT = sel.visualObject.transform;
         }
+        if (selT != null)
+        {
+            float pop = Mathf.Clamp01((Time.unscaledTime - selectPopAt) / 0.18f);
+            float grow = Mathf.Lerp(1.35f, 1f, 1f - (1f - pop) * (1f - pop));
+            float breathe = 1f + Mathf.Sin(Time.unscaledTime * 3f) * 0.035f;
+            var c = UITheme.Accent;
+            c.a = Mathf.Lerp(0.35f, 0.9f, pop) * (0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 3f));
+            selectRing.color = c;
+            if (!PlaceRing(selectRing, selT, grow * breathe, sf)) selT = null;
+        }
+        if (selectRing.gameObject.activeSelf != (selT != null)) selectRing.gameObject.SetActive(selT != null);
+
+        // ---- hover ----
+        Transform hov = live ? HoveredBody() : null;
+        if (hov != null && hov == selT) hov = null;     // the selection ring already marks it
+        if (hov != lastHover) { lastHover = hov; hoverAlpha = 0f; }
+        bool hovOn = hov != null;
+        if (hovOn)
+        {
+            hoverAlpha = Mathf.MoveTowards(hoverAlpha, 1f, Time.unscaledDeltaTime / 0.08f);
+            hoverRing.color = new Color(1f, 1f, 1f, 0.45f * hoverAlpha);
+            hovOn = PlaceRing(hoverRing, hov, 1f, sf);
+        }
+        if (hoverRing.gameObject.activeSelf != hovOn) hoverRing.gameObject.SetActive(hovOn);
+    }
+
+    /// The world or sun a left click would pick right now, if any — never over a window, and never a
+    /// concealed or fogged world (a ring would point straight at what the fog withholds).
+    Transform HoveredBody()
+    {
+        var es = UnityEngine.EventSystems.EventSystem.current;
+        if (es != null && es.IsPointerOverGameObject()) return null;
+        if (BoxSelectController.Dragging) return null;
+        if (!Physics.Raycast(cam.ScreenPointToRay(Input.mousePosition), out RaycastHit hit, 5000f)) return null;
+
+        var pc = hit.collider.GetComponent<PlanetClick>();
+        if (pc != null && pc.data != null && pc.data.visualObject != null)
+        {
+            var bind = pc.data.visualObject.GetComponent<ConcealBinding>();
+            if (bind != null && bind.Concealed) return null;
+            if (VisibilityService.Unexplored(pc.data)) return null;
+            return pc.data.visualObject.transform;
+        }
+        var si = hit.collider.GetComponent<StarInteraction>();
+        if (si != null) return si.transform;
+        return null;
+    }
+
+    /// Centre a ring on a body's drawn disc, a little outside it. False if it is behind the camera.
+    bool PlaceRing(Image ring, Transform t, float scale, float sf)
+    {
+        Vector3 c = cam.WorldToScreenPoint(t.position);
+        if (c.z <= 0f) return false;
+        float r = Mathf.Max(0.05f, t.lossyScale.x * 0.5f);
+        Vector3 top = cam.WorldToScreenPoint(t.position + cam.transform.up * r);
+        float screenR = Mathf.Abs(top.y - c.y);
+        // A world that already fills the view needs no ring round it — it would only frame the screen.
+        if (screenR > Screen.height * 0.35f) return false;
+        float ringR = Mathf.Max(9f, screenR + Mathf.Max(4f, screenR * 0.18f)) * scale;
+        ring.rectTransform.position = new Vector3(c.x, c.y, 0f);
+        float d = ringR * 2f / sf;
+        ring.rectTransform.sizeDelta = new Vector2(d, d);
+        return true;
     }
 
     /// Put a plate just above a world-space point with the given radius. False if it is behind the
