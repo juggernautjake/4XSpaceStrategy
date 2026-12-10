@@ -28,7 +28,9 @@ public class ResearchWindow : MonoBehaviour
 
     // ---- Tree geometry (content-space pixels at zoom 1) ----
     const float SideWidth = 400f;
-    const float NodeW = 128f, NodeH = 34f;
+    const float IconSize = 56f;          // the tech emblem (TechIcons); its state ring sits round it
+    const float RingSize = IconSize + 18f;
+    const float LabelW = 150f;
     // Arc distance between neighbouring node centres on one ring. Wider than a node so the requirement
     // line under each box has room too.
     const float NodeSpacing = 150f;
@@ -52,6 +54,8 @@ public class ResearchWindow : MonoBehaviour
     string selectedId;
     string lastClickId; float lastClickTime;
 
+    enum NodeState { None, Locked, Reachable, Available, Queued, Researching, Done }
+
     // One technology placed on the tree, and the bits of its node that change without a rebuild.
     class TreeNode
     {
@@ -63,12 +67,59 @@ public class ResearchWindow : MonoBehaviour
         public Vector2 pos;
         public bool done;
         public readonly List<TreeNode> parents = new List<TreeNode>();
-        public Image frame, box, progress;
-        public TMP_Text req;
-        // The lines from its prerequisites (or the centre), lit up while the node is hovered.
-        public readonly List<Image> inLines = new List<Image>();
-        public readonly List<Color> inLineCols = new List<Color>();
+        // The node: a holder (scaled on hover, faded when another chain is hovered) carrying the state
+        // shape, the progress ring + spinner, the selection ring, the emblem, the queue badge and labels.
+        public RectTransform holder;
+        public CanvasGroup group;
+        public Image glow, shape, progress, spinner, select, icon, badge;
+        public TMP_Text badgeText, nameText, req;
+        public NodeState state = NodeState.None;
+        public ResearchOrder order;           // set by RefreshNodes while queued / researching
+        public float scale = 1f, scaleTarget = 1f, alphaTarget = 1f;
+        public bool iconReady;                // false while TechIcons is still drawing its emblem
     }
+
+    // A prerequisite link (src null = from the Starting Tech circle): a thin line, and over it a
+    // streak texture that FLOWS toward the child (material UV offset — no mesh work per frame).
+    class Link
+    {
+        public TreeNode src, dst;
+        public Image line;
+        public RawImage flow;
+        public Color idle, flowCol;
+        public bool flowing;                  // the frontier: prerequisite researched, child not yet
+    }
+    readonly List<Link> links = new List<Link>();
+
+    // Layers rebuilt with the tree, and the per-frame animation state.
+    RectTransform backLayer, orbitLayer, orbitLayer2, glowPulseLayer, glowStillLayer, nodeLayer, fxLayer;
+    CanvasGroup glowPulseGroup, glowStillGroup;
+    RawImage starsFar, starsNear;
+    Image spotlight;
+    Vector2 mouseSmooth, spotPos;
+    static Material flowMat, hotMat, starFarMat, starNearMat;
+    readonly List<TreeNode> scaling = new List<TreeNode>();
+    readonly List<TreeNode> activeNodes = new List<TreeNode>();
+    readonly List<TreeNode> waitingIcons = new List<TreeNode>();
+    readonly HashSet<TreeNode> chain = new HashSet<TreeNode>();
+    readonly HashSet<TreeNode> kids = new HashSet<TreeNode>();
+    bool dimAnimating;
+    // Completion bursts: techs researched since the last tree build while the window was open.
+    readonly HashSet<string> lastDone = new HashSet<string>();
+    bool burstReady;
+    class Burst { public Image ring, flash; public float t0; }
+    readonly List<Burst> bursts = new List<Burst>();
+    // Queue ETAs (seconds of game time = days), simulated from capacity and the project rate 4x/s.
+    readonly Dictionary<string, float> etaById = new Dictionary<string, float>();
+    readonly List<float> simLeft = new List<float>();
+    readonly List<bool> simDone = new List<bool>(), simActive = new List<bool>();
+    // The "Researching:" bar over the tree.
+    class ActiveRow { public GameObject go; public Image icon, fill; public TMP_Text label; public ResearchOrder order; }
+    readonly ActiveRow[] activeRows = new ActiveRow[3];
+    TMP_Text activeIdle;
+    RectTransform activeBar;
+    Vector2 starSize;
+    float glowDim = 1f;
 
     TreeNode hoveredNode;
     // Smooth zoom: the wheel sets a target; Update eases the scale there about the pointer.
@@ -164,6 +215,16 @@ public class ResearchWindow : MonoBehaviour
         var zoom = treeViewport.gameObject.AddComponent<TreeZoom>();
         zoom.onScroll = OnTreeScroll;
 
+        // Ambient: two starfield layers that drift and parallax with the pan (material UV offsets), and a
+        // soft light that follows the pointer. Built under the content, so the tree draws over them.
+        EnsureMaterials();
+        starsFar = StarLayer(treeViewport, "StarsFar", starFarMat, new Color(0.75f, 0.85f, 1f, 0.45f));
+        starsNear = StarLayer(treeViewport, "StarsNear", starNearMat, new Color(1f, 1f, 1f, 0.75f));
+        spotlight = UIFactory.Panel(treeViewport, "Spotlight", new Color(0.45f, 0.65f, 1f, 0.07f));
+        spotlight.sprite = TechIcons.Glow;
+        spotlight.raycastTarget = false;
+        spotlight.rectTransform.sizeDelta = new Vector2(560f, 560f);
+
         treeContent = UIFactory.NewUI(treeViewport, "TreeContent").GetComponent<RectTransform>();
         treeContent.anchorMin = treeContent.anchorMax = new Vector2(0.5f, 0.5f);
         treeContent.pivot = new Vector2(0.5f, 0.5f);
@@ -174,16 +235,19 @@ public class ResearchWindow : MonoBehaviour
         treeScroll.content = treeContent;
 
         // Overlays: siblings AFTER the viewport, so they stay put while the tree moves under them.
+        BuildActiveBar(bg.transform);
+
         var legend = UIFactory.Text(bg.transform,
-            "<color=#9FB4C8>Grey = not researched · coloured = researched · coloured border = can be queued now · " +
-            "<color=#8FD0FF>blue</color> = queued · <color=#4DFF6E>green</color> = being researched</color>",
-            UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.TopLeft);
+            "<color=#9FB4C8>Grey hexagon = locked · dim ring = needs points or capacity · <b>glowing</b> = can queue now · " +
+            "<color=#8FD0FF>blue ring + number</color> = queued · <color=#4DFF6E>filling ring</color> = researching · lit = researched. " +
+            "Emblem: frame = tier, diamonds = level in its line, corner badge = what it builds on.</color>",
+            UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.BottomLeft);
         var lrt = legend.rectTransform;
-        lrt.anchorMin = new Vector2(0, 1); lrt.anchorMax = new Vector2(1, 1); lrt.pivot = new Vector2(0, 1);
-        lrt.sizeDelta = new Vector2(-130f, 34f); lrt.anchoredPosition = new Vector2(8f, -6f);
+        lrt.anchorMin = new Vector2(0, 0); lrt.anchorMax = new Vector2(1, 0); lrt.pivot = new Vector2(0, 0);
+        lrt.sizeDelta = new Vector2(-16f, 34f); lrt.anchoredPosition = new Vector2(8f, 26f);
 
         var hint = UIFactory.Text(bg.transform,
-            "Drag to pan · mouse wheel to zoom · click a technology for details · double-click or right-click to queue or remove it",
+            "Drag to pan · mouse wheel to zoom · hover to trace a technology's line · click for details · double-click or right-click to queue or remove it",
             UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.BottomLeft);
         var hrt = hint.rectTransform;
         hrt.anchorMin = new Vector2(0, 0); hrt.anchorMax = new Vector2(1, 0); hrt.pivot = new Vector2(0, 0);
@@ -228,6 +292,7 @@ public class ResearchWindow : MonoBehaviour
             zoomTarget = -1f;
             hoveredNode = null;
             panelRefreshAt = 0f;
+            burstReady = false;      // techs finished while it was shut don't all burst at once
             loggedUpdateError = false;
             root.GetComponent<RectTransform>().SetAsLastSibling();
         }
@@ -365,7 +430,10 @@ public class ResearchWindow : MonoBehaviour
             }
 
             UpdateQueueRows();
+            UpdateActiveBar();
         }
+
+        Animate();
 
         // Node states (availability, queue, progress, time at income) four times a second: frequent enough
         // to look live, cheap enough that 150 CanQueue checks never show up in a profile.
@@ -594,26 +662,51 @@ public class ResearchWindow : MonoBehaviour
     void RebuildTree()
     {
         hoveredNode = null;
+        scaling.Clear(); activeNodes.Clear(); waitingIcons.Clear(); links.Clear();
+        chain.Clear(); kids.Clear(); bursts.Clear();
+        dimAnimating = false;
+        glowDim = 1f;
         for (int i = treeContent.childCount - 1; i >= 0; i--) Destroy(treeContent.GetChild(i).gameObject);
         LayoutTree();
 
         float size = 2f * (treeRadius + 320f);
         treeContent.sizeDelta = new Vector2(size, size);
 
-        // Layer order = draw order: wedges, then lines, then nodes on top.
-        var backdrop = NewLayer("Backdrop");
+        // Layer order = draw order: wedges, slow orbit dashes, lines, flowing streaks, glows, nodes, bursts.
+        EnsureMaterials();
+        backLayer = NewLayer("Backdrop");
+        orbitLayer = NewLayer("Orbits");
+        orbitLayer2 = NewLayer("OrbitsSlow");
         var lines = NewLayer("Lines");
-        var nodeLayer = NewLayer("Nodes");
+        var flows = NewLayer("Flows");
+        glowStillLayer = NewLayer("GlowStill");
+        glowPulseLayer = NewLayer("GlowPulse");
+        glowStillGroup = glowStillLayer.gameObject.AddComponent<CanvasGroup>();
+        glowPulseGroup = glowPulseLayer.gameObject.AddComponent<CanvasGroup>();
+        glowStillGroup.blocksRaycasts = false; glowStillGroup.interactable = false;
+        glowPulseGroup.blocksRaycasts = false; glowPulseGroup.interactable = false;
+        nodeLayer = NewLayer("Nodes");
+        fxLayer = NewLayer("Fx");
 
-        DrawBackdrop(backdrop);
-        DrawLines(lines);
-        foreach (var n in nodes) BuildNode(nodeLayer, n);
+        DrawBackdrop(backLayer);
+        DrawOrbits();
+        DrawLines(lines, flows);
         BuildStartCircle(nodeLayer);
+        foreach (var n in nodes) BuildNode(n);
+
+        // Completion: a burst on every technology finished since the last build — only while the window
+        // stayed open (so opening it doesn't fire the whole history), and never a flood (Dev grant-all).
+        int fresh = 0;
+        foreach (var n in nodes) if (n.done && !lastDone.Contains(n.tech.id)) fresh++;
+        if (burstReady && fresh > 0 && fresh <= 6)
+            foreach (var n in nodes) if (n.done && !lastDone.Contains(n.tech.id)) SpawnBurst(n);
+        lastDone.Clear();
+        foreach (var n in nodes) if (n.done) lastDone.Add(n.tech.id);
+        burstReady = true;
 
         RefreshNodes();
     }
 
-    // A zero-size layer pinned to the content centre: children position in tree coordinates directly.
     RectTransform NewLayer(string name)
     {
         var rt = UIFactory.NewUI(treeContent, name).GetComponent<RectTransform>();
@@ -703,92 +796,211 @@ public class ResearchWindow : MonoBehaviour
         return img;
     }
 
-    void DrawLines(RectTransform layer)
+    static void EnsureMaterials()
+    {
+        if (flowMat == null) flowMat = NewUiMat("TechTreeFlow");
+        if (hotMat == null) hotMat = NewUiMat("TechTreeFlowHot");
+        if (starFarMat == null) starFarMat = NewUiMat("TechTreeStarsFar");
+        if (starNearMat == null) starNearMat = NewUiMat("TechTreeStarsNear");
+    }
+
+    // A private copy of the default UI material, so its texture OFFSET can be animated (UI/Default applies
+    // _MainTex_ST) without touching any other graphic and without rebuilding a single mesh.
+    static Material NewUiMat(string name)
+    {
+        var m = new Material(Graphic.defaultGraphicMaterial);
+        m.name = name;
+        return m;
+    }
+
+    static RawImage StarLayer(RectTransform parent, string name, Material mat, Color col)
+    {
+        var go = UIFactory.NewUI(parent, name);
+        if (go.GetComponent<CanvasRenderer>() == null) go.AddComponent<CanvasRenderer>();
+        var ri = go.AddComponent<RawImage>();
+        ri.texture = TechIcons.StarTexture;
+        ri.material = mat;
+        ri.color = col;
+        ri.raycastTarget = false;
+        UIFactory.Stretch(ri.rectTransform);
+        return ri;
+    }
+
+    static Image Img(Transform parent, string name, Sprite sp, Color col, float size)
+    {
+        var img = UIFactory.Panel(parent, name, col);
+        img.sprite = sp;
+        img.raycastTarget = false;
+        img.rectTransform.sizeDelta = new Vector2(size, size);
+        return img;
+    }
+
+    // Slow dashed orbits between the depth rings and a ticked ring round the centre, on two layers that
+    // turn in opposite directions (transform rotation only) and parallax against the pointer.
+    void DrawOrbits()
+    {
+        float outer = treeRadius + 160f;
+        var g = RadialSectors.Create(orbitLayer, "Dashes");
+        g.raycastTarget = false;
+        g.rectTransform.sizeDelta = new Vector2(outer * 2f, outer * 2f);
+        var dashCol = new Color(0.7f, 0.85f, 1f, 0.06f);
+        for (int r = 0; r < ringRadii.Count; r++)
+        {
+            float rad = ringRadii[r] + RingGap * 0.5f;
+            float step = Mathf.Clamp(2400f / rad, 3f, 12f);
+            float off = r * 7f;
+            for (float a = 0f; a < 359.9f; a += step)
+                g.sectors.Add(new RadialSectors.Sector
+                { fromDeg = a + off, toDeg = a + off + step * 0.35f, inner = rad - 1.5f, outer = rad + 1.5f, color = dashCol });
+        }
+        for (float ca = 0f; ca < 359.9f; ca += 10f)
+            g.sectors.Add(new RadialSectors.Sector
+            { fromDeg = ca, toDeg = ca + 4f, inner = CenterRadius + 8f, outer = CenterRadius + 13f, color = new Color(1f, 1f, 1f, 0.18f) });
+        g.SetVerticesDirty();
+
+        var g2 = RadialSectors.Create(orbitLayer2, "Arcs");
+        g2.raycastTarget = false;
+        g2.rectTransform.sizeDelta = new Vector2(outer * 2f, outer * 2f);
+        for (int r = 0; r < ringRadii.Count; r++)
+        {
+            float rad = ringRadii[r] - RingGap * 0.32f;
+            if (rad < CenterRadius + 30f) continue;
+            for (int k = 0; k < 3; k++)
+            {
+                float a0 = k * 120f + r * 37f;
+                g2.sectors.Add(new RadialSectors.Sector
+                { fromDeg = a0, toDeg = a0 + 70f, inner = rad - 1f, outer = rad + 1f, color = new Color(1f, 1f, 1f, 0.045f) });
+            }
+        }
+        g2.SetVerticesDirty();
+    }
+
+    void DrawLines(RectTransform layer, RectTransform flowLayer)
     {
         foreach (var n in nodes)
         {
             var pc = PoolColor(n.tech.Pool);
             bool done = TechManager.IsResearched(n.tech.id);
-            n.inLines.Clear(); n.inLineCols.Clear();
             if (n.parents.Count == 0)
             {
-                var rootCol = done ? Fade(pc, 0.6f) : LineIdle;
-                n.inLines.Add(Line(layer, n.pos.normalized * CenterRadius, n.pos, 2f, rootCol));
-                n.inLineCols.Add(rootCol);
+                AddLink(layer, flowLayer, null, n, n.pos.normalized * (CenterRadius + 14f), true, done, pc);
                 continue;
             }
             foreach (var p in n.parents)
-            {
-                bool lit = TechManager.IsResearched(p.tech.id);
-                var lineCol = done ? Fade(pc, 0.7f) : lit ? Fade(pc, 0.35f) : LineIdle;
-                n.inLines.Add(Line(layer, p.pos, n.pos, 2f, lineCol));
-                n.inLineCols.Add(lineCol);
-            }
+                AddLink(layer, flowLayer, p, n, p.pos, TechManager.IsResearched(p.tech.id), done, pc);
         }
     }
 
-    void BuildNode(RectTransform layer, TreeNode n)
+    void AddLink(RectTransform layer, RectTransform flowLayer, TreeNode src, TreeNode dst, Vector2 start,
+                 bool srcDone, bool dstDone, Color pc)
+    {
+        var idle = dstDone ? Fade(pc, 0.7f) : srcDone ? Fade(pc, 0.35f) : LineIdle;
+        var lk = new Link { src = src, dst = dst, idle = idle, flowing = srcDone && !dstDone };
+        lk.line = Line(layer, start, dst.pos, 2f, idle);
+        lk.flowCol = Fade(Color.Lerp(pc, Color.white, 0.3f), 0.85f);
+        lk.flow = FlowLine(flowLayer, start, dst.pos, flowMat, lk.flowCol);
+        lk.flow.enabled = lk.flowing;
+        links.Add(lk);
+    }
+
+    // A streak strip along a link: the texture repeats every ~110px and its UV offset (shared material)
+    // moves it from the prerequisite toward the child.
+    static RawImage FlowLine(RectTransform layer, Vector2 a, Vector2 b, Material mat, Color col)
+    {
+        var go = UIFactory.NewUI(layer, "Flow");
+        if (go.GetComponent<CanvasRenderer>() == null) go.AddComponent<CanvasRenderer>();
+        var ri = go.AddComponent<RawImage>();
+        ri.texture = TechIcons.FlowTexture;
+        ri.material = mat;
+        ri.color = col;
+        ri.raycastTarget = false;
+        var rt = ri.rectTransform;
+        var d = b - a;
+        float len = d.magnitude;
+        rt.pivot = new Vector2(0f, 0.5f);
+        rt.anchoredPosition = a;
+        rt.sizeDelta = new Vector2(len, 9f);
+        rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+        ri.uvRect = new Rect(0f, 0f, Mathf.Max(0.2f, len / 110f), 1f);
+        return ri;
+    }
+
+    void BuildNode(TreeNode n)
     {
         var t = n.tech;
         n.done = TechManager.IsResearched(t.id);
         var pc = PoolColor(t.Pool);
 
-        // Border, drawn behind the box; RefreshNodes colours/hides it (available / queued / active / selected).
-        n.frame = UIFactory.Panel(layer, "Frame", Color.white);
-        n.frame.raycastTarget = false;
-        var frt = n.frame.rectTransform;
-        frt.sizeDelta = new Vector2(NodeW + 6f, NodeH + 6f);
-        frt.anchoredPosition = n.pos;
-        n.frame.enabled = false;
+        // The glow lives in a glow layer (pulsing or still), not in the node, so one CanvasGroup alpha
+        // animates every pulsing glow at once.
+        n.glow = Img(glowStillLayer, "Glow", TechIcons.Glow, Fade(pc, 0f), 132f);
+        n.glow.rectTransform.anchoredPosition = n.pos;
+        n.glow.enabled = false;
 
-        // Grey until researched; researched techs take their wedge colour.
-        var fill = n.done ? new Color(pc.r * 0.45f, pc.g * 0.45f, pc.b * 0.45f, 1f) : NodeGrey;
-        n.box = UIFactory.Panel(layer, "Tech_" + t.id, fill);
-        var brt = n.box.rectTransform;
-        brt.sizeDelta = new Vector2(NodeW, NodeH);
-        brt.anchoredPosition = n.pos;
-        var btn = n.box.gameObject.AddComponent<UnityEngine.UI.Button>();
-        btn.targetGraphic = n.box;
+        var h = UIFactory.NewUI(nodeLayer, "Tech_" + t.id).GetComponent<RectTransform>();
+        h.sizeDelta = new Vector2(RingSize, RingSize);
+        h.anchoredPosition = n.pos;
+        n.holder = h;
+        n.group = h.gameObject.AddComponent<CanvasGroup>();
+
+        n.shape = Img(h, "Shape", TechIcons.HexRing, Color.white, RingSize);
+        n.progress = Img(h, "Progress", TechIcons.Ring, UITheme.Good, RingSize);
+        n.progress.type = Image.Type.Filled;
+        n.progress.fillMethod = Image.FillMethod.Radial360;
+        n.progress.fillOrigin = (int)Image.Origin360.Top;
+        n.progress.fillClockwise = true;
+        n.progress.fillAmount = 0f;
+        n.progress.enabled = false;
+        n.spinner = Img(h, "Spinner", TechIcons.Spinner, Color.white, RingSize + 6f);
+        n.spinner.enabled = false;
+        n.select = Img(h, "Selected", TechIcons.Ring, new Color(1f, 1f, 1f, 0.85f), RingSize + 12f);
+        n.select.enabled = false;
+
+        var sp = TechIcons.Get(t);
+        n.iconReady = sp != null;
+        n.icon = Img(h, "Icon", n.iconReady ? sp : TechIcons.Disc, n.iconReady ? Color.white : IconWaiting, IconSize);
+        if (!n.iconReady) waitingIcons.Add(n);
+        n.icon.raycastTarget = true;
+        var btn = n.icon.gameObject.AddComponent<UnityEngine.UI.Button>();
+        btn.targetGraphic = n.icon;
         btn.transition = Selectable.Transition.None;
         btn.navigation = new Navigation { mode = Navigation.Mode.None };
         string id = t.id;
         btn.onClick.AddListener(() => OnNodeClicked(id));
-        UIFactory.Tooltip(n.box.gameObject, NodeTooltip(t));
-        var hov = n.box.gameObject.AddComponent<TreeNodeHover>();
+        var tip = n.icon.gameObject.AddComponent<LiveHoverTip>();
+        var tipTech = t;
+        tip.text = () => NodeTooltip(tipTech);
+        var hov = n.icon.gameObject.AddComponent<TreeNodeHover>();
         var node = n;
         hov.onEnter = () => SetHovered(node, true);
         hov.onExit = () => SetHovered(node, false);
         hov.onRightClick = () => { ToggleQueue(id); Select(id); };
 
-        // A pool stripe on the left, so even a grey node says who pays for it.
-        var stripe = UIFactory.Panel(n.box.transform, "Pool", n.done ? pc : Fade(pc, 0.55f));
-        stripe.raycastTarget = false;
-        var srt = stripe.rectTransform;
-        srt.anchorMin = new Vector2(0, 0); srt.anchorMax = new Vector2(0, 1); srt.pivot = new Vector2(0, 0.5f);
-        srt.sizeDelta = new Vector2(3f, 0f); srt.anchoredPosition = Vector2.zero;
+        // Queue position badge (top-right).
+        n.badge = Img(h, "Badge", TechIcons.Disc, UITheme.Accent, 22f);
+        n.badge.rectTransform.anchoredPosition = new Vector2(IconSize * 0.44f, IconSize * 0.44f);
+        n.badgeText = UIFactory.Text(n.badge.transform, "", 12, new Color(0.03f, 0.06f, 0.1f, 1f), TextAlignmentOptions.Center);
+        n.badgeText.fontStyle = FontStyles.Bold;
+        UIFactory.Stretch(n.badgeText.rectTransform);
+        n.badge.gameObject.SetActive(false);
 
-        var name = UIFactory.Text(n.box.transform, t.name, 11, n.done ? Color.white : NodeGreyText, TextAlignmentOptions.Center);
-        name.enableAutoSizing = true; name.fontSizeMin = 8; name.fontSizeMax = 11;
-        name.overflowMode = TextOverflowModes.Ellipsis;
-        if (n.done) name.fontStyle = FontStyles.Bold;
-        UIFactory.Stretch(name.rectTransform, 6, 3, 2, 4);
+        n.nameText = UIFactory.Text(h, t.name, 11, NodeGreyText, TextAlignmentOptions.Top);
+        n.nameText.enableAutoSizing = true; n.nameText.fontSizeMin = 8; n.nameText.fontSizeMax = 11;
+        n.nameText.overflowMode = TextOverflowModes.Ellipsis;
+        var nrt = n.nameText.rectTransform;
+        nrt.sizeDelta = new Vector2(LabelW, 28f);
+        nrt.anchoredPosition = new Vector2(0f, -(RingSize * 0.5f + 15f));
 
-        n.progress = UIFactory.Panel(n.box.transform, "Progress", UITheme.Good);
-        n.progress.raycastTarget = false;
-        var prt = n.progress.rectTransform;
-        prt.pivot = Vector2.zero;
-        prt.anchorMin = Vector2.zero; prt.anchorMax = new Vector2(0f, 0f);
-        prt.offsetMin = Vector2.zero; prt.offsetMax = new Vector2(0f, 3f);
-        n.progress.enabled = false;
-
-        // The requirement line under the box: cost, pool and time at current income (RefreshNodes).
-        n.req = UIFactory.Text(layer, "", 10, UITheme.SubText, TextAlignmentOptions.Center);
+        // Cost + research time (or progress / queue ETA), refreshed in place by RefreshNodes.
+        n.req = UIFactory.Text(h, "", 10, UITheme.SubText, TextAlignmentOptions.Center);
         n.req.textWrappingMode = TextWrappingModes.NoWrap;
         n.req.overflowMode = TextOverflowModes.Overflow;
         var qrt = n.req.rectTransform;
-        qrt.sizeDelta = new Vector2(NodeW + 16f, 14f);
-        qrt.anchoredPosition = n.pos + new Vector2(0f, -(NodeH * 0.5f + 8f));
+        qrt.sizeDelta = new Vector2(LabelW + 30f, 14f);
+        qrt.anchoredPosition = new Vector2(0f, -(RingSize * 0.5f + 36f));
     }
+
+    static readonly Color IconWaiting = new Color(0.10f, 0.12f, 0.17f, 1f);
 
     void BuildStartCircle(RectTransform layer)
     {
@@ -805,59 +1017,204 @@ public class ResearchWindow : MonoBehaviour
         t.rectTransform.sizeDelta = new Vector2(CenterRadius * 2f - 12f, 60f);
     }
 
-    static string NodeTooltip(Tech t)
+    // The node's hover tip — LIVE (LiveHoverTip re-asks twice a second): cost, research time, where it
+    // stands, what it needs (met / unmet), what it unlocks and what it leads to.
+    string NodeTooltip(Tech t)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append($"<b>{t.name}</b>  {GameHUD.PoolTag(t.Pool)} <color=#9FB4C8>T{t.tier} · {t.cost} RP · {t.CapacityCost} capacity</color>");
+        bool done = TechManager.IsResearched(t.id);
+        sb.Append("<b>").Append(t.name).Append("</b>  ").Append(GameHUD.PoolTag(t.Pool))
+          .Append(" <color=#9FB4C8>Tier ").Append(t.tier).Append(" · ").Append(BranchName(t.branch)).Append("</color>");
         if (!string.IsNullOrEmpty(t.desc)) sb.Append('\n').Append(t.desc);
+
+        var order = done ? null : TechManager.Find(t.id);
+        if (done) sb.Append("\n<color=#4DFF6E><b>Researched</b></color>");
+        else if (order != null)
+        {
+            bool known = etaById.TryGetValue(t.id, out float eta);
+            int pos = TechManager.QueuePosition(t.id) + 1;
+            if (order.Active)
+                sb.Append("\n<color=#4DFF6E><b>Researching</b> ").Append(Mathf.FloorToInt(order.Progress01 * 100f)).Append("%</color>")
+                  .Append(known ? " — <b>" + DaysText(eta) + "</b> left" : "");
+            else
+                sb.Append("\n<color=#8FD0FF><b>Queued #").Append(pos).Append("</b></color>")
+                  .Append(order.state == ResearchState.Paused ? " — paused"
+                        : known ? " — done in ~<b>" + DaysText(eta) + "</b> (after what is ahead of it)" : " — waiting for capacity or a prerequisite");
+            sb.Append("\n<color=#9FB4C8>Paid in full when queued · ").Append(t.CapacityCost).Append(" capacity while studied</color>");
+        }
+        else
+        {
+            int price = TechManager.PriceOf(t);
+            int have = ResearchManager.PoolPoints(t.Pool);
+            sb.Append("\n<color=#9FB4C8>Cost</color> ").Append(ResourceIcons.Tag(ResourceIcons.Of(t.Pool)))
+              .Append("<b>").Append(price).Append("</b> <color=#9FB4C8>(have ").Append(have).Append(")</color>");
+            if (have < price)
+                sb.Append(" — <color=#FF6659>short ").Append(price - have).Append("</color>, ")
+                  .Append(TimeAtIncome(t.Pool, price - have)).Append(" to earn");
+            sb.Append("\n<color=#9FB4C8>Research time</color> <b>").Append(DaysText(ResearchSeconds(t)))
+              .Append("</b> once started · ").Append(t.CapacityCost).Append(" of ").Append(TechManager.TotalCapacity).Append(" capacity");
+            if (TechManager.CanQueue(t, out string why)) sb.Append("\n<color=#4DFF6E>Double-click or right-click to queue it</color>");
+            else sb.Append("\n<color=#FFBF4D>Not yet: ").Append(why).Append("</color>");
+        }
+
+        if (!done && t.prereqs.Length > 0)
+        {
+            sb.Append("\n<color=#9FB4C8>Requires:</color> ");
+            for (int i = 0; i < t.prereqs.Length; i++)
+            {
+                var pt = TechDatabase.Get(t.prereqs[i]);
+                string pname = pt != null && TechManager.IsVisible(pt) ? pt.name : "an undiscovered technology";
+                bool met = TechManager.IsResearched(t.prereqs[i]);
+                bool queued = !met && TechManager.IsQueued(t.prereqs[i]);
+                if (i > 0) sb.Append(", ");
+                sb.Append(met ? "<color=#4DFF6E>" : queued ? "<color=#8FD0FF>" : "<color=#FF6659>").Append(pname)
+                  .Append(queued ? " (queued)" : "").Append("</color>");
+            }
+        }
+        if (!done && t.minEmpireLevel > 1)
+            sb.Append("\n<color=#").Append(EmpireTech.Level >= t.minEmpireLevel ? "4DFF6E" : "FF6659").Append(">Empire Tech Level ")
+              .Append(t.minEmpireLevel).Append("</color>");
+        if (!string.IsNullOrEmpty(t.unlockNote)) sb.Append("\n<color=#C9A94D>Unlocks:</color> ").Append(t.unlockNote);
         string eff = EffectSummary(t);
-        if (!string.IsNullOrEmpty(eff)) sb.Append("\n<color=#8FD0FF>").Append(eff).Append("</color>");
-        if (!string.IsNullOrEmpty(t.unlockNote)) sb.Append("\n<color=#C9A94D>").Append(t.unlockNote).Append("</color>");
+        if (!string.IsNullOrEmpty(eff)) sb.Append("\n<color=#8FD0FF>Effects:</color> ").Append(eff);
+        int leads = 0;
+        foreach (var o in TechDatabase.All)
+        {
+            if (!TechManager.IsVisible(o) || System.Array.IndexOf(o.prereqs, t.id) < 0) continue;
+            sb.Append(leads == 0 ? "\n<color=#9FB4C8>Leads to:</color> " : ", ").Append(o.name);
+            leads++;
+        }
         return sb.ToString();
     }
 
-    // Per-node live state: border, progress, and the requirement line. Never creates or destroys anything.
+    // Per-node live state: shape, glow, progress, queue badge and the requirement line. Never creates or
+    // destroys anything; colours and sprites are only touched when the state actually changes.
     void RefreshNodes()
     {
+        ComputeEtas();
+        activeNodes.Clear();
         foreach (var n in nodes)
         {
-            if (n.box == null) continue;
+            if (n.holder == null) continue;
             var t = n.tech;
             var order = n.done ? null : TechManager.Find(t.id);
-            bool selected = t.id == selectedId;
-            bool can = !n.done && order == null && TechManager.CanQueue(t, out _);
+            n.order = order;
+            NodeState st;
+            if (n.done) st = NodeState.Done;
+            else if (order != null && order.Active) st = NodeState.Researching;
+            else if (order != null) st = NodeState.Queued;
+            else if (TechManager.CanQueue(t, out _)) st = NodeState.Available;
+            else if (PrereqsInReach(t)) st = NodeState.Reachable;
+            else st = NodeState.Locked;
+            if (st != n.state) ApplyState(n, st);
+            if (st == NodeState.Researching) activeNodes.Add(n);
 
-            bool show = true;
-            Color frame;
-            if (selected) frame = Color.white;
-            else if (order != null && order.Active) frame = UITheme.Good;
-            else if (order != null) frame = UITheme.Accent;
-            else if (can) frame = PoolColor(t.Pool);
-            else { frame = Color.clear; show = false; }
-            bool hot = n == hoveredNode;
-            if (hot && !show) { frame = new Color(1f, 1f, 1f, 0.45f); show = true; }
-            n.frame.enabled = show;
-            n.frame.color = frame;
-            float pad = selected ? 10f : hot ? 8f : 6f;
-            n.frame.rectTransform.sizeDelta = new Vector2(NodeW + pad, NodeH + pad);
-
-            n.progress.enabled = order != null;
-            if (order != null) n.progress.rectTransform.anchorMax = new Vector2(order.Progress01, 0f);
-
-            n.req.text = n.done ? "" : RequirementLine(t, order);
+            bool sel = t.id == selectedId;
+            if (n.select.enabled != sel) n.select.enabled = sel;
+            if (order != null)
+            {
+                n.progress.fillAmount = order.Progress01;
+                if (st == NodeState.Queued)
+                {
+                    string bt = (TechManager.QueuePosition(t.id) + 1).ToString();
+                    if (n.badgeText.text != bt) n.badgeText.text = bt;
+                }
+            }
+            string rq = n.done ? "" : RequirementLine(t, order);
+            if (n.req.text != rq) n.req.text = rq;
         }
     }
 
-    static string RequirementLine(Tech t, ResearchOrder order)
+    static bool PrereqsInReach(Tech t)
+    {
+        foreach (var p in t.prereqs)
+            if (!TechManager.IsResearched(p) && !TechManager.IsQueued(p)) return false;
+        return true;
+    }
+
+    static Color IconTint(NodeState st)
+    {
+        switch (st)
+        {
+            case NodeState.Locked: return new Color(0.40f, 0.42f, 0.48f, 1f);
+            case NodeState.Reachable: return new Color(0.74f, 0.76f, 0.82f, 1f);
+            default: return Color.white;
+        }
+    }
+
+    void ApplyState(TreeNode n, NodeState st)
+    {
+        n.state = st;
+        var pc = PoolColor(n.tech.Pool);
+
+        bool glowOn = st == NodeState.Available || st == NodeState.Researching || st == NodeState.Done || st == NodeState.Queued;
+        bool pulse = st == NodeState.Available || st == NodeState.Researching;
+        n.glow.enabled = glowOn;
+        if (glowOn)
+        {
+            var layer = pulse ? glowPulseLayer : glowStillLayer;
+            if (layer != null && n.glow.transform.parent != layer) n.glow.rectTransform.SetParent(layer, false);
+            float ga = st == NodeState.Done ? 0.30f : st == NodeState.Queued ? 0.25f : 0.6f;
+            n.glow.color = Fade(st == NodeState.Queued ? UITheme.Accent : pc, ga);
+        }
+
+        n.shape.sprite = st == NodeState.Locked ? TechIcons.HexRing : TechIcons.Ring;
+        Color shapeCol, nameCol;
+        switch (st)
+        {
+            case NodeState.Locked: shapeCol = new Color(0.55f, 0.60f, 0.68f, 0.35f); nameCol = Fade(NodeGreyText, 0.75f); break;
+            case NodeState.Reachable: shapeCol = Fade(pc, 0.4f); nameCol = NodeGreyText; break;
+            case NodeState.Available: shapeCol = Color.Lerp(pc, Color.white, 0.2f); nameCol = Color.white; break;
+            case NodeState.Queued: shapeCol = Fade(UITheme.Accent, 0.9f); nameCol = new Color(0.75f, 0.88f, 1f, 1f); break;
+            case NodeState.Researching: shapeCol = Fade(pc, 0.25f); nameCol = UITheme.Good; break;
+            default: shapeCol = Fade(pc, 0.85f); nameCol = Color.white; break;
+        }
+        n.shape.color = shapeCol;
+        n.nameText.color = nameCol;
+        n.nameText.fontStyle = st == NodeState.Done ? FontStyles.Bold : FontStyles.Normal;
+
+        n.progress.enabled = st == NodeState.Researching || st == NodeState.Queued;
+        n.progress.color = st == NodeState.Researching ? Color.Lerp(UITheme.Good, pc, 0.25f) : Fade(UITheme.Accent, 0.8f);
+        n.spinner.enabled = st == NodeState.Researching;
+        n.spinner.color = Fade(Color.Lerp(pc, Color.white, 0.5f), 0.9f);
+        n.badge.gameObject.SetActive(st == NodeState.Queued);
+        n.icon.color = n.iconReady ? IconTint(st) : IconWaiting;
+    }
+
+    string RequirementLine(Tech t, ResearchOrder order)
     {
         if (order != null)
         {
-            string pct = $"{order.Progress01 * 100f:0}%";
-            return order.Active ? $"<color=#4DFF6E>Researching · {pct}</color>"
-                                : $"<color=#8FD0FF>Queued #{TechManager.QueuePosition(t.id) + 1} · {pct}</color>";
+            bool known = etaById.TryGetValue(t.id, out float eta);
+            int pct = Mathf.FloorToInt(order.Progress01 * 100f);
+            if (order.Active)
+                return known ? $"<color=#4DFF6E>{pct}% · {DaysText(eta)} left</color>" : $"<color=#4DFF6E>{pct}%</color>";
+            int pos = TechManager.QueuePosition(t.id) + 1;
+            if (order.state == ResearchState.Paused) return $"<color=#FFBF4D>#{pos} · paused at {pct}%</color>";
+            return known ? $"<color=#8FD0FF>#{pos} · done in ~{DaysText(eta)}</color>" : $"<color=#8FD0FF>#{pos} · waiting</color>";
         }
         int price = TechManager.PriceOf(t);
-        return $"{ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}<color=#{GameHUD.PoolHex(t.Pool)}>{price}</color> · {TimeAtIncome(t.Pool, price)}";
+        bool afford = ResearchManager.PoolPoints(t.Pool) >= price;
+        return $"{ResourceIcons.Tag(ResourceIcons.Of(t.Pool))}<color=#{(afford ? GameHUD.PoolHex(t.Pool) : "FF6659")}>{price}</color>" +
+               $" <color=#9FB4C8>· {DaysText(ResearchSeconds(t))}</color>";
+    }
+
+    /// Seconds (= days) a technology takes once its project is running: what's left after insight,
+    /// at the per-project research rate (TechManager.ProjectRate).
+    static float ResearchSeconds(Tech t)
+    {
+        float left = t.cost * (1f - TechManager.InsightOf(t.id));
+        return left / Mathf.Max(0.0001f, TechManager.ProjectRate);
+    }
+
+    /// "4.2 days" under ten days, "38 days" under two months, then GameCalendar's coarser wording.
+    static string DaysText(float seconds)
+    {
+        float d = GameCalendar.DaysFromSeconds(seconds);
+        if (d <= 0.05f) return "moments";
+        if (d < 10f) return d.ToString("0.0") + " days";
+        if (d < 60f) return Mathf.RoundToInt(d) + " days";
+        return GameCalendar.Duration(seconds);
     }
 
     // How long the pool's CURRENT income takes to earn the price. One second of game time is one day, so
@@ -868,6 +1225,308 @@ public class ResearchWindow : MonoBehaviour
         float inc = ResearchManager.IncomePerSecond(pool);
         if (inc <= 0.0001f) return "no income";
         return "~" + GameCalendar.Duration(price / inc);
+    }
+
+    // When will each queued project finish? Replays TechManager.Schedule forward in time: walk the queue in
+    // order handing out capacity (the first that doesn't fit blocks those behind it; paused, impossible and
+    // prerequisite-waiting ones are skipped), advance to the next completion at ProjectRate, repeat.
+    // Results in etaById (seconds from now); projects that never start under these rules are absent.
+    void ComputeEtas()
+    {
+        etaById.Clear();
+        var q = TechManager.Queue;
+        simLeft.Clear(); simDone.Clear(); simActive.Clear();
+        for (int i = 0; i < q.Count; i++)
+        {
+            var qd = q[i].Def;
+            simLeft.Add(qd != null ? Mathf.Max(0f, qd.cost - q[i].progress) : 0f);
+            simDone.Add(false);
+            simActive.Add(false);
+        }
+        float rate = TechManager.ProjectRate;
+        if (rate <= 0f || q.Count == 0) return;
+        int total = TechManager.TotalCapacity;
+        float time = 0f;
+        for (int guard = 0; guard <= q.Count; guard++)
+        {
+            int free = total;
+            bool blocked = false;
+            float stepT = float.MaxValue;
+            int running = 0;
+            for (int i = 0; i < q.Count; i++)
+            {
+                simActive[i] = false;
+                if (simDone[i]) continue;
+                var o = q[i];
+                var def = o.Def;
+                if (def == null || o.paused || TechManager.Paused) continue;
+                if (!SimPrereqsMet(def)) continue;
+                int cap = def.CapacityCost;
+                if (cap > total || blocked) continue;
+                if (cap <= free)
+                {
+                    simActive[i] = true; free -= cap; running++;
+                    stepT = Mathf.Min(stepT, simLeft[i] / rate);
+                }
+                else blocked = true;
+            }
+            if (running == 0) break;
+            time += stepT;
+            for (int i = 0; i < q.Count; i++)
+            {
+                if (!simActive[i]) continue;
+                simLeft[i] -= rate * stepT;
+                if (simLeft[i] <= 0.001f) { simDone[i] = true; etaById[q[i].id] = time; }
+            }
+        }
+    }
+
+    bool SimPrereqsMet(Tech t)
+    {
+        foreach (var p in t.prereqs)
+        {
+            if (TechManager.IsResearched(p)) continue;
+            int idx = TechManager.QueuePosition(p);
+            if (idx >= 0 && idx < simDone.Count && simDone[idx]) continue;
+            return false;
+        }
+        return true;
+    }
+
+    // =====================================================================================================
+    // ANIMATION — once per frame, bounded: shared material clocks (link flow, starfield), two layer
+    // rotations, pointer parallax/spotlight, the pulsing-glow layer's alpha, spinners + progress on the
+    // techs being researched, hover scale on at most a few nodes, a short dim fade after a hover change,
+    // completion bursts, and the lazily drawn icons arriving. Nothing here allocates.
+    // =====================================================================================================
+    void Animate()
+    {
+        if (treeViewport == null || treeContent == null) return;
+        float now = Time.unscaledTime, dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+
+        // Also pump when only the "Researching:" bar is waiting on an emblem (TechIcons.Get there queues one
+        // that no tree node may be waiting for, e.g. a tech off the visible tree) — else it'd stay a plain disc.
+        if (waitingIcons.Count > 0 || TechIcons.HasPending)
+        {
+            TechIcons.Pump(3f);
+            for (int i = waitingIcons.Count - 1; i >= 0; i--)
+            {
+                var wn = waitingIcons[i];
+                if (wn.icon == null) { waitingIcons.RemoveAt(i); continue; }
+                var wsp = TechIcons.Get(wn.tech);
+                if (wsp == null) continue;
+                wn.icon.sprite = wsp;
+                wn.iconReady = true;
+                wn.icon.color = IconTint(wn.state);
+                waitingIcons.RemoveAt(i);
+            }
+        }
+
+        if (flowMat != null) flowMat.mainTextureOffset = new Vector2(-Mathf.Repeat(now * 0.55f, 1f), 0f);
+        if (hotMat != null) hotMat.mainTextureOffset = new Vector2(-Mathf.Repeat(now * 1.6f, 1f), 0f);
+        var pan = treeContent.anchoredPosition;
+        if (starFarMat != null)
+            starFarMat.mainTextureOffset = new Vector2(Mathf.Repeat(now * 0.004f - pan.x * 0.08f / 512f, 1f), Mathf.Repeat(-pan.y * 0.08f / 512f, 1f));
+        if (starNearMat != null)
+            starNearMat.mainTextureOffset = new Vector2(Mathf.Repeat(now * 0.008f - pan.x * 0.25f / 256f, 1f), Mathf.Repeat(-pan.y * 0.25f / 256f, 1f));
+
+        var vr = treeViewport.rect;
+        if (starsNear != null && starsFar != null && (Mathf.Abs(vr.width - starSize.x) > 1f || Mathf.Abs(vr.height - starSize.y) > 1f))
+        {
+            starSize = new Vector2(vr.width, vr.height);
+            starsNear.uvRect = new Rect(0f, 0f, vr.width / 256f, vr.height / 256f);
+            starsFar.uvRect = new Rect(0f, 0f, vr.width / 512f, vr.height / 512f);
+        }
+
+        bool inside = RectTransformUtility.ScreenPointToLocalPointInRectangle(treeViewport, Input.mousePosition, null, out Vector2 mouseLocal)
+                      && vr.Contains(mouseLocal);
+        Vector2 target = Vector2.zero;
+        if (inside)
+            target = new Vector2(Mathf.Clamp(mouseLocal.x / Mathf.Max(1f, vr.width * 0.5f), -1f, 1f),
+                                 Mathf.Clamp(mouseLocal.y / Mathf.Max(1f, vr.height * 0.5f), -1f, 1f));
+        mouseSmooth = Vector2.Lerp(mouseSmooth, target, 1f - Mathf.Exp(-4f * dt));
+        if (backLayer != null) backLayer.anchoredPosition = mouseSmooth * -10f;
+        if (orbitLayer != null)
+        {
+            orbitLayer.anchoredPosition = mouseSmooth * -18f;
+            orbitLayer.localRotation = Quaternion.Euler(0f, 0f, Mathf.Repeat(now * 1.5f, 360f));
+        }
+        if (orbitLayer2 != null)
+        {
+            orbitLayer2.anchoredPosition = mouseSmooth * -26f;
+            orbitLayer2.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Repeat(now * 0.9f, 360f));
+        }
+        if (spotlight != null)
+        {
+            spotPos = Vector2.Lerp(spotPos, inside ? mouseLocal : Vector2.zero, 1f - Mathf.Exp(-10f * dt));
+            spotlight.rectTransform.anchoredPosition = spotPos;
+            float sa = inside ? 0.07f : 0.03f;
+            float ca = spotlight.color.a;
+            if (Mathf.Abs(ca - sa) > 0.002f) spotlight.color = Fade(spotlight.color, Mathf.MoveTowards(ca, sa, dt * 0.2f));
+        }
+
+        glowDim = Mathf.MoveTowards(glowDim, hoveredNode != null ? 0.45f : 1f, dt * 4f);
+        if (glowPulseGroup != null) glowPulseGroup.alpha = (0.55f + 0.45f * Mathf.Sin(now * 2.6f)) * glowDim;
+        if (glowStillGroup != null) glowStillGroup.alpha = glowDim;
+
+        for (int i = 0; i < activeNodes.Count; i++)
+        {
+            var an = activeNodes[i];
+            if (an.spinner == null) continue;
+            an.spinner.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Repeat(now * 160f, 360f));
+            if (an.order != null) an.progress.fillAmount = an.order.Progress01;
+        }
+        for (int i = 0; i < activeRows.Length; i++)
+        {
+            var ar = activeRows[i];
+            if (ar == null || ar.order == null || !ar.go.activeSelf) continue;
+            ar.fill.rectTransform.anchorMax = new Vector2(ar.order.Progress01, 1f);
+        }
+
+        for (int i = scaling.Count - 1; i >= 0; i--)
+        {
+            var sn = scaling[i];
+            if (sn.holder == null) { scaling.RemoveAt(i); continue; }
+            sn.scale = Mathf.Lerp(sn.scale, sn.scaleTarget, 1f - Mathf.Exp(-14f * dt));
+            if (Mathf.Abs(sn.scale - sn.scaleTarget) < 0.002f) { sn.scale = sn.scaleTarget; scaling.RemoveAt(i); }
+            sn.holder.localScale = new Vector3(sn.scale, sn.scale, 1f);
+        }
+
+        if (dimAnimating)
+        {
+            bool settled = true;
+            float k = 1f - Mathf.Exp(-12f * dt);
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                var dn = nodes[i];
+                if (dn.group == null) continue;
+                float na = Mathf.Lerp(dn.group.alpha, dn.alphaTarget, k);
+                if (Mathf.Abs(na - dn.alphaTarget) < 0.01f) na = dn.alphaTarget; else settled = false;
+                dn.group.alpha = na;
+            }
+            if (settled) dimAnimating = false;
+        }
+
+        for (int i = bursts.Count - 1; i >= 0; i--)
+        {
+            var b = bursts[i];
+            float f = (now - b.t0) / 0.9f;
+            if (f >= 1f || b.ring == null || b.flash == null)
+            {
+                if (b.ring != null) Destroy(b.ring.gameObject);
+                if (b.flash != null) Destroy(b.flash.gameObject);
+                bursts.RemoveAt(i);
+                continue;
+            }
+            float e = 1f - (1f - f) * (1f - f);
+            float rs = 1f + 1.9f * e;
+            b.ring.rectTransform.localScale = new Vector3(rs, rs, 1f);
+            b.ring.color = Fade(b.ring.color, 1f - f);
+            float fs = 0.6f + 0.9f * e;
+            b.flash.rectTransform.localScale = new Vector3(fs, fs, 1f);
+            b.flash.color = Fade(b.flash.color, 0.9f * (1f - f) * (1f - f));
+        }
+    }
+
+    // A ring that blows outward and a flash, then the node pops from 1.45x back to size.
+    void SpawnBurst(TreeNode n)
+    {
+        if (fxLayer == null) return;
+        var col = Color.Lerp(PoolColor(n.tech.Pool), Color.white, 0.35f);
+        var flash = Img(fxLayer, "BurstFlash", TechIcons.Glow, col, 170f);
+        flash.rectTransform.anchoredPosition = n.pos;
+        var ring = Img(fxLayer, "BurstRing", TechIcons.Ring, col, RingSize);
+        ring.rectTransform.anchoredPosition = n.pos;
+        bursts.Add(new Burst { ring = ring, flash = flash, t0 = Time.unscaledTime });
+        n.scale = 1.45f; n.scaleTarget = 1f;
+        if (n.holder != null) n.holder.localScale = new Vector3(n.scale, n.scale, 1f);
+        if (!scaling.Contains(n)) scaling.Add(n);
+    }
+
+    // ---- The "Researching:" bar over the tree: one row per running project (up to three) ----
+    void BuildActiveBar(Transform parent)
+    {
+        activeBar = UIFactory.NewUI(parent, "Researching").GetComponent<RectTransform>();
+        activeBar.anchorMin = activeBar.anchorMax = new Vector2(0f, 1f);
+        activeBar.pivot = new Vector2(0f, 1f);
+        activeBar.sizeDelta = new Vector2(560f, 42f);
+        activeBar.anchoredPosition = new Vector2(8f, -6f);
+        var back = activeBar.gameObject.AddComponent<Image>();
+        back.color = new Color(0.03f, 0.05f, 0.09f, 0.78f);
+        back.raycastTarget = false;
+
+        for (int i = 0; i < activeRows.Length; i++)
+        {
+            var row = UIFactory.NewUI(activeBar, "Row" + i).GetComponent<RectTransform>();
+            row.anchorMin = new Vector2(0f, 1f); row.anchorMax = new Vector2(1f, 1f); row.pivot = new Vector2(0.5f, 1f);
+            row.sizeDelta = new Vector2(-12f, 28f); row.anchoredPosition = new Vector2(0f, -6f - i * 30f);
+
+            var ic = Img(row, "Icon", TechIcons.Disc, Color.white, 26f);
+            var irt = ic.rectTransform;
+            irt.anchorMin = irt.anchorMax = new Vector2(0f, 0.5f);
+            irt.anchoredPosition = new Vector2(19f, 0f);
+
+            var lab = UIFactory.Text(row, "", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
+            lab.textWrappingMode = TextWrappingModes.NoWrap;
+            lab.overflowMode = TextOverflowModes.Ellipsis;
+            var lrt = lab.rectTransform;
+            lrt.anchorMin = new Vector2(0f, 1f); lrt.anchorMax = new Vector2(1f, 1f); lrt.pivot = new Vector2(0f, 1f);
+            lrt.sizeDelta = new Vector2(-40f, 17f); lrt.anchoredPosition = new Vector2(38f, 0f);
+
+            var track = UIFactory.Panel(row, "Track", UITheme.TrackBg);
+            track.raycastTarget = false;
+            var trt = track.rectTransform;
+            trt.anchorMin = new Vector2(0f, 0f); trt.anchorMax = new Vector2(1f, 0f); trt.pivot = new Vector2(0f, 0f);
+            trt.sizeDelta = new Vector2(-40f, 6f); trt.anchoredPosition = new Vector2(38f, 2f);
+            var fill = UIFactory.Panel(track.transform, "Fill", UITheme.Good);
+            fill.raycastTarget = false;
+            var frt = fill.rectTransform;
+            frt.anchorMin = Vector2.zero; frt.anchorMax = new Vector2(0f, 1f);
+            frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
+
+            activeRows[i] = new ActiveRow { go = row.gameObject, icon = ic, fill = fill, label = lab };
+            row.gameObject.SetActive(false);
+        }
+
+        activeIdle = UIFactory.Text(activeBar, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
+        UIFactory.Stretch(activeIdle.rectTransform, 10, 8, 4, 4);
+    }
+
+    void UpdateActiveBar()
+    {
+        if (activeBar == null || activeIdle == null) return;
+        int shown = 0, running = 0;
+        foreach (var ro in TechManager.Queue) if (ro.Active && ro.Def != null) running++;
+        foreach (var o in TechManager.Queue)
+        {
+            if (!o.Active) continue;
+            var t = o.Def;
+            if (t == null) continue;
+            if (shown >= activeRows.Length) break;
+            var row = activeRows[shown];
+            shown++;
+            if (!row.go.activeSelf) row.go.SetActive(true);
+            row.order = o;
+            var sp = TechIcons.Get(t);
+            row.icon.sprite = sp != null ? sp : TechIcons.Disc;
+            row.fill.color = Color.Lerp(UITheme.Good, PoolColor(t.Pool), 0.35f);
+            bool known = etaById.TryGetValue(t.id, out float eta);
+            string txt = (shown == 1 ? "<color=#9FB4C8>Researching:</color> " : "") +
+                         $"{GameHUD.PoolTag(t.Pool)} <b>{t.name}</b>  <color=#4DFF6E>{Mathf.FloorToInt(o.Progress01 * 100f)}%</color>" +
+                         (known ? $" · <b>{DaysText(eta)}</b> left" : "");
+            if (shown == activeRows.Length && running > shown) txt += $"  <color=#9FB4C8>+{running - shown} more</color>";
+            if (row.label.text != txt) row.label.text = txt;
+        }
+        for (int i = shown; i < activeRows.Length; i++)
+            if (activeRows[i].go.activeSelf) { activeRows[i].go.SetActive(false); activeRows[i].order = null; }
+
+        string idle = shown > 0 ? ""
+            : TechManager.Queue.Count > 0
+                ? "<color=#FFBF4D>Research queue waiting</color> — for capacity or a prerequisite (see the queue on the right)"
+                : "Nothing being researched — <b>glowing</b> technologies can be queued now (double-click one)";
+        if (activeIdle.text != idle) activeIdle.text = idle;
+        float hgt = shown > 0 ? 10f + shown * 30f : 30f;
+        if (Mathf.Abs(activeBar.sizeDelta.y - hgt) > 0.5f) activeBar.sizeDelta = new Vector2(activeBar.sizeDelta.x, hgt);
     }
 
     // ---- Pan / zoom ----
@@ -931,23 +1590,54 @@ public class ResearchWindow : MonoBehaviour
         if (c != p) { treeContent.anchoredPosition = c; treeScroll.StopMovement(); }
     }
 
-    // ---- Hover: lift the node and light the lines from what it needs ----
+    // ---- Hover: grow the node, trace its whole line (every prerequisite back to the root, and what it
+    // unlocks next), make that chain's links flow brightly, and dim everything else ----
     void SetHovered(TreeNode n, bool on)
     {
-        if (n == null || n.box == null) return;
+        if (n == null || n.holder == null) return;
         if (!on && hoveredNode != n) return;
-        hoveredNode = on ? n : null;
-        float k = on ? 1.06f : 1f;
-        n.box.rectTransform.localScale = new Vector3(k, k, 1f);
-        n.frame.rectTransform.localScale = new Vector3(k, k, 1f);
-        var pc = PoolColor(n.tech.Pool);
-        for (int i = 0; i < n.inLines.Count; i++)
+        if (on && hoveredNode != null && hoveredNode != n)
         {
-            if (n.inLines[i] == null) continue;
-            n.inLines[i].color = on ? Fade(Color.Lerp(pc, Color.white, 0.35f), 0.95f) : n.inLineCols[i];
-            n.inLines[i].rectTransform.sizeDelta = new Vector2(n.inLines[i].rectTransform.sizeDelta.x, on ? 3f : 2f);
+            hoveredNode.scaleTarget = 1f;
+            if (!scaling.Contains(hoveredNode)) scaling.Add(hoveredNode);
         }
-        nodeRefreshAt = 0f;   // the hover border shows now
+        hoveredNode = on ? n : null;
+        n.scaleTarget = on ? 1.2f : 1f;
+        if (!scaling.Contains(n)) scaling.Add(n);
+        if (on) n.holder.SetAsLastSibling();   // above its neighbours' labels while enlarged
+
+        chain.Clear(); kids.Clear();
+        if (on)
+        {
+            AddAncestors(n);
+            foreach (var c in nodes) if (c.parents.Contains(n)) kids.Add(c);
+        }
+        foreach (var m in nodes)
+            m.alphaTarget = !on || chain.Contains(m) || kids.Contains(m) ? 1f : 0.28f;
+        dimAnimating = true;
+        foreach (var lk in links)
+            StyleLink(lk, on && (lk.src == n || (chain.Contains(lk.dst) && (lk.src == null || chain.Contains(lk.src)))));
+    }
+
+    void AddAncestors(TreeNode n)
+    {
+        if (!chain.Add(n)) return;
+        foreach (var p in n.parents) AddAncestors(p);
+    }
+
+    void StyleLink(Link lk, bool hot)
+    {
+        if (lk.line == null) return;
+        bool dimmed = hoveredNode != null && !hot;
+        lk.line.color = hot ? Fade(Color.Lerp(lk.flowCol, Color.white, 0.3f), 0.95f)
+                      : dimmed ? Fade(lk.idle, lk.idle.a * 0.4f) : lk.idle;
+        var sd = lk.line.rectTransform.sizeDelta;
+        lk.line.rectTransform.sizeDelta = new Vector2(sd.x, hot ? 3f : 2f);
+        if (lk.flow == null) return;
+        lk.flow.enabled = hot || lk.flowing;
+        lk.flow.material = hot ? hotMat : flowMat;
+        lk.flow.color = hot ? Fade(Color.Lerp(lk.flowCol, Color.white, 0.4f), 1f)
+                      : dimmed ? Fade(lk.flowCol, 0.25f) : lk.flowCol;
     }
 
     // ---- Selection / queueing from the tree ----
@@ -1003,7 +1693,21 @@ public class ResearchWindow : MonoBehaviour
         }
 
         bool done = TechManager.IsResearched(t.id);
-        UIFactory.WrapText(card.transform, $"<b>{t.name}</b>", UITheme.HeaderSize, done ? UITheme.Good : PoolColor(t.Pool));
+        // Emblem + name: the same procedural icon the tree node wears (TechIcons).
+        var head = UIFactory.NewUI(card.transform, "Head");
+        var hlg = head.AddComponent<HorizontalLayoutGroup>();
+        hlg.spacing = 8; hlg.childControlWidth = true; hlg.childControlHeight = true;
+        hlg.childForceExpandWidth = false; hlg.childForceExpandHeight = false; hlg.childAlignment = TextAnchor.MiddleLeft;
+        UIFactory.AddLayout(head, 60);
+        var emblem = UIFactory.Panel(head.transform, "Emblem", Color.white);
+        emblem.sprite = TechIcons.GetNow(t);
+        emblem.preserveAspect = true;
+        emblem.raycastTarget = false;
+        var ele = emblem.gameObject.AddComponent<LayoutElement>();
+        ele.preferredWidth = 60; ele.minWidth = 60; ele.preferredHeight = 60; ele.minHeight = 60; ele.flexibleWidth = 0;
+        var title = UIFactory.Text(head.transform, $"<b>{t.name}</b>", UITheme.HeaderSize, done ? UITheme.Good : PoolColor(t.Pool), TextAlignmentOptions.Left);
+        var tle = title.gameObject.AddComponent<LayoutElement>();
+        tle.flexibleWidth = 1; tle.preferredHeight = 60;
         // Capacity cost sits alongside the point cost: it's what decides whether this can run beside
         // your other projects or needs the laboratories to itself.
         UIFactory.WrapText(card.transform,
@@ -1088,10 +1792,14 @@ public class ResearchWindow : MonoBehaviour
     static string CostLine(Tech t)
     {
         int price = TechManager.PriceOf(t);
+        int have = ResearchManager.PoolPoints(t.Pool);
         float inc = ResearchManager.IncomePerSecond(t.Pool);
+        string earn = have >= price ? "<color=#4DFF6E>affordable now</color>"
+                                    : $"<color=#FF6659>short {price - have}</color> — {TimeAtIncome(t.Pool, price - have)} to earn";
         return $"<color=#9FB4C8>Cost:</color> {GameHUD.PoolTag(t.Pool)} <b>{price}</b> " +
-               $"<color=#9FB4C8>(have {ResearchManager.PoolPoints(t.Pool)} · +{inc:0.0}/day)</color> · " +
-               $"{TimeAtIncome(t.Pool, price)} to earn at current income";
+               $"<color=#9FB4C8>(have {have} · +{inc:0.0}/day)</color> · {earn}\n" +
+               $"<color=#9FB4C8>Research time:</color> <b>{DaysText(ResearchSeconds(t))}</b> once started " +
+               $"<color=#9FB4C8>(paid up front; uses {t.CapacityCost} of {TechManager.TotalCapacity} capacity)</color>";
     }
 
     // ---- Dev Mode: the whole tree, on a switch ----
@@ -1231,6 +1939,13 @@ public class ResearchWindow : MonoBehaviour
             (from, to) => { TechManager.MoveOrder(from, to); ResyncRowOrder(); },
             () => { });
 
+        var qicon = UIFactory.Panel(card.transform, "Emblem", Color.white);
+        qicon.sprite = TechIcons.GetNow(t);
+        qicon.preserveAspect = true;
+        qicon.raycastTarget = false;
+        var qile = qicon.gameObject.AddComponent<LayoutElement>();
+        qile.preferredWidth = 34; qile.minWidth = 34; qile.preferredHeight = 34; qile.flexibleWidth = 0;
+
         var mid = UIFactory.NewUI(card.transform, "Mid");
         var mle = mid.AddComponent<LayoutElement>(); mle.flexibleWidth = 1;
         var mv = mid.AddComponent<VerticalLayoutGroup>();
@@ -1286,7 +2001,8 @@ public class ResearchWindow : MonoBehaviour
             switch (o.state)
             {
                 case ResearchState.Researching:
-                    state = $"<color=#4DFF6E>Researching</color> — {o.progress:F0}/{t.cost} RP";
+                    state = $"<color=#4DFF6E>Researching</color> — {o.progress:F0}/{t.cost} RP" +
+                            (etaById.TryGetValue(o.id, out float etaR) ? $" · <b>{DaysText(etaR)}</b> left" : "");
                     barColor = UITheme.Good; break;
                 case ResearchState.Paused:
                     state = $"<color=#FFBF4D>Paused</color> at {o.Progress01 * 100f:F0}% — its {o.Cost} capacity went to the next project";
@@ -1298,7 +2014,8 @@ public class ResearchWindow : MonoBehaviour
                     state = $"<color=#FF6659>Needs {o.Cost} capacity</color> — more than your laboratories can supply";
                     barColor = UITheme.Bad; break;
                 default:
-                    state = $"<color=#9FB4C8>Queued</color> — waiting for {o.Cost} research capacity";
+                    state = $"<color=#9FB4C8>Queued</color> — waiting for {o.Cost} research capacity" +
+                            (etaById.TryGetValue(o.id, out float etaQ) ? $" · done in ~{DaysText(etaQ)}" : "");
                     barColor = UITheme.SubText; break;
             }
             r.fill.color = barColor;
@@ -1319,23 +2036,26 @@ public class ResearchWindow : MonoBehaviour
         }
     }
 
+    // Effects, each led by the resource symbol it touches (ResourceIcons), for the card and the tooltip.
     static string EffectSummary(Tech t)
     {
         var p = new List<string>();
-        if (t.researchRate != 0f) p.Add($"+{t.researchRate * 100f:F0}% research");
-        if (t.buildCostCut != 0f) p.Add($"-{t.buildCostCut * 100f:F0}% build cost");
-        if (t.buildTimeCut != 0f) p.Add($"-{t.buildTimeCut * 100f:F0}% build time");
-        if (t.terraCeiling != 0f) p.Add($"+{t.terraCeiling:F0} terraform ceiling");
-        if (t.terraSpeed != 0f) p.Add($"+{t.terraSpeed * 100f:F0}% terraform speed");
-        if (t.rangeMult != 0f) p.Add($"+{t.rangeMult * 100f:F0}% ship range");
-        if (t.oreYield != 0f) p.Add($"+{t.oreYield * 100f:F0}% ore yield");
-        if (t.shipyardPower != 0) p.Add($"+{t.shipyardPower} build power per shipyard");
-        if (t.researchCap != 0) p.Add($"+{t.researchCap} research capacity per centre");
-        if (t.surveySpeed != 0f) p.Add($"+{t.surveySpeed * 100f:F0}% survey speed");
-        if (t.capitalRange != 0) p.Add($"+{t.capitalRange} city limits, -{DesignBalance.Current.transmissionLossCutPerTech * 100f:F0}% transmission loss");
-        if (t.shareBonus != 0f) p.Add($"+{t.shareBonus * 100f:F0}% shared between connected cities");
-        if (t.sensorRange != 0f) p.Add($"+{t.sensorRange * 100f:F0}% sensor range");
-        if (t.fleetLogistics != 0) p.Add("+Fleet Logistics level");
+        string rs = ResourceIcons.Tag(ResourceKind.Research), ind = ResourceIcons.Tag(ResourceKind.Industry);
+        string phy = ResourceIcons.Tag(ResourceKind.Physics);
+        if (t.researchRate != 0f) p.Add($"{rs}+{t.researchRate * 100f:F0}% research");
+        if (t.buildCostCut != 0f) p.Add($"{ind}-{t.buildCostCut * 100f:F0}% build cost");
+        if (t.buildTimeCut != 0f) p.Add($"{ind}-{t.buildTimeCut * 100f:F0}% build time");
+        if (t.terraCeiling != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Water)}+{t.terraCeiling:F0} terraform ceiling");
+        if (t.terraSpeed != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Water)}+{t.terraSpeed * 100f:F0}% terraform speed");
+        if (t.rangeMult != 0f) p.Add($"{phy}+{t.rangeMult * 100f:F0}% ship range");
+        if (t.oreYield != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{t.oreYield * 100f:F0}% ore yield");
+        if (t.shipyardPower != 0) p.Add($"{ind}+{t.shipyardPower} build power per shipyard");
+        if (t.researchCap != 0) p.Add($"{rs}+{t.researchCap} research capacity per centre");
+        if (t.surveySpeed != 0f) p.Add($"{phy}+{t.surveySpeed * 100f:F0}% survey speed");
+        if (t.capitalRange != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.PowerDraw)}+{t.capitalRange} city limits, -{DesignBalance.Current.transmissionLossCutPerTech * 100f:F0}% transmission loss");
+        if (t.shareBonus != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{t.shareBonus * 100f:F0}% shared between connected cities");
+        if (t.sensorRange != 0f) p.Add($"{phy}+{t.sensorRange * 100f:F0}% sensor range");
+        if (t.fleetLogistics != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+Fleet Logistics level");
         return string.Join(" · ", p);
     }
 

@@ -475,6 +475,10 @@ public static class TechManager
     // really does pull ahead rather than just banking points faster.
     const float DrainRate = 2.5f;
 
+    /// Research points per second (= per day) each ACTIVE project advances by — what Tick uses. The
+    /// research window's "N days to research" and queue ETAs read it.
+    public static float ProjectRate => DrainRate * TechEffects.ResearchRateMult;
+
     public static IReadOnlyList<ResearchOrder> Queue => queue;
     public static bool IsQueued(string id) => Find(id) != null;
     public static int QueuePosition(string id) { for (int i = 0; i < queue.Count; i++) if (queue[i].id == id) return i; return -1; }
