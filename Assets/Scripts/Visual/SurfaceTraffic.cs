@@ -114,6 +114,7 @@ public class SurfaceTraffic : MonoBehaviour
         var go = UIFactory.NewUI(t.root, "SurfaceTraffic");
         t.layer = go.GetComponent<RectTransform>();
         UIFactory.Stretch(t.layer);
+        if (go.GetComponent<CanvasRenderer>() == null) go.AddComponent<CanvasRenderer>();   // every Graphic needs one
         t.gfx = go.AddComponent<SurfaceTrafficGraphic>();
         t.gfx.owner = t;
         t.gfx.raycastTarget = false;
