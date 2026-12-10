@@ -57,6 +57,9 @@ public static class EmpireStart
             if (t.starting) TechManager.Grant(t.id);
         TechManager.Grant(WeaponTech(Weapon));
         TechManager.Grant(FtlTech(Ftl));
+        // Ship Design v3 R1: the player's race-styled standard set first (Data/SpeciesRecipes.cs); EnsureDefaults
+        // then fills only hulls still without a design (a sandbox defaults file still wins for its hulls).
+        RaceDesigns.SeedStandard();
         ShipDesignLibrary.EnsureDefaults();
     }
 }

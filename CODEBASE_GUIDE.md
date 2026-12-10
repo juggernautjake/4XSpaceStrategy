@@ -2432,6 +2432,30 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   design's role. `ConvertArmourTile` prefers a tile touching the same id (drives added later grow one block). Old campaigns keep
   their saved standard designs (no version marker; only the existing regenerate paths apply). Offline JS mirror: scratchpad
   `preview/gen2.mjs` (+ `defaults2d.mjs`, `preview3d.py`).
+- **Race-styled standard designs (2026-12-10, Ship Design v3 R1)** — `Data/SpeciesRecipes.cs`, `static class RaceDesigns`
+  (+ nested `RaceLayout`). Every race (Terran 0, Aquarii 1, Pyrothian 2, Cryithn 3, Sylvan 4) gets its own standard design set
+  on today's square cells: Terran a flat engine block, hammer sponsons, stepped prow, radiator fins; Aquarii a broad short manta
+  (rounded nose, swept wings at the engines); Pyrothian an arrowhead ram (aft horns, forward blades at the widest point);
+  Cryithn a crystal diamond (drive stalk, tapered shard spikes); Sylvan a leaf (stem stern, leaf lobes). HOW: the role's plain
+  silhouette (same section Plan as `ShapedLayout`, plus small plans for Fighter/Bomber/Scout/Science/Construction/Cargo) is laid
+  out first and its drive count, armour plates and gun count become targets; the race reshapes the profile, scales the body to
+  the same tile count, grows one engine block of the target count from the stern, grows every battery from an exposed seed
+  (one connected system on any outline), places core systems on any body tile when a thin hull has no enclosed core, and
+  trims (decoration first) or doubles the plates to the target within 5%. Validation = `FitFtlDrive` (player) or
+  `FtlRules.DesignHasDrive` (rival), then `Problems()` minus warnings, retried with one gun fewer; null if nothing passes.
+  Race blocks (`arm_tr_modular`, `rail_tr_coil`, `command_tr_cic`, `arm_aq_hydraulic`, `sensor_aq_sonar`, `shield_aq_film`,
+  `hangar_aq_brood`, `arm_py_slag`/`arm_py_carapace`, `pwr_py_magma`, `py_resonance`, `sensor_cr_lens`, `laser_cr_ice`,
+  `pwr_cr_supercool`, `arm_sy_bark`, `thr_sy_sail`, `sy_seedpod`) replace the shared ones only when `UnlockedFor(c, owner)`
+  (none is a starting tech, so a normal new game's set uses shared blocks in race shapes; Dev Mode / later restyle / rivals
+  get them). API: `SeedStandard()` (called by `EmpireStart.Apply` just before `ShipDesignLibrary.EnsureDefaults`; hulls with
+  no design and not in the sandbox `ship-defaults.json` get `"<Hull> (standard)"`, the Cruiser also `"Carrier (standard)"`;
+  `EnsureDefaults` then fills whatever is left), `RestyleStandard()` (regenerates `isDefault` designs in place; no UI button
+  yet), `Standard(h, role)`, `Generate(h, role, owner)`, `ForRival(f, UnitType)` (Fighter→Corvette, Frigate→Destroyer,
+  Cruiser→Cruiser, Carrier→Battleship, Dreadnought→Dreadnought; cached per faction/kit; NOT wired into `RivalFleets` — rivals
+  still build catalogue `UnitType`s without a design, because setting `designName` switches them to design stats (about 10x
+  the catalogue attack) and every `FromDesign` path). Parity (JS mirror, start tech): attack / defence / speed within ±6% per
+  class across races. Old saves keep their saved designs. `ShipDesignLibrary.Regenerate` / Import still produce the shared look.
+  Offline mirror + contact sheets: scratchpad `r1/race.mjs`, `sheet.mjs`, `render3d.py` (not in the repo).
 - **Dev Mode "Design as" (2026-12-10)** — `ShipDesign.species` (-1 = the owner's species, default; 0..4 SpeciesDatabase).
   Carried in `LayoutSnapshot` as an optional trailing `|S<n>` (absent when -1, so every older layout and snapshot is
   unchanged), parsed by `FromLayout`; `ShipDesignDTO.speciesPlus1` (0 = owner's) for the library. A built ship keeps
