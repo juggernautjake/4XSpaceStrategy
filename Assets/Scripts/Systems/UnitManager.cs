@@ -1549,13 +1549,10 @@ public class UnitManager : MonoBehaviour
         if (b == null) { u.status = UnitStatus.Idle; return; }
         if (b.Surveyed) { FinishAction(u, OrderKind.Survey, b); return; }   // already done
 
-        // Paced in CELLS, not in abstract progress per second — see Survey.CellSeconds. The number the
-        // player watches is the map uncovering, so the number the rate is expressed in should be the
-        // same one: a world is as long to survey as it has ground, and Empire Tech buys that time back.
-        //
-        // Advanced through the ROW this ship is working rather than as one total, so several ships on a
-        // world sweep several latitudes at once instead of one front moving faster. explorationProgress
-        // is kept as the average of the rows, so everything that reads it is unaffected.
+        // BAND SURVEY (Survey.cs): the ship sweeps its band of rows left to right across the whole map,
+        // equator first, then outward. Band height comes from sensor tech, sweep time from the band's
+        // tile count and the ship's scan rate (sensor size). Several ships split the bands.
+        // explorationProgress is kept as the average of the rows, so everything that reads it is unaffected.
         float before = b.explorationProgress;
         Survey.AdvanceGround(b, u, dt);
 
@@ -1597,11 +1594,9 @@ public class UnitManager : MonoBehaviour
     // fragment the world was hiding, and the Heat / Fertile / Weather indexes that make siting buildings
     // possible at all.
     //
-    // ITS PACING MOVED TO Survey.cs. The rate and the crew-quality curve that used to live here are now
-    // expressed per CELL rather than per second of abstract progress, because the level-2 survey is a
-    // thing the player watches uncover the map — so the number it is measured in should be the same one
-    // they are looking at. The tuning survived the move intact: see Survey.CellSeconds, which still
-    // carries the hostility factor and the EffectiveResearch / 24 curve this pair encoded.
+    // ITS PACING LIVES IN Survey.cs (DeepSeconds / SweepSeconds): the hostility factor and the
+    // EffectiveResearch / 24 crew curve, scaled by the ship's sensor size. Since 2026-12-10 it is ONE
+    // band sweep over the world that reads every index at once; research ships on a world combine.
 
     void Research(Unit u, float dt)
     {
@@ -1611,9 +1606,8 @@ public class UnitManager : MonoBehaviour
 
         // ---- THE LEVEL-2 SURVEY ----
         //
-        // This is the index sweep now: six overlays, three passes each, uncovering cell by cell in the
-        // order SurfaceIndex.All lists them. Paced in cells like the surface pass, so the same Empire
-        // Tech that speeds up mapping the ground speeds up reading it.
+        // One band sweep over the world (Survey.Reached), reading every index this world has as the line
+        // passes. The same Empire Tech that speeds up mapping the ground speeds up reading it.
         //
         // `researchTimer` still runs alongside as the ship's OWN progress bar, because a research ship
         // arriving at a half-studied world should show how far ITS visit has got rather than inheriting
@@ -1621,23 +1615,16 @@ public class UnitManager : MonoBehaviour
         if (b.deepProgress < 1f)
         {
             float before = b.deepProgress;
-            var wasOn = Survey.CurrentIndex(b);
+            float step = Survey.Fraction(b, u, dt, true);
 
-            b.deepProgress = Mathf.Clamp01(b.deepProgress + Survey.Fraction(b, u, dt, true));
-            u.researchTimer = Mathf.Clamp01(u.researchTimer + Survey.Fraction(b, u, dt, true));
+            b.deepProgress = Mathf.Clamp01(b.deepProgress + step);
+            u.researchTimer = Mathf.Clamp01(u.researchTimer + step);
             b.researchProgress = b.deepProgress;
 
-            // Each index finishing is worth saying out loud: it is the unit of progress the player is
-            // actually watching, and six quiet overlays appearing is a worse story than six arrivals.
-            var nowOn = Survey.CurrentIndex(b);
-            // Not on the LAST index: finishing it is the whole survey finishing, and CompleteDeep says so
-            // in one report. Announcing it here as well put two notifications up in the same frame.
-            if (nowOn != wasOn && wasOn != SurfaceIndexKind.None && nowOn != SurfaceIndexKind.None)
-            {
-                u.AddExperience(XpResearch);
-                NotificationManager.Instance?.Push($"{b.name}: {SurfaceIndex.Name(wasOn)} index charted",
-                    $"Now reading the {SurfaceIndex.Name(nowOn)} index.", FlyTo(b), NotifKind.Research);
-            }
+            // (The per-index "Mineral index charted" reports went with the per-index sweeps: every index
+            // is read in the one band sweep now, so CompleteDeep's single report says it all. The XP those
+            // reports paid comes at the halfway mark instead.)
+            if (before < 0.5f && b.deepProgress >= 0.5f) u.AddExperience(XpResearch);
 
             if (before < 1f && b.deepProgress >= 1f)
             {

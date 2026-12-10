@@ -399,7 +399,7 @@ public class IndexIconBar : MonoBehaviour
     {
         var r = Survey.RevealOf(body, k);
         string prog = r.complete ? ""
-                    : $"\n<color=#8FA3B5>Survey pass {r.pass + 1} of {Survey.Bands}</color>";
+                    : $"\n<color=#8FA3B5>Deep survey sweep {r.frac * 100f:F0}% — revealed band by band</color>";
         string finds = ResourceIcons.ForIndex(k, out var yieldKind)
             ? $"\n<color=#9FB4C8>Finds</color> {ResourceIcons.Tag(yieldKind)} <color=#{ResourceIcons.HexOf(yieldKind)}>{ResourceIcons.Label(yieldKind)}</color> <color=#9FB4C8>— the best ground is marked on the map with this symbol</color>"
             : "";

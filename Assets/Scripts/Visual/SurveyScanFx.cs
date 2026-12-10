@@ -8,7 +8,8 @@ using UnityEngine;
 //
 // Every ship working a survey draws two things on the world it is working:
 //
-//   THE SWEEP RING — a band around the globe at the LATITUDE the survey is working right now, taken
+//   THE SWEEP RINGS — (band survey 2026-12-10: two rings bounding the band of rows being swept) at the
+//     LATITUDE the survey is working right now, taken
 //     from the same block maths the Planet View reveals with (Survey.FrontOf). Level 1 starts on the
 //     equator and works outward band by band exactly as the map uncovers, so the ring visibly climbs
 //     and drops as the survey proceeds. Level 1 is a COARSE ring (a 24-sided polygon, thick); a deep
@@ -116,11 +117,11 @@ public class SurveyScanFx : MonoBehaviour
                 if (bind != null && bind.Concealed) continue;
                 var ship = UnitVisuals.TransformOf(u);
                 if (ship == null) continue;
-                if (!Survey.FrontOf(b, u, out float row01, out float along01)) continue;
+                if (!Survey.FrontBandOf(b, u, out float lo01, out float hi01, out float along01)) continue;
 
                 var fx = used < pool.Count ? pool[used] : Make();
                 used++;
-                Draw(fx, u, b, ship.position, row01, along01, i);
+                Draw(fx, u, b, ship.position, lo01, hi01, along01, i);
             }
         }
 
@@ -128,7 +129,7 @@ public class SurveyScanFx : MonoBehaviour
             if (pool[i].root.activeSelf) pool[i].root.SetActive(false);
     }
 
-    void Draw(Fx fx, Unit u, CelestialBody b, Vector3 shipPos, float row01, float along01, int seed)
+    void Draw(Fx fx, Unit u, CelestialBody b, Vector3 shipPos, float lo01, float hi01, float along01, int seed)
     {
         if (!fx.root.activeSelf) fx.root.SetActive(true);
         bool deep = u.status == UnitStatus.Researching;
@@ -155,35 +156,30 @@ public class SurveyScanFx : MonoBehaviour
         float step = Mathf.Floor(Mathf.Repeat(beat * 2f, 4f)) / 3f;            // 0, 1/3, 2/3, 1
         float alpha = (haze ? 0.45f : 0.75f) * Mathf.Lerp(0.6f, 1f, step);
 
-        // ---- the ring, at the working latitude (row 0 is the bottom of the map: the south pole) ----
-        float lat = (row01 - 0.5f) * Mathf.PI * 0.94f;                         // never quite the pole point
+        // ---- BAND SURVEY (2026-12-10): two latitude rings bounding the band being swept (row 0 is the
+        // bottom of the map: the south pole), so the globe shows the same H-row band the map does ----
+        float latHi = (hi01 - 0.5f) * Mathf.PI * 0.94f;                        // never quite the pole point
+        float latLo = (lo01 - 0.5f) * Mathf.PI * 0.94f;
         float rr = r * lift;
+        float lat = (latHi + latLo) * 0.5f;
         Vector3 centre = c + up * (rr * Mathf.Sin(lat));
         float ringR = Mathf.Max(rr * 0.08f, rr * Mathf.Cos(lat));
 
         int sides = deep ? FineSides : CoarseSides;
-        float width = r * (deep ? 0.012f : 0.03f);
-        Ring(fx.ringA, centre, e1, e2, ringR, sides, width, col, alpha);
-
-        // A second ring: the deep survey's finer pair, or a gas giant's lower probing layer.
-        if (deep || gas)
-        {
-            float lat2 = deep ? lat - 0.06f : lat;
-            float rr2 = deep ? rr : r * 1.04f;
-            Vector3 centre2 = c + up * (rr2 * Mathf.Sin(lat2));
-            float ringR2 = Mathf.Max(rr2 * 0.08f, rr2 * Mathf.Cos(lat2));
-            Ring(fx.ringB, centre2, e1, e2, ringR2, sides, width * (deep ? 1f : 0.6f), col, alpha * 0.7f);
-        }
-        else if (fx.ringB.enabled) fx.ringB.enabled = false;
+        float width = r * (deep ? 0.012f : 0.02f);
+        Vector3 centreHi = c + up * (rr * Mathf.Sin(latHi));
+        Ring(fx.ringA, centreHi, e1, e2, Mathf.Max(rr * 0.08f, rr * Mathf.Cos(latHi)), sides, width, col, alpha);
+        Vector3 centreLo = c + up * (rr * Mathf.Sin(latLo));
+        Ring(fx.ringB, centreLo, e1, e2, Mathf.Max(rr * 0.08f, rr * Mathf.Cos(latLo)), sides, width, col, alpha * 0.8f);
 
         // ---- the fan, from the hull to the ring on the hull's side, sweeping on the beat ----
         Vector3 toShip = shipPos - centre;
         Vector3 flat = toShip - up * Vector3.Dot(toShip, up);
         if (flat.sqrMagnitude < 1e-6f) flat = e1;
         float baseAng = Mathf.Atan2(Vector3.Dot(flat, e2), Vector3.Dot(flat, e1));
-        // The sweep rides the ring with the survey's own progress along the band, so it creeps forward
-        // as the front advances rather than only wagging in place.
-        float sweep = Mathf.Sin((FleetClock.Beats + seed) * Mathf.PI * 0.5f) * 0.45f + (along01 - 0.5f) * 0.3f;
+        // The sweep rides the band with the sweep line's own progress (left to right across the map is
+        // once around the world), so the beam travels with the front; a small wag on scaled time.
+        float sweep = Mathf.Sin((Time.time + seed) * Mathf.PI * 0.5f) * 0.12f + (along01 - 0.5f) * Mathf.PI * 0.6f;
         float half = deep ? 0.10f : 0.18f;
         Vector3 a = centre + (e1 * Mathf.Cos(baseAng + sweep - half) + e2 * Mathf.Sin(baseAng + sweep - half)) * ringR;
         Vector3 z = centre + (e1 * Mathf.Cos(baseAng + sweep + half) + e2 * Mathf.Sin(baseAng + sweep + half)) * ringR;

@@ -2302,7 +2302,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         // stepped at signature changes instead of thinning smoothly.
         if ((Survey.InProgress(body) || AnyOpenMoonSurveying()) && Time.unscaledTime >= nextFogRepaint)
         {
-            nextFogRepaint = Time.unscaledTime + 0.125f;
+            // ~15 a second on ordinary worlds so the fade behind a band's sweep line reads smoothly; the
+            // old 8 on the biggest grids, where one repaint is a large upload.
+            long fogCells = body.surface != null ? (long)body.surface.width * body.surface.height : 0L;
+            nextFogRepaint = Time.unscaledTime + (fogCells > 60000L ? 0.125f : 0.066f);
             RefreshSurveyFog();
         }
 
@@ -6226,10 +6229,11 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Survey.Reached, which is a ragged front travelling across the world rather than a dissolve.
         // A tile the front has not got to yet stays at the previous pass's fidelity, and during the
         // very first pass that means it is not drawn at all.
+        // BAND SURVEY (2026-12-10): the level-2 survey is one band sweep that resolves a cell fully as
+        // its line passes, so a reached cell shows its real colour step and an unreached one nothing.
         var reveal = Survey.RevealOf(pb, kind);
         int maxBand = reveal.complete ? steps - 1 : Mathf.Min(Survey.ResolvedBand(reveal.pass, steps), steps - 1);
-        // ...and what the PREVIOUS pass left behind, for cells the front has not reached yet.
-        int prevBand = reveal.complete ? steps - 1 : Survey.ResolvedBand(reveal.pass - 1, steps);
+        int prevBand = reveal.complete ? steps - 1 : -1;
 
         // The sweep head, same as the level-1 blackout has. Without it a level-2 pass is a picture that
         // quietly fills in, and the player cannot tell whether anything is happening or where — which is
@@ -6413,9 +6417,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                 if (!reveal.complete)
                 {
                     bool reached = Survey.Reached(pb, x, y, reveal.frac);
-                    // Unreached ground has only what the PREVIOUS pass resolved — and before the first
-                    // pass finishes, that is nothing.
-                    if (!reached && reveal.pass <= 0) continue;
+                    // Unreached ground has nothing resolved yet (one band sweep, see PaintIndexInto).
+                    if (!reached) continue;
                 }
 
                 for (int sy = 0; sy < sub; sy++)
@@ -6843,10 +6846,9 @@ public partial class PlanetViewWindow : MonoBehaviour
     // cloud, over a world that has air, in the colour that world's air actually is, and denser where
     // the air is denser. See SurveyVeil, which owns all of that.
     //
-    // The per-cell alpha now comes from Survey.VeilAt, which is 1 over untouched ground, 0 over ground
-    // already mapped, and somewhere between over the block a ship is standing on right now — so the
-    // working block visibly thins across its three and a half seconds and is clear at the moment the
-    // survey moves on.
+    // The per-cell alpha: 1 over unswept ground, 0 over mapped ground, and fading from 0.6 to 0 over
+    // the last Survey.FadeColumns columns behind a band's sweep line (band survey, 2026-12-10), so the
+    // ground fades in behind the line.
 
     /// Does this world's map need blacking out at all?
     static bool WantsFog(CelestialBody b) =>
@@ -6870,30 +6872,37 @@ public partial class PlanetViewWindow : MonoBehaviour
         byte vb = (byte)Mathf.Clamp(veil.b * 255f, 0f, 255f);
         float peak = veil.a;
 
-        // The blocks under a ship right now, fetched ONCE. Asking Survey per pixel would re-derive
-        // every ship's band assignment sixty thousand times a rebuild, which is the cost this whole
-        // block rework exists to remove.
+        // BAND SURVEY (2026-12-10): the bands being swept right now, fetched ONCE (never per pixel). A
+        // tile clears when the sweep line passes its column; the last FadeColumns behind the line are
+        // still thinning, so the ground fades in behind the line instead of popping.
         int nb = Survey.ActiveBlocks(b, fogBlocks);
-
-        // And every row's block size, once. Asking per pixel walks the unit list two hundred thousand
-        // times to produce as many answers as there are rows — see Survey's fast-path header.
-        fogRowBlocks = Survey.RowBlocks(b, fogRowBlocks);
+        float fade = Survey.FadeColumns(b);
 
         for (int y = 0; y < h; y++)
+        {
+            int band = -1;
+            for (int i = 0; i < nb; i++)
+                if (y >= fogBlocks[i].y0 && y < fogBlocks[i].y0 + fogBlocks[i].h) { band = i; break; }
+            float line = band >= 0 ? fogBlocks[band].frac * w : 0f;
+
             for (int x = 0; x < w; x++)
             {
                 float cover;
-                if (Survey.ReachedGround(b, x, y, fogRowBlocks)) cover = 0f;
-                else
+                if (Survey.ReachedGround(b, x, y))
                 {
-                    cover = 1f;
-                    for (int i = 0; i < nb; i++)
-                        if (InFogBlock(fogBlocks[i], x, y, w)) { cover = 1f - fogBlocks[i].frac; break; }
+                    cover = 0f;
+                    if (band >= 0)
+                    {
+                        float behind = line - (x + 1);
+                        if (behind < fade) cover = FogFadeResidual * (1f - Mathf.Max(0f, behind) / fade);
+                    }
                 }
+                else cover = 1f;
 
                 byte a = (byte)Mathf.Clamp(cover * peak * 255f, 0f, 255f);
                 surveyFogPx[y * w + x] = new Color32(vr, vg, vb, a);
             }
+        }
 
         if (tex == null || tex.width != w || tex.height != h)
         {
@@ -6912,22 +6921,15 @@ public partial class PlanetViewWindow : MonoBehaviour
     // blocks at once and draws a marker over each. Sized off the constant so the two cannot drift.
     static readonly Survey.Block[] fogBlocks = new Survey.Block[8 * Survey.MaxHeads];
 
-    // Per-row block sizes for the world currently being painted. Grown by Survey.RowBlocks when the
-    // world changes size, which for a moon pane means every time a different moon is opened.
-    int[] fogRowBlocks;
-
-    /// Blocks wrap in rank space, so one near the right edge is two runs of columns rather than one.
-    static bool InFogBlock(Survey.Block blk, int x, int y, int w)
-    {
-        if (y < blk.y0 || y >= blk.y0 + blk.h) return false;
-        int dx = ((x - blk.x0) % w + w) % w;
-        return dx < blk.w;
-    }
+    /// How much veil a just-revealed tile still carries at the sweep line (fading to 0 over FadeColumns).
+    const float FogFadeResidual = 0.6f;
 
     // ============================================================================================
     // THE MARKERS
     //
-    // One rectangle per ship on station, framing the block it is working, pulsing on the fleet beat.
+    // One translucent band per ship on station (band survey, 2026-12-10: the full map width, H rows
+    // tall), framing the rows it is sweeping, pulsing on the fleet beat. The sweep line, its wake and
+    // the scanline shimmer are SurveyMapScan's.
     // Pooled: a world is worked by at most a handful of ships and the rectangles are reused rather
     // than rebuilt, so this runs every frame without allocating.
     // ============================================================================================

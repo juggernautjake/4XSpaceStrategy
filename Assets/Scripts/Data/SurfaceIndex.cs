@@ -1782,7 +1782,7 @@ public static class SurfaceIndex
 
         var now = Survey.CurrentIndex(b);
         return now == SurfaceIndexKind.None
-            ? $"send a research ship — it reads the indexes in order, and {Name(k)} is #{slot + 1} of {total}"
+            ? $"send a research ship — its band sweep reads all {total} of this world's indexes at once"
             : $"a research ship is on the {Name(now)} index; {Name(k)} is #{slot + 1} of {total}";
     }
 }

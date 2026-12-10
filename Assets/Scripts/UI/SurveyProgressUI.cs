@@ -35,7 +35,9 @@ public static class SurveyProgressUI
             int ships = Survey.ShipsOn(b, deep);
             string who = lead != null ? lead.name : "?";
             if (ships > 1) who += $" +{ships - 1}";
-            return $"<b>{Survey.JobName(b, deep)}</b> {p * 100f:F0}%  ·  {EtaText(b, deep)}  ·  {who}";
+            string band = Survey.BandLine(b, deep);
+            return $"<b>{Survey.JobName(b, deep)}</b> {p * 100f:F0}%  ·  {EtaText(b, deep)}  ·  {who}" +
+                   (band.Length > 0 ? $"\n{band}" : "");
         }
         if (b.deepProgress >= 1f) return "<color=#4DFF6E>Fully studied</color> — every index read, sites charted";
         if (b.explorationProgress >= 1f)
@@ -129,6 +131,22 @@ public static class SurveyProgressUI
             return (Survey.Progress(w, deep), "", deep ? UITheme.Good : UITheme.Accent);
         });
 
+        // The pacing tooltip (band height from sensor tech, scan rate from sensor size), rewritten only
+        // when what it describes changes.
+        var tipGo = row;
+        int tipKey = int.MinValue;
+        live.Custom(() =>
+        {
+            if (tipGo == null) return;
+            bool on = Survey.Active(w, out bool dp);
+            var lead = on ? Survey.LeadShip(w, dp) : null;
+            int key = Survey.BandRowsTech() * 7919 + (dp ? 1 : 0) + (lead != null ? lead.id * 31 : 0)
+                      + Mathf.RoundToInt(Survey.TechSpeedMultiplier * 100f) * 131;
+            if (key == tipKey) return;
+            tipKey = key;
+            UIFactory.Tooltip(tipGo, Survey.PacingTip(w, dp));
+        });
+
         // Visibility. The bar only while a ship works the world; a moon's whole row only while it has a
         // survey running or part-done, so a planet with four untouched moons is not a wall of "not surveyed".
         var rowGo = row; var barGo = holder;
@@ -148,7 +166,7 @@ public static class SurveyProgressUI
 /// The compact survey bar pinned inside the top-left of one Planet View map pane. See the header above.
 public class SurveyPaneStrip : MonoBehaviour
 {
-    const float Height = 30f, Inset = 6f, MaxWidth = 300f;
+    const float Height = 42f, Inset = 6f, MaxWidth = 320f;
     const float CompleteNoteSeconds = 5f;
     static readonly Color Fill = new Color(0.04f, 0.06f, 0.09f, 0.86f);
 
@@ -256,8 +274,10 @@ public class SurveyPaneStrip : MonoBehaviour
         if (active)
         {
             var lead = Survey.LeadShip(b, deep);
+            string band = Survey.BandLine(b, deep);
             label.text = $"{Survey.JobName(b, deep)}  {pct}%  ·  {SurveyProgressUI.EtaText(b, deep)}" +
-                         (lead != null ? $"  ·  {lead.name}" : "");
+                         (lead != null ? $"  ·  {lead.name}" : "") +
+                         (band.Length > 0 ? $"\n{band}" : "");
         }
         else if (pct != lastPct)
         {

@@ -172,6 +172,18 @@ public class DesignBalanceData
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys
+    // Band surveys (2026-12-10, Systems/Survey.cs): band height in grid rows by Sensors tier 0..4 (Phased
+    // Sensor Arrays: at least surveyBandRowsArray). Scan rate of a designed ship = base + perTile x sensor
+    // tiles + perSurvey x their survey stat (x role sensors bonus, capped); catalogue research hulls use
+    // surveyScanScience, other hulls 1. A band never sweeps faster than surveyMinBandSeconds (game days).
+    public int[] surveyBandRowsByTier = { 2, 2, 3, 4, 6 };
+    public int surveyBandRowsArray = 6;
+    public float surveyScanScience = 2.2f;
+    public float surveyScanBase = 0.6f;
+    public float surveyScanPerTile = 0.2f;
+    public float surveyScanPerSurvey = 2f;
+    public float surveyScanMax = 5f;
+    public float surveyMinBandSeconds = 1f;
 
     // ---- Debris (outline §6) ---------------------------------------------------------------------
     public float debrisStudyRadius = 18f;
