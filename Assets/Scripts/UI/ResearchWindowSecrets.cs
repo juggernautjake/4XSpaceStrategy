@@ -59,7 +59,7 @@ public partial class ResearchWindow
         return d != null ? d.ring : 1;
     }
 
-    void AppendSecretSignature(System.Text.StringBuilder sb)
+    static void AppendSecretSignature(System.Text.StringBuilder sb)
     {
         sb.Append('S').Append(TechDiscovery.Version).Append(',').Append(GameMode.DevMode ? ViewSpecies : -1)
           .Append(devShowSecrets ? '+' : '-').Append(SpeciesManager.CurrentIndex).Append('|');
