@@ -45,6 +45,7 @@ public class ComponentDef
     // movement and systems
     public float thrust, evasion, sensor;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
+    public float cargo;          // cargo holds: a designed Cargo Ship's supply run scales with them (ShipBays.CargoFactor)
     public bool flagshipOnly;    // fleet-command components
 
     public bool IsWeapon => kind == ComponentKind.Weapon;
@@ -63,7 +64,7 @@ public static class ShipComponents
 
     /// Only what is researched (or Dev Mode) appears in the designer.
     public static bool Unlocked(ComponentDef c)
-        => c != null && (string.IsNullOrEmpty(c.tech) || TechManager.IsResearched(c.tech) || GameMode.DevMode);
+        => c != null && (string.IsNullOrEmpty(c.tech) || TechContent.Has(c.tech) || GameMode.DevMode);
 
     /// Can this component go on this hull at all (hangars, flagship-only)?
     public static bool AllowedOn(ComponentDef c, HullBalance h, out string why)
@@ -205,6 +206,10 @@ public static class ShipComponents
         mine.mining = 1f;
         var fac = C("bay_factory", "Factory Bay", ComponentKind.Bay, "EN_FACTBAY", 40, 10, 2f, "A small travelling factory.");
         fac.labor = 0.5f; fac.mining = 0.5f;
+        // 2026-12-09: Cargo Bays (Engineering; twinned with Society's Freight Haulage). Two make a Cargo Ship
+        // the equal of a catalogue Transport's supply run; up to three count.
+        var cargo = C("bay_cargo", "Cargo Bay", ComponentKind.Bay, "EN_CARGOBAY", 20, 5, 0.5f, "Holds and handling gear: a Cargo Ship's supply run grows with them.");
+        cargo.cargo = 1f;
 
         // ---- Fleet command (flagships only) ----
         var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "Leads a fleet: +support capacity.");

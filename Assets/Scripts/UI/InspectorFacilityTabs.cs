@@ -174,6 +174,7 @@ public partial class InspectorWindow
         foreach (var info in UnitDatabase.All)
         {
             if (info == null) continue;
+            if (TechContent.CatalogueHidden(info.type)) continue;   // design-only, or its tech isn't researched (2026-12-09)
             var t = info.type;
 
             var card = Card(p);

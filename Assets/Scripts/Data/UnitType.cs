@@ -19,7 +19,10 @@ public enum UnitType
     BattleStation, ResearchStation, RelayStation, SupplyStation, MultiStation,
     TerraformStation, DeepSpaceStation, MegaStation,
     // The Level-5 milestone: a hyper-speed relay that greatly extends and speeds fleet travel.
-    HyperRelay
+    HyperRelay,
+    // 2026-12-09: the Ship Designer's Construction Ship hull flies as this class. Design-only (never in the
+    // catalogue): its Construction Bays lend Labor where it docks (ShipBays.LaborAt). Appended: saves store ordinals.
+    ConstructionShip
 }
 
 // The function a space station performs while deployed. Auras/effects are applied by the station
@@ -75,6 +78,7 @@ public class UnitInfo
     public int minEmpireLevel = 1;      // Empire Tech Level required to build (1 = from the start)
 
     public bool isWorker = false;       // civilian utility hull (miner/transport) — not a warship
+    public bool designOnly = false;     // built only from a Ship Designer design, never offered in the catalogue
     public bool isStation = false;      // a deployable structure, not a mobile ship
     public StationRole stationRole = StationRole.None;
     public bool deepSpace = false;      // deep-space station: parks in open space, runs on starlight
@@ -171,6 +175,14 @@ public static class UnitDatabase
             70, 40, 14f, 3, 70, 6, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 3, iconColor: new Color(0.70f, 0.72f, 0.55f), minShipyardLevel: 2, range: 250, power: 2);
         transport.isWorker = true; transport.supplyBonus = 0.6f;
         _all[(int)UnitType.Transport] = transport;
+
+        // Design-only (2026-12-09): the class a designed Construction Ship rolls out as. Its numbers are
+        // the catalogue fallback only; a built ship carries its design's stats, and its work is its bays.
+        var constructor = new UnitInfo(UnitType.ConstructionShip, "Construction Ship",
+            "A civilian work ship built from a Ship Designer design. Docked at one of your worlds, its Construction Bays lend their crews to that world's building projects (Labor). No attack.",
+            50, 20, 12f, 3, 60, 7, 0, 0, explore: false, doResearch: false, colonize: false, iconShape: 1, iconColor: new Color(0.95f, 0.78f, 0.35f), minShipyardLevel: 1, range: 200, power: 1);
+        constructor.isWorker = true; constructor.designOnly = true;
+        _all[(int)UnitType.ConstructionShip] = constructor;
 
         // ================= COMBAT HULLS (escalating capital classes) =================
         _all[(int)UnitType.Frigate] = new UnitInfo(UnitType.Frigate, "Frigate",

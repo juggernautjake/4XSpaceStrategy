@@ -35,7 +35,12 @@ public static class StationEffects
             if (!Deployed(u)) continue;
             var info = u.Info;
             if (info.mineBonus > 0f && u.location != null) metal += info.mineBonus;   // mining barges work a world
-            if (info.supplyBonus > 0f) { metal += info.supplyBonus; energy += info.supplyBonus; }
+            if (info.supplyBonus > 0f)
+            {
+                // A designed Cargo Ship hauls by its Cargo Bays (ShipBays.CargoFactor; catalogue ships x1).
+                float haul = info.supplyBonus * ShipBays.CargoFactor(u);
+                metal += haul; energy += haul;
+            }
             if (info.researchAura > 0f) research += info.researchAura;
             if (info.relayBoost > 0f) relay += info.relayBoost;
         }

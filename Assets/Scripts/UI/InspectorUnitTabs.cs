@@ -330,7 +330,10 @@ public partial class InspectorWindow
         var fx = Card(p);
         var parts = new List<string>();
         if (info.researchAura > 0f) parts.Add($"+{info.researchAura:0.#} research per second");
-        if (info.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{info.supplyBonus:0.#} per second (supply)");
+        if (info.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{info.supplyBonus * ShipBays.CargoFactor(u):0.##} per second (supply)");
+        // A designed Construction Ship (2026-12-09): its bays' crews work on the world it is docked at.
+        var bayStats = ShipBays.StatsOf(u);
+        if (bayStats != null && bayStats.labor > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+{bayStats.labor:0.#} Labor to the world it is docked at");
         if (info.mineBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{info.mineBonus:0.#} per second from mining");
         if (info.terraformAura > 0f) parts.Add($"+{info.terraformAura:0.#}× terraform speed at the world it orbits");
         if (info.relayBoost > 0f) parts.Add($"+{info.relayBoost * 100f:0}% fleet travel range & speed while active");

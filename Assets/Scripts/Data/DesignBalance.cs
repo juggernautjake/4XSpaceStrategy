@@ -57,6 +57,7 @@ public class RoleBalance
     public string name;
     public string hull;             // HullBalance.id this role belongs to
     public string blurb;
+    public string unlockTech = "";  // tech that makes the role available in the designer ("" = with its hull; 2026-12-09: Carrier = Hangar Bays)
     // Modest bonuses, as fractions (0.10 = +10%). The outline: "typically 5–15%".
     public float damage, accuracy, evasion, speed, sensors, hp, armor, shields, shieldRegen;
     public float pointDefense, range, fireRate, tracking, hangar, command;
@@ -190,7 +191,7 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 1;
+    public const int Version = 2;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -220,6 +221,9 @@ public static class DesignBalance
         {
             case "Fighter": return 12;
             case "Corvette": return 20;
+            case "Science": return 20;
+            case "Construction": return 24;
+            case "Cargo": return 24;
             case "MissileBoat": return 30;
             case "Gunship": return 30;
             case "Destroyer": return 42;
@@ -293,6 +297,16 @@ public static class DesignBalance
             Debug.Log("[DesignBalance] saved sandbox balance predates the 2026-12-09 capital range change; " +
                       "capital range, soft band and range cap reset to the new defaults (save balance again to keep them).");
         }
+        if (from < 2)
+        {
+            // 2026-12-09 hull gates: every designer hull and some roles now need research (Fighter / Bomber
+            // squadrons and the Carrier role: Hangar Bays; Corvette: Corvette Hulls). A file saved before
+            // wrote every hull's unlockTech, most of them "", which would silently keep them ungated.
+            foreach (var h in d.hulls)
+                foreach (var dh in def.hulls) if (dh.id == h.id) { h.unlockTech = dh.unlockTech; break; }
+            foreach (var r in d.roles)
+                foreach (var dr in def.roles) if (dr.id == r.id) { r.unlockTech = dr.unlockTech; break; }
+        }
         d.balanceVersion = Version;
     }
 
@@ -344,10 +358,24 @@ public static class DesignBalance
     {
         var d = new DesignBalanceData();
 
+        // 2026-12-09: EVERY hull is gated by a tech, and the designer HIDES the ones not researched. The
+        // starting set (granted techs) is Corvette (Corvette Hulls), Science Ship (Sensors I) and
+        // Construction Ship (Construction Bays). Squadrons arrive with carriers (Hangar Bays); the Cargo
+        // Ship with Cargo Bays (Engineering, twinned with Society's Freight Haulage).
         d.hulls.Add(H("Fighter", "Fighter / Bomber Squadron", 1, 1, 1, flagship: false, support: true,
-            evasion: 0.35f, speed: 12f, components: 2, model: "Fighter"));
+            evasion: 0.35f, speed: 12f, components: 2, model: "Fighter", unlock: "EN_HANGAR"));
         d.hulls.Add(H("Corvette", "Corvette", 2, 2, 3, flagship: false, support: true,
-            evasion: 0.25f, speed: 10f, components: 3, model: "Scout"));
+            evasion: 0.25f, speed: 10f, components: 3, model: "Scout", unlock: "EN_HULL1"));
+        // Civilian hulls (2026-12-09). They fly as the catalogue class that already has the ability:
+        // a Science Ship surveys and deep-surveys as a Research Ship; a Construction Ship is its own
+        // (design-only) class whose Construction Bays lend Labor where it docks (ShipBays.LaborAt); a
+        // Cargo Ship runs supply routes as a Transport, scaled by its Cargo Bays (ShipBays.CargoFactor).
+        d.hulls.Add(H("Science", "Science Ship", 2, 2, 4, flagship: false, support: true,
+            evasion: 0.20f, speed: 9f, components: 3, model: "ResearchShip", unlock: "PH_SENS1"));
+        d.hulls.Add(H("Construction", "Construction Ship", 3, 2, 4, flagship: false, support: true,
+            evasion: 0.12f, speed: 7f, components: 3, model: "ConstructionShip", unlock: "EN_CONBAY"));
+        d.hulls.Add(H("Cargo", "Cargo Ship", 3, 2, 5, flagship: false, support: true,
+            evasion: 0.10f, speed: 7f, components: 3, model: "Transport", unlock: "EN_CARGOBAY"));
         d.hulls.Add(H("MissileBoat", "Missile / Torpedo Boat", 4, 3, 5, flagship: false, support: true,
             evasion: 0.18f, speed: 8f, components: 4, model: "FighterII", unlock: "EN_HULL2"));
         d.hulls.Add(H("Gunship", "Gunship", 4, 3, 5, flagship: false, support: true,
@@ -382,7 +410,9 @@ public static class DesignBalance
         d.roles.Add(R("Hunter", "Destroyer", "Built to kill smaller ships.", damageVsSmall: 0.12f, accuracyVsSmall: 0.10f));
         // Cruiser
         d.roles.Add(R("LineCombatant", "Cruiser", "Balanced damage, armour and hull.", damage: 0.07f, armor: 0.07f, hp: 0.07f));
-        d.roles.Add(R("Carrier", "Cruiser", "Launches more craft; modest sensors and command.", hangar: 0.15f, sensors: 0.05f, command: 0.05f));
+        var carrierRole = R("Carrier", "Cruiser", "Launches more craft; modest sensors and command.", hangar: 0.15f, sensors: 0.05f, command: 0.05f);
+        carrierRole.unlockTech = "EN_HANGAR";
+        d.roles.Add(carrierRole);
         d.roles.Add(R("CruiserEscort", "Cruiser", "Point defense and faster shield recovery.", pointDefense: 0.10f, shieldRegen: 0.12f));
         // Battleship
         d.roles.Add(R("Firepower", "Battleship", "The heaviest guns in the line.", damage: 0.12f, range: 0.08f));
@@ -390,6 +420,10 @@ public static class DesignBalance
         // Dreadnought / Titan (one role each)
         d.roles.Add(R("HeavyAssault", "Dreadnought", "Overwhelming damage and staying power.", damage: 0.12f, hp: 0.12f, armor: 0.05f));
         d.roles.Add(R("SiegeCommand", "Titan", "Out-ranges everything; steadies the whole fleet.", range: 0.12f, damage: 0.10f, fleetAura: 0.05f, command: 0.15f));
+        // Civilian hulls (one role each)
+        d.roles.Add(R("Surveyor", "Science", "Surveys and deep-surveys worlds; sees further.", sensors: 0.15f, speed: 0.05f));
+        d.roles.Add(R("Constructor", "Construction", "Crews and fabricators: lends Labor to the world it docks at.", hp: 0.10f, armor: 0.05f));
+        d.roles.Add(R("Freighter", "Cargo", "Parked at a colony it runs supply routes.", hp: 0.10f, speed: 0.05f));
         return d;
     }
 

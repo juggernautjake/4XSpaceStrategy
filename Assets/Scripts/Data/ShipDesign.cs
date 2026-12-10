@@ -920,6 +920,7 @@ public class ShipDesignStats
     public float mass, thrust, acceleration;
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
+    public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
     public float vsKinetic = 1f, vsEnergy = 1f, vsExplosive = 1f;
     public int metal, energy;
     public float damagePerDay;
@@ -965,7 +966,7 @@ public class ShipDesignStats
                 if (c.kind != ComponentKind.Thruster || facing) { thrust += c.thrust; evasionAdd += c.evasion; }
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
-                s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth;
+                s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
                 // A buried point-defence turret has no field of fire, so it screens nothing.
                 bool screens = c.kind != ComponentKind.PointDefense || facing;
                 if (screens && c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
@@ -1161,7 +1162,41 @@ public static class ShipDesignLibrary
     public static int CountFor(string hull) { int n = 0; foreach (var d in designs) if (d.hull == hull) n++; return n; }
 
     public static bool HullUnlocked(HullBalance h)
-        => h != null && (string.IsNullOrEmpty(h.unlockTech) || TechManager.IsResearched(h.unlockTech) || GameMode.DevMode);
+        => h != null && (string.IsNullOrEmpty(h.unlockTech) || TechContent.Has(h.unlockTech) || GameMode.DevMode);
+
+    /// 2026-12-09: a role can need research of its own on top of its hull's (Carrier: Hangar Bays).
+    public static bool RoleUnlocked(RoleBalance r)
+        => r != null && (string.IsNullOrEmpty(r.unlockTech) || TechContent.Has(r.unlockTech) || GameMode.DevMode);
+
+    /// The roles the designer offers for a hull: researched ones only (the rest are hidden).
+    public static List<RoleBalance> UnlockedRolesFor(string hull)
+    {
+        var l = new List<RoleBalance>();
+        foreach (var r in DesignBalance.RolesFor(hull)) if (RoleUnlocked(r)) l.Add(r);
+        return l;
+    }
+
+    /// Hull AND role researched — what the shipyard offers and the designer shows. A design that fails it
+    /// (a saved Fighter or Carrier design from before the 2026-12-09 gates) still loads and keeps its ships;
+    /// it is hidden from the shipyard and refuses to build with "research <tech> first" until it is.
+    public static bool DesignUnlocked(ShipDesign d, out string needTech)
+    {
+        needTech = null;
+        if (d == null) return false;
+        var h = d.Hull;
+        if (h == null) return false;
+        if (!HullUnlocked(h)) { needTech = h.unlockTech; return false; }
+        var r = d.Role;
+        if (r != null && !RoleUnlocked(r)) { needTech = r.unlockTech; return false; }
+        return true;
+    }
+
+    /// The display name of a tech id, or the id.
+    public static string TechName(string id)
+    {
+        var t = TechDatabase.Get(id);
+        return t != null ? t.name : id;
+    }
 
     /// May a ship of this hull join a fleet as SUPPORT? Cruisers and battleships learn it from Fleet Logistics.
     public static bool CanSupport(HullBalance h)
@@ -1231,7 +1266,7 @@ public static class ShipDesignLibrary
             // A sandbox default only if its guns are ones this empire can field: a defaults file saved with
             // lasers must not hand a Ballistic empire a standard design its shipyard refuses to build.
             if (saved != null) foreach (var s in saved) if (s.hull == h.id && WeaponsUnlocked(s)) { FitToLimit(s); pick = s; break; }
-            designs.Add(pick ?? Generate(h));
+            designs.Add(pick ?? (CivilianPayload(h.id, out _, out _) ? GenerateCivilian(h) : Generate(h)));
         }
         Changed();
     }
@@ -1272,7 +1307,7 @@ public static class ShipDesignLibrary
     public static ShipDesign Generate(HullBalance h)
     {
         var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
-        foreach (var r in DesignBalance.RolesFor(h.id)) { d.role = r.id; break; }
+        d.role = DefaultRole(h.id);
         string weapon = EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
                       : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
         float Draw(string id) { var c = ShipComponents.Get(id); return c != null ? Mathf.Max(0f, c.power) : 0f; }
@@ -1331,6 +1366,76 @@ public static class ShipDesignLibrary
         // Left over: plating on the rim, bare frame inside (armour buried in the hull would only be weight).
         for (; fi < free.Count; fi++) PutAt(free[fi].x, free[fi].y, fi < enclosed ? ShipDesign.FrameId : "arm_composite");
         // Every same-component run becomes one system, with its primary on the right tile.
+        d.Normalize();
+        return d;
+    }
+
+    /// A hull's first researched role (else its first role): what a new or generated design starts as.
+    public static string DefaultRole(string hull)
+    {
+        string first = "";
+        foreach (var r in DesignBalance.RolesFor(hull))
+        {
+            if (first.Length == 0) first = r.id;
+            if (RoleUnlocked(r)) return r.id;
+        }
+        return first;
+    }
+
+    /// Civilian hulls (2026-12-09) and the equipment their default design carries.
+    public static bool CivilianPayload(string hull, out string bay, out int count)
+    {
+        switch (hull)
+        {
+            case "Science": bay = "sensor"; count = 2; return true;
+            case "Construction": bay = "bay_construction"; count = 2; return true;
+            case "Cargo": bay = "bay_cargo"; count = 2; return true;
+            default: bay = null; count = 0; return false;
+        }
+    }
+
+    /// The default design of a civilian hull: the same solid hull as Generate, drives on the stern column,
+    /// fission reactors and the hull's equipment (CivilianPayload) inside, no guns, composite plating on the
+    /// rim and bare frame for the rest. Uses only what its hull's own tech and the starting list give.
+    public static ShipDesign GenerateCivilian(HullBalance h)
+    {
+        var d = new ShipDesign { hull = h.id, size = h.size, isDefault = true, name = h.name + " (standard)" };
+        d.role = DefaultRole(h.id);
+        CivilianPayload(h.id, out string bay, out int bays);
+        var bayDef = ShipComponents.Get(bay);
+        var thr = ShipComponents.Get("thr_chem");
+        var fission = ShipComponents.Get("pwr_fission");
+        float perReactor = fission != null ? Mathf.Max(1f, -fission.power) : 6f;
+        int budget = Mathf.Max(4, d.InteriorBudget);
+        int ht = Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(budget / 2.5f)), 2, Mathf.Min(8, ShipDesign.CanvasH - 2));
+        int len = Mathf.Clamp(budget / ht, 3, ShipDesign.CanvasW - 2);
+        int T = ht;
+        float draw = T * (thr != null ? Mathf.Max(0f, thr.power) : 0f) + bays * (bayDef != null ? Mathf.Max(0f, bayDef.power) : 0f);
+        int R = Mathf.Max(1, Mathf.CeilToInt(draw / perReactor - 0.001f));
+        int ox = (ShipDesign.CanvasW - len) / 2, oy = (ShipDesign.CanvasH - ht) / 2;
+        var taken = new HashSet<int>();
+        void PutCiv(int lx, int ly, string id)
+        {
+            if (!taken.Add(lx * 1000 + ly)) return;
+            d.parts.Add(new ShipDesignPart { x = ox + lx, y = oy + ly, id = id });
+        }
+        for (int i = 0; i < T; i++) PutCiv(0, i, "thr_chem");
+        // Enclosed cells first (reactors and bays may be buried), then the rim behind the bow.
+        var cellsFree = new List<Vector2Int>();
+        int inner = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int fy = 0; fy < ht; fy++)
+                for (int fx = 1; fx < len; fx++)
+                {
+                    bool rim = fy == 0 || fy == ht - 1 || fx == len - 1;
+                    if ((pass == 0) == rim || taken.Contains(fx * 1000 + fy)) continue;
+                    cellsFree.Add(new Vector2Int(fx, fy));
+                    if (pass == 0) inner++;
+                }
+        int ci = 0;
+        for (int i = 0; i < R && ci < cellsFree.Count; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, "pwr_fission");
+        for (int i = 0; i < bays && ci < cellsFree.Count && bay != null; i++, ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, bay);
+        for (; ci < cellsFree.Count; ci++) PutCiv(cellsFree[ci].x, cellsFree[ci].y, ci < inner ? ShipDesign.FrameId : "arm_composite");
         d.Normalize();
         return d;
     }

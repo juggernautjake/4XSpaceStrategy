@@ -75,6 +75,17 @@ public static class CoreSystems
         EmpireStart.Weapon = (StartingWeapon)Mathf.Clamp(d.startWeapon, 0, 2);
         EmpireStart.Ftl = (StartingFtl)Mathf.Clamp(d.startFtl, 0, 3);
         TechManager.ImportHidden(d.revealed, d.insightIds, d.insightValues);
+        // A tech that became part of the starting list after this save was made (2026-12-09: Construction
+        // Bays, so construction ships are basic) is granted, as a new game would have. Grant skips the known.
+        // The queue is already restored (ImportQueue runs first): a copy of it queued in the old save is
+        // dropped with its unspent points refunded, rather than left to be paid for and finished twice.
+        foreach (var st in TechDatabase.All)
+        {
+            if (!st.starting || TechManager.IsResearched(st.id)) continue;
+            TechManager.Grant(st.id);
+            var queued = TechManager.Find(st.id);
+            if (queued != null) TechManager.RemoveOrder(queued);
+        }
         ShipDesignLibrary.Import(d.designs);
         ShipDesignLibrary.FitAllToLimits();   // research is already restored, so the limits are the real ones
         PlanetHealth.Import(d.bodies);
@@ -236,6 +247,17 @@ public static class ShipBays
     {
         var s = StatsOf(u);
         return s != null && (s.survey > 0f || s.anomaly > 0f);
+    }
+
+    /// Cargo Ships (2026-12-09): a ship built from a design runs its model class's supply route (the
+    /// Transport's supplyBonus) in proportion to its Cargo Bays — two = the catalogue Transport, three at
+    /// most (x1.5), none = nothing. Catalogue ships are x1.
+    public const float CargoBaysForFull = 2f, CargoFactorCap = 1.5f;
+    public static float CargoFactor(Unit u)
+    {
+        if (u == null || !u.FromDesign) return 1f;
+        var s = StatsOf(u);
+        return s != null ? Mathf.Clamp(s.cargo / CargoBaysForFull, 0f, CargoFactorCap) : 0f;
     }
 
     public static float LaborAt(CelestialBody b)

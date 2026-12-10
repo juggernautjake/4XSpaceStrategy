@@ -268,11 +268,15 @@ public class UnitInfoPanel : MonoBehaviour
     }
 
     // One-line summary of a station/worker's passive effects (matches the shipyard card).
-    static string StationEffectText(UnitInfo i)
+    static string StationEffectText(Unit u)
     {
+        var i = u.Info;
         var parts = new List<string>();
         if (i.researchAura > 0f) parts.Add($"+{i.researchAura:0.#} research/s");
-        if (i.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{i.supplyBonus:0.#}/s supply");
+        // A designed Cargo Ship hauls by its Cargo Bays; a Construction Ship lends its bays' Labor (2026-12-09).
+        if (i.supplyBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}{ResourceIcons.Tag(ResourceKind.Energy)}+{i.supplyBonus * ShipBays.CargoFactor(u):0.##}/s supply");
+        var bays = ShipBays.StatsOf(u);
+        if (bays != null && bays.labor > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+{bays.labor:0.#} Labor where docked");
         if (i.mineBonus > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Metal)}+{i.mineBonus:0.#}/s mining");
         if (i.terraformAura > 0f) parts.Add($"+{i.terraformAura:0.#}× terraform speed at its world");
         if (i.relayBoost > 0f) parts.Add($"+{i.relayBoost * 100f:0}% fleet range & speed");
@@ -364,7 +368,7 @@ public class UnitInfoPanel : MonoBehaviour
             string kind = u.Info.isStation ? $"Station · {u.Info.stationRole}" : "Civilian";
             string state = deployed ? $"<color=#4DFF6E>deployed & working</color> ({where})" : "<color=#FFBF4D>not yet deployed — send it to position</color>";
             structLine = $"\n<color=#B39DFF>{kind}:</color> {state}";
-            string fx = StationEffectText(u.Info);
+            string fx = StationEffectText(u);
             if (fx != "") structLine += $"\n<color=#8FE9C0>{fx}</color>";
         }
 

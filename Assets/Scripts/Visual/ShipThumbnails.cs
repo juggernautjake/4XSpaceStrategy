@@ -490,6 +490,10 @@ public static class ShipSilhouettes
                 Sym(l, 0f, 0.4f, 0.34f, 0.3f, 0.36f, -0.85f, 0f, -0.92f);
                 Poly(l, 0.12f, 0.32f, 0.36f, 0.95f, 0.5f, 0.86f, 0.32f, 0.3f);
                 Poly(l, -0.12f, 0.32f, -0.36f, 0.95f, -0.5f, 0.86f, -0.32f, 0.3f); break;
+            case UnitType.ConstructionShip:   // a work barge with a gantry arm (2026-12-09)
+                Sym(l, 0f, 0.35f, 0.34f, 0.3f, 0.36f, -0.85f, 0f, -0.92f);
+                Rect(l, -0.05f, 0.3f, 0.05f, 0.95f);
+                Rect(l, -0.45f, 0.8f, 0.45f, 0.92f); break;
             case UnitType.Transport:
                 Rect(l, -0.15f, -0.95f, 0.15f, 0.7f);
                 Sym(l, 0f, 1f, 0.2f, 0.75f, 0.2f, 0.6f, 0f, 0.6f);

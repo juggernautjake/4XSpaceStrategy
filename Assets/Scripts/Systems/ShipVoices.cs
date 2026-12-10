@@ -53,7 +53,7 @@ public static class ShipVoices
             case UnitType.Fighter: case UnitType.FighterII: case UnitType.FighterIII: return ShipVoice.Fighter;
             case UnitType.ColonyShip: return ShipVoice.Colony;
             case UnitType.Terraformer: return ShipVoice.Terraformer;
-            case UnitType.Miner: return ShipVoice.Miner;
+            case UnitType.Miner: case UnitType.ConstructionShip: return ShipVoice.Miner;   // industrial clank
             case UnitType.Transport: return ShipVoice.Freighter;
             case UnitType.Frigate: return ShipVoice.Frigate;
             case UnitType.Cruiser: return ShipVoice.Cruiser;
@@ -87,6 +87,10 @@ public static class ShipVoices
             case "Battleship": return ShipVoice.Battleship;
             case "Dreadnought": return ShipVoice.Dreadnought;
             case "Titan": return ShipVoice.Titan;
+            // Civilian hulls (2026-12-09)
+            case "Science": return ShipVoice.Science;
+            case "Construction": return ShipVoice.Miner;
+            case "Cargo": return ShipVoice.Freighter;
             default: return For(t);
         }
     }

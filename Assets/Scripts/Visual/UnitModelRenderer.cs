@@ -165,6 +165,7 @@ public static class UnitModelLibrary
 
         // Bulk hulls — the colony frame is the heavier one, which suits them.
         Ship(UnitType.Miner, 0.21f, colonyPath, colRot);
+        Ship(UnitType.ConstructionShip, 0.21f, colonyPath, colRot);   // designed work ship (2026-12-09); civ art = the miner's (ArtType)
         Ship(UnitType.Transport, 0.25f, colonyPath, colRot);
         Ship(UnitType.Terraformer, 0.31f, colonyPath, colRot);
     }
@@ -222,6 +223,10 @@ public static class UnitModelLibrary
         return 0;
     }
 
+    /// The class whose civilization art a class borrows: the design-only Construction Ship (2026-12-09)
+    /// has no meshes of its own yet and flies the mining barge's, its nearest relative.
+    public static UnitType ArtType(UnitType t) => t == UnitType.ConstructionShip ? UnitType.Miner : t;
+
     /// The civ-specific Resources path for a class and civilization, or null if that art does not
     /// exist. CivPath without a Unit — for menus that list a class rather than a ship (ShipThumbnails).
     public static string CivPathFor(UnitType t, int civ)
@@ -230,7 +235,7 @@ public static class UnitModelLibrary
         string c = CivFolders[civ];
         var info = UnitDatabase.Get(t);
         string folder = (info != null && info.isStation) ? "Stations" : "Ships";
-        string path = $"SpaceAssets/{folder}/{c}/{c}_{t}";
+        string path = $"SpaceAssets/{folder}/{c}/{c}_{ArtType(t)}";
         return Prefab(path, true) != null ? path : null;
     }
 
@@ -244,7 +249,7 @@ public static class UnitModelLibrary
     {
         if (u == null) return null;
         string civ = CivFolderFor(u);
-        string file = $"{civ}_{u.type}";
+        string file = $"{civ}_{ArtType(u.type)}";
         var info = UnitDatabase.Get(u.type);
         string folder = (info != null && info.isStation) ? "Stations" : "Ships";
         string path = $"SpaceAssets/{folder}/{civ}/{file}";

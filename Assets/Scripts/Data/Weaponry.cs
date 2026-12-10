@@ -501,6 +501,7 @@ public static class Weaponry
             case UnitType.Terraformer:
             case UnitType.Miner:
             case UnitType.Transport:
+            case UnitType.ConstructionShip:
             case UnitType.Probe:
             case UnitType.ResearchShip:
             case UnitType.ResearchShipII:

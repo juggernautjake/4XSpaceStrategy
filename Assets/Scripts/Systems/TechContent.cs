@@ -89,7 +89,7 @@ public static class TechContent
 
         // ================= ENGINEERING — hulls =================
         all.Add(N("EN_HULL1", "Corvette Hulls", TechBranch.Hulls, 1, 40, null,
-            "The basic warship frame every navy starts from.", "Designer: Fighter and Corvette hulls.").Start());
+            "The basic warship frame every navy starts from.", "Designer: Corvette hull.").Start());
         all.Add(N("EN_HULL2", "Light Combat Hulls", TechBranch.Hulls, 1, 90, new[] { "EN_HULL1" },
             "Dedicated gun and launcher platforms.", "Designer: Missile/Torpedo Boat and Gunship hulls."));
         all.Add(N("EN_HULL3", "Destroyer Hulls", TechBranch.Hulls, 2, 140, new[] { "EN_HULL2" },
@@ -130,8 +130,11 @@ public static class TechContent
             "Slow, heavy warheads that break capital ships.", "Designer: Torpedo tube."));
         all.Add(N("EN_WARHEAD2", "Shaped Warheads", TechBranch.Weapons, 2, 150, new[] { "EN_MISSILE" },
             "More of each blast goes where it should.", "Explosive weapons +15% damage."));
+        // 2026-12-09: Hangar Bays unlock carriers and their craft TOGETHER — before it, the designer hides the
+        // Fighter / Bomber Squadron hull and the Carrier role, and the shipyard offers no Fighter.
         all.Add(N("EN_HANGAR", "Hangar Bays", TechBranch.Weapons, 2, 190, new[] { "EN_HULL4" },
-            "Launch and recover fighter and bomber squadrons.", "Designer: Hangar Bay (capital and carrier hulls only)."));
+            "Launch and recover fighter and bomber squadrons.",
+            "Carrier role (Cruiser hull), Fighter & Bomber squadrons (designer), the Hangar Bay component (capital and carrier hulls), and the Fighter and Carrier in the shipyard (the Carrier also needs Battleship Hulls)."));
         all.Add(N("EN_PLANETBUSTER", "Planetcracker Ordnance", TechBranch.Weapons, 3, 520, new[] { "EN_TORPEDO", "EN_HULL5" },
             "Weapons that damage a world itself. Nothing else meaningfully dents a planet.", "Designer: Planetcracker (planet-busting weapon)."));
         all.Add(N("EN_BOMBARD", "Orbital Bombardment", TechBranch.Weapons, 2, 180, new[] { "EN_RAILGUN" },
@@ -148,8 +151,19 @@ public static class TechContent
             "Boils away under beam fire instead of melting through.", "Designer: Ablative Armor (strong vs energy)."));
         all.Add(N("EN_ARMOR4", "Spaced Armor", TechBranch.Defense, 2, 140, new[] { "EN_ARMOR1" },
             "Gaps that make warheads detonate early.", "Designer: Spaced Armor (strong vs explosives)."));
+        // 2026-12-09: a starting tech — construction ships are basic. (An older campaign that never
+        // researched it gets the hull and bay when it does.)
         all.Add(N("EN_CONBAY", "Construction Bays", TechBranch.Hulls, 1, 70, new[] { "EN_HULL1" },
-            "Crews and fabricators that build where the ship is.", "Designer: Construction Bay (adds Labor)."));
+            "Crews and fabricators that build where the ship is.",
+            "Designer: Construction Ship hull and Construction Bay (lends Labor to the world it docks at).").Start());
+        // CARGO (2026-12-09): early and cheap, in BOTH pools — twins (TwinOf), so whichever is researched
+        // first completes the other. Either unlocks the Cargo Ship hull, the Cargo Bay and the Transport.
+        all.Add(N("EN_CARGOBAY", "Cargo Bays", TechBranch.Hulls, 1, 50, new[] { "EN_HULL1" },
+            "Holds, cranes and handling gear for hauling goods between worlds.",
+            "Designer: Cargo Ship hull and Cargo Bay. Shipyard: Transport. (Same discovery as Freight Haulage.)"));
+        all.Add(N("SO_CARGOBAY", "Freight Haulage", TechBranch.Logistics, 1, 50, new[] { "SO_STORAGE" },
+            "Standard containers and loading crews that make a hold worth filling.",
+            "Designer: Cargo Ship hull and Cargo Bay. Shipyard: Transport. (Same discovery as Cargo Bays.)"));
         all.Add(N("EN_MINEBAY", "Mining Bays", TechBranch.Hulls, 1, 70, new[] { "EN_HULL1" },
             "Asteroid cutters and ore holds.", "Designer: Mining Bay."));
         all.Add(N("EN_FACTBAY", "Factory Bays", TechBranch.Hulls, 2, 150, new[] { "EN_CONBAY" },
@@ -169,7 +183,7 @@ public static class TechContent
             t.sensorRange = DesignBalance.Current.sensorRangePerTech;
             t.surveySpeed = 0.10f;
             t.sensorTier = i;
-            if (i == 1) t.starting = true;
+            if (i == 1) { t.starting = true; t.unlockNote += " Designer: Science Ship hull."; }
             all.Add(t);
             prev = t.id;
         }
@@ -353,6 +367,7 @@ public static class TechContent
         new[] { "S1", "PH_SENS2" },          // Deep Sensors / Sensors II (70 / 200)
         new[] { "E4", "PH_FTL_JUMP" },       // Jump Drives / Jump Drive (280 / 200)
         new[] { "E7", "PH_FTL_WORM" },       // Wormhole Cartography / Wormhole Generators (420 / 200)
+        new[] { "EN_CARGOBAY", "SO_CARGOBAY" }, // Cargo Bays / Freight Haulage (50 / 50), 2026-12-09
     };
 
     public static string TwinOf(string id)
@@ -363,6 +378,39 @@ public static class TechContent
             if (p[1] == id) return p[0];
         }
         return null;
+    }
+
+    /// Researched — or its twin is (TwinOf: the same discovery from the other pool). Gates read this.
+    public static bool Has(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return true;
+        if (TechManager.IsResearched(id)) return true;
+        string twin = TwinOf(id);
+        return twin != null && TechManager.IsResearched(twin);
+    }
+
+    /// 2026-12-09: catalogue classes behind the designer's new gates — the Fighter and the Carrier with the
+    /// squadrons (Hangar Bays), the Transport with the Cargo Ship (Cargo Bays). Deliberately NOT in HullTechFor:
+    /// GrantFlownHulls would hand a pre-core-systems campaign the whole cruiser chain for flying Fighters.
+    public static string CatalogueTechFor(UnitType t)
+    {
+        switch (t)
+        {
+            case UnitType.Fighter: return "EN_HANGAR";
+            case UnitType.Carrier: return "EN_HANGAR";       // fields strike craft; still needs Battleship Hulls (HullTechFor) too
+            case UnitType.Transport: return "EN_CARGOBAY";
+            default: return null;
+        }
+    }
+
+    /// Left out of the player's shipyard lists: design-only classes, and classes whose tech isn't in yet.
+    public static bool CatalogueHidden(UnitType t)
+    {
+        var info = UnitDatabase.Get(t);
+        if (info == null || info.designOnly) return true;
+        if (GameMode.DevMode) return false;
+        string tech = CatalogueTechFor(t);
+        return tech != null && !Has(tech);
     }
 
     /// The hull tech a catalogue warship needs (one progression path for designs and the catalogue).

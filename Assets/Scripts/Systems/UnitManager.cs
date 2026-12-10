@@ -182,6 +182,14 @@ public class UnitManager : MonoBehaviour
     {
         reason = null;
         var info = UnitDatabase.Get(type);
+        if (info.designOnly) { reason = $"build a {info.name} from a design (Ship Designer)"; return false; }
+        // 2026-12-09: the Fighter waits for Hangar Bays, the Transport for Cargo Bays (TechContent.CatalogueTechFor).
+        string catalogueTech = TechContent.CatalogueTechFor(type);
+        if (catalogueTech != null && !GameMode.DevMode && !TechContent.Has(catalogueTech))
+        {
+            reason = $"research {ShipDesignLibrary.TechName(catalogueTech)} first";
+            return false;
+        }
         int level = GameMode.DevMode ? Colony.MaxShipyardLevel : Colony.PlayerMaxShipyardLevel();
         if (level < info.minShipyardLevel)
         {
@@ -280,7 +288,11 @@ public class UnitManager : MonoBehaviour
     {
         reason = null;
         if (d == null || d.Hull == null) { reason = "unknown design"; return false; }
-        if (!ShipDesignLibrary.HullUnlocked(d.Hull)) { reason = $"research {TechDatabase.Get(d.Hull.unlockTech)?.name ?? d.Hull.unlockTech} first"; return false; }
+        if (!ShipDesignLibrary.DesignUnlocked(d, out string needTech))
+        {
+            reason = $"research {ShipDesignLibrary.TechName(needTech)} first" + (d.Role != null && needTech == d.Role.unlockTech && ShipDesignLibrary.HullUnlocked(d.Hull) ? $" ({d.Role.name} role)" : "");
+            return false;
+        }
         if (!DesignModelType(d, out var model)) { reason = $"no model for {d.Hull.name}"; return false; }
         if (UnitDatabase.Get(model).isStation) { reason = $"{d.Hull.name} is drawn as a station — pick a mobile model"; return false; }
         // A design saved in Dev Mode can hold parts you haven't researched: those must be researched to BUILD it.

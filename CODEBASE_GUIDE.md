@@ -591,7 +591,8 @@ No audio assets. `ShipVoices.Build(ShipVoice, out order)` synthesises one short 
 `ShipVoice` from layered primitives (`Tone` glide/vibrato/tremolo, `Noise` low-pass/hiss, `Blip` FM,
 `Clank` inharmonic metal, `Thump`, `Echo`) plus its "order confirmed" cut (first ~40%, low-passed).
 - **Mapping**: `ShipVoices.Of(unit)` — designs by hull/role (`Fighter`+`Strike` = Bomber, `Cruiser`+
-  `Carrier` = Carrier, Corvette / MissileBoat / Gunship / Destroyer / Battleship / Titan …), catalogue
+  `Carrier` = Carrier, Corvette / MissileBoat / Gunship / Destroyer / Battleship / Titan …; civilian hulls
+  Science = Science, Construction = Miner, Cargo = Freighter; `UnitType.ConstructionShip` = Miner), catalogue
   ships by `UnitType` (Mk II/III share the family voice at `Pitch` 0.94 / 0.89). `Rank` picks who speaks
   for a group. Add a voice: append to `ShipVoice`, add a `case` in `Build`, `Rank`, and map it in `For`.
 - **Select**: every selection path still calls `SimpleAudio.PlayUnitSelect(type)`; it only flags a
@@ -609,37 +610,85 @@ No audio assets. `ShipVoices.Build(ShipVoice, out order)` synthesises one short 
   "order" the cut (`SimpleAudio.AuditionShipVoice`).
 - Clips are built lazily and pre-warmed one per frame after frame 90 (skipped on slow frames).
 
-### MusicDirector.cs  *(procedural songs + battle layer, 2026-12-09)*
+### MusicDirector.cs  *(procedural songs + battle layer; 19 tracks, moods, segues — 2026-12-09)*
 No audio assets. Created by `SimpleAudio.Awake` next to `AmbientDrone`. One AudioSource with a silent
 stereo carrier clip; all synthesis runs live in **`OnAudioFilterRead`** (audio thread: no allocation,
-no Unity API besides `Mathf`, own xorshift RNG, every buffer allocated in `Awake`).
-- **Main thread (`Update`)** picks the song (shuffled bag, no immediate repeat), runs the 20–60s silence
-  gaps, sets the output gain (Music slider × `BaseGain`; 0 when music-muted, master-muted, or
-  `LoadingFiesta.Active`; ×0.7 while paused) and the battle **`Intensity`**. It talks to the audio
-  thread only through volatile fields (`reqSong/reqSeed/reqFast/reqSerial`, `stopSerial`,
-  `outTarget`, `intensityTarget`; back: `finishedSerial`).
-- **Audio thread**: a sixteenth-note sequencer + band — crossfading 2×4-voice pad (polyBLEP saw /
-  triangle / glass), bass (`BassPatterns`), battle pulse bass, arp, lead (flute / FM e-piano / soft
-  square, seeded 2-bar phrases snapped to chord tones on strong beats), 3 FM bells, synth
-  kick/snare/hat, ping-pong delay, 4-line FDN reverb, soft clip. Every note is enveloped and
-  retriggers from its current level (no clicks); layer levels glide over ~2.5s.
-- **Song shape**: `PlanSections` gives each play a random plan (intro → build → full → break →
-  lift/full → … → outro); layer mix per section in `SecMix`; intro fades in (9s, or 2.5s for a battle
-  start), outro fades out. A song reaching its outro mid-battle loops a Full section instead.
-- **Battle**: `ScanCombat` (every 0.25s) sums `SimpleAudio.Audibility(CombatManager.PosOf(u))` over
-  units with `CombatManager.InCombat(u)`; the player's own engaged ships count ≥0.5 each and floor the
-  result at 0.55 from any view. Rises ~2s, holds 5s, falls over ~25s. Intensity fades in the pulse bass,
-  drums, a faster arp, brighter filter, +7% tempo and (latched above 0.5, released below 0.3) the song's
+no Unity API besides `Mathf`, own xorshift RNG per band, every buffer allocated in `Awake`/`Band` ctor).
+- **Main thread (`Update`)** picks the song (shuffled bag; never the same song or the same **mood**
+  twice running — `MoodOk`), runs the 20–60 s silence gaps or a **segue**, sets the output gain (Music
+  slider × `BaseGain`; 0 when music-muted, master-muted, or `LoadingFiesta.Active`; ×0.7 while paused)
+  and the battle **`Intensity`**. Talks to the audio thread only through volatile fields
+  (`reqSong/reqSeed/reqFast/reqSegue/reqSerial`, `stopSerial`, `outTarget`, `intensityTarget`; back:
+  `finishedSerial`, `outroSerial` — audio only ever raises them to a newer serial).
+- **Segues**: at `StartSong` a song is "armed" to crossfade (always for `segueOut` songs, 35 % for
+  Slow/Wonder, 15 % otherwise). When its outro starts (`outroSerial`), `PickSegue` takes a song of
+  another mood whose scale shares ≥ 6 of 7 pitch classes (`keyMask`); the new song starts on the other
+  **Band** with a 10 s fade-in while the old one is told `Stop(12)`. No compatible key → normal gap.
+- **Audio thread**: two `Band`s (nested class: sequencer + voices + ping-pong delay each; the second
+  only runs during a crossfade or tail) into one shared 4-line FDN reverb (size/wet glide to the newest
+  song) and a soft clip. Per band: 3-bank pad (saw / triangle / glass / **choir** = saw through two
+  drifting vowel formants / warm / **Rhodes** FM e-piano that comps per bar from `CompSwing`/
+  `CompBallad`), voice-led (window centred on the previous chord, half-steps opened to major 7ths);
+  bass (round / sub / plucked upright; `BassPatterns` 0–8 incl. drone 5, lazy 6, jazz walk 7 with
+  approach notes into `nextRoot`, ballad two-feel 8); battle pulse on the chord root; 2 round-robin arp
+  voices (pluck / glass / kalimba / marimba / **Karplus-Strong** string, `ksBuf` preallocated); lead
+  (flute / e-piano / square / KS string / "ooh" / vibraphone); 3 bells (FM glass or slow metallic
+  swells); **air** (noise through two narrow band-passes on root + fifth); drum kits 0 synth, 1 lo-fi
+  kick/brush/shaker, 2 jazz ride/brush/feathered kick. Kick/brush/shaker/ride amplitudes ramp in over
+  1–12 ms (no clicks); feedback paths and filter states are flushed with `Dn()` (no denormals).
+- **Song shape**: each play picks a length in `lenMin..lenMax` (2–5 min) and `PlanSections` fills it
+  (intro → build → full/lift/break … → outro). Per section (seeded): alternate progression
+  (`altProg`, mostly in breaks), arp pattern, drum drop-out on the last bar, new phrases. Melody = a
+  2-bar call (A) and an answer (B) echoing A a step/third away and landing on a long note, played
+  A B A' B'; strong beats snap to chord tones. `swing` = 16th swing, `swing8` = jazz eighth swing.
+  Outro fade reaches zero on its last step. Mid-battle a song reaching its outro loops a Full section.
+- **Battle**: `ScanCombat` (every 0.25 s) sums `SimpleAudio.Audibility(CombatManager.PosOf(u))` over
+  units with `CombatManager.InCombat(u)`; the player's own engaged ships count ≥ 0.5 each and floor the
+  result at 0.55. Rises ~2 s, holds 5 s, falls over ~25 s. Fades in the pulse bass, synth drums, a
+  faster arp, brighter filter, +7 % tempo, straighter swing and (latched > 0.5, released < 0.3)
   `battleProg`. In a silence gap, intensity > 0.3 starts a `battleFriendly` song immediately.
-- **Settings**: `Volume` / `Muted` (`audio.musicVolume`, `audio.musicMuted` PlayerPrefs); Settings
-  window has Music slider, Mute music, Now playing, Next track (`Skip()`). SimpleAudio now persists
-  Master/Effects/Hum/Ambient/Mute too (`audio.master` etc., loaded in `Awake`).
-- **Dev Mode keys**: `Ctrl+Shift+N` next track, `Ctrl+Shift+J` force battle intensity on/off.
-- **Add a song**: append a `MusicSong` to `Songs` — root (MIDI, pitch class matters), `scale`
-  (Ionian/Dorian/Aeolian/Lydian/Mixolydian arrays), `bpm`, `prog` + `battleProg` (0-based scale
-  degrees; avoid the mode's diminished degree), `barsPerChord`, `sevenths/ninths`, `padWave`,
-  `padBright`, `bassPattern`, `arpPattern/arpRate`, `leadWave/leadDensity`, `bellDensity`, `drumBase`,
-  `swing`, `reverb`, `delayMix`, the `*Level` trims and `battleFriendly`. Nothing else to register.
+- **Tracks** (`Songs`): Wonder — Solar Drift, First Light, Vast Horizon; Groovy — Nebula Lounge, Deep
+  Field, Marimba Bazaar, Ember Lofi; Dark — Cold Orbit, Starlit Highway, Abyssal Choir, Rust Moon;
+  Light — Tidewater Moons, Kalimba Sunrise, Comet Tails; Slow — Aurora Glass, Glacier Breath*,
+  Drifting Continents* (*`segueOut`); Jazz — Saturn Lounge, Nebula Ballad.
+- **Settings**: `Volume` / `Muted` (`audio.musicVolume`, `audio.musicMuted` PlayerPrefs). SimpleAudio
+  persists Master/Effects/Hum/Ambient/Mute too (`audio.master` etc., loaded in `Awake`).
+- **Player control (main thread, 2026-12-09)**: `TrackCount`, `TrackName/TrackMood/TrackMoodKind/
+  TrackDisplay(i)` (`display` = "Name (Mood)", built once in `Awake`), `CurrentIndex` (-1 in a gap),
+  `Play(i)`, `Next()`, `Previous()`, `Paused`/`SetPaused`/`TogglePaused`, and **`ChangeSerial`** (bumped
+  on every song start, gap, pause, mute, volume change — UIs poll it and rebuild labels only then).
+  `Play`/`Next`/`Previous` go through `StartSong(..., fast: true, chosen: true)` → the normal
+  `reqSerial` hand-off: the other band `Stop(2)`, the new one fades in over 2.5 s from its build (no
+  intro); works in a gap, mid-crossfade (quieter band reused), and while muted/paused (the request
+  waits in `reqSerial` until there is sound). `Play` resets the shuffle bag (`ResetBag`) and sets
+  `lastSong/lastMood`, so the next automatic pick follows the mood rule from the chosen song. `Next`
+  picks via the bag (or a battle song above 0.3 intensity) with no silence gap; the old `Skip()` (fade +
+  short gap) stays for the Dev key. `Previous` pops an 8-entry int ring (`history`, filled by
+  `StartSong` unless `remember: false`); empty → restarts the current song. **Pause** = output target 0
+  (like mute): the audio thread's "target 0, no work" early-out freezes both bands' sequencers, so the
+  song resumes from the same bar; while paused the Starting/Gap timers and the battle auto-start are
+  frozen too. Not persisted. No audio-thread code changed.
+- **UI** (`UI/MusicPlayerUI.cs`): `MusicUI` (mood colours, 16px pixel glyphs note/prev/next/play/pause/
+  slash — the TMP font has no ▶/❚❚/♪ — `IconButton`, `StatusLine()`, `SoundOff()`);
+  **`MusicMiniPlayer`** — strip top-right under the HUD bar (created at the end of `GameHUD.Build`):
+  note (hover = "Now playing: …", click = `SettingsWindow.OpenMusic()` scrolled to the MUSIC heading;
+  dimmed + red slash when music/master muted or volume 0), ◀◀ / pause-play / ▶▶; **`MusicTrackList`** —
+  Settings' 178 px nested scroll list (name, mood tag in its colour, the playing row highlighted with an
+  animated 3-bar equaliser; click = `Play(i)`; hover = `desc`); `MusicScrollChain` passes the wheel to
+  the window's scroll at the list's ends. Settings' MUSIC section: slider, Mute music, "Now playing"
+  row with prev / pause-play / next, the track list.
+- **Player keys** (anywhere, not while typing — `UIFactory.IsTypingInField`): `Ctrl+Alt+/eriod` next,
+  `Ctrl+Alt+Comma` previous, `Ctrl+Alt+/` pause/resume (`PlayerKeys`). Arrows/Space avoided: camera pan,
+  time pause, and Ctrl+Alt+arrow rotates the screen on some Windows drivers.
+- **Dev Mode keys**: `Ctrl+Shift+N` next track (`Skip`), `Ctrl+Shift+J` force battle intensity on/off.
+- **Add a song**: append a `MusicSong` to `Songs` — `name`, `mood` (`MusicMood`), `desc`, root (MIDI,
+  pitch class matters), `scale` (Ionian/Dorian/Phrygian/Aeolian/Lydian/Mixolydian), `bpm`, `prog` +
+  `altProg` + `battleProg` (0-based scale degrees; avoid the mode's diminished degree — or, with
+  `chords` set, indices into a table of `{ root above tonic, 4 voicing intervals }`), `barsPerChord`,
+  `sevenths/ninths`, `padWave/padBright/padSweep/padAttack/padRelease`, `bassWave/bassPattern`,
+  `arpWave/arpPattern/arpRate`, `leadWave/leadDensity`, `bellWave/bellDensity`, `airLevel`,
+  `drumKit/drumBase`, `swing`/`swing8`, `jazz`, `wow`, `reverb`, `delayMix`, `lenMin/lenMax`,
+  `segueOut`, `battleFriendly` and the `*Level` trims. Nothing else to register.
 
 ---
 
@@ -1052,7 +1101,8 @@ Button, Toggle, LabeledSlider, Slider, InputField, ScrollView`, plus `Stretch/Ad
 > `WindowChrome.Topmost(since)` — the most recently opened/title-bar-grabbed window with an X, which
 > **Escape closes before the pause menu opens** (EscapeMenu; it invokes the X's onClick, so extra X
 > listeners run). Planet View is `isMainView`: fades without scaling and is never Escape-closed (its
-> build mode owns Escape). Escape order: context menu → topmost window → pause menu; with the pause menu
+> build mode owns Escape). Escape order: modal confirms/prompts (NamePrompt, SaveLoadMenu's Overwrite/Delete
+confirm, via `SwallowsEscape`) → context menu → topmost window → pause menu; with the pause menu
 > up, a window opened from it closes first.
 
 ### ResourceIcons.cs + ResourceMapMarkers.cs  *(the resource symbols, 2026-12-09)*
@@ -1184,6 +1234,27 @@ one `EnqueueFixed` per cell crossed). The floating "n/min" tile counter is gone;
 only Cancel. **Tray cards** are the button (whole card; `TrayCardHover` in PlanetViewToolbox.cs lightens on
 hover and draws a white frame while held) and list `TrayCardStats`: "Gives" (+green) and "Upkeep" (-red)
 per building at its smallest size on ideal ground.
+
+**Paint method: brush by default, Area fill as a toggle (2026-12-09, PlanetViewToolbox.cs).** Click-drag painting
+is the default for EVERY painted class; the rectangle is the toolbox's **Area fill** toggle (slot 7 above the
+brush shape, `PixelIcons.AreaFill`, hotkey **B** — not with Ctrl; green frame/icon when on; `areaFill`, saved in
+PlayerPrefs `PlanetView.AreaFill`; refused mid-stroke; toggling clears a half-painted shape). Per class:
+- Free (farm, mine, ...): brush paints tiles into one building (`BuildPlacement.Paint`); Area fill drags a filled
+  box built as one building (`BuildPlacement.SetBox`, min 1x1 for Free, 2x2 for Rectangle, NxN for Square).
+- Square / Rectangle (Fusion Reactor, Geothermal Plant — 2x2 minimum): the brush **stamps the minimum footprint**
+  (`StampSide` = `BuildPlacement.MinSide`, ≥2 for Rectangle; `PollStampPaint`): click = one 2x2 building, drag =
+  more 2x2s on a lattice snapped to the first stamp (`StampOrigin`, never overlapping), each its own
+  `SurfaceBuildQueue.Enqueue` job, all one Ctrl+Z stroke. Area fill drags one bigger square/rectangle as before.
+- One-tile fixed (Storage Facility, Hydro Pump, Resonance Spire) and the toolbox Road/Storage brushes: brush =
+  one per cell crossed; Area fill = drag a box, release queues one per empty cell (`PollAreaFill`/`FillArea`,
+  clamped to `AreaFillMaxSide` 24, preview `DrawFillPreview`; brush size/shape ignored).
+- Power-node chain and multi-tile fixed classes are unchanged (chain drag / one click).
+**Minimum-footprint ghost:** a class whose minimum is bigger than a tile shows the WHOLE minimum footprint
+(`DrawStampGhost`), anchored like the Planet Capitol's (hover cell = first corner, rest at +x/+y): its art when it
+fits, else per-tile colour (structure colour = this tile is fine, red = not; all red when only the price/tech
+refuses). The verdict (`PlacementCheck` → `StampFits`: `CanStartAt` on every tile) covers the whole footprint; the
+cursor window adds "each 2x2: price". `GhostKey` includes the toggle, the area box and the stamp stroke.
+`node tools/build-placement-audit.mjs` prints the ghost-vs-placed table for every class and fails on a mismatch.
 
 **Planet stats strip (2026-12-09)** — bottom-middle, between the tabs and the modifier badges, on every tab
 of an owned world: METAL / ENERGY / WATER / FOOD / RESEARCH with made (+green), used (-red), net per day and
@@ -1469,6 +1540,74 @@ buildings. Wired in PlanetViewWindow next to the building card; `Covers()` is pa
 SurfaceFx's power flow draws a thin **adjacency link** from each contact-fed building to the neighbour it takes
 power from.
 
+### SurfaceFx.cs — FARMERS  *(the orange-yellow machines on the fields — 2026-12-09)*
+Replaced the old per-Farm `Kind.Mover` (a bounding-box ping-pong that ran off non-rectangular fields).
+- **Patches**: every Farmland tile (all pieces, every drawn cell via `SurfaceBuildingDatabase.Footprint`, x
+  wrapped) → 4-connected components with east-west wrap (`FarmNeighbour`). Separate patches never share
+  farmers. Rebuilt only when `FarmHash` (farm identity, origin, rotation, drawn cells, map size) changes —
+  it is also folded into `BuildSignature`, so a repaint with the same tile count still relays out.
+- **Count**: `ceil(tiles / FarmTilesPerFarmer=3)` per patch, capped `MaxFarmersPerPatch` 24 and `MaxFarmers`
+  160 per world.
+- **Areas**: patch tiles sorted in a serpentine sweep (`SerpCompare`: rows by y, even rows by unwrapped x
+  ascending, odd descending), cut into consecutive runs of ~3; if any run is disconnected, areas are
+  BFS-grown from the first unassigned tile in sweep order and the smallest merged into its smallest
+  neighbour until the count is right (always connected).
+- **Routes** (cyclic `FarmWp` list per farmer): per tile three furrows at y+0.27/0.5/0.73 between
+  x+0.2 and x+0.8 (direction by row parity), `WpHarvest` at the end of the last; then BFS tile centres
+  through its own area to the next tile. Every point is ≥ `FarmInset` 0.2 inside its tile and every leg
+  joins points of one tile or two edge-adjacent tiles, so farmers never leave farm ground.
+- **No overlap**: areas are disjoint; plus `farmOcc` per tile — claim before entering, free on arrival,
+  wait if held, reverse the route after a staggered timeout. Min separation 0.4 tile (farmer 0.27 × 0.17).
+- **Harvest/yield**: `RefreshFarmPace` (1 Hz) — quality = efficiency × LevelMult × health × (1 + SurfaceSynergy)
+  × PowerFactor; pace = clamp(0.45 + 0.55·q, 0.45, 1.6) when powered, 0.25 crawl (no harvest, dimmed
+  colour) when unpowered, 0 (idle) when q ≤ 0.02. Harvest beat 1.1 s → 0.4 s with q, 2–6 chaff puffs,
+  and a throttled floating Food icon (`ResourceIcons.TextureOf(Food)`, ≤ 1 per 3 s, pool of 4).
+- Drawn on `animLayer` (so the seam twins copy them; `TwinLayer` now skips a hidden layer), rotated to
+  heading, x wrapped into [0, W). Farmer images and `Particle` records are pooled; the tick allocates nothing.
+
+### Building art by species, merging, and BuildingAnimator  *(UI/BuildingArtSpecies.cs, UI/BuildingArtScript.cs, UI/BuildingAnimator.cs — 2026-12-09)*
+- **One art style per species.** `BuildingArt` is now `partial`. `BuildingArtSpecies.cs` re-skins every building's art (the generated PNGs, the code drawings and the script drawings) for the owner's species (`BuildingArt.SpeciesOf(body)`: the player's species, or a rival's `FactionAI.ProfileFor(f).speciesIndex`). It does this by remapping the art palette onto per-species ramps (walls, steel, glass, roofs, accents, ink), adding a species plinth and wall texture, and using the species' lamp and glow colours.
+  - Terrans: concrete and glass.
+  - Aquarii: pearl and coral, with bio-light spots.
+  - Pyrothians: basalt and crystal, with lava seams and ember veins.
+  - Cryithn: ice and aurora, with snow caps.
+  - Sylvans: bark and canopy, with moss, vines and flowers.
+- **Art fills the whole square.** There are no inset margins: a 1x1 fills its tile and a 2x2 fills all four. The black outline runs round the outer edge of the footprint. Selection, hover, construction fill and badges are separate layers above the pieces, so they still read.
+- **Painted buildings merge with their neighbours.** This covers every type that is not Fixed, Square or Rectangle (`BuildingArt.IsPainted`).
+  - Connected-texture autotiling uses an 8-neighbour mask: edges, outer corners and inner corners. A joined side drops the outline, and a connector (pipe, root, lava channel, ice tunnel) bridges the cells.
+  - Merging is across pieces of the same standing type, not just within one piece.
+  - It is wrap-aware across the east-west seam. Queued ghosts merge toward standing buildings, but standing buildings do not merge toward ghosts.
+  - Textures are cached per (type, kind, species, mask, livery) in `styledTex`. `PieceSig` includes the species.
+- **`BuildingArtScript.cs`** is a small drawing language: `@Type kind` entries using rect, frame, hl, vl, line, disc, ring, ell, dome, px and rep, with PAL colour names or `#rrggbb`. It holds the art for buildings that had no generated PNG, plus all the species-unique buildings. Order: script, then PNG, then code fallback.
+- **Preview:** `python tools/building-preview.py <out.png>` is a PIL port of the same pipeline. It renders every type for every species (painted types as a merged block). **Keep it in sync** when changing the palette, plinth, connector or script code.
+- **Species-unique buildings** (`SurfaceBuildingInfo.requiredSpecies`, `SurfaceBuildingDatabase.IsSpeciesUnique`). The tray offers them only to that species (`OfferedOn`), and `CanPlaceType` refuses everyone else. AI rivals do not build them.
+
+  | Building | Species | Effect |
+  |---|---|---|
+  | Arcology | Terrans | Housing 60 + research + storage |
+  | Tidal Generator | Aquarii | Power; must touch the sea |
+  | Spawning Reef | Aquarii | Housing; painted |
+  | Magma Forge | Pyrothians | Metal, no power; needs geothermal |
+  | Resonance Spire | Pyrothians | Research |
+  | Deep Archive | Cryithn | Research + storage |
+  | Cryo Vault | Cryithn | Painted storage, 1.6x a Storage Facility |
+  | Sun Grove | Sylvans | Painted power + growth |
+  | Mother Tree | Sylvans | One per world; housing |
+
+  Housing lists: `Carrying.CityCap`, `ColonyFacilities.IsHousing`, `SurfaceLabor`, `SurfaceSynergy`, `PlanetViewWindow.LaborOf`.
+- **`BuildingAnimator`** is a MonoBehaviour on the SurfaceFx object, attached in `SurfaceFx.Create`. It animates every class except Farm and StorageDepot (`Owns`); `SurfaceFx.RebuildEmitters` skips the classes it owns.
+  - It has its own layer under SurfaceFx's content and its own seam twins.
+  - Effects are rebuilt only when the signature changes (buildings or jobs; checked every 0.5 s). Per-building status is refreshed every 0.25 s.
+  - **Tempo:**
+    - Consumers run at 0.2..1.15 of normal speed, by the share of power they are served (`PowerGrid.ServedOf`). Unpowered buildings are dimmed, stutter, and blink a red warning.
+    - Generators run by their efficiency; wind turbines by their tile's Wind Index.
+    - Condition multiplies tempo by (0.5 + 0.5 x health). Below 60% health a building smokes and sparks.
+    - Factories slow to 0.35x when nothing is being built (`Industry.Busy`).
+    - Construction sites get a swinging crane and sparks on the fill line. A paused job's crane is still.
+  - Phases are hashed from position. Organic species breathe their lights; the others blink.
+  - **LOD:** nothing below 6 px per tile; below 14 px, only each building's primary effect, at half the particle rate.
+  - **Caps:** 900 persistent images; a fixed pool of 240 particles. Textures are made once; there are no per-frame allocations.
+
 ### InspectorWindow.cs + InspectorBodyTabs / InspectorUnitTabs / InspectorFacilityTabs / InspectorStarTabs
 **One tabbed window for everything you can click on.** `partial class InspectorWindow`.
 - `InspectorTarget` — a tagged union: Body · Unit · Fleet · City · Shipyard · ResearchCenter · Structure · Star.
@@ -1492,10 +1631,32 @@ power from.
   circular mean angle of its parents; ring radius = max(last + `RingGap`, room for the most crowded wedge at
   `NodeSpacing`); prereqs from exactly two pools → the node sits on that boundary line (`SlotOf`); wedge nodes are
   spread by a cluster-merge pass (`Spread`). Hidden techs/Ancients filtered exactly as before.
-- Nodes grey until researched (then pool colour); border = queueable now / queued / researching / selected; under
-  each: price, pool, `~GameCalendar.Duration(price / IncomePerSecond(pool))` or "no income". Click = select
-  (detail card in the side panel), double-click or right-click (`TreeNodeHover`) = queue/remove; hover lifts the
-  node and lights its incoming lines (`SetHovered`). Wheel zoom eases to a target (`StepZoom`); the header, signatures
+- **Nodes (2026-12-09 overhaul):** each tech is its `TechIcons` emblem (56px) inside a state shape — locked = dim
+  hexagon outline, reachable-but-unaffordable = dim pool ring, **available = bright ring + pulsing glow**, queued =
+  blue ring + numbered badge, researching = radial progress ring (`Image.Type.Filled`) + a spinning comet arc,
+  done = lit ring + soft glow; white outer ring = selected. Under it: name, then cost (pool icon, red if you can't
+  afford it) and research time once started (`ResearchSeconds` = remaining cost / `TechManager.ProjectRate`), or
+  "62% · 4.2 days left" / "#2 · done in ~38 days". States are applied only when they change (`ApplyState`,
+  checked 4x/s in `RefreshNodes`). Hover tip = `LiveHoverTip` (`NodeTooltip`): cost, have/short + time to earn at
+  income, research time, capacity, status, requirements met/queued/unmet, unlocks, effects (resource icons),
+  leads-to. Click = select, double-click or right-click (`TreeNodeHover`) = queue/remove. **Hover** (`SetHovered`)
+  grows the node to 1.2x (eased), traces the full prerequisite chain + direct children (`chain`/`kids`), makes
+  those links flow fast and bright (`hotMat`), dims every other node (per-node CanvasGroup) and link.
+- **Animation** (`Animate`, every frame, allocation-free, bounded): link streaks are RawImages with a repeating
+  `TechIcons.FlowTexture` whose UV offset moves via two shared materials (`flowMat` frontier links = prerequisite
+  done, child not; `hotMat` hovered chain) — copies of `Graphic.defaultGraphicMaterial`, so no mesh rebuilds; two
+  starfield RawImages in the viewport drift + parallax with the pan (material offsets); a pointer spotlight;
+  backdrop and two dashed orbit layers (`DrawOrbits`, counter-rotating) parallax against the mouse; one CanvasGroup
+  alpha pulses every available/researching glow (`GlowPulse` layer); spinners + progress fills on the running
+  techs only; the dim fade runs only after a hover change. **Completion**: a tech researched while the window is
+  open gets a burst (expanding ring + flash, 0.9s) and its node pops 1.45x -> 1x (`SpawnBurst`; at most 6 at once,
+  none for what finished while the window was shut). Icons are drawn lazily, `TechIcons.Pump(3ms)` per frame.
+- **"Researching:" bar** (top-left of the tree, `BuildActiveBar`/`UpdateActiveBar`): one row per running project
+  (up to 3, "+N more"): emblem, pool tag, name, %, days left, a pool-tinted progress bar; idle/waiting text
+  otherwise. Queue ETAs: `ComputeEtas` replays `TechManager.Schedule` forward (capacity, blocking, paused,
+  prerequisite waits) at `ProjectRate` -> `etaById` (seconds = days), used by nodes, the bar, the tooltip and the
+  side-panel queue rows (which also show the emblem). Detail card: emblem header, cost + shortfall + research time.
+  Wheel zoom eases to a target (`StepZoom`); the header, signatures
   and live captions run at 10 Hz (`panelRefreshAt`, immediately when a signature is nulled). Clicking "Research" while
   the window is open but under another window brings it to the front (`CoveredByAnotherWindow`). Lines are rotated Images; wedges/rings/centre disc
   are `RadialSectors` (a MaskableGraphic). Pan = a ScrollRect (Unrestricted, `ClampPan`), wheel zoom = `TreeZoom`
@@ -1505,6 +1666,28 @@ power from.
   (incl. the selection); point-dependent captions refresh in place via `dynamics`.
 - The **research queue** is the laboratory twin of the shipyard stocks: capacity readout, per-project
   drag-reorder / pause / abandon (refunds sunk RP), progress bars. Several technologies study at once.
+
+### TechIcons.cs  *(procedural tech emblems + the tree's UI art, 2026-12-09)*
+Every tech's 64x64 icon is DERIVED from its data, so new techs get icons with no art work. Grammar:
+- **Theme glyph** — the lower-case name is matched against `Rules` (keyword -> `Glyph`, first hit wins, else the
+  branch `Fallback`): ~57 glyphs (kinetic shells, missile, beam, shield dome, armour, reticle, hull, fleet, hangar,
+  thruster, warp/jump/wormhole/fling/lane, reactor, pylon, flame, sensor arcs, drone, atom, flask, chip, collider,
+  burst, pickaxe, ingots, gear, dock, station, wrench, reach squares, chevrons, network, road, crate, trade, civic,
+  city, planet, droplet, leaf, thermometer, sun, magnet, rotation, moon, strata, comet, shell, mirror, desert,
+  helix, banner, rune, cloak, crystal), each with ONE colour (`Hex`, enum order).
+- **Frame** = pool colour (plate + rim lit from the upper left) and TIER shape: circle / hexagon / octagon; depth
+  >= 4 / >= 7 (`DepthOf`) adds one / two inner frame rings.
+- **Chain level** (`LevelOf`: a Roman suffix, else 1 + deepest same-glyph prerequisite): a rim diamond per level
+  past 1 (max 6), halo at L>=2, rays at L>=3 (longer at L>=5), glyph grows slightly (hull line Corvette->Titan
+  also lengthens and gains nacelles at L>=4).
+- **Echo badge** (`BadgeOf`): top-right mini glyph of the first differently-themed prerequisite, else a keyword
+  `Modifiers` hit (antimatter, fusion, xeno…).
+- Rendering: SDF ops (circle, capsule, rounded box, polygon, arc, ellipse ring; stroke via `sw`) with add / cut /
+  clip CSG, analytic AA; dark outline, vertical gradient + bevel, pale accent layer. API: `Get(t)` (cached or null +
+  queued), `GetNow(t)`, `Pump(ms)`, `HasPending`, `GlyphOf/ColorOf/LevelOf/DepthOf/BadgeOf`; UI art: `Disc`, `Ring`
+  (progress), `HexRing`, `Glow`, `Spinner`, `FlowTexture` (repeat streak), `StarTexture` (tileable).
+- **Preview without Unity:** `node tools/tech-icons-preview.mjs out.png [ID,ID]` — a line-for-line JS mirror (it
+  parses Tech.cs/TechContent.cs; numbered loops are expanded by hand there). Keep rules/glyphs/colours in step.
 
 ### ShipyardWindow.cs  *(catalogue + live stocks)*
 - Top: stockpile, pooled **build power** (free/total) and the selected yard's own contribution.
@@ -1533,6 +1716,16 @@ special cases.
 
 ### SaveLoadMenu.cs
 - **`Toggle()`**, `DoSave` (named), `RefreshList`, `BuildRow`, `DoLoad`, `DoDelete`. Multiple saves supported.
+- (2026-12-09) **Banners + overwrite.** Each save row is one full-size button (hover lighten, pressed, and
+  an accent frame when selected); Load / Delete are its children on the right, so they draw on top and
+  take their own clicks. Clicking a banner selects it and puts its title in the name box. The highlight
+  always means "Save writes over this": `Match` compares the typed name with each save's
+  `SaveSystem.FileKey` / title, case-insensitively, so typing another name clears it. Saving onto an
+  existing save opens an in-window modal **"Overwrite Save?"** (name, summary, local date; red
+  Overwrite / Cancel); Delete opens **"Delete Save?"**. Enter accepts (not on the frame it opened),
+  Escape cancels. **`SwallowsEscape`** (checked by EscapeMenu) stops that Escape from also closing the
+  window. An overwrite writes the existing title back to the same file. Load, Delete and overwrite go
+  by `SaveHeader.fileName`, which `ListSaves` fills and which is never saved to disk.
 
 ### SpeciesWindow.cs
 - **`Toggle()`**, `Refresh`, `BuildCard(species)` — full dossier (biology/habitat/strengths/
@@ -1554,6 +1747,8 @@ special cases.
   under the bar (`StatusStripHeight` = 26; the toast stack sits below it). Bar buttons shrink to ~80%
   with auto-sizing labels on narrow screens, a flexible gap docks the time controls right, and bar
   buttons use `UIFactory.HoverTint`.
+- (2026-12-09) The end of `Build` creates **`MusicMiniPlayer`** (`MusicPlayerUI.cs`, try/catch-guarded):
+  a strip anchored top-right at y = -40 under the bar (note + ◀◀ / pause-play / ▶▶). See MusicDirector.
 
 ### GameBootstrap.cs  *(auto-wiring)*
 - `[RuntimeInitializeOnLoadMethod]` **`Init()`** — spawns the tooltip, canvas, all windows, the
@@ -1692,6 +1887,28 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
 - `TechContent.TwinOf` — old/new tech pairs (`TechManager.CompleteTwin`: completes the twin only if its requirements
   are met and it costs ≤ 1.5x, else ≤ 75% insight); `HullTechFor` gates the catalogue warships (Fighter Mk II/III too)
   in `UnitManager.CanBuildShip`. `TechManager.AddInsight` stops at 90% while requirements are unmet.
+  `TechContent.Has(id)` = researched or its twin is (every designer gate reads it).
+- **Hull / role gates (2026-12-09)** — EVERY designer hull has `HullBalance.unlockTech` and the designer and shipyard
+  HIDE unresearched hulls (`ShipDesignLibrary.HullUnlocked`); roles can be gated too (`RoleBalance.unlockTech`,
+  `RoleUnlocked`, `UnlockedRolesFor`, `DefaultRole`; `DesignUnlocked(d, out tech)` = hull AND role). Start set
+  (all from `starting` techs): **Corvette** (EN_HULL1), **Science Ship** (`Science`, PH_SENS1, flies as
+  `ResearchShip` = survey + deep survey + debris study), **Construction Ship** (`Construction`, EN_CONBAY — now a
+  starting tech; flies as the design-only `UnitType.ConstructionShip`, its Construction Bays lend Labor where it docks
+  via `ShipBays.LaborAt`). **Hangar Bays** (EN_HANGAR, Eng tier 2, 190, needs EN_HULL4) unlocks the Fighter / Bomber
+  Squadron hull, the Cruiser's Carrier role, the Hangar Bay part and the catalogue Fighter and Carrier. **Cargo Bays**
+  (EN_CARGOBAY, Eng tier 1, 50, needs EN_HULL1) twinned with **Freight Haulage** (SO_CARGOBAY, Society tier 1, 50,
+  needs SO_STORAGE) unlocks the `Cargo` hull (flies as `Transport`), the `bay_cargo` part (`ComponentDef.cargo`)
+  and the catalogue Transport; a designed transport's supply = `supplyBonus` × `ShipBays.CargoFactor` (bays / 2, ≤ 1.5;
+  catalogue ×1, read by `StationEffects`). Catalogue gates: `TechContent.CatalogueTechFor` (NOT `HullTechFor`, so
+  `GrantFlownHulls` can't hand an old campaign the cruiser chain), `CatalogueHidden` (design-only or unresearched:
+  skipped by ShipyardWindow / InspectorFacilityTabs; `UnitInfo.designOnly`). Civilian default designs:
+  `ShipDesignLibrary.CivilianPayload` + `GenerateCivilian` (drives, fission, 2 sensors / construction / cargo bays, no
+  guns). Designer: under the design list a "More hulls unlock with research: …" line (`RefreshLockHint`, tooltip lists
+  what each tech brings); a design whose hull/role isn't researched (a pre-gate Carrier) is marked "(needs …)".
+  Old saves: designs on now-gated hulls/roles load and their ships keep flying; they're hidden from the shipyard and
+  refuse to build ("research Hangar Bays first") until researched. Load grants any `starting` tech a save lacks
+  (`CoreSystems.Apply`). `DesignBalance.Version` 2: an older sandbox balance file gets every hull/role `unlockTech`
+  reset to the defaults. Rivals (`RivalFleets.Pick`) are NOT gated: their baseline "Fighter" is a generic warship.
 
 ### Surface: city limits (capital range + power reach), cities, roads, toolbox
 - **CapitalRange = CITY LIMITS = POWER REACH** (build range and power grid merged 2026-12-09). Each seat carries a
@@ -1719,8 +1936,9 @@ chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two cho
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).
 - The Build tray hides `toolboxOnly` and tech-locked structures.
-- **PlanetViewToolbox.cs** (`partial class PlanetViewWindow`) — shortcut slots 3–6: Road, Storage, brush size, brush
-  shape; `PollPaintTool` queues one `EnqueueFixed` per brushed cell.
+- **PlanetViewToolbox.cs** (`partial class PlanetViewWindow`) — shortcut slots 3–7: Road, Storage, brush size, brush
+  shape, Area fill toggle (B); `PollPaintTool` queues one `EnqueueFixed` per brushed cell (or per cell of the
+  area box). Also holds the minimum-footprint stamp brush and ghost (see "Paint method" under PlanetViewWindow).
 
 ### Planets *(PlanetHealth.cs, PlanetProfile.cs)*
 - `PlanetHealth` — HP / World Material / Water / Biomass from mass; `Damage(body, amount, family)` (planet-buster full,
@@ -1779,7 +1997,8 @@ stored tile-by-tile — it regenerates from `terrainSeed`; only ores + POIs are 
 
 ### SaveSystem.cs
 - **`Save(game)`, `Load(name)`, `Delete(name)`, `Exists(name)`, `ListSaves()`** — JSON files under
-  `persistentDataPath/Saves`. `Sanitize` cleans file names.
+  `persistentDataPath/Saves`. `Sanitize` cleans file names; `FileKey(name)` exposes it (the file a
+  name saves to). `Save` replaces an existing file in place.
 
 ### GameStateSerializer.cs
 - **`Capture(name)`** — live game → `SaveGame` (bodies, ores, POIs, research, species, background).

@@ -43,6 +43,7 @@ public class ShipDesignerWindow : MonoBehaviour
     public bool IsOpen => root != null && root.activeSelf;
     TMP_InputField nameField;
     TMP_Text hullLabel, roleLabel, sizeLabel, costText, statusText, powerText, statsText, hoverText, problemsText, hintText, spaceText;
+    TMP_Text lockHint;   // "More hulls unlock with research: …" (the locked hulls themselves are hidden), 2026-12-09
     RectTransform listHolder, paletteHolder, gridHolder, powerFill, spaceFill;
     Image powerFillImg, spaceFillImg;
     RawImage hullThumb;   // the hull's model class, as a thumbnail in the hull stepper (ShipThumbnails)
@@ -138,8 +139,10 @@ public class ShipDesignerWindow : MonoBehaviour
     public void Open()
     {
         ShipDesignLibrary.EnsureDefaults();
-        // A new game or a load replaces the whole library: drop a bench design from the old one.
-        if (working == null || (source != null && !ShipDesignLibrary.Contains(source))) LoadFirstUnlocked();
+        // A new game or a load replaces the whole library: drop a bench design from the old one. A bench
+        // design on a hull that is hidden now (a new campaign, Dev Mode turned off) goes too.
+        if (working == null || (source != null && !ShipDesignLibrary.Contains(source))
+            || !ShipDesignLibrary.HullUnlocked(working.Hull)) LoadFirstUnlocked();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
         RefreshAll();
@@ -211,6 +214,9 @@ public class ShipDesignerWindow : MonoBehaviour
         var listHold = UIFactory.NewUI(listBox, "ListBox");
         UIFactory.AddLayout(listHold, 100).flexibleHeight = 1;
         UIFactory.ScrollView(listHold.transform, out listHolder);
+        // Unobtrusive: which research brings more hulls / roles (they are hidden until then). Hover for detail.
+        lockHint = UIFactory.WrapText(listBox, "", UITheme.SmallSize - 1, UITheme.SubText);
+        lockHint.raycastTarget = true;   // UIFactory text ignores the pointer; this one carries a hover tooltip
 
         // ---- middle: grid, hint line, interior space ----
         gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 76f);
@@ -306,7 +312,13 @@ public class ShipDesignerWindow : MonoBehaviour
         }
     }
 
-    void OnDevChanged() { if (root != null && root.activeSelf) RefreshAll(); }
+    void OnDevChanged()
+    {
+        if (root == null || !root.activeSelf) return;
+        // Dev Mode off hides the unresearched hulls again: don't leave one on the bench.
+        if (working != null && !ShipDesignLibrary.HullUnlocked(working.Hull)) LoadFirstUnlocked();
+        else RefreshAll();
+    }
     void OnTechChanged() { if (root != null && root.activeSelf) RefreshAll(); }
 
     // ---------------------------------------------------------------------------------------------
@@ -462,7 +474,8 @@ public class ShipDesignerWindow : MonoBehaviour
     void StepRole(int dir)
     {
         if (working == null) return;
-        var roles = new List<RoleBalance>(DesignBalance.RolesFor(working.hull));
+        // Only researched roles (2026-12-09: the Carrier role waits for Hangar Bays).
+        var roles = ShipDesignLibrary.UnlockedRolesFor(working.hull);
         if (roles.Count == 0) return;
         PushUndo();
         int i = roles.FindIndex(r => r.id == working.role);
@@ -501,7 +514,7 @@ public class ShipDesignerWindow : MonoBehaviour
         var h = DesignBalance.Hull(hull);
         source = null;
         working = new ShipDesign { hull = hull, size = h != null ? h.size : 1, name = ShipDesign.RandomName() };
-        foreach (var r in DesignBalance.RolesFor(hull)) { working.role = r.id; break; }
+        working.role = ShipDesignLibrary.DefaultRole(hull);
         nameField.text = working.name;
         ClearHistory();
         needFit = true;
@@ -625,6 +638,7 @@ public class ShipDesignerWindow : MonoBehaviour
         if (working == null) return;
         RefreshHeader();
         devRow.SetActive(GameMode.DevMode);
+        RefreshLockHint();
         BuildList();
         BuildPalette();
         EnsureGrid(false);
@@ -665,8 +679,51 @@ public class ShipDesignerWindow : MonoBehaviour
         {
             var dd = d;
             string mark = dd == source ? "> " : "";
-            UIFactory.Button(listHolder, $"{mark}{dd.name}{(dd.isDefault ? "  (default)" : "")}", () => Load(dd), 24);
+            // A design from before the 2026-12-09 role gates (a Carrier without Hangar Bays) says what it needs.
+            string need = ShipDesignLibrary.DesignUnlocked(dd, out string needTech) ? ""
+                        : $"  <color=#FFB070>(needs {ShipDesignLibrary.TechName(needTech)})</color>";
+            UIFactory.Button(listHolder, $"{mark}{dd.name}{(dd.isDefault ? "  (default)" : "")}{need}", () => Load(dd), 24);
         }
+    }
+
+    /// The hulls and roles still hidden, by the research that brings them: a short line under the design
+    /// list ("More hulls unlock with research: Cargo Bays, Hangar Bays …") and the detail on hover.
+    void RefreshLockHint()
+    {
+        if (lockHint == null) return;
+        var techs = new List<string>();
+        var what = new Dictionary<string, string>();
+        void NoteLock(string tech, string thing)
+        {
+            if (string.IsNullOrEmpty(tech)) return;
+            if (what.TryGetValue(tech, out string had)) { what[tech] = had + ", " + thing; return; }
+            what[tech] = thing;
+            techs.Add(tech);
+        }
+        foreach (var hb in DesignBalance.Current.hulls)
+            if (!ShipDesignLibrary.HullUnlocked(hb)) NoteLock(hb.unlockTech, hb.name);
+        foreach (var rb in DesignBalance.Current.roles)
+            if (!ShipDesignLibrary.RoleUnlocked(rb)) NoteLock(rb.unlockTech, rb.name + " role");
+        if (techs.Count == 0) { lockHint.text = ""; UIFactory.Tooltip(lockHint.gameObject, null); return; }
+        // Nearest first: lower tier, then cheaper.
+        techs.Sort((a, b) =>
+        {
+            var ta = TechDatabase.Get(a); var tb = TechDatabase.Get(b);
+            int byTier = (ta != null ? ta.tier : 9).CompareTo(tb != null ? tb.tier : 9);
+            return byTier != 0 ? byTier : (ta != null ? ta.cost : 0).CompareTo(tb != null ? tb.cost : 0);
+        });
+        const int Shown = 4;
+        var line = new System.Text.StringBuilder("<color=#9FB4C8>More hulls unlock with research:</color> ");
+        var tip = new System.Text.StringBuilder("<b>Hulls and roles still to research</b> (hidden in the designer until then)");
+        for (int i = 0; i < techs.Count; i++)
+        {
+            string tn = ShipDesignLibrary.TechName(techs[i]);
+            if (i < Shown) line.Append(i == 0 ? "" : ", ").Append(tn);
+            tip.Append("\n<color=#C9A94D>").Append(tn).Append(":</color> ").Append(what[techs[i]]);
+        }
+        if (techs.Count > Shown) line.Append($" +{techs.Count - Shown} more");
+        lockHint.text = line.ToString();
+        UIFactory.Tooltip(lockHint.gameObject, tip.ToString());
     }
 
     // ---- palette ----
@@ -742,6 +799,7 @@ public class ShipDesignerWindow : MonoBehaviour
         if (c.sensor > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Sensors)}Sensors +{c.sensor:0}");
         if (c.labor > 0) sb.Append($"\n{ResourceIcons.Tag(ResourceKind.Labor)}Labor +{c.labor:0.#}");
         if (c.mining > 0) sb.Append($"\n{ResourceIcons.Tag(ResourceKind.Metal)}Mining {c.mining:0.#}");
+        if (c.cargo > 0) sb.Append($"\nCargo hold: on a Cargo Ship, {ShipBays.CargoBaysForFull:0} bays run a Transport's full supply route (up to x{ShipBays.CargoFactorCap:0.#})");
         if (c.survey > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Survey)}Survey speed +{c.survey * 100f:0}%");
         if (c.command > 0) sb.Append($"\n{ResourceIcons.Tag(StatIcon.Rank)}Fleet command +{c.command:0}");
         if (c.flagshipOnly) sb.Append("\nFlagship hulls only.");
@@ -1411,9 +1469,22 @@ public class ShipDesignerWindow : MonoBehaviour
         if (s.labor > 0) extras.Append($"Labor +{s.labor:0.#} (construction)\n");
         if (s.survey > 0 || s.anomaly > 0) extras.Append($"Survey speed +{s.survey * 100f:0}% · anomaly discovery +{s.anomaly * 100f:0}%\n");
         if (s.mining > 0) extras.Append($"Mining {s.mining:0.#}\n");
+        if (s.cargo > 0) extras.Append($"Cargo bays {s.cargo:0} (supply route x{Mathf.Clamp(s.cargo / ShipBays.CargoBaysForFull, 0f, ShipBays.CargoFactorCap):0.##})\n");
         if (s.hangar > 0) extras.Append($"Hangar output {s.hangar:0.##} squadrons\n");
         if (s.stealth > 0) extras.Append("Cloaked\n");
         if (extras.Length > 0) sb.Append("\n<b>Role extras</b>\n").Append(extras.ToString());
+        // What the built ship can DO comes from the class it flies as (2026-12-09: civilian hulls).
+        if (UnitManager.DesignModelType(working, out UnitType flies))
+        {
+            var fi = UnitDatabase.Get(flies);
+            var can = new List<string>();
+            if (fi.canExplore) can.Add("surveys worlds");
+            if (fi.canResearch) can.Add("deep-surveys worlds and studies debris");
+            if (fi.supplyBonus > 0f) can.Add($"parked at a colony, runs a supply route (+{fi.supplyBonus * Mathf.Clamp(s.cargo / ShipBays.CargoBaysForFull, 0f, ShipBays.CargoFactorCap):0.##} metal & energy/s)");
+            if (fi.mineBonus > 0f) can.Add("mines the world it anchors over");
+            if (s.labor > 0f) can.Add($"lends +{s.labor:0.#} Labor to the world it docks at");
+            if (can.Count > 0) sb.Append($"\n<b>As a ship</b>\n<color=#9FB4C8>Flies as a {fi.name}:</color> {string.Join("; ", can)}\n");
+        }
         statsText.text = sb.ToString();
 
         var problems = working.Problems();
@@ -1424,6 +1495,10 @@ public class ShipDesignerWindow : MonoBehaviour
             problemsText.text = pb.ToString();
         }
         else problemsText.text = "<color=#4DFF6E>No problems — ready to save.</color>";
+        // A design from before the 2026-12-09 gates can sit on a role not researched yet (Carrier): it saves,
+        // but the shipyard won't build it until then.
+        if (!ShipDesignLibrary.DesignUnlocked(working, out string lockedBy))
+            problemsText.text += $"\n<color=#FFB070>Needs {ShipDesignLibrary.TechName(lockedBy)} research before the shipyard will build it.</color>";
 
         // The top bar's cost, and the interior-space bar under the grid.
         costText.text = $"<color=#9FB4C8>Cost</color> <b>{ResourceIcons.Price(s.metal, s.energy)}</b>   <color=#9FB4C8>Upkeep</color> {ResourceIcons.Tag(StatIcon.Supply)}{s.supply:0.##}/day";
@@ -1523,6 +1598,7 @@ public class ShipDesignerWindow : MonoBehaviour
         if (c.sensor > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}+{c.sensor * n:0}\n");
         if (c.pdValue > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{c.pdValue * n:0} ({c.pd}){(faces ? "" : " <color=#FF6659>(enclosed: screens nothing)</color>")}\n");
         if (c.labor > 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.Labor), "Labor")}+{c.labor * n:0.#}\n");
+        if (c.cargo > 0f) sb.Append($"{L("Cargo")}{c.cargo * n:0} bay{(c.cargo * n == 1f ? "" : "s")}\n");
         if (c.mining > 0f) sb.Append($"{L(ResourceIcons.Tag(ResourceKind.Metal), "Mining")}{c.mining * n:0.#}\n");
         if (c.survey > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Survey), "Survey")}+{c.survey * n * 100f:0}%\n");
         if (c.command > 0f) sb.Append($"{L(ResourceIcons.Tag(StatIcon.Rank), "Command")}+{c.command * n:0}\n");

@@ -297,6 +297,9 @@ public class ShipyardWindow : MonoBehaviour
             dsb.Append(',');
         }
         foreach (var hb in DesignBalance.Current.hulls) dsb.Append(ShipDesignLibrary.HullUnlocked(hb) ? '1' : '0');
+        // 2026-12-09: roles (Carrier) and the catalogue classes behind techs (Fighter, Transport) are gated too.
+        foreach (var rb in DesignBalance.Current.roles) dsb.Append(ShipDesignLibrary.RoleUnlocked(rb) ? '1' : '0');
+        foreach (var ui in UnitDatabase.All) if (ui != null) dsb.Append(TechContent.CatalogueHidden(ui.type) ? '0' : '1');
         string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{dsb}";
         if (sig == lastCatalogueSig && catalogue.childCount > 0) return;
         lastCatalogueSig = sig;
@@ -309,7 +312,7 @@ public class ShipyardWindow : MonoBehaviour
         bool designHeader = false;
         foreach (var d in ShipDesignLibrary.All)
         {
-            if (!ShipDesignLibrary.HullUnlocked(d.Hull)) continue;
+            if (!ShipDesignLibrary.DesignUnlocked(d, out _)) continue;   // hull AND role researched
             if (!designHeader)
             {
                 var h = UIFactory.WrapText(catalogue, "<b>Your designs</b>  <size=11><color=#9FB4C8>(edit them in Design)</color></size>", UITheme.HeaderSize, UITheme.Accent);
@@ -325,6 +328,7 @@ public class ShipyardWindow : MonoBehaviour
             foreach (var info in UnitDatabase.All)
             {
                 if (info == null || !cat.pred(info)) continue;
+                if (TechContent.CatalogueHidden(info.type)) continue;   // design-only, or its tech isn't researched (2026-12-09)
                 if (!headerAdded)
                 {
                     var h = UIFactory.WrapText(catalogue, $"<b>{cat.name}</b>", UITheme.HeaderSize, UITheme.Accent);
