@@ -292,7 +292,7 @@ public class ShipyardWindow : MonoBehaviour
         var dsb = new System.Text.StringBuilder();
         foreach (var d in ShipDesignLibrary.All)
         {
-            dsb.Append(d.name).Append(d.hull).Append(d.role).Append(d.size).Append(':');
+            dsb.Append(d.name).Append(d.hull).Append(d.role).Append(d.size).Append('s').Append(d.species).Append(':');   // species: the card's thumbnail style
             foreach (var part in d.parts) dsb.Append(part.id).Append(part.x).Append('.').Append(part.y).Append(';');
             dsb.Append(',');
         }
@@ -300,7 +300,7 @@ public class ShipyardWindow : MonoBehaviour
         // 2026-12-09: roles (Carrier) and the catalogue classes behind techs (Fighter, Transport) are gated too.
         foreach (var rb in DesignBalance.Current.roles) dsb.Append(ShipDesignLibrary.RoleUnlocked(rb) ? '1' : '0');
         foreach (var ui in UnitDatabase.All) if (ui != null) dsb.Append(TechContent.CatalogueHidden(ui.type) ? '0' : '1');
-        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{dsb}";
+        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{ShipModelGen.Generated}|{dsb}";
         if (sig == lastCatalogueSig && catalogue.childCount > 0) return;
         lastCatalogueSig = sig;
 
@@ -401,7 +401,7 @@ public class ShipyardWindow : MonoBehaviour
         dhl.spacing = 6; dhl.childControlWidth = true; dhl.childControlHeight = true;
         dhl.childForceExpandWidth = false; dhl.childForceExpandHeight = false; dhl.childAlignment = TextAnchor.MiddleLeft;
         if (UnitManager.DesignModelType(d, out UnitType dType))
-            ShipThumbnails.Icon(dTitle.transform, dType, ShipThumbnails.PlayerCiv, 40f,
+            ShipThumbnails.Icon(dTitle.transform, d, dType, 40f,   // the design's own generated model (class art while it renders)
                 ShipThumbnails.Tip(dType, ShipThumbnails.PlayerCiv, false) + $"\n<size=10><color=#9FB4C8>Design: {d.name}</color></size>");
         var dName = UIFactory.WrapText(dTitle.transform, $"<b>{d.name}</b>{flag}  <size=11><color=#9FB4C8>{(h != null ? h.name : d.hull)} · {(r != null ? r.name : "no role")} · size {d.size}" +
             $" · Lv{UnitManager.DesignYardLevel(d)} shipyard</color></size>", UITheme.BodySize, UITheme.Text);

@@ -10,7 +10,7 @@ using TMPro;
 //
 // "Design | View 3D" (the tool-row button, or V while the designer is open and no text field has focus)
 // swaps the grid area for a live render of the generated model (Visual/ShipModelGen) of the design on
-// the bench — the UNSAVED working copy — in the player's civ style, owner colour and livery, the same
+// the bench — the UNSAVED working copy — in the player's civ style (Dev Mode: the "Design as" race), owner colour and livery, the same
 // model the map will fly once it is built.
 //
 // HOW. The same capture approach as ShipThumbnails / PlanetGlobeWindow: a disabled perspective camera
@@ -266,7 +266,7 @@ public partial class ShipDesignerWindow
         {
             v3PollAt = now + 0.25f;
             string layout = working.LayoutSnapshot();
-            int civ = ShipThumbnails.PlayerCiv;
+            int civ = DesignCiv;   // Dev Mode "Design as" race, else the player's
             if (layout != v3ShownLayout || civ != v3ShownCiv)
             {
                 if (layout != v3PendingLayout) { v3PendingLayout = layout; v3DirtyAt = now + 0.2f; }
@@ -276,7 +276,7 @@ public partial class ShipDesignerWindow
         if (v3PendingLayout == null || v3DirtyAt < 0f || now < v3DirtyAt || v3Task != null) return;
 
         string want = v3PendingLayout;
-        int civNow = ShipThumbnails.PlayerCiv;
+        int civNow = DesignCiv;
         v3PendingLayout = null; v3DirtyAt = -1f;
         v3ShownLayout = want; v3ShownCiv = civNow;
         var bp = ShipBlueprint.From(working, civNow, want);    // stage 0: main thread

@@ -201,7 +201,11 @@ public static class UnitModelLibrary
     static string CivFolderFor(Unit u)
     {
         int idx;
-        if (u?.owner == null || u.owner == FactionManager.Player) idx = SpeciesManager.CurrentIndex;
+        // A design drawn "as" another race (Dev Mode "Design as", ShipDesign.species, carried in the ship's
+        // built layout) flies that race's style — mesh, thumbnail and race effects alike.
+        int designed = DesignSpecies(u);
+        if (designed >= 0) idx = designed;
+        else if (u?.owner == null || u.owner == FactionManager.Player) idx = SpeciesManager.CurrentIndex;
         else
         {
             // A rival empire flies its OWN race (FactionAI's profile, which is saved), so its ships match
@@ -210,6 +214,15 @@ public static class UnitModelLibrary
             idx = prof != null ? prof.speciesIndex : Mathf.Abs(u.owner.id) % CivFolders.Length;
         }
         return CivFolders[Mathf.Clamp(idx, 0, CivFolders.Length - 1)];
+    }
+
+    /// The species a designed ship was drawn "as" (ShipDesign.species of the design it was BUILT to), or -1
+    /// = its owner's. Cheap: Unit.BuiltDesign is parsed once per layout and cached on the ship.
+    public static int DesignSpecies(Unit u)
+    {
+        if (u == null || !u.FromDesign) return -1;
+        var d = u.BuiltDesign;
+        return d != null && d.species >= 0 && d.species < CivFolders.Length ? d.species : -1;
     }
 
     /// How many civilizations have fleet art of their own (SpeciesDatabase order). ShipThumbnails.
@@ -399,6 +412,8 @@ public static class UnitModelLibrary
     public static bool HasModel(Unit u)
     {
         if (u == null) return false;
+        // A designed ship is drawn from its own layout (ShipModelGen) whether or not its class has art.
+        if (ShipModelGen.Generated && u.FromDesign) return true;
         if (CivPath(u) != null) return true;
         var e = For(u.type);
         return e != null && Prefab(e.path) != null;
@@ -421,6 +436,13 @@ public class UnitModelRenderer : MonoBehaviour
         // (No idle bob any more — 2026-12-09: ships hold a level height; see MOVEMENT LIFE.)
         public bool animated;   // the FBX brought its own clip, so don't add procedural motion
         public ShipLights lights;   // running lights, engines and muzzle flash; cached, not searched for
+        // What the model was built FROM (2026-12-10), so Rebuild can tell when a ship's look changed under
+        // the same Unit: a design rolled out onto a freshly created hull, a refit, the looks setting, a
+        // legacy (layout-less) ship whose library design changed. `source` is the inspector's debug line.
+        public bool lookGen;
+        public string lookLayout;
+        public int lookCiv, lookLib;
+        public string source;
         /// The hull's visual centre in the root's local space. Positions are applied to the CENTRE
         /// (root = pos − TransformVector(pivotLocal)), so a mesh authored off-centre turns, banks and
         /// spins about itself instead of swinging round its pivot (2026-12-09, no bobbing).
@@ -515,8 +537,39 @@ public class UnitModelRenderer : MonoBehaviour
     }
 
     void Awake() { Instance = this; }
-    void OnEnable() { if (UnitManager.Instance != null) UnitManager.Instance.OnUnitsChanged += Rebuild; }
-    void OnDisable() { if (UnitManager.Instance != null) UnitManager.Instance.OnUnitsChanged -= Rebuild; }
+    void OnEnable()
+    {
+        if (UnitManager.Instance != null) UnitManager.Instance.OnUnitsChanged += Rebuild;
+        ShipDesignLibrary.OnChanged += Rebuild;   // a layout-less (pre-2026-12-09) ship follows its live design
+    }
+    void OnDisable()
+    {
+        if (UnitManager.Instance != null) UnitManager.Instance.OnUnitsChanged -= Rebuild;
+        ShipDesignLibrary.OnChanged -= Rebuild;
+    }
+
+    /// Dev Mode debug line for the unit inspector: "Model: generated from <design> (layout hash …)" or
+    /// "Model: class art because …" (or a token). Null when the renderer isn't up.
+    public static string ModelSourceLine(Unit u)
+    {
+        if (u == null || Instance == null) return null;
+        if (Instance.models.TryGetValue(u, out var m))
+            return m != null && m.source != null ? m.source : "Model: none (no art and no generated model)";
+        return "Model: token (no 3D model for this class)";
+    }
+
+    /// Does the model built for `u` still show what `u` should look like now?
+    static bool LookChanged(Unit u, Model m)
+    {
+        if (m == null) return false;
+        bool gen = ShipModelGen.Generated && u.FromDesign;
+        if (gen != m.lookGen) return true;
+        if (!gen) return false;
+        string layout = u.designLayout ?? "";
+        if (!ReferenceEquals(layout, m.lookLayout) && layout != m.lookLayout) return true;
+        if (layout.Length == 0 && m.lookLib != ShipDesignLibrary.Version) return true;
+        return UnitModelLibrary.CivIndex(u) != m.lookCiv;
+    }
     void Start() { Rebuild(); }
 
     /// The token renderer asks this so it never double-renders something that has a mesh.
@@ -596,6 +649,14 @@ public class UnitModelRenderer : MonoBehaviour
         foreach (var kv in models) if (!live.Contains(kv.Key)) stale.Add(kv.Key);
         foreach (var u in stale) { if (models[u]?.go != null) Destroy(models[u].go); models.Remove(u); }
 
+        // A ship whose look changed under the same Unit (a design applied after CreateUnit already drew the
+        // bare hull, a refit, a legacy ship's live design edited) is rebuilt in place.
+        foreach (var u in live)
+            if (models.TryGetValue(u, out var had) && LookChanged(u, had))
+            {
+                if (had.go != null) Destroy(had.go);
+                models.Remove(u);
+            }
         foreach (var u in live) if (!models.ContainsKey(u)) models[u] = Build(u);
 
         // Re-assert concealment on the freshly built meshes — see the matching note in
@@ -686,18 +747,37 @@ public class UnitModelRenderer : MonoBehaviour
         // empty, or generation fails. `civPath` becomes the cache key, which is how ShipLights finds the
         // generated nozzles and guns (ShipHardpoints.Register).
         GameObject go = null;
-        bool procedural = ShipModelGen.Generated && u.FromDesign;
+        bool wantGen = ShipModelGen.Generated && u.FromDesign;
+        bool procedural = wantGen;
+        int styleCiv = UnitModelLibrary.CivIndex(u);   // the owner's race, or the design's "Design as" race
+        string source;
+        if (!ShipModelGen.Generated) source = u.FromDesign ? "Model: class art because Settings > Designed ship looks is off" : "Model: class art (catalogue hull, no design)";
+        else source = "Model: class art (catalogue hull, no design)";
         if (procedural)
         {
             var design = u.BuiltDesign;
-            var gen = ShipModelCache.Acquire(design, string.IsNullOrEmpty(u.designLayout) ? null : u.designLayout, UnitModelLibrary.CivIndex(u));
-            if (gen != null)
+            if (design == null || design.parts.Count == 0)
             {
-                go = ShipModelCache.Instantiate(gen, transform, "Generated");
-                entry = ShipModelGen.EntryFrom(entry, gen.hull, gen.tiles, gen.Key);
-                civPath = gen.Key;
+                procedural = false;
+                source = design == null ? $"Model: class art because design \"{u.designName}\" has no layout on the ship and is not in the library"
+                                        : $"Model: class art because design \"{u.designName}\" is empty";
             }
-            else procedural = false;
+            else
+            {
+                var gen = ShipModelCache.Acquire(design, string.IsNullOrEmpty(u.designLayout) ? null : u.designLayout, styleCiv);
+                if (gen != null)
+                {
+                    go = ShipModelCache.Instantiate(gen, transform, "Generated");
+                    entry = ShipModelGen.EntryFrom(entry, gen.hull, gen.tiles, gen.Key);
+                    civPath = gen.Key;
+                    source = $"Model: generated from {u.designName} ({gen.Key}, {(string.IsNullOrEmpty(u.designLayout) ? "live library design" : "built layout")}, {ShipThumbnails.CivName(styleCiv)} style)";
+                }
+                else
+                {
+                    procedural = false;
+                    source = $"Model: class art because generating \"{u.designName}\" failed (see the console)";
+                }
+            }
         }
         if (!procedural)
         {
@@ -815,6 +895,11 @@ public class UnitModelRenderer : MonoBehaviour
         var rng = new System.Random(u.id * 7919);
         return new Model
         {
+            lookGen = wantGen,
+            lookLayout = u.designLayout ?? "",
+            lookCiv = styleCiv,
+            lookLib = ShipDesignLibrary.Version,
+            source = source,
             go = go,
             entry = entry,
             speed = 10f + (float)rng.NextDouble() * 14f,

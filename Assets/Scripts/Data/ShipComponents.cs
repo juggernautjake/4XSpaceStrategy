@@ -104,15 +104,17 @@ public static class ShipComponents
 
     /// Owner-aware gate (tech tree v2, 2026-12-10). owner null or the player = TechContent.Has (twins count) or
     /// Dev Mode, and the player's species; a rival = FactionResearch (twins count) and its FactionAI species.
-    /// A tech id that is NOT in TechDatabase (a v2 block whose tech is not added yet) is always locked, even in
+    /// A tech id that is NOT in TechDatabase (a v2 block whose tech is not added yet) is locked outside
     /// Dev Mode, so blocks can name future techs safely. Dev Mode also lifts the species lock for the player.
+    /// 2026-12-10 (designer "Design as"): Dev Mode lifts EVERY gate for the player, the not-yet-in-the-tree one
+    /// included, so every block of every race can be placed and built while testing.
     /// Main thread (reads TechManager / FactionResearch).
     public static bool UnlockedFor(ComponentDef c, Faction owner)
     {
         if (c == null) return false;
-        if (!TechExists(c.tech)) return false;
         bool player = IsPlayer(owner);
         bool dev = player && GameMode.DevMode;
+        if (!dev && !TechExists(c.tech)) return false;
         if (c.species >= 0 && !dev && c.species != SpeciesIndexOf(owner)) return false;
         if (string.IsNullOrEmpty(c.tech) || dev) return true;
         return OwnerHas(owner, c.tech);
@@ -132,6 +134,35 @@ public static class ShipComponents
         var t = TechDatabase.Get(c.tech);
         return $"research {(t != null ? t.name : c.tech)} for its {c.name}";
     }
+
+    /// The first race-exclusive block in `d` that is NOT the owner's species (its species index), else -1.
+    /// Dev Mode designs can hold any race's blocks; outside Dev Mode such a design can't be built.
+    public static int ForeignSpecies(ShipDesign d, Faction owner)
+    {
+        if (d == null) return -1;
+        int own = SpeciesIndexOf(owner);
+        foreach (var p in d.parts)
+        {
+            var c = p != null ? Get(p.id) : null;
+            if (c != null && c.species >= 0 && c.species != own) return c.species;
+        }
+        return -1;
+    }
+
+    /// "contains Pyrothian blocks" when `d` holds another race's exclusive blocks and Dev Mode is off; null otherwise.
+    public static string ForeignBlocksProblem(ShipDesign d, Faction owner)
+    {
+        if (GameMode.DevMode && IsPlayer(owner)) return null;
+        int sp = ForeignSpecies(d, owner);
+        if (sp < 0) return null;
+        return $"contains {RaceAdjective(sp)} blocks (Dev Mode only)";
+    }
+
+    static readonly string[] RaceAdjectives = { "Terran", "Aquarii", "Pyrothian", "Cryithn", "Sylvan" };
+
+    /// "Pyrothian" for species 2 (SpeciesDatabase order); "foreign" out of range.
+    public static string RaceAdjective(int species)
+        => species >= 0 && species < RaceAdjectives.Length ? RaceAdjectives[species] : "foreign";
 
     /// A tech id the database knows ("" / null = no tech needed = true).
     public static bool TechExists(string techId) => string.IsNullOrEmpty(techId) || TechDatabase.Get(techId) != null;

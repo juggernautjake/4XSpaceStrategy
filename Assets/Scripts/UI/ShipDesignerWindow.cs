@@ -71,6 +71,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     ShipDesign source;           // the library design it came from, or null for a new one
     string selectedComponent = "arm_composite";
     GameObject devRow;
+    TMP_Text designAsLabel;   // Dev Mode "Design as: <race>" (2026-12-10): ShipDesign.species of the bench design
     bool paintMode = true;
     readonly HashSet<ComponentKind> collapsed = new HashSet<ComponentKind>();
     ShipDesignStats lastStats;
@@ -193,7 +194,13 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         devRow = UIFactory.NewUI(row2, "Dev");
         var dh = devRow.AddComponent<HorizontalLayoutGroup>();
         dh.spacing = 4; dh.childControlWidth = true; dh.childControlHeight = true; dh.childForceExpandWidth = false; dh.childForceExpandHeight = true;
-        Width(devRow, 250f);
+        Width(devRow, 430f);
+        // DESIGN AS (Dev Mode, 2026-12-10): which race's civ style the design is drawn and built in. Every
+        // block of every race is placeable in Dev Mode; outside it the selector is hidden and a design with
+        // another race's exclusive blocks shows a Problem and won't build.
+        designAsLabel = Stepper(devRow.transform, () => StepDesignAs(-1), () => StepDesignAs(1), 176f);
+        UIFactory.Tooltip(designAsLabel.transform.parent.gameObject, "Dev Mode: design (and build) this ship as another race — its civ style in View 3D, " +
+            "the thumbnails and the built ship. Every race's blocks are available while Dev Mode is on. Your own race = the default.");
         Btn(devRow.transform, "Sandbox", () => SandboxWindow.Instance?.Toggle(), 90f);
         Btn(devRow.transform, "Save as defaults", () =>
         {
@@ -530,6 +537,20 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
 
     void NewDesign() { if (working != null) NewDesignFor(working.hull); }
 
+    /// The race whose civ style the bench design is drawn in: its "Design as" species, else the player's.
+    int DesignCiv => working != null && working.species >= 0 && working.species < ShipThumbnails.CivCount ? working.species : ShipThumbnails.PlayerCiv;
+
+    void StepDesignAs(int dir)
+    {
+        if (working == null || !GameMode.DevMode) return;
+        int n = Mathf.Max(1, ShipThumbnails.CivCount);
+        int next = ((DesignCiv + dir) % n + n) % n;
+        PushUndo();
+        working.species = next == ShipThumbnails.PlayerCiv ? -1 : next;   // your own race is stored as "owner's" (-1)
+        SetStatus($"Designing as {ShipComponents.RaceAdjective(next)} — Save to keep it.", true);
+        RefreshAll();
+    }
+
     void SaveDesign()
     {
         if (working == null) return;
@@ -556,7 +577,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
 
     static void CopyInto(ShipDesign from, ShipDesign to)
     {
-        to.name = from.name; to.hull = from.hull; to.role = from.role; to.size = from.size;
+        to.name = from.name; to.hull = from.hull; to.role = from.role; to.size = from.size; to.species = from.species;
         to.parts.Clear();
         foreach (var p in from.parts) to.parts.Add(p.Copy());
     }
@@ -635,7 +656,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         // Undo snapshots are always freeform ("|F"), so no load-time conversion runs: nothing moves.
         var d = ShipDesign.FromLayout(snap, working.name);
         if (d == null) return;
-        working.hull = d.hull; working.role = d.role; working.size = d.size; working.parts = d.parts;
+        working.hull = d.hull; working.role = d.role; working.size = d.size; working.parts = d.parts; working.species = d.species;
     }
 
     // ---- refresh ----
@@ -644,6 +665,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (working == null) return;
         RefreshHeader();
         devRow.SetActive(GameMode.DevMode);
+        if (designAsLabel != null) designAsLabel.text = $"<color=#9FB4C8>As</color> {ShipComponents.RaceAdjective(DesignCiv)}";
         RefreshLockHint();
         BuildList();
         BuildPalette();
@@ -668,8 +690,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         var h = working.Hull;
         if (hullThumb != null && UnitManager.DesignModelType(working, out UnitType hullType))
-            ShipThumbnails.Bind(hullThumb, hullType, ShipThumbnails.PlayerCiv,
-                ShipThumbnails.Tip(hullType, ShipThumbnails.PlayerCiv, false) +
+            ShipThumbnails.Bind(hullThumb, hullType, DesignCiv,
+                ShipThumbnails.Tip(hullType, DesignCiv, DesignCiv != ShipThumbnails.PlayerCiv) +
                 (h != null ? $"\n<size=10><color=#9FB4C8>{h.name} hull</color></size>" : ""));
         hullLabel.text = h != null ? $"{h.name}  <size=10><color=#9FB4C8>size {h.size}{(h.flagship ? " · flagship" : "")}{(h.squadron ? " · squadron" : "")}" +
             $"{(ShipDesignLibrary.CanSupport(h) ? " · support" : "")}</color></size>" : working.hull;
@@ -690,6 +712,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
                         : $"  <color=#FFB070>(needs {ShipDesignLibrary.TechName(needTech)})</color>";
             // A design saved before Control Rooms (2026-12-09) won't build until it has one.
             if (dd.MissingControlRoom) need += "  <color=#FF8A80>(needs a Control Room)</color>";
+            // Dev Mode "Design as" another race; another race's blocks outside Dev Mode won't build.
+            if (dd.species >= 0) need += $"  <color=#9FB4C8>({ShipComponents.RaceAdjective(dd.species)})</color>";
+            if (ShipComponents.ForeignBlocksProblem(dd, null) != null) need += "  <color=#FF8A80>(another race's blocks)</color>";
             UIFactory.Button(listHolder, $"{mark}{dd.name}{(dd.isDefault ? "  (default)" : "")}{need}", () => Load(dd), 24);
         }
     }
@@ -1528,6 +1553,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         statsText.text = sb.ToString();
 
         var problems = working.Problems();
+        // Another race's exclusive blocks (designed in Dev Mode): fine in Dev Mode, unbuildable outside it.
+        string foreignBlocks = ShipComponents.ForeignBlocksProblem(working, null);
+        if (foreignBlocks != null) problems.Add($"This design {foreignBlocks}: the shipyard won't build it");
         if (problems.Count > 0)
         {
             var pb = new System.Text.StringBuilder("<b>Problems</b>\n");

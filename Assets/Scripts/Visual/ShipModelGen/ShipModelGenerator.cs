@@ -84,6 +84,9 @@ public static class ShipModelGen
     /// Bump when the generator's output changes, so cached models are rebuilt.
     public const string RulesVersion = "3";
     const string PrefKey = "Graphics.DesignedShipLooks";
+    /// Set once the old preference has been reset to on (2026-12-10): a "class art" choice saved while the
+    /// generator was new (testing the fallback) must not keep every built ship on class art for good.
+    const string PrefMigratedKey = "Graphics.DesignedShipLooks.v2";
 
     static int generatedPref = -1;
 
@@ -92,7 +95,16 @@ public static class ShipModelGen
     {
         get
         {
-            if (generatedPref < 0) generatedPref = PlayerPrefs.GetInt(PrefKey, 1) != 0 ? 1 : 0;
+            if (generatedPref < 0)
+            {
+                if (PlayerPrefs.GetInt(PrefMigratedKey, 0) == 0)
+                {
+                    PlayerPrefs.SetInt(PrefKey, 1);
+                    PlayerPrefs.SetInt(PrefMigratedKey, 1);
+                    PlayerPrefs.Save();
+                }
+                generatedPref = PlayerPrefs.GetInt(PrefKey, 1) != 0 ? 1 : 0;
+            }
             return generatedPref == 1;
         }
     }

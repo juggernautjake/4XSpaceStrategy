@@ -73,6 +73,10 @@ public class ShipDesign
     public string role = "";
     public int size = 2;
     public bool isDefault;           // generated or saved as the hull's default (sandbox)
+    /// Dev Mode "Design as" (2026-12-10): the species (SpeciesDatabase index 0..4) whose civ style the ship is
+    /// drawn in; -1 = the owner's species (every design before it, and the default). Carried in LayoutSnapshot
+    /// ("|S<n>", only when set), so a built ship keeps it (Unit.designLayout) and the model cache keys on it.
+    public int species = -1;
     public List<ShipDesignPart> parts = new List<ShipDesignPart>();
 
     public HullBalance Hull => DesignBalance.Hull(hull);
@@ -389,7 +393,7 @@ public class ShipDesign
 
     public ShipDesign Clone()
     {
-        var d = new ShipDesign { name = name, hull = hull, role = role, size = size, isDefault = false };
+        var d = new ShipDesign { name = name, hull = hull, role = role, size = size, isDefault = false, species = species };
         foreach (var p in parts) d.parts.Add(p.Copy());
         return d;
     }
@@ -417,6 +421,7 @@ public class ShipDesign
             if (p.primary && p.facing > 0) sb.Append('/').Append(p.facing);
         }
         sb.Append('|').Append(FreeformMark);
+        if (species >= 0) sb.Append("|S").Append(species);   // Dev Mode "Design as"; absent = owner's species
         return sb.ToString();
     }
 
@@ -431,6 +436,8 @@ public class ShipDesign
         if (f.Length < 4 || !int.TryParse(f[2], out int sz)) return null;
         bool freeform = f.Length >= 5 && f[4] == FreeformMark;
         var d = new ShipDesign { name = name ?? "", hull = MigrateHull(f[0], f[1]), role = f[1], size = sz };
+        if (f.Length >= 6 && f[5].Length > 1 && f[5][0] == 'S' && int.TryParse(f[5].Substring(1), out int layoutSpecies) && layoutSpecies >= 0 && layoutSpecies <= 4)
+            d.species = layoutSpecies;
         if (f[3].Length > 0)
             foreach (var item in f[3].Split(';'))
             {
@@ -1217,6 +1224,8 @@ public class ShipDesignDTO
     /// 1 = parts are on the freeform canvas (2026-12-09). 0 (every save from before, where the field is
     /// missing) = the old fixed grid: FromDTO converts it (ShipDesign.ConvertLegacy).
     public int canvas;
+    /// ShipDesign.species + 1 (0 = the owner's species — every save from before the field).
+    public int speciesPlus1;
     public List<ShipDesignPart> parts = new List<ShipDesignPart>();
 }
 
@@ -2267,7 +2276,7 @@ public static class ShipDesignLibrary
     // ---- save / load ----
     public static ShipDesignDTO ToDTO(ShipDesign d)
     {
-        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1 };
+        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1, speciesPlus1 = d.species >= 0 ? d.species + 1 : 0 };
         foreach (var p in d.parts) dto.parts.Add(p.Copy());
         return dto;
     }
@@ -2275,7 +2284,8 @@ public static class ShipDesignLibrary
     public static ShipDesign FromDTO(ShipDesignDTO dto)
     {
         // A Fighter flown as a Strike bomber is a Bomber since the 2026-12-09 squadron split (MigrateHull).
-        var d = new ShipDesign { name = dto.name, hull = ShipDesign.MigrateHull(dto.hull, dto.role), role = dto.role, size = dto.size, isDefault = dto.isDefault };
+        var d = new ShipDesign { name = dto.name, hull = ShipDesign.MigrateHull(dto.hull, dto.role), role = dto.role, size = dto.size, isDefault = dto.isDefault,
+            species = dto.speciesPlus1 >= 1 && dto.speciesPlus1 <= 5 ? dto.speciesPlus1 - 1 : -1 };
         if (dto.parts != null) foreach (var p in dto.parts) if (p != null) d.parts.Add(p.Copy());
         // An old fixed-grid design moves onto the canvas first (the same step FromLayout takes, so a built
         // ship's layout and its library design still compare equal).

@@ -33,6 +33,9 @@ public partial class InspectorWindow
         if (u.FromDesign)
             Stat(card, "Design stats", () => $"{ResourceIcons.Tag(StatIcon.Hull)}HP {u.EffectiveHealth} · {ResourceIcons.Tag(StatIcon.Armor)}Armour {u.Armor} · {ResourceIcons.Tag(StatIcon.Attack)}Attack {u.EffectiveAttack} · " +
                 $"{ResourceIcons.Tag(StatIcon.Speed)}Speed {u.Speed} · {ResourceIcons.Tag(StatIcon.Shield)}Shields {u.MaxShield} · {ResourceIcons.Tag(StatIcon.Sensors)}Sensors {u.SensorRange}");
+        // Dev Mode: where the 3D model came from (UnitModelRenderer.ModelSourceLine — a cached string, no work).
+        if (GameMode.DevMode)
+            Stat(card, "Dev", () => UnitModelRenderer.ModelSourceLine(u) ?? "Model: (renderer not running)");
         // Ionized by an Ion Cannon (2026-12-09): slower energy weapons and drives, FTL offline (Ionization).
         Stat(card, ResourceIcons.Tag(StatIcon.Ion) + "Systems", () => Ionization.Ionized(u) ? Ionization.StatusLine(u) : "<color=#9FB4C8>nominal</color>");
         Stat(card, ResourceIcons.Tag(StatIcon.Rank) + "Rank", () => $"<color=#FFD24D>{u.RankName}</color>  <color=#9FB4C8>({u.experience:F0} XP)</color>");

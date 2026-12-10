@@ -321,6 +321,9 @@ public class UnitManager : MonoBehaviour
         }
         if (!DesignModelType(d, out var model)) { reason = $"no model for {d.Hull.name}"; return false; }
         if (UnitDatabase.Get(model).isStation) { reason = $"{d.Hull.name} is drawn as a station — pick a mobile model"; return false; }
+        // Another race's exclusive blocks (a Dev Mode "Design as" design) can't be built outside Dev Mode.
+        string foreignBlocks = ShipComponents.ForeignBlocksProblem(d, null);
+        if (foreignBlocks != null) { reason = foreignBlocks; return false; }
         // A design saved in Dev Mode can hold parts you haven't researched: those must be researched to BUILD it.
         foreach (var part in d.parts)
         {
@@ -675,6 +678,9 @@ public class UnitManager : MonoBehaviour
                 if (atYard)
                 {
                     ApplyDesign(ship, o);
+                    // The ship keeps its model object: tell the renderers its layout changed (UnitModelRenderer
+                    // rebuilds a model whose design layout or civ style no longer matches).
+                    OnUnitsChanged?.Invoke();
                     { var refitAudio = SimpleAudio.Instance; if (refitAudio != null) refitAudio.PlayShipLaunched(ship); }
                     NotificationManager.Instance?.Push($"{ship.name} refitted",
                         $"Now built to the current {o.design} design. {o.Power} build power freed.", null, NotifKind.Info);
@@ -700,6 +706,9 @@ public class UnitManager : MonoBehaviour
             {
                 ApplyDesign(built, o);
                 built.name = $"{o.design} {built.id}";
+                // CreateUnit already raised OnUnitsChanged — BEFORE the design was on the ship, so the model
+                // renderer built it as class art. Raise it again now that designName / designLayout are set.
+                OnUnitsChanged?.Invoke();
             }
 
             // Called before the notification is composed rather than inside it: Reinforce MOVES the

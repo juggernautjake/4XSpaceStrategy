@@ -169,6 +169,7 @@ public class BodyUnitsPanel : MonoBehaviour
         // The hull's thumbnail (ShipThumbnails). No tip of its own: the cell's hover (UnitIconHover)
         // already names the ship and its type, and a second tip would fight it.
         ShipThumbnails.Bind(raw, u.type, ShipThumbnails.CivOf(u), null);
+        ShipThumbnails.FollowDesign(raw, u);   // a designed ship shows its own generated model
 
         var label = UIFactory.Text(item.transform, u.name, 9, UITheme.Text, TextAlignmentOptions.Center);
         var lrt = label.rectTransform;

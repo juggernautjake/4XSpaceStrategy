@@ -32,6 +32,11 @@ using UnityEngine.UI;
 // the same one the placeholder uses — so nothing is ever blank. Ships built from a player design use
 // their hull's model class (Unit.type), exactly as the map draws them.
 //
+// DESIGNED SHIPS (2026-12-10): a ship built from a player design (and a design card in the shipyard) shows
+// ITS OWN generated model (ShipModelGen) when Settings "Designed ship looks" is on — a second set of slots
+// keyed by the ShipModelCache key (layout hash, civ, rules version), rendered by the same runner from the
+// cached meshes. While it renders, the class thumbnail stands in. A refit (new layout) re-keys the view.
+//
 // The cache is invalidated (re-rendered on next request; the old picture stays up meanwhile) when the
 // player's livery or species changes. Dev Mode: Sandbox → "Ship thumbnails" shows the whole set
 // (ShipThumbnailGallery), with the 2D fallback silhouettes in the last column.
@@ -44,11 +49,20 @@ public static class ShipThumbnails
     /// The "civ" index of the 2D fallback silhouettes, for the Dev gallery.
     public const int SilhouetteCiv = 7;
 
-    class Slot { public Texture2D tex; public bool stale; public bool queued; }
+    class Slot { public Texture2D tex; public bool stale; public bool queued; public long lastUse; }
 
     static readonly Dictionary<int, Slot> slots = new Dictionary<int, Slot>();
     static readonly Dictionary<UnitType, Texture2D> placeholders = new Dictionary<UnitType, Texture2D>();
     static readonly Queue<int> queue = new Queue<int>();
+
+    // ---- designed ships: slots keyed by ShipModelCache.KeyFor(layout, civ) ----
+    internal sealed class DesignReq { public ShipDesign design; public string layout; public int civ; public UnitType type; }
+    static readonly Dictionary<string, Slot> designSlots = new Dictionary<string, Slot>();
+    static readonly Dictionary<string, DesignReq> designReqs = new Dictionary<string, DesignReq>();
+    static readonly Queue<string> designQueue = new Queue<string>();
+    /// At most this many designed-ship pictures are kept; the least recently asked-for one is destroyed.
+    const int MaxDesignSlots = 64;
+    static long designClock;
     static readonly List<Texture2D> retired = new List<Texture2D>();
     static ShipThumbnailRunner runner;
     static bool hooked;
@@ -57,7 +71,7 @@ public static class ShipThumbnails
     public static int Generation { get; private set; }
 
     /// How many thumbnails are waiting to be rendered.
-    public static int Pending => queue.Count;
+    public static int Pending => queue.Count + designQueue.Count;
 
     public static int CivCount => UnitModelLibrary.CivCount;
     public static int PlayerCiv => Mathf.Clamp(SpeciesManager.CurrentIndex, 0, Mathf.Max(0, CivCount - 1));
@@ -92,6 +106,7 @@ public static class ShipThumbnails
     public static void Invalidate()
     {
         foreach (var kv in slots) kv.Value.stale = true;
+        foreach (var kv in designSlots) kv.Value.stale = true;
         Generation++;
     }
 
@@ -129,6 +144,88 @@ public static class ShipThumbnails
         if (retired.Count == 0) return;
         for (int i = 0; i < retired.Count; i++) if (retired[i] != null) Object.Destroy(retired[i]);
         retired.Clear();
+    }
+
+    // ---- designed ships ----
+
+    /// The design-thumbnail key of a ship drawn from its own layout (Settings "Designed ship looks" on and
+    /// built from a design), registering what the runner needs to render it; null = use the class thumbnail.
+    /// Allocates (the key string): call it when the ship's look changes, not per frame (ShipThumbView does).
+    public static string DesignKey(Unit u)
+    {
+        if (u == null || !ShipModelGen.Generated || !u.FromDesign) return null;
+        var d = u.BuiltDesign;
+        if (d == null || d.parts.Count == 0) return null;
+        string layout = string.IsNullOrEmpty(u.designLayout) ? d.LayoutSnapshot() : u.designLayout;
+        return Register(d, layout, CivOf(u), u.type);
+    }
+
+    /// The design-thumbnail key of a library design as the player would build it (its "Design as" race, else
+    /// the player's); null when generated looks are off or the design is empty.
+    public static string DesignKey(ShipDesign d, UnitType type)
+    {
+        if (d == null || !ShipModelGen.Generated || d.parts.Count == 0) return null;
+        int civ = d.species >= 0 && d.species < CivCount ? d.species : PlayerCiv;
+        return Register(d.Clone(), d.LayoutSnapshot(), civ, type);   // a copy: the library design may be edited later
+    }
+
+    static string Register(ShipDesign d, string layout, int civ, UnitType type)
+    {
+        string key = ShipModelCache.KeyFor(layout, civ);
+        if (!designReqs.ContainsKey(key)) designReqs[key] = new DesignReq { design = d, layout = layout, civ = civ, type = type };
+        return key;
+    }
+
+    /// The rendered design thumbnail for `key` (from DesignKey), or — while it renders — the class thumbnail.
+    public static Texture GetDesign(string key, UnitType t, int civ, out bool ready)
+    {
+        EnsureRunner();
+        if (string.IsNullOrEmpty(key) || !designReqs.ContainsKey(key)) return Get(t, civ, out ready);
+        if (!designSlots.TryGetValue(key, out Slot s)) { s = new Slot(); designSlots[key] = s; }
+        s.lastUse = ++designClock;
+        if (s.tex != null && !s.stale) { ready = true; return s.tex; }
+        if (!s.queued) { s.queued = true; designQueue.Enqueue(key); }
+        ready = false;
+        if (s.tex != null) return s.tex;
+        return Get(t, civ, out _);
+    }
+
+    internal static bool TryDequeueDesign(out string key, out DesignReq req)
+    {
+        while (designQueue.Count > 0)
+        {
+            key = designQueue.Dequeue();
+            if (designReqs.TryGetValue(key, out req) && req != null) return true;
+        }
+        key = null; req = null;
+        return false;
+    }
+
+    internal static void StoreDesign(string key, Texture2D tex)
+    {
+        if (!designSlots.TryGetValue(key, out Slot s)) { s = new Slot(); designSlots[key] = s; }
+        if (s.tex != null && s.tex != tex) retired.Add(s.tex);
+        s.tex = tex; s.stale = false; s.queued = false; s.lastUse = ++designClock;
+        TrimDesigns(key);
+    }
+
+    /// Keep designSlots within MaxDesignSlots: the least recently used picture (never one still queued, nor
+    /// `keep`) is retired (destroyed next frame) with its request; Generation is bumped so a view still
+    /// showing it re-asks (a ship's view re-registers and re-renders; a design card falls back to class art).
+    static void TrimDesigns(string keep)
+    {
+        while (designSlots.Count > MaxDesignSlots)
+        {
+            string oldest = null; long best = long.MaxValue;
+            foreach (var kv in designSlots)
+                if (kv.Key != keep && !kv.Value.queued && kv.Value.lastUse < best) { best = kv.Value.lastUse; oldest = kv.Key; }
+            if (oldest == null) return;
+            var old = designSlots[oldest];
+            if (old.tex != null) retired.Add(old.tex);
+            designSlots.Remove(oldest);
+            designReqs.Remove(oldest);
+            Generation++;
+        }
     }
 
     internal static UnitType TypeOf(int key) => (UnitType)(key / 8);
@@ -183,7 +280,29 @@ public static class ShipThumbnails
 
     /// A ship's thumbnail (its hull class, its civilization's art) with the ship-type tooltip.
     public static RawImage Icon(Transform parent, Unit u, float size, bool tip = true)
-        => Icon(parent, u != null ? u.type : UnitType.Scout, CivOf(u), size, tip ? Tip(u) : null);
+    {
+        var img = Icon(parent, u != null ? u.type : UnitType.Scout, CivOf(u), size, tip ? Tip(u) : null);
+        FollowDesign(img, u);
+        return img;
+    }
+
+    /// A library design's thumbnail: its own generated model (class art while it renders, or when generated
+    /// looks are off). The shipyard's design cards.
+    public static RawImage Icon(Transform parent, ShipDesign d, UnitType t, float size, string tip)
+    {
+        int civ = d != null && d.species >= 0 && d.species < CivCount ? d.species : PlayerCiv;
+        var img = Icon(parent, t, civ, size, tip);
+        string key = DesignKey(d, t);
+        if (key != null) UIFactory.Ensure<ShipThumbView>(img.gameObject).SetKey(img, key, t, civ);
+        return img;
+    }
+
+    /// Make a bound thumbnail follow this ship's own design (re-keyed when it is refitted).
+    public static void FollowDesign(RawImage img, Unit u)
+    {
+        if (img == null || u == null) return;
+        UIFactory.Ensure<ShipThumbView>(img.gameObject).SetUnit(img, u);
+    }
 
     /// Point an existing RawImage at a thumbnail (it swaps in the real picture when it is ready).
     public static void Bind(RawImage img, UnitType t, int civ, string tip)
@@ -200,6 +319,7 @@ public static class ShipThumbnails
     {
         if (u == null) return;
         Bind(img, u.type, CivOf(u), Tip(u));
+        FollowDesign(img, u);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -615,6 +735,48 @@ public class ShipThumbnailRunner : MonoBehaviour
             done++;
             if (Time.realtimeSinceStartup - start > BudgetSeconds) break;
         }
+        while (done < MaxPerFrame && Time.realtimeSinceStartup - start <= BudgetSeconds
+               && ShipThumbnails.TryDequeueDesign(out string designKey, out var req))
+        {
+            ShipThumbnails.StoreDesign(designKey, MakeDesign(req));
+            done++;
+        }
+    }
+
+    /// A designed ship's own generated model (ShipModelCache), rendered like a class hull. Falls back to the
+    /// class's silhouette if the design can't be generated.
+    Texture2D MakeDesign(ShipThumbnails.DesignReq req)
+    {
+        Texture2D result = null;
+        GameObject model = null;
+        try
+        {
+            var gen = ShipModelCache.Acquire(req.design, req.layout, req.civ);
+            if (gen != null)
+            {
+                model = ShipModelCache.Instantiate(gen, stage, "ThumbGenerated");   // under the inactive stage
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;               // generated hulls: bow +Z already
+                foreach (var r in model.GetComponentsInChildren<Renderer>(true))
+                {
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                }
+                HullMaterials.PrepareGenerated(model, Color.white, req.civ == ShipThumbnails.PlayerCiv ? req.civ : -1);
+                result = Render(model, req.civ, false);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            if (!warned) { warned = true; Debug.LogWarning($"[ShipThumbnails] Could not render a designed ship ({req.civ}): {ex.Message} — using the 2D silhouette."); }
+            result = null;
+        }
+        finally
+        {
+            if (stage != null && stage.gameObject.activeSelf) stage.gameObject.SetActive(false);
+            if (model != null) { model.SetActive(false); Destroy(model); }
+        }
+        return result != null ? result : ShipThumbnails.Silhouette(req.type, req.civ, ShipThumbnails.Size, 2);
     }
 
     void OnDestroy()
@@ -944,18 +1106,65 @@ public class ShipThumbView : MonoBehaviour
     int civ;
     bool bound, ready;
     int seenGen = -1;
+    // Following a ship's own design (2026-12-10): its key is recomputed only when the ship's look changes
+    // (refit = new layout string, the looks setting, a layout-less ship's library design) — no per-frame work
+    // beyond two reference compares.
+    Unit unit;
+    string designKey;
+    string seenLayout;
+    bool seenLooks;
+    int seenLib;
 
     public void Set(RawImage image, UnitType t, int c)
     {
         img = image;
         type = t; civ = c;
+        unit = null; designKey = null;
         bound = true; ready = false;
         Refresh();
     }
 
+    public void SetUnit(RawImage image, Unit u)
+    {
+        img = image;
+        unit = u;
+        bound = true; ready = false;
+        Rekey();
+        Refresh();
+    }
+
+    /// A fixed design key (a library design's card).
+    public void SetKey(RawImage image, string key, UnitType t, int c)
+    {
+        img = image;
+        unit = null;
+        type = t; civ = c; designKey = key;
+        bound = true; ready = false;
+        Refresh();
+    }
+
+    void Rekey()
+    {
+        if (unit == null) return;
+        type = unit.type;
+        civ = ShipThumbnails.CivOf(unit);
+        seenLayout = unit.designLayout;
+        seenLooks = ShipModelGen.Generated;
+        seenLib = ShipDesignLibrary.Version;
+        designKey = ShipThumbnails.DesignKey(unit);
+    }
+
+    bool UnitLookMoved()
+    {
+        if (unit == null) return false;
+        if (!ReferenceEquals(unit.designLayout, seenLayout) || ShipModelGen.Generated != seenLooks) return true;
+        return string.IsNullOrEmpty(seenLayout) && unit.FromDesign && ShipDesignLibrary.Version != seenLib;
+    }
+
     void Refresh()
     {
-        var tex = ShipThumbnails.Get(type, civ, out ready);
+        if (UnitLookMoved()) Rekey();
+        var tex = designKey != null ? ShipThumbnails.GetDesign(designKey, type, civ, out ready) : ShipThumbnails.Get(type, civ, out ready);
         seenGen = ShipThumbnails.Generation;
         if (img != null && img.texture != tex) img.texture = tex;
     }
@@ -966,7 +1175,9 @@ public class ShipThumbView : MonoBehaviour
 
     void Update()
     {
-        if (!bound || (ready && seenGen == ShipThumbnails.Generation)) return;
+        if (!bound) return;
+        if (ready && seenGen == ShipThumbnails.Generation && !UnitLookMoved()) return;
+        if (unit != null && seenGen != ShipThumbnails.Generation) Rekey();   // species / livery change: civ may differ
         Refresh();
     }
 }
