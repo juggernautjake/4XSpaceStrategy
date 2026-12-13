@@ -63,15 +63,15 @@
 - [ ] Roads out of the grid; green feed lines removed
 
 ### 3. Production boosters: 3×3 base, +1 per research
-- [ ] Support area tier 0 = Chebyshev radius 1 (9 tiles incl. itself); each SUP_REACH adds +1
+- [x] Support area tier 0 = Chebyshev radius 1 (9 tiles incl. itself); each SUP_REACH adds +1
 
 ### 4. Planet window (Inspector) + labels + Claim
-- [ ] Tabs Overview, Orbit, Terraform, …, Info (Climate renamed; "Why is it like this?" moved there)
-- [ ] Overview: type Title Case; Status line gone; Surface mini-grid with hover; Moons only if any;
+- [x] Tabs Overview, Orbit, Terraform, …, Info (Climate renamed; "Why is it like this?" moved there)
+- [x] Overview: type Title Case; Status line gone; Surface mini-grid with hover; Moons only if any;
       Orbital (Constructs / Ships); Points of Interest only when surveyed and >0; Average temperature
-- [ ] "Planet type" block and ACTIONS section removed; Surface View button under the globe
-- [ ] Claim removed as a player action (Inspector, Planet View, right-click, build gate)
-- [ ] Selection label: type and claim lines gone; habitability icon on the nameplate (≥55%, 5 colours)
+- [x] "Planet type" block and ACTIONS section removed; Surface View button under the globe
+- [x] Claim removed as a player action (Inspector, Planet View, right-click, build gate)
+- [x] Selection label: type and claim lines gone; habitability icon on the nameplate (≥55%, 5 colours)
 
 ### 5. Main menu
 - [ ] Menu docked left, full height

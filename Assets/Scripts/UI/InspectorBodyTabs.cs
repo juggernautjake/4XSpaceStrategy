@@ -5,13 +5,17 @@ using TMPro;
 
 // The Inspector's tabs for a PLANET or MOON: everything known about a world, paged.
 //
-//   Overview   — the at-a-glance card, plus Map / Focus / Terraform actions
-//   Climate    — the world as a place: starlight, temperature, day length, tilt, air, gravity
+//   Overview   — the at-a-glance card, with the Surface View button under the globe
+//   Orbit      — moons, stations and ships associated with this world (all selectable)
+//   Terraform  — the fault list and the ceiling, with a link to the full console
 //   Ores       — what is in the ground and whether you have researched it
 //   Society    — cities (drill in), population, and WHY the population feels how it does
 //   Production — the facilities (drill into the shipyard or research centre) and the build queue
-//   Orbit      — moons, stations and ships associated with this world (all selectable)
-//   Terraform  — the fault list and the ceiling, with a link to the full console
+//   Info       — the world as a place (starlight, temperature, day length, tilt, air) and why it is like this
+//
+// 2026-12-13: the player asked for Overview, Orbit, Terraform, Info in that order, with Climate renamed
+// Info and "Why is it like this?" moved off the Overview into it. The owned-world tabs sit before Info
+// so Info stays last whichever tabs a world has.
 public partial class InspectorWindow
 {
     void CollectBodyTabs()
@@ -27,17 +31,22 @@ public partial class InspectorWindow
         //   in the system  — a ship crossed the detection threshold. The world has a TYPE and a face,
         //                    and Orbit opens: what is in orbit around it is a thing you can see from
         //                    across a solar system.
-        //   survey level 1 — the ground is mapped. Climate and Terraform open, because both are about
-        //                    the surface and neither has an answer before there is one.
+        //   survey level 1 — the ground is mapped. Terraform opens, and Info gains its climate half,
+        //                    because both are about the surface and neither has an answer before there is one.
         //
         // GREYED, not hidden. A tab that vanishes teaches nothing and makes the window change shape as
         // the player explores; a greyed one shows the road and names the missing step when clicked.
         // ============================================================================================
         tabs.Add(new InspectorTab("Overview", BuildBodyOverview));
 
-        tabs.Add(new InspectorTab("Climate", BuildBodyClimate, null,
+        tabs.Add(new InspectorTab("Orbit", BuildBodyObjects, null,
+            () => target.body != null && SystemPresence.Revealed(target.body),
+            () => "Send a ship into this system — you cannot see what is in orbit from outside it."));
+
+        tabs.Add(new InspectorTab("Terraform", BuildBodyTerraform,
+            () => target.body != null && target.body.type != CelestialBodyType.GasGiant,
             () => target.body != null && target.body.Surveyed,
-            () => "Survey this world first — its climate is read off the surface map."));
+            () => "Survey this world first — there is nothing to plan against until its surface is mapped."));
 
         // Hidden while ores are switched off (OreGenerator.Enabled) — it could only ever be empty.
         tabs.Add(new InspectorTab("Ores", BuildBodyOres, () => OreGenerator.Enabled && target.body != null && target.body.Surveyed));
@@ -50,17 +59,14 @@ public partial class InspectorWindow
         tabs.Add(new InspectorTab("Society", BuildBodySociety,
             () => target.body != null && target.body.owner == FactionManager.Player,
             () => target.body != null && target.body.settled,
-            () => "Nobody lives here yet — this world is claimed, not settled. Land a colony ship to found one."));
+            () => "Nobody lives here yet — land a colony ship to found a colony."));
         tabs.Add(new InspectorTab("Production", BuildBodyProduction, () => target.body != null && target.body.owner == FactionManager.Player));
 
-        tabs.Add(new InspectorTab("Orbit", BuildBodyObjects, null,
+        // Opens on sight, not on survey: "Why is it like this?" has a basic answer the moment a world can
+        // be seen, and it lives here now. The climate half still waits for the survey (BuildBodyInfo).
+        tabs.Add(new InspectorTab("Info", BuildBodyInfo, null,
             () => target.body != null && SystemPresence.Revealed(target.body),
-            () => "Send a ship into this system — you cannot see what is in orbit from outside it."));
-
-        tabs.Add(new InspectorTab("Terraform", BuildBodyTerraform,
-            () => target.body != null && target.body.type != CelestialBodyType.GasGiant,
-            () => target.body != null && target.body.Surveyed,
-            () => "Survey this world first — there is nothing to plan against until its surface is mapped."));
+            () => "Send a ship into this system — nothing is known about this world yet."));
     }
 
     // ---------------- Overview ----------------
@@ -79,9 +85,10 @@ public partial class InspectorWindow
         // light and RenderTexture. Both viewers always want the same subject — the selected body — so a
         // second stage would be a second copy of the same picture at twice the cost.
         const float GlobeSize = 156f;
+        const float SurfaceBtnH = 24f, GlobeGap = 4f;
 
         var topRow = UIFactory.NewUI(p, "OverviewRow");
-        UIFactory.AddLayout(topRow, GlobeSize, GlobeSize);
+        UIFactory.AddLayout(topRow, GlobeSize + GlobeGap + SurfaceBtnH, GlobeSize + GlobeGap + SurfaceBtnH);
         var rh = topRow.AddComponent<HorizontalLayoutGroup>();
         rh.spacing = 8; rh.childControlWidth = true; rh.childControlHeight = true;
         // childForceExpandWidth OFF: with it on, Unity treats every child as flexible and the globe's
@@ -93,7 +100,17 @@ public partial class InspectorWindow
         // interest) go in their own card below, because eight stat rows — two of which wrap — will not
         // fit in 156px and a HorizontalLayoutGroup answers that by crushing them.
         var card = Card(topRow.transform);
-        var globe = EmbeddedGlobe.Build(topRow.transform, b, GlobeSize, GlobeSize);
+        // The globe and, under it, the Surface View button (2026-12-13: the player wanted it at the top of
+        // the window rather than in an ACTIONS block at the bottom). A fixed-width column so the card
+        // beside it still takes the slack.
+        var globeCol = UIFactory.NewUI(topRow.transform, "GlobeColumn");
+        var gle = UIFactory.AddLayout(globeCol, GlobeSize + GlobeGap + SurfaceBtnH);
+        gle.preferredWidth = GlobeSize; gle.minWidth = GlobeSize; gle.flexibleWidth = 0f;
+        var gv = globeCol.AddComponent<VerticalLayoutGroup>();
+        gv.spacing = GlobeGap; gv.childControlWidth = true; gv.childControlHeight = true;
+        gv.childForceExpandWidth = true; gv.childForceExpandHeight = false;
+        var globe = EmbeddedGlobe.Build(globeCol.transform, b, GlobeSize, GlobeSize);
+        BuildSurfaceViewButton(globeCol.transform, b, SurfaceBtnH);
 
         // WORLD MODIFIERS, across the top of the sphere: a "?" after a level-1 survey, the real icon after
         // a level-2. Inside the globe's own box so they read as facts about THIS world, framed in a colour
@@ -122,7 +139,7 @@ public partial class InspectorWindow
 
         // TYPE is the one thing a telescope gives you. That a world is frozen, or an ocean, or a gas
         // giant is legible from across a solar system the moment there is something in it to look with.
-        Stat(card, "Type", () => seen ? TerraformDiagnosis.Pretty(b) : "<color=#7E8B9C>Unknown</color>");
+        Stat(card, "Type", () => seen ? TitleCase(TerraformDiagnosis.Pretty(b)) : "<color=#7E8B9C>Unknown</color>");
         if (seen) WorldExplanationPanel.TooltipOnLastRow(card, b);
 
         // EVERYTHING ELSE IS A MEASUREMENT, and a measurement needs a ship on station. Air pressure, who
@@ -145,24 +162,12 @@ public partial class InspectorWindow
             return $"<color={hex}>{FactionManager.OwnerLabel(b.owner)}</color>";
         });
 
-        // ABOVE Status, because it is the thing that decides how much of the rest of this panel is
-        // real — and because a player looking for "why can't I see the ore map" should hit this line
-        // before they hit anything that could be mistaken for an answer.
+        // It decides how much of the rest of this panel is real — a player looking for "why can't I see
+        // the ore map" should hit this line before anything that could be mistaken for an answer.
+        // (The Status line under it went 2026-12-13: with claiming gone it only ever repeated this one.)
         Stat(card, "Survey", () => seen
             ? Survey.LevelLabel(b)
             : "<color=#7E8B9C>Not surveyed</color>");
-        // Claimed and settled are different things (see Claim.cs) and the difference is most of the
-        // mid-game, so it's stated rather than left to be inferred from whether a city happens to exist.
-        Stat(card, "Status", () =>
-        {
-            if (!b.Surveyed) return "<color=#7E8B9C>Not surveyed</color>";
-            var st = Claim.StageOf(b);
-            string hex = "#" + ColorUtility.ToHtmlStringRGB(Claim.StageColor(st));
-            string note = st == WorldStage.Claimed
-                ? (b.habitability >= Colony.FoundThreshold ? " — liveable, send a colony ship" : " — nobody can live here yet")
-                : "";
-            return $"<color={hex}>{Claim.StageLabel(st)}</color>{note}";
-        });
         // Habitability is a LEVEL-1 fact: it is what finishing the surface map tells you, so it stays
         // hidden until that is done rather than being readable off a world nobody has landed on.
         Stat(card, "Habitability", () =>
@@ -189,31 +194,38 @@ public partial class InspectorWindow
         else
         {
             // Its own card BELOW the globe row, not squeezed in beside it — see the note there.
+            // 2026-12-13, at the player's request: rows that say nothing ("Moons: 0", "Points of interest:
+            // 0") are left out rather than shown empty, and the bare cell count became a picture of what
+            // the ground is made of. Both counts are fixed once surveyed, so deciding here is safe.
             var detail = Card(p);
-            Stat(detail, "Surface", () => $"{MapMetrics.SurfW(b)}×{MapMetrics.SurfH(b)} cells");
-            Stat(detail, "Moons", () => b.moons != null ? b.moons.Count.ToString() : "0");
-            Stat(detail, "Ships here", () => b.units != null ? b.units.Count.ToString() : "0");
-            Stat(detail, "Points of interest", () => b.pointsOfInterest != null ? b.pointsOfInterest.Count.ToString() : "0");
+            BuildSurfaceGrid(detail, b);
+            if (b.moons != null && b.moons.Count > 0)
+                Stat(detail, "Moons", () => b.moons.Count.ToString());
+            // What ShipRoster (and so the Orbit tab) lists here, split the way the Orbit tab splits it:
+            // stations are constructs, everything else is a ship.
+            var roster = new List<ShipRoster.Entry>();
+            Stat(detail, "Orbital", () =>
+            {
+                roster.Clear();
+                ShipRoster.CollectAt(b, roster);
+                int constructs = 0;
+                foreach (var e in roster) if (e.unit.Info.isStation) constructs++;
+                return $"Constructs: {constructs}   Ships: {roster.Count - constructs}";
+            });
+            // Only the sites this survey level has revealed (the Planet View's Sites list counts the same way).
+            int poiN = 0;
+            if (b.pointsOfInterest != null)
+                foreach (var poi in b.pointsOfInterest) if (Survey.SiteRevealed(b, poi.type)) poiN++;
+            if (poiN > 0)
+                Stat(detail, "Points of Interest", () => poiN.ToString());
+            Stat(detail, "Average Temperature", () => $"{PlanetTemperature.BodyAverageCelsius(b):0} °C");
         }
 
-        // WHY IT IS LIKE THIS — a basic description on sight, more with each survey level. Behind the same
-        // fog gate as Type: a world nobody can see has nothing to explain.
+        // World-scale resources and hit points, and — on a world with cities — each city's storage and
+        // road network (2026-12-08 core systems). "Why is it like this?" moved to the Info tab and the
+        // "Planet type" readout went (its base types are the Surface grid now, its temperature a row).
         if (seen)
         {
-            var why = Card(p);
-            Header(why, WorldExplanationPanel.Title);
-            WorldExplanationPanel.Build(why, () => b, Live);
-        }
-
-        // 2026-12-08 core systems: what the world is made of (base + layers), its world-scale resources
-        // and hit points, and — on a world with cities — each city's storage and road network.
-        if (seen)
-        {
-            var prof = Card(p);
-            Header(prof, "Planet type");
-            var pt = UIFactory.WrapText(prof, "", UITheme.SmallSize, UITheme.Text);
-            live.Text(pt, () => PlanetProfile.Readout(b));
-
             var res = Card(p);
             Header(res, "World resources and integrity");
             var rt = UIFactory.WrapText(res, "", UITheme.SmallSize, UITheme.Text);
@@ -296,37 +308,17 @@ public partial class InspectorWindow
         // Colonization progress by someone else.
         if (b.claimProgress > 0f && b.owner != FactionManager.Player)
             Bar(p, () => (b.claimProgress, $"Being colonized — {b.claimProgress * 100f:F0}%", UITheme.Warn));
+    }
 
-        BuildClaimSection(p, b);
-
-        // Actions.
-        Header(p, "ACTIONS");
-        // Named for what it is rather than `row`. This method is long and builds several cards, and a
-        // bare `row` is exactly the name the next block added here will also want — which is how it
-        // collided (CS0128) once already.
-        var actionRow = UIFactory.NewUI(p, "Actions"); UIFactory.AddLayout(actionRow, 28);
-        var h = actionRow.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-
-        // ONE map. The Planet View is the world: info, sites, the build grid, and the survey overlays,
-        // all on the same terrain at the same zoom.
-        //
-        // There used to be a second "Map" button here opening a separate detailed-surface window, which
-        // drew the same terrain again purely to hang point-of-interest markers on it. Two maps of one
-        // world is two things to keep in step and one of them is always slightly wrong — the sites are a
-        // TAB now, not a window. It opens unsurveyed too: there's nothing to hide about a world's name
-        // and orbit, and the tabs that need a survey say so themselves.
-        // ---- THE MAP UNLOCKS WHEN A SHIP STARTS WORK, NOT WHEN IT FINISHES ----
-        //
-        // The blacked-out grid filling in cell by cell is the thing worth watching, so locking the window
-        // until the survey completes would hide the mechanic behind its own completion. Before a ship
-        // arrives there is genuinely nothing to show — not even the grid's shape, which is itself a fact
-        // about a world nobody has been to.
-        //
-        // Greyed rather than absent, and it says WHY: a control that vanishes teaches nothing, and one
-        // that is dead without explanation is worse than either.
-        var surfaceBtn = UIFactory.Button(actionRow.transform, "Surface View",
-            () => PlanetViewWindow.Instance?.ShowFor(b), 26);
+    /// Opens the Planet View. Greyed, with the reason, until a ship has started surveying.
+    ///
+    /// The map unlocks when a ship STARTS work, not when it finishes: the blacked-out grid filling in cell
+    /// by cell is the thing worth watching, so locking the window until the survey completes would hide
+    /// the mechanic behind its own completion. Before a ship arrives there is genuinely nothing to show —
+    /// not even the grid's shape. Greyed rather than absent: a control that vanishes teaches nothing.
+    void BuildSurfaceViewButton(Transform parent, CelestialBody b, float height)
+    {
+        var surfaceBtn = UIFactory.Button(parent, "Surface View", () => PlanetViewWindow.Instance?.ShowFor(b), height);
         if (!Survey.MapUnlocked(b))
         {
             surfaceBtn.interactable = false;
@@ -336,83 +328,109 @@ public partial class InspectorWindow
                 ? "Send a ship to survey this world — the surface map opens as soon as one starts."
                 : "Nothing is known about this world. Send a ship to its system.");
         }
-
-        UIFactory.Button(actionRow.transform, "Focus Camera", () =>
-        {
-            if (b.visualObject != null)
-                CameraController.Instance?.FocusAndZoom(b.visualObject.transform, b.surfaceSize, true);
-        }, 26);
     }
 
-    // The two-stage road to owning a world: CLAIM it, make it liveable, SETTLE it.
+    // ---- THE SURFACE, AS A PICTURE (2026-12-13) ----
     //
-    // Both condition lists are always shown for a world that isn't settled, with the failing ones marked,
-    // because the interesting question is never "can I?" — it's "what's stopping me?". A greyed-out
-    // button that doesn't say why is a dead end.
-    void BuildClaimSection(Transform p, CelestialBody b)
+    // "Instead of displaying how many cells/tiles, display the majority 2-3 Grid Types that cover the
+    // surface as an actual grid the player can mouse hover over." A small waffle chart: SurfaceCols x
+    // SurfaceRows cells shared out between PlanetProfile's top base types (up to three, each at least 10%)
+    // in proportion to their shares, in the surface map's own terrain colours, filled column by column so
+    // each type reads as one block. Every cell carries a cursor tooltip naming its type.
+    //
+    // The shares are of the shown types only, so the grid is always full — it pictures the majority, not
+    // the long tail. Built once: the base types are what terraforming does NOT change (PlanetProfile).
+    const int SurfaceCols = 10, SurfaceRows = 3;
+    const float SurfaceCell = 11f, SurfaceGap = 1f;
+
+    void BuildSurfaceGrid(Transform parent, CelestialBody b)
     {
-        if (b == null || Claim.IsSettled(b)) return;
-        if (b.owner != null && b.owner != FactionManager.Player) return;   // somebody else's problem
-
-        if (!Claim.IsMine(b))
+        var types = PlanetProfile.Of(b).baseTypes;
+        if (types == null || types.Count == 0)
         {
-            Header(p, "CLAIM THIS WORLD");
-            var card = Card(p);
-            Note(card, "A claim is a flag, not a colony. Habitability doesn't matter — claiming a dead " +
-                       "rock is the normal case. It's what keeps the world yours while you spend the " +
-                       "next hour terraforming it.");
-            ConditionList(card, () => Claim.ClaimConditions(b));
-
-            var btn = UIFactory.Button(p, "Claim", () => { if (Claim.DoClaim(b)) lastSig = null; }, 26);
-            live.Button(btn, () => Claim.CanClaim(b, out string why)
-                ? (true, $"Claim {b.name}  ({Claim.BeaconMetal(b)}m {Claim.BeaconEnergy(b)}e)")
-                : (false, $"Claim — {why}"));
+            Stat(parent, "Surface", () => "<color=#7E8B9C>Unknown</color>");
+            return;
         }
+
+        float gridH = SurfaceRows * SurfaceCell + (SurfaceRows - 1) * SurfaceGap;
+        float gridW = SurfaceCols * SurfaceCell + (SurfaceCols - 1) * SurfaceGap;
+
+        var row = UIFactory.NewUI(parent, "SurfaceRow");
+        UIFactory.AddLayout(row, gridH, gridH);
+        var hl = row.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 6; hl.childControlWidth = true; hl.childControlHeight = true;
+        hl.childForceExpandWidth = false; hl.childForceExpandHeight = true;
+        hl.childAlignment = TextAnchor.MiddleLeft;
+
+        var lbl = UIFactory.Text(row.transform, "<color=#9FB4C8>Surface:</color>", UITheme.SmallSize, UITheme.Text);
+        lbl.raycastTarget = false;
+
+        var grid = UIFactory.NewUI(row.transform, "SurfaceGrid");
+        var le = UIFactory.AddLayout(grid, gridH, gridH);
+        le.preferredWidth = gridW; le.minWidth = gridW; le.flexibleWidth = 0f;
+        var gl = grid.AddComponent<GridLayoutGroup>();
+        gl.cellSize = new Vector2(SurfaceCell, SurfaceCell);
+        gl.spacing = new Vector2(SurfaceGap, SurfaceGap);
+        gl.startCorner = GridLayoutGroup.Corner.UpperLeft;
+        gl.startAxis = GridLayoutGroup.Axis.Vertical;
+        gl.constraint = GridLayoutGroup.Constraint.FixedRowCount;
+        gl.constraintCount = SurfaceRows;
+
+        // Cumulative rounding: each type ends at round(running share x cells), so the counts always sum
+        // to exactly the grid and no type's block drifts by more than half a cell.
+        float sum = 0f;
+        foreach (var t in types) sum += t.share;
+        int total = SurfaceCols * SurfaceRows, done = 0;
+        float run = 0f;
+        for (int i = 0; i < types.Count; i++)
+        {
+            run += types[i].share;
+            int end = i == types.Count - 1 ? total : Mathf.RoundToInt(run / Mathf.Max(sum, 1e-6f) * total);
+            string tip = $"<b>{TerrainName(types[i].type)}</b>\n{types[i].share * 100f:0}% of the surface";
+            Color c = TerrainColorMap.Get(types[i].type);
+            for (; done < end; done++)
+            {
+                var cell = UIFactory.Panel(grid.transform, "Cell", c);
+                UIFactory.Tooltip(cell.gameObject, tip);
+            }
+        }
+    }
+
+    // "FrozenSea" -> "Frozen Sea".
+    static string TerrainName(TerrainType t)
+    {
+        string s = t.ToString();
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(s[i])) sb.Append(' ');
+            sb.Append(s[i]);
+        }
+        return sb.ToString();
+    }
+
+    // "frozen rock" -> "Frozen Rock". TerraformDiagnosis.Pretty is lowercase for running prose; a stat
+    // value standing on its own reads as a name.
+    static string TitleCase(string s)
+        => string.IsNullOrEmpty(s) ? s : System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s);
+
+    // ---------------- Info ----------------
+    // Climate (renamed, 2026-12-13) plus "Why is it like this?", moved here from the Overview. The climate
+    // half is read off the surface map, so it waits for the survey; the explanation has a basic answer on
+    // sight and grows with each survey level (WorldExplanationPanel).
+    void BuildBodyInfo(Transform p)
+    {
+        var b = target.body;
+        if (b.Surveyed) BuildBodyClimate(p);
         else
         {
-            Header(p, "SETTLE THIS WORLD");
-            var card = Card(p);
-            Note(card, "Claimed. Nobody lives here yet — a world has to be liveable before anyone can, " +
-                       "and until it's settled you can't build anything on its surface.");
-            ConditionList(card, () => Claim.SettleConditions(b));
-
-            var btn = UIFactory.Button(p, "Settle", () =>
-            {
-                // Settling is the colony ship's job — it lands and becomes the world's first capitol.
-                // This just aims it, so there's one code path that founds a colony rather than two that
-                // have to agree.
-                var ship = FirstColonyShip(b);
-                if (ship != null)
-                    UnitManager.Instance?.IssueAction(new List<Unit> { ship }, OrderKind.Colonize, b, false);
-            }, 26);
-            live.Button(btn, () => Claim.CanSettle(b, out string why)
-                ? (true, $"Settle {b.name} — land the colony ship")
-                : (false, $"Settle — {why}"));
+            var warn = Card(p, new Color(0.16f, 0.13f, 0.06f, 0.9f));
+            Note(warn, "Survey this world to read its climate — it is read off the surface map.");
         }
-    }
 
-    static Unit FirstColonyShip(CelestialBody b)
-    {
-        if (b?.units == null) return null;
-        foreach (var u in b.units)
-            if (u != null && u.owner == FactionManager.Player && u.Info.canColonize) return u;
-        return null;
-    }
-
-    /// A live tick-list. Re-read every refresh, so it updates as a ship arrives or terraforming lands.
-    void ConditionList(Transform parent, System.Func<List<ColonyObjective>> src)
-    {
-        var t = UIFactory.WrapText(parent, "", UITheme.SmallSize, UITheme.Text);
-        live.Text(t, () =>
-        {
-            var sb = new System.Text.StringBuilder();
-            foreach (var c in src())
-            {
-                string hex = ColorUtility.ToHtmlStringRGB(c.done ? UITheme.Good : UITheme.Bad);
-                sb.AppendLine($"<color=#{hex}>{(c.done ? "+" : "×")}</color> {c.label}  <color=#9FB4C8>{c.detail}</color>");
-            }
-            return sb.ToString().TrimEnd();
-        });
+        var why = Card(p);
+        Header(why, WorldExplanationPanel.Title);
+        WorldExplanationPanel.Build(why, () => b, Live);
     }
 
     // ---------------- Climate ----------------

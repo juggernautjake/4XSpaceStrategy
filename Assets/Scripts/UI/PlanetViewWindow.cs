@@ -49,8 +49,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     //   SURVEYED  — mapped from orbit. Terrain, ores, and the sites that are visible from up there.
     //   DEEP      — a research ship studied it on the ground. The Heat/Fertile/Wind indexes, and the
     //               anomalies you can only find by walking on them.
-    //   CLAIMED   — the world is legally yours (Claim.cs).
-    //   SETTLED   — people live here. Only now can you build.
+    //   SETTLED   — a colony ship landed and people live here. Only now can you build. (There was a
+    //               CLAIMED step before it; the player-facing claim went 2026-12-13 — see Claim.cs.)
     // ============================================================================================
     bool TabAvailable(Tab t, out string why)
     {
@@ -86,7 +86,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             case Tab.Build:
                 if (!body.Surveyed) { why = "survey this world first"; return false; }
-                if (body.owner != FactionManager.Player) { why = "claim this world first"; return false; }
+                if (body.owner != FactionManager.Player) { why = "settle this world with a colony ship first"; return false; }
 
                 // THE ONE CASE WHERE BUILD OPENS ON AN UNSETTLED WORLD, and the reason the rule below it
                 // has an exception at all. A colony ship in orbit waiting for a landing site needs this
@@ -3314,8 +3314,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         });
         Stat(card, "Habitability", () => $"<color={Habitability.ScoreColorHex(body.habitability)}>{body.habitability:F0}%</color> for {SpeciesManager.Current.name}");
 
-        // The ownership road — claim, then settle — folded from the retired Inspector body window, plus
-        // the direct "establish city" path the Colony/Production windows offered for an owned world.
+        // The direct "establish city" path the Colony/Production windows offered for an owned world.
         BuildOwnershipSection();
 
         Header("CLIMATE & WEATHER");
@@ -3382,8 +3381,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (!Claim.IsSettled(body))
             {
                 Header("SOCIETY");
-                Note(Card(), "This world is <b>claimed, not settled</b> — it is legally yours and nobody lives " +
-                             "on it. Land a colony ship to found a settlement; population and satisfaction " +
+                Note(Card(), "This world is <b>yours, but nobody lives on it</b>. Land a colony ship to found a " +
+                             "settlement; population and satisfaction " +
                              "start once there is someone here to count.");
             }
             else
@@ -3498,47 +3497,13 @@ public partial class PlanetViewWindow : MonoBehaviour
         }, 26);
     }
 
-    // The two-stage road to owning a world — CLAIM it, then SETTLE it once it's liveable — plus the
-    // direct "establish city" founding an owned world can use. Folded from the Inspector body window's
-    // claim section and the Colony/Production windows. Nothing shows on a world that's already settled
-    // or belongs to someone else.
+    // The direct "establish city" founding an owned world can use. The claim/settle road that stood here
+    // went 2026-12-13: the player no longer claims worlds; a colony ship settles them (a ship order, from
+    // the right-click menu with the ship selected).
     void BuildOwnershipSection()
     {
         var b = body;
         var mgr = ColonyManager.Instance;
-
-        if (!Claim.IsSettled(b) && (b.owner == null || b.owner == FactionManager.Player))
-        {
-            if (!Claim.IsMine(b))
-            {
-                Header("CLAIM THIS WORLD");
-                var card = Card();
-                Note(card, "A claim is a flag, not a colony. Habitability doesn't matter — it's what keeps the world yours while you terraform it.");
-                ConditionList(card, () => Claim.ClaimConditions(b));
-
-                var btn = UIFactory.Button(sidePanel, "", () => { if (Claim.DoClaim(b)) lastSig = null; }, 26);
-                live.Button(btn, () => Claim.CanClaim(b, out string why)
-                    ? (true, $"Claim {b.name}  ({Claim.BeaconMetal(b)}m {Claim.BeaconEnergy(b)}e)")
-                    : (false, $"Claim — {why}"));
-            }
-            else
-            {
-                Header("SETTLE THIS WORLD");
-                var card = Card();
-                Note(card, "Claimed. Nobody lives here yet — a world has to be liveable before anyone can, and until it's settled you can't build on its surface.");
-                ConditionList(card, () => Claim.SettleConditions(b));
-
-                var btn = UIFactory.Button(sidePanel, "", () =>
-                {
-                    var ship = FirstColonyShip(b);
-                    if (ship != null)
-                        UnitManager.Instance?.IssueAction(new List<Unit> { ship }, OrderKind.Colonize, b, false);
-                }, 26);
-                live.Button(btn, () => Claim.CanSettle(b, out string why)
-                    ? (true, $"Settle {b.name} — land the colony ship")
-                    : (false, $"Settle — {why}"));
-            }
-        }
 
         // An owned world without a city can found one directly (a home moon, say) — the Colony/Production
         // windows' "Establish City" path, kept alive now those windows are retired.
@@ -3552,23 +3517,6 @@ public partial class PlanetViewWindow : MonoBehaviour
                                  : $"Establish City — {why}");
             });
         }
-    }
-
-    // A live tick-list of conditions — re-read every refresh, so it updates as a ship arrives or
-    // terraforming lands. Ported from the Inspector.
-    void ConditionList(Transform parent, System.Func<List<ColonyObjective>> src)
-    {
-        var t = UIFactory.WrapText(parent, "", UITheme.SmallSize, UITheme.Text);
-        live.Text(t, () =>
-        {
-            var sb = new System.Text.StringBuilder();
-            foreach (var c in src())
-            {
-                string hex = ColorUtility.ToHtmlStringRGB(c.done ? UITheme.Good : UITheme.Bad);
-                sb.AppendLine($"<color=#{hex}>{(c.done ? "+" : "×")}</color> {c.label}  <color=#9FB4C8>{c.detail}</color>");
-            }
-            return sb.ToString().TrimEnd();
-        });
     }
 
     /// Jump to the Build tab with a category already selected.
@@ -3592,14 +3540,6 @@ public partial class PlanetViewWindow : MonoBehaviour
             buildCategory = cat;
             lastSig = null;
         }, 26);
-    }
-
-    static Unit FirstColonyShip(CelestialBody b)
-    {
-        if (b?.units == null) return null;
-        foreach (var u in b.units)
-            if (u != null && u.owner == FactionManager.Player && u.Info.canColonize) return u;
-        return null;
     }
 
     // The colony's total capacity to raise people — every building's popGrowthPerSec scaled by siting,

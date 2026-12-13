@@ -231,7 +231,7 @@ public static class SurfaceBuildManager
 
         if (b == null) { why = "no world"; return false; }
         if (info == null) { why = "unknown structure"; return false; }
-        if (b.owner != FactionManager.Player) { why = "this world isn't yours — claim it first"; return false; }
+        if (b.owner != FactionManager.Player) { why = "this world isn't yours — settle it with a colony ship first"; return false; }
         if (!b.Surveyed) { why = "survey this world first"; return false; }
 
         // A COLONY SHIP LANDING IS THE EXCEPTION TO TWO RULES HERE, and it has to be, because it is the

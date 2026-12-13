@@ -170,7 +170,8 @@ public partial class InspectorWindow
         {
             if (!u.Info.canColonize) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — colony ships only"));
             if (u.location == null) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — travel to a world first"));
-            if (u.location.owner == FactionManager.Player) return (false, ResourceIcons.With(StatIcon.Colonize, "Found Colony — already yours"));
+            if (!Claim.ColonyShipMayTarget(u.location))
+                return (false, ResourceIcons.With(StatIcon.Colonize, u.location.settled ? "Found Colony — already yours" : "Found Colony — a landing is already pending here"));
             if (u.location.habitability < UnitManager.ColonizeMinHabitability)
                 return (false, $"{ResourceIcons.Tag(StatIcon.Colonize)}Found Colony — needs {UnitManager.ColonizeMinHabitability:F0}% hab (this: {u.location.habitability:F0}%)");
             return (true, $"{ResourceIcons.Tag(StatIcon.Colonize)}Found Colony on {u.location.name} (consumes ship)");

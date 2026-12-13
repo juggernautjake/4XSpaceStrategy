@@ -19,6 +19,12 @@ using TMPro;
 // art yet, and the player's must never be drawn over somebody else's world — and nothing when unclaimed.
 // The border takes the owner's colour too, so ownership reads at a glance even where the mark is small.
 //
+// HABITABILITY ICON (2026-12-13): a world at 55%+ habitability for the player's species carries a small
+// planet disc on the RIGHT of its name, in five steps from red to green. Below 55% there is no mark at
+// all — the selection labels' "Habitability: N/100" line is gone, and this replaces it. Discrete bands,
+// not a gradient, so two worlds can be compared by eye:
+//   red 55-62 · orange 62-70 · yellow 70-77 · yellow-green 77-85 · green 85-100
+//
 // Screen-space, like ObjectLabelManager, on its own canvas just under it (the selected object's labels
 // win where they overlap). Nothing here takes a raycast: a plate over a planet must never eat the click
 // meant for the planet. The plate SET is reconciled a few times a second; positions every frame.
@@ -30,6 +36,17 @@ public class NameplateManager : MonoBehaviour
     const float ReconcileEvery = 0.5f;
     const float PlateHeight = 22f;
     const float EmblemSize = 16f;
+    const float HabIconSize = 11f;
+    const float HabShowFrom = 55f;
+    static readonly float[] HabBandFloor = { 55f, 62f, 70f, 77f, 85f };
+    static readonly Color[] HabBandColor =
+    {
+        new Color(0.92f, 0.26f, 0.22f),   // red
+        new Color(1.00f, 0.56f, 0.16f),   // orange
+        new Color(1.00f, 0.86f, 0.22f),   // yellow
+        new Color(0.68f, 0.88f, 0.26f),   // yellow-green
+        new Color(0.30f, 0.86f, 0.36f),   // green
+    };
     const int FontSize = 13;
     /// A moon's plate is dropped when it would sit this close to its planet's on screen — at system
     /// zoom every moon crowds its host and the names would just stack into an unreadable block.
@@ -45,9 +62,20 @@ public class NameplateManager : MonoBehaviour
         public RawImage emblem;
         public Image swatch;
         public TMP_Text label;
+        public Image hab;
         public Faction shownOwner;
         public bool ownerSet;
         public string shownName;
+        public int shownBand = -1;
+    }
+
+    /// 0..4 (red..green) for a world at HabShowFrom% or better for the player's species, -1 below it.
+    static int HabBand(CelestialBody b)
+    {
+        if (b == null || b.habitability < HabShowFrom) return -1;
+        int band = 0;
+        for (int i = 1; i < HabBandFloor.Length; i++) if (b.habitability >= HabBandFloor[i]) band = i;
+        return band;
     }
 
     Canvas canvas;
@@ -167,17 +195,35 @@ public class NameplateManager : MonoBehaviour
         p.label.raycastTarget = false;
         p.label.overflowMode = TextOverflowModes.Overflow;
         p.label.fontStyle = FontStyles.Bold;
+
+        // After the label, so it sits on the right end of the banner. A dark rim keeps the yellow and
+        // green discs readable against the plate's border colour.
+        p.hab = UIFactory.Panel(fill.transform, "Habitability", Color.white);
+        p.hab.sprite = TechIcons.Disc;
+        p.hab.raycastTarget = false;
+        var hLe = p.hab.gameObject.AddComponent<LayoutElement>();
+        hLe.preferredWidth = hLe.minWidth = HabIconSize; hLe.preferredHeight = hLe.minHeight = HabIconSize;
+        var rim = UIFactory.Panel(p.hab.transform, "Rim", new Color(0f, 0f, 0f, 0.55f));
+        rim.sprite = SurfaceMarkerArt.Ring();
+        rim.raycastTarget = false;
+        UIFactory.Stretch(rim.rectTransform);
+        p.hab.gameObject.SetActive(false);
         return p;
     }
 
-    void SetContent(Plate p, string name, Faction owner)
+    /// `habBand`: HabBand of the world, or -1 for no habitability icon (every system plate).
+    void SetContent(Plate p, string name, Faction owner, int habBand = -1)
     {
-        if (p.shownName != name)
+        if (p.shownName != name || p.shownBand != habBand)
         {
+            if (p.shownName != name) p.label.text = name;
             p.shownName = name;
-            p.label.text = name;
-            // Width from the text itself: TMP's preferred width plus the row's padding, mark and gap.
-            float w = p.label.GetPreferredValues(name).x + 14f + 2f + EmblemSize + 5f;
+            p.shownBand = habBand;
+            bool icon = habBand >= 0;
+            p.hab.gameObject.SetActive(icon);
+            if (icon) p.hab.color = HabBandColor[habBand];
+            // Width from the text itself: TMP's preferred width plus the row's padding, mark, gap and icon.
+            float w = p.label.GetPreferredValues(name).x + 14f + 2f + EmblemSize + 5f + (icon ? HabIconSize + 5f : 0f);
             p.rt.sizeDelta = new Vector2(Mathf.Max(48f, w), PlateHeight);
         }
         if (p.ownerSet && p.shownOwner == owner) return;
@@ -258,7 +304,7 @@ public class NameplateManager : MonoBehaviour
                         if (((Vector2)a - (Vector2)h).sqrMagnitude < MoonCrowdPx * MoonCrowdPx) show = false;
                     }
                 }
-                if (show) { SetContent(p, b.name, b.owner); show = Claim(p, sf); }
+                if (show) { SetContent(p, b.name, b.owner, HabBand(b)); show = Claim(p, sf); }
                 p.rt.gameObject.SetActive(show);
             }
 

@@ -1,21 +1,23 @@
-using System.Text;
 using UnityEngine;
 using TMPro;
 
-// Floating world-tracking labels for the selected object: name above it, category just below, and a
-// habitability rating (for the current species) under that. Positions update every frame so the text
-// follows the body as it orbits.
+// Floating world-tracking labels for the selected object: name above it and, for a star, its category
+// just below. Positions update every frame so the text follows the body as it orbits.
+//
+// 2026-12-13: a selected WORLD no longer gets the type / owner line or the "Habitability: N/100" line
+// under it ("remove the planet type and Claim status from the solar system view"). Habitability is now a
+// small planet icon on the world's nameplate, shown only from 55% (NameplateManager).
 public class ObjectLabelManager : MonoBehaviour
 {
     public static ObjectLabelManager Instance;
 
     Camera cam;
-    RectTransform nameRT, catRT, habRT;
-    TMP_Text nameT, catT, habT;
+    RectTransform nameRT, catRT;
+    TMP_Text nameT, catT;
 
     Transform target;
     float worldRadius;
-    CelestialBody body;      // when set, habitability updates live (e.g. on species change)
+    CelestialBody body;      // set for a world (name only), null for a star (name and category)
 
     public static void Create(Transform ignored)
     {
@@ -33,7 +35,6 @@ public class ObjectLabelManager : MonoBehaviour
 
         nameT = MakeLabel(canvas.transform, 18, FontStyles.Bold, UITheme.Text, out nameRT);
         catT = MakeLabel(canvas.transform, 12, FontStyles.Normal, UITheme.SubText, out catRT);
-        habT = MakeLabel(canvas.transform, 13, FontStyles.Bold, UITheme.Good, out habRT);
 
         HideNow();
     }
@@ -59,11 +60,9 @@ public class ObjectLabelManager : MonoBehaviour
         target = b.visualObject.transform;
         worldRadius = Mathf.Max(0.3f, target.lossyScale.x * 0.5f);
         nameT.text = b.name;
-        string ownerHex = "#" + ColorUtility.ToHtmlStringRGB(FactionManager.OwnerColor(b.owner));
-        catT.text = Prettify(b.type.ToString()) + (b.isHabitable ? "  (Habitable)" : "")
-                  + $"  <color={ownerHex}>[{FactionManager.OwnerName(b.owner)}]</color>";
-        SetActive(true);
-        UpdateHab();
+        catT.text = "";
+        nameT.gameObject.SetActive(true);
+        catT.gameObject.SetActive(false);
     }
 
     public void ShowForStar(Transform starT, float radius, string name, string category)
@@ -73,7 +72,6 @@ public class ObjectLabelManager : MonoBehaviour
         worldRadius = Mathf.Max(0.5f, radius);
         nameT.text = name;
         catT.text = category;
-        habT.gameObject.SetActive(false);
         nameT.gameObject.SetActive(true);
         catT.gameObject.SetActive(true);
     }
@@ -84,38 +82,10 @@ public class ObjectLabelManager : MonoBehaviour
     {
         if (nameT) nameT.gameObject.SetActive(false);
         if (catT) catT.gameObject.SetActive(false);
-        if (habT) habT.gameObject.SetActive(false);
-    }
-
-    void SetActive(bool on)
-    {
-        nameT.gameObject.SetActive(on);
-        catT.gameObject.SetActive(on);
-        habT.gameObject.SetActive(on);
-    }
-
-    // What the habitability line was last written from. LateUpdate refreshes it every frame (a species
-    // change re-scores worlds live), and rebuilding the string and re-meshing the text for an unchanged
-    // value was a steady per-frame allocation for as long as anything was selected.
-    float habShown = float.NaN;
-    bool habShownHabitable;
-    CelestialBody habShownFor;
-
-    void UpdateHab()
-    {
-        if (body == null) return;
-        if (body == habShownFor && body.habitability == habShown && body.isHabitable == habShownHabitable) return;
-        habShownFor = body;
-        habShown = body.habitability;
-        habShownHabitable = body.isHabitable;
-        string label = Habitability.Label(body.habitability, body.isHabitable);
-        habT.text = $"Habitability: {body.habitability:F0}/100 ({label})";
-        habT.color = Habitability.ScoreColor(body.habitability);
     }
 
     // True while the labels are being withheld because the thing they name has been concealed. Tracked
-    // rather than re-applied every frame so this costs two component reads and a branch, and so it does
-    // not fight ShowForStar (which deliberately leaves the habitability line off).
+    // rather than re-applied every frame so this costs two component reads and a branch.
     bool suppressed;
 
     void LateUpdate()
@@ -148,8 +118,7 @@ public class ObjectLabelManager : MonoBehaviour
             else
             {
                 nameT.gameObject.SetActive(true);
-                catT.gameObject.SetActive(true);
-                habT.gameObject.SetActive(body != null);   // stars have no habitability line
+                catT.gameObject.SetActive(body == null);   // only a star keeps its category line
             }
         }
         if (concealed) return;
@@ -166,7 +135,7 @@ public class ObjectLabelManager : MonoBehaviour
         {
             // Behind the camera: park the labels off-screen this frame.
             Vector3 off = new Vector3(-2000, -2000, 0);
-            nameRT.position = catRT.position = habRT.position = off;
+            nameRT.position = catRT.position = off;
             return;
         }
 
@@ -175,20 +144,5 @@ public class ObjectLabelManager : MonoBehaviour
 
         nameRT.position = new Vector3(center.x, center.y + screenR + 20f, 0);
         catRT.position = new Vector3(center.x, center.y - screenR - 14f, 0);
-        habRT.position = new Vector3(center.x, center.y - screenR - 34f, 0);
-
-        if (body != null) UpdateHab();
-    }
-
-    static string Prettify(string enumName)
-    {
-        var sb = new StringBuilder();
-        for (int i = 0; i < enumName.Length; i++)
-        {
-            char c = enumName[i];
-            if (i > 0 && char.IsUpper(c)) sb.Append(' ');
-            sb.Append(c);
-        }
-        return sb.ToString();
     }
 }

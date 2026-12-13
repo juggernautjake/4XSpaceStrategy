@@ -561,7 +561,7 @@ public static class SurfaceBuildingDatabase
         // T-tetromino. The payoff for packing tightly rather than sprawling.
         var grid = new SurfaceBuildingInfo(SurfaceBuildingType.PowerDistribution, SurfaceBuildingCategory.Electrical,
             "Power Distribution",
-            "A switchyard and transmission hub, and the power plants' SUPPORT building: every power plant whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Supports of one kind do not stack — a plant takes the strongest hub in reach.",
+            "A switchyard and transmission hub, and the power plants' SUPPORT building: every power plant whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as a square 1 tile all round (3x3 round a one-tile building) and each Support Reach research adds a tile, up to six tiles all round. Supports of one kind do not stack — a plant takes the strongest hub in reach.",
             S(0, 0, 1, 0, 2, 0, 1, 1), SurfaceIndexKind.None, 85, 55, 18f, new Color(0.95f, 0.95f, 0.55f));
         // Its boost is SupportBuildings' now (2026-12-09); this field is no longer read by the economy.
         grid.adjacencyPowerBonus = 0.30f;
@@ -589,7 +589,7 @@ public static class SurfaceBuildingDatabase
 
         // Z-tetromino.
         _all[(int)SurfaceBuildingType.Refinery] = new SurfaceBuildingInfo(SurfaceBuildingType.Refinery, SurfaceBuildingCategory.Industry, "Refinery",
-            "The mines' SUPPORT building: smelts their ore on site, so every Mine whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Refineries do not stack — a mine takes the strongest one in reach — and every adjacent Mine feeds the refinery +25% in turn. Needs no ore under it: build it among your mines, not on the seam.",
+            "The mines' SUPPORT building: smelts their ore on site, so every Mine whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as a square 1 tile all round (3x3 round a one-tile building) and each Support Reach research adds a tile, up to six tiles all round. Refineries do not stack — a mine takes the strongest one in reach — and every adjacent Mine feeds the refinery +25% in turn. Needs no ore under it: build it among your mines, not on the seam.",
             // Reads NO index since 2026-10-11 (was Mineral): a smelter needs ore NEXT to it, and making it
             // compete with the mine for scarce seam tiles was the reason nobody built one.
             S(1, 0, 2, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 95, 60, 22f, new Color(0.80f, 0.65f, 0.35f))
@@ -1130,7 +1130,7 @@ public static class SurfaceBuildingDatabase
     {
         var irr = new SurfaceBuildingInfo(SurfaceBuildingType.IrrigationHub, SurfaceBuildingCategory.Agriculture,
             "Irrigation Hub",
-            "Pumps, channels and sprinkler mains: Farmland's SUPPORT building. Every farm whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as the tiles touching it and grows with Support Reach research, up to five tiles all round. Hubs do not stack — a farm takes the strongest one in reach. Needs power to pump; indifferent to terrain.",
+            "Pumps, channels and sprinkler mains: Farmland's SUPPORT building. Every farm whose footprint lies in its area runs +20% (Support Efficiency research raises it). The area starts as a square 1 tile all round (3x3 round a one-tile building) and each Support Reach research adds a tile, up to six tiles all round. Hubs do not stack — a farm takes the strongest one in reach. Needs power to pump; indifferent to terrain.",
             S(0, 0), SurfaceIndexKind.None, 70, 45, 16f, new Color(0.40f, 0.78f, 0.62f));
         irr.requiredTech = "AG_IRRIGATION";
         irr.powerDraw = 0.3f;            // per tile (drawn): the Farm's 0.15 doubled — it is the pumps

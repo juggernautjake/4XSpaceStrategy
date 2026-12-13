@@ -305,7 +305,7 @@ public static class TechContent
         prev = "F1";
         for (int i = 1; i <= SupportBuildings.MaxTier; i++)
         {
-            string area = i == 1 ? "a square 1 tile all round (the corners filled in)" : $"a square {i} tiles all round";
+            string area = $"a square {SupportBuildings.Radius(i)} tiles all round (from 1 without research)";
             var t = N(SupportBuildings.ReachTechs[i - 1], "Support Reach " + Roman(i), TechBranch.Industry,
                 i == 1 ? 1 : i <= 3 ? 2 : 3, 60 + 60 * i, new[] { prev },
                 "Longer runs of pipe, conveyor and cable carry a support building's service further from it.",

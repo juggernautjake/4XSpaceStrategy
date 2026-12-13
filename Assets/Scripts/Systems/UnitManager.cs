@@ -1354,8 +1354,13 @@ public class UnitManager : MonoBehaviour
                 }
                 break;
             case OrderKind.Colonize:
-                if (b != null && u.Info.canColonize && b.owner != FactionManager.Player)
-                { u.status = UnitStatus.Colonizing; b.claimingFaction = FactionManager.Player; }
+                if (b != null && u.Info.canColonize && Claim.ColonyShipMayTarget(b, u))
+                {
+                    // Re-settling one of the player's own empty worlds: FoundColony left claimProgress at the
+                    // world's development, so start the landing countdown from zero like any other world.
+                    if (b.owner == FactionManager.Player) b.claimProgress = 0f;
+                    u.status = UnitStatus.Colonizing; b.claimingFaction = FactionManager.Player;
+                }
                 else FinishAction(u, OrderKind.Colonize, b);
                 break;
             case OrderKind.Terraform:
@@ -1857,7 +1862,7 @@ public class UnitManager : MonoBehaviour
     bool Colonize(Unit u, float dt)
     {
         var b = u.location;
-        if (b == null || !u.Info.canColonize || b.owner == FactionManager.Player)
+        if (b == null || !u.Info.canColonize || !Claim.ColonyShipMayTarget(b, u))
         { FinishAction(u, OrderKind.Colonize, b); return false; }
 
         if (b.habitability < ColonizeMinHabitability)
@@ -1873,7 +1878,10 @@ public class UnitManager : MonoBehaviour
         // Founding takes a little time (bigger worlds take longer) and shows a loading bar.
         b.claimingFaction = FactionManager.Player;
         b.claimProgress = Mathf.Clamp01(b.claimProgress + (1f / (8f + b.surfaceSize * 1.2f)) * dt);
-        if (b.claimProgress >= 1f) { FoundColony(u, b); return true; }
+        // The order ends here. It used to end on the next tick because the world was now the player's;
+        // since an owned EMPTY world is a valid target too (Claim.ColonyShipMayTarget), a ship left in
+        // Colonizing could found it again once another landing replaced this one.
+        if (b.claimProgress >= 1f) { FoundColony(u, b); FinishAction(u, OrderKind.Colonize, b); return true; }
         return false;
     }
 
