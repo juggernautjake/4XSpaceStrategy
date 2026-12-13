@@ -1,0 +1,78 @@
+Requests from Jacob, 2026-12-13 (pasted into a local Claude Code session on the tower, in three parts)
+
+=== Part 1 ===
+Capitol Build Range needs to BE the Power Grid.
+When placing a Power Node within the range of the capitol building, the range projected by the Power Node should (if projection extends beyond capitol building range) redraw the capitols building range to include the newly outlined section. The dark boundary line should encompass the newly added area, and the newly added area should be considered within the capitols range.
+The logistics buildings should not act like the power nodes (extending the range from the 1x1 building) and instead they should increase the grid range of the capitol building (and any Power Nodes that are a part of the same power Grid) by 1 per logistics building.
+The Logistics buildings should be behind a technology unlock if they aren't already (probably society)
+So to clarify:
+Power Node can be used to extend the Capitol Build range (which is the power Grid range) by merging the new circular grid coverage with the capitol buildings existing circular grid coverage.
+Logistics Node can be used to extend the power grid range of the capitol building and any Power Node in the Power Grid/Build range by +1 grid.
+say the capitol building alone provides a circular range of 6 grids. When placing a logistics node, the range would extend to a circular range of 7.
+Power Nodes should have much smaller grid ranges by default, maybe 4 grids in a circular range of the power node.
+Power Nodes no longer need to be placed INSIDE of an existing power grid/capitol Build range, but must be placed within 6 circular grid lengths of any building that produces power (including but not limited to the capitol building).
+The power nodes can also be placed within 6 circular grid lengths of other power nodes.
+When in build mode/placement mode of planet surface building, when the capitol build range/Power Grid is being shown, also show the range of all power Nodes connected to power Grids.
+Draw an electric blue line between actively connected power nodes when viewing the Power Grid overlay.
+Draw an electric blue line between the power producing buildings, and the power nodes within range of them when viewing the power grid overlay.
+Merge the Capitol building range code into the existing Power Grid code and make it all Power Grid.
+The range of building and having powered buildings, should be determined by the Power Grid.
+Capitol Building should produce a small amount of power but it is also the center of the city, so the power projection needs to be centered on it, and can be extended by upgrades, or by Power Nodes which create localized extensions of the power grid.
+
+In the Main Menu start screen, have pre-generated a planet of each main type (terran, frozen, Molten, Gas Giant, Barren, etc etc) and have one of these planets be on the starting screen either at the center, or shifted right slightly to be at the center of the unused space of the screen (accounting for screen space used by the main menu) with no orbit, just have it rotate slowly in place as a neat visual.
+Main Menu shift to the left side of the screen and have it anchored to the left side of the screen and reach the top and bottom of the screen. Keep the width enough to fit the buttons with some padding space.
+
+When loading a game, the star generation and planet generation is not satisfying.
+it says Generating the Universe with a loading bar, but only shows the background.
+Only at 63% does the Home Star and Planet appear, and the planet is Watery Blue before being populated with terrain.
+The percentage is stuck at 63% until the planet generation (visual) is complete (planet bobs up and down in camera view and I don't know if this is because the planet is orbiting or what the cause of the camera bobbing is but it should remain still.
+
+I would like for the visuals to show more happening during the entire loading screen, not just when it becomes frozen at 63%.
+I don't want it to become frozen at 63% either.
+I would like for the generation view to be of the entire star system.
+From a 0% loading percentage: Starting with generating the star (for now just have a small sphere appear and grow in size to meet the stars required size, increase in brightness as it increases in size until it meets the required brightness), and then the largest planet by mass will appear similarly (minus the brightness) and then the next most massive, and the next, until all planets are visible. After this the Moons and Asteroids should all appear at the same time, and THEN the orbit lines should appear for all and at this point the loading bar should reach 100%
+The rest of the galaxy should be generating in the background, the game should remain paused the entire time and be unable to be played UNTIL the player has selected a cradle world.
+Find a cost effective way (performance wise) to pull this off while still being able to generate the information for the rest of the galaxy. make suggestions that might make the loading screen more interesting while the player must wait.
+I want to eventually scale up the amount of star systems to a much greater number, but I do not know what the performance cost will be or how many systems I can reliably generate without massive lag.
+Come up with a plan to save on performance cost, especially late game when many worlds and systems will have things built in/on them and there will be many ships moving in/between them.
+
+I would like to see upwards of hundreds of solar systems and organize them into Galaxy Shapes such as Disc, Spiral Arms, etc etc.
+But I need to know if this is a viable thing to do or if I need to lower my expectations using this game engine.
+Is it possible at all, and what would that look like?
+If it is not possible, what would make it possible?
+
+=== Part 2: console on startup of a new game ===
+[Loading] a single frame took 41.18s during 'Forming star system  4 / 7' (43.63s for the whole step, now at 30%). That frame is unsliced work — split it.
+  (LoadingScreen.Report <- GameManager.GenerateGalaxyBody :210 <- GenerateGalaxyRoutine :91)
+[GenesisCamera] Sequence overran its watchdog; returning control.  (GenesisCamera.cs:268)
+[Loading] a single frame took 94.93s during 'Mirfak-6 — your home system' (199.17s for the whole step, now at 100%). That frame is unsliced work — split it.
+  (GameManager.cs:335 lambda <- GenesisSequence.Play :281 <- GenerateGalaxyBody :339)
+(Also: "ShipMeshManifest: 147 authored orientation(s) loaded" — informational.)
+
+=== Part 3 ===
+When selecting a world to view it's Overview, there is too much information.
+Remove "Claim This World" system. I only want players to be able to send something to harvest it's materials, Stay in orbit over it, attack it (planet cracking), or a colony ship to settle it.
+also remove the planet type and Claim status, from the solar system view. (appears below planet)
+Change the Habitability display Mechanic. If a planet is below 55% habitable to the player race, do not show the Habitability rating in the solar system view. If the world is 55% or above, then display a small planet Icon over the right side of the planet Name banner in solar system view. The color of the Planet Icon will go from Red (minimum 55%) to Green (Maximum 100%) to display habitability of the planet to the player Race. Have the color of the planet Icon move between Red to Orange to Yellow to Yellow-Green to Green to display HOW habitable the world is to the player species. Extrapolate what Percentages of habitability fit into what color category based on the Minimum 55% as Red, and the Maximum (lets say 85% to 100%) being green.
+Remove the "Why Is It Like This?" block. There is too much information that the player doesn't need, we can put this information in a different window such as the Climate Tab and rename this tab to 'Info', and put it last in the list of 4 Tabs.
+Planet Selection Window should be Overview first, Then Orbit, Then Terraform, Then Info.
+
+Planet Select Window:
+Under Planet Overview tab, Capitalize the Type of planet. Ex: 'frozen rock' should be 'Frozen Rock'
+Remove the Status line. all it shows is 'Surveyed', and the previous line named 'Survey' already displays this information.
+The Block in planet select Overview that mentions the Surface, the Moons, Ships here, and Points of Interest should display as such:
+Surface - instead of displaying how many cells/tiles, display the majority 2-3 Grid Types that cover the surface as an actual grid the player can mouse hover over and it tells them the type in a mouse anchored window.
+Moons - only display this line IF the planet has moons, otherwise do not display a line just to say there are no moons, the player can see that.
+Ships here - change this to 'Orbital' and have it display the number of orbital constructs 'Constructs: (number of constructs in orbit)' and 'Ships: (number of ships currently orbiting the planet)'
+Points of interest - Capitalize 'interest' in the title and only show this line AFTER a basic survey has been done on a planet AND the world has actual points of interest. Do not display this line if the points of interest are 0.
+Remove the block 'Planet type' in the planet select Overview tab that appears below the current Versions "Why Is It Like This?" block, but add the Average Temperature line to the previous block that contains the data on the Surface, Moons, Ships here (now Orbital), and Points of Interest.
+Surface View button needs to be accessible at the top of the window.
+Put the button below the 'drag to rotate' display of the planet in the Overview Tab and remove the 'Actions' section at the very bottom containing the buttons 'surface view' and 'focus camera'. focus camera should always work when pressing the bound keyboard button for it and does not need a clickable button.
+
+Build Mode
+Change all production boosting buildings so that the level 1 versions all cover the same amount of nearby grids. they should cover a square range around themselves in 1 grid range. including the building itself, it should cover 9 grids in total at the first level.
+each upgrade (research unlock) to these production boosting buildings should increase the square range by +1 grid range.
+
+Roads do not need to be powered. There are far to many green lines that I'm assuming are power connection indicators. We don't need those green lines. if the little animated buildings are too processing intensive then we don't need them, if the buildings that generate little ships and other animations are going to be a problem at scale, we don't need them.
+Can you add a toggle in settings for game speed and processing data to be shown in one of the corners of the game window. Maybe add some debug logs to figure out what is using up the most compute so we can find ways to streamline it.
+Lets have the earnings be Monthly instead of Daily IF that would help with the constant compute needed at scale. have all dynamic numbers altered to work with the monthly system if it is a more beneficial method.
