@@ -2,7 +2,7 @@
 
 **Source:** `2026-12-13-power-grid-loading-ui-requests.txt` (next to this file)
 **Branch:** `grid-loading-ui-2026-12-13` (not compiled: there is no Unity Editor on the tower. Build before merging.)
-**Status:** In progress
+**Status:** Done (not compiled — please build before playing)
 
 ## What was asked for, and how I read it
 
@@ -48,19 +48,19 @@
 ## Slices
 
 ### 1. Loading: stop the stalls and the bob
-- [ ] Run In Background on, so an unfocused window doesn't stall loading (the 41 s / 95 s "frames")
-- [ ] Loading pump clamps per-frame delta, so one long frame can't jump the bar
-- [ ] Genesis camera framing uses the mesh radius (rotation-invariant), not the spinning AABB
+- [x] Run In Background on, so an unfocused window doesn't stall loading (the 41 s / 95 s "frames")
+- [x] Loading pump clamps per-frame delta, so one long frame can't jump the bar
+- [x] Genesis camera framing uses the mesh radius (rotation-invariant), not the spinning AABB
 
 ### 2a. Power grid: nodes are part of the city limits
-- [ ] Power Node default range 4; a node's circle joins the limits union (and redraws the outline)
-- [ ] Node placement: within 6 tiles of a power producer or another node (no longer inside the grid)
-- [ ] Logistics Hub: no circle of its own; +1 radius to the seat and nodes on its grid per hub
+- [x] Power Node default range 4; a node's circle joins the limits union (and redraws the outline)
+- [x] Node placement: within 6 tiles of a power producer or another node (no longer inside the grid)
+- [x] Logistics Hub: no circle of its own; +1 radius to the seat and nodes per hub (counted per world, cap +5)
 
 ### 2b. Power grid: overlays
-- [ ] Build-mode range view shows each connected node's circle
-- [ ] Power overlay: electric-blue lines node↔node and producer↔node
-- [ ] Roads out of the grid; green feed lines removed
+- [x] Build-mode range view shows each connected node's circle
+- [x] Power overlay: electric-blue lines node↔node and producer↔node
+- [x] Roads out of the grid; green feed lines removed
 
 ### 3. Production boosters: 3×3 base, +1 per research
 - [x] Support area tier 0 = Chebyshev radius 1 (9 tiles incl. itself); each SUP_REACH adds +1
@@ -74,18 +74,38 @@
 - [x] Selection label: type and claim lines gone; habitability icon on the nameplate (≥55%, 5 colours)
 
 ### 5. Main menu
-- [ ] Menu docked left, full height
-- [ ] Random-type planet spinning slowly in the free space
+- [x] Menu docked left, full height
+- [x] Random-type planet spinning slowly in the free space
 
 ### 6. Performance overlay + logs
-- [ ] Settings toggle; corner overlay with FPS, frame ms, game speed, top costs
-- [ ] Timed sections around the main per-frame systems; periodic log of the top costs
+- [x] Settings toggle; corner overlay with FPS, frame ms, game speed, top costs
+- [x] Timed sections around the main per-frame systems; periodic log of the top costs
 
 ### 7. Staged loading reveal of the home system
-- [ ] Home system generated first, then shown as it forms: star, planets by mass, moons + asteroids,
+- [x] Home system generated first, then shown as it forms: star, planets by mass, moons + asteroids,
       orbit lines, 100%
-- [ ] The rest of the galaxy generates behind the reveal; time stays paused until the cradle is chosen
+- [x] The rest of the galaxy generates behind the reveal; time stays paused until the cradle is chosen
 
 ### 8. Galaxy shapes + scale plan
-- [ ] Galaxy shape choice (Spiral, Disc, Elliptical, Ring) in the new-game menu
-- [ ] `docs/galaxy-scale-plan.md`: is hundreds of systems viable, what it costs, what to build first
+- [x] Galaxy shape choice (Spiral, Disc, Elliptical, Ring) in the new-game menu
+- [x] `docs/galaxy-scale-plan.md`: is hundreds of systems viable, what it costs, what to build first
+
+## Closing note (2026-12-13)
+
+All eight slices are done on `grid-loading-ui-2026-12-13`, with branches `planet-inspector-claim-2026-12-13` and `menu-perf-2026-12-13` merged in. Nothing has been compiled, because there is no Unity Editor on the tower. **Build before playing.**
+
+**Decisions made without asking:**
+- **Power Nodes:**
+  - A node is linked if it stands inside the city limits, within 6 tiles of a building that makes power, or within 6 tiles of a linked node.
+  - A node goes live by link only, never by contact.
+  - Each node upgrade tier adds +1 tile.
+  - Logistics Hub bonuses are counted per world, not per grid, and capped at +5.
+- **Old saves:** buildings that stood only inside an old Logistics Hub's circle, and pylon chains with gaps of 6–7 tiles, now sit outside the limits until a node is planted.
+- **Monthly earnings:** no. A monthly tick moves the cost into one hitch per month; staggered ticking is the tool (see `docs/galaxy-scale-plan.md`).
+- **Animations:** kept. Use the Performance overlay to check whether they cost anything.
+- **New-game seeds:** the same seed now makes a different galaxy than before, because the cradle is forced earlier in the random stream.
+- **Galaxy size:** still capped at 12 systems. The scale plan says what raising the cap needs.
+
+**Not done:**
+- "Harvest" and "attack (planet cracking)" planet orders don't exist yet. Only the existing ship orders remain on planets.
+- Dev Mode detection rings still show for every system during the load. This was true before these changes.
