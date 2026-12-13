@@ -182,6 +182,15 @@ public static class VisibilityService
     /// Is this body concealed, for any reason — including its whole system being concealed?
     public static bool IsHidden(CelestialBody b) => ReasonFor(b) != HideReason.None;
 
+    /// Hidden as a fact about the world (Dev, Cloaked, Undiscovered) rather than only withheld by the
+    /// new-game film (Sequence). What FactionAI and AncientClues ask: whether a world may be settled or
+    /// seeded cannot depend on how far the loading bar has got.
+    public static bool HiddenInWorld(CelestialBody b)
+    {
+        var r = ReasonFor(b);
+        return r != HideReason.None && r != HideReason.Sequence;
+    }
+
     /// The EFFECTIVE reason a body is not drawn. A system-wide conceal outranks the body's own flag,
     /// because that is the one the player has to undo first for anything to reappear.
     public static HideReason ReasonFor(CelestialBody b)

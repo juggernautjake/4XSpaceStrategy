@@ -152,7 +152,8 @@ public class GenesisSequence : MonoBehaviour
     }
 
     /// Every beat has happened and every growth has finished.
-    public bool Done => system != null && clock >= TEnd && growing.Count == 0 && orbitAlpha >= 1f;
+    // Not `orbitAlpha >= 1f`: a fade that lands on 0.99999994 would hold the load forever.
+    public bool Done => system != null && clock >= TEnd && growing.Count == 0 && orbitAlpha >= 0.999f;
 
     /// The star's growth has finished — GameManager waits for this before swapping in the real system,
     /// so the swap is never a jump in size.

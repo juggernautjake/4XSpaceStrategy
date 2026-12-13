@@ -440,6 +440,10 @@ public class GalaxyLOD : MonoBehaviour
     void ApplyDetail(float h, float b1)
     {
         bool want = detailOn ? h < b1 : h < b1 * SystemSwapReturnFrac;
+        // The new-game film (GenesisSequence) frames the whole home system from well above the swap
+        // height, and during it this galaxy's limits are computed from a galaxy that is still being
+        // generated (empty, at first). The film is a close-up by definition: keep the detail on.
+        if (GenesisSequence.Running) want = true;
         if (want == detailOn) return;
         detailOn = want;
         SystemMode = want;

@@ -55,6 +55,9 @@ public class GameManager : MonoBehaviour
 
     public void GenerateGalaxyAsync(int systemCount, System.Action onDone = null)
     {
+        // Paused from this call, not from the coroutine's first frame: the menus that start a game close
+        // through EscapeMenu.Close, which resumes the last session's speed for a frame otherwise.
+        TimeControl.Pause();
         // One at a time. SolarSystemGenerator keeps its working state on the component itself —
         // _idCounter, stars, currentStar, currentSystemName, isBlackHole — and Finalise reads several of
         // those AFTER the per-body yields. Before generation was stepped a system was built atomically
@@ -174,6 +177,11 @@ public class GameManager : MonoBehaviour
         // stop the player loop (that was the 41 s / 95 s "single frame" in the 2026-12-13 log).
         Application.runInBackground = true;
 
+        // The last game's ships go now, not after the galaxy is built: the live view starts at 0%, and
+        // they would otherwise be filmed parked where the new home system forms. NewGame(home) below
+        // sets the real home planet.
+        UnitManager.Instance?.NewGame(null);
+
         var vis = systemVisualizer;
         var seq = GenesisSequence.Instance;
         if (vis == null || seq == null || GenesisCamera.Instance == null)
@@ -196,6 +204,7 @@ public class GameManager : MonoBehaviour
             FactionAI.NewGame(Galaxy);
             ResetForNewGalaxy();
             if (hp != null) SnapCameraToHome(hp, 0f);
+            TimeControl.Pause();   // SnapCameraToHome starts the clock; the cradle choice starts it here
             screen?.Close();
             HomeworldOnboarding.BeginNewGame(Galaxy.Home);
             onDone?.Invoke();

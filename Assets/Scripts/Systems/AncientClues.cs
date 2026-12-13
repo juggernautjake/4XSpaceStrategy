@@ -155,7 +155,7 @@ public static class AncientClues
                 // ...nor on a world that has been concealed. A fragment must be FOUND, and a hidden world
                 // has no collider to select, so it can be neither surveyed nor studied — the fragment
                 // would be one of ten that simply cannot be collected, with no way to tell.
-                if (VisibilityService.IsHidden(b)) continue;
+                if (VisibilityService.HiddenInWorld(b)) continue;
                 var cap = b;
                 setters.Add(i => cap.clueIndex = i);
             }

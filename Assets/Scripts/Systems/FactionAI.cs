@@ -234,7 +234,7 @@ public class FactionAI : MonoBehaviour
         // ownership assigned yet, so the `b.owner != null` test above does not protect it. A rival
         // capital planted there would be invisible and unclickable but would still grow, expand and be
         // impossible to attack, while its owner ring kept drawing around nothing.
-        if (VisibilityService.IsHidden(b)) return false;
+        if (VisibilityService.HiddenInWorld(b)) return false;
         // Leave the player's home system to the player — rivals grow their empires elsewhere.
         var g = SystemContext.Galaxy;
         if (g != null && b.system == g.Home) return false;

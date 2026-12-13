@@ -90,10 +90,10 @@ public static class GenesisReveal
     // shown first, and every other system arrives while it forms. So concealment is applied as things
     // come into existence instead of in one HideAll over a finished galaxy.
     //
-    // OTHER SYSTEMS ARE HIDDEN TWICE, deliberately. While they are being built, only their VISUALS are
-    // concealed (ConcealSystemVisuals) — FactionAI.NewGame refuses to plant a capital on a world whose
-    // DATA says it is hidden, and it has to run after every system exists. Once it has, ConcealOthers
-    // writes the Sequence reason onto the data, and Finish gives exactly that back.
+    // Other systems carry the Sequence reason on their DATA from the moment they are drawn
+    // (ConcealSystemVisuals), so SystemFog's periodic re-apply cannot un-hide them. FactionAI and
+    // AncientClues ask VisibilityService.HiddenInWorld, which ignores Sequence, so a world withheld by
+    // the film is still a world a civilisation may live on. Finish gives exactly Sequence back.
     // ============================================================================================
 
     /// Start concealing with nothing built yet but the galactic core.
@@ -124,10 +124,11 @@ public static class GenesisReveal
         VisibilityService.Apply(b);
     }
 
-    /// Hide a freshly built non-home system's objects without touching its data. See the note above.
+    /// Hide a freshly built non-home system: its data carries Sequence, and its objects are concealed.
     public static void ConcealSystemVisuals(StarSystemData sys)
     {
         if (sys == null) return;
+        if (sys.hideReason == HideReason.None) sys.hideReason = HideReason.Sequence;
         foreach (var s in sys.stars) if (s != null) ConcealBinding.Set(s.visualObject, true);
         if (sys.combinedStar != null) ConcealBinding.Set(sys.combinedStar.visualObject, true);
         foreach (var b in sys.AllBodies()) if (b != null) ConcealBinding.Set(b.visualObject, true);
@@ -143,6 +144,7 @@ public static class GenesisReveal
             if (sys.hideReason == HideReason.None) sys.hideReason = HideReason.Sequence;
             VisibilityService.ApplySystem(sys);
         }
+        Hyperlanes.NotifyChanged();   // lane states are cached on Version; concealment changed them
     }
 
     /// Beat 9: the rest of the galaxy arrives. Gives back exactly what Begin() took and nothing else.
@@ -155,6 +157,7 @@ public static class GenesisReveal
         if (!Running) return;
         Running = false;
         VisibilityService.RevealAll(HideReason.Sequence);
+        Hyperlanes.NotifyChanged();
     }
 
     // Only clears the sequence's OWN concealment. A home moon could in principle carry another reason
