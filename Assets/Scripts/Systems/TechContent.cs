@@ -62,8 +62,8 @@ public static class TechContent
             prev = t.id;
         }
         all.Add(N("SO_HUB", "Logistics Hubs", TechBranch.Logistics, 2, 120, new[] { "SO_CIVIC1", "SO_STORAGE" },
-            "Depots that run their own crews: building can reach out from them as it does from a capital.",
-            "Unlocks the Logistics Hub: a substation that carries the city limits further."));
+            "Depots and transmission offices that run their own crews, so a city's grid can be run further out.",
+            "Unlocks the Logistics Hub: each one widens the capitol's city limits, and every linked Power Node's, by a tile."));
         prev = "SO_ROADS";
         for (int i = 1; i <= 3; i++)
         {

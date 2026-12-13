@@ -255,7 +255,7 @@ public static class BuildShapeRules
     // ============================================================================================
 
     /// How much of a relay's reach a chain actually uses between masts. Under 1 on purpose.
-    public const float ChainSafety = 0.85f;
+    public const float ChainSafety = 0.75f;   // 2026-12-13: was 0.85; cell rounding can add ~1.4 tiles to a gap
 
     /// Lay a chain of node positions from `anchor` toward `cursor`, spaced so each stands in the last
     /// one's light.

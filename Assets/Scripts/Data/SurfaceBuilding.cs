@@ -650,18 +650,18 @@ public static class SurfaceBuildingDatabase
         // or BANKS it. Everything in this category may be built in quantity — a grid built out of
         // relays you're allowed one of is not a grid.
 
-        // The relay. No output of its own; its entire job is REACH. Seven tiles of it, which is what
-        // carries a reactor's output to the mining country on the far side of a mountain.
+        // The relay. No output of its own; its entire job is REACH — of power AND of the city limits
+        // (2026-12-13: "Capitol Build Range needs to BE the Power Grid"). A linked node carries a small
+        // circle of limits (DesignBalance.powerNodeRange, 4) that merges with the capitol's.
         //
-        // IT MUST BE PLANTED IN POWER. A pylon can only go on ground the grid already reaches, or
-        // against a building that already has power (PowerGrid.CanPlantNodeAt) — it EXTENDS a grid, and
-        // one dropped in empty desert extends nothing. Before that rule, two relays fourteen tiles apart
-        // in the middle of nowhere were a working grid with no plant within a continent of them.
+        // IT MUST BE PLANTED NEAR POWER: within DesignBalance.nodeLinkReach (6) tiles of a building that
+        // makes power, or of another linked node (CapitalRange.NodeReachable). It no longer has to stand
+        // INSIDE the limits — reaching past them is what it is for.
         var node = new SurfaceBuildingInfo(SurfaceBuildingType.PowerNode, SurfaceBuildingCategory.Electrical,
             "Power Node",
-            "A relay pylon. Makes no power at all — it CARRIES it, seven tiles in every direction. Must be planted where there is already power: on ground the grid reaches, or against a building that has some. Chain them out from a plant and the grid follows; lose one in the middle of the chain and everything past it goes dark. The cheapest tile on this list and the one that decides the shape of everything else.",
+            $"A relay pylon. Makes no power at all — it CARRIES it, and the city limits with it: {DesignBalance.Current.powerNodeRange} tiles in every direction (more with Logistics Hubs), and you may build anywhere inside. Must be planted within {DesignBalance.Current.nodeLinkReach} tiles of something that makes power (the capitol counts) or of another linked node. Chain them out and the city follows; lose one in the middle of the chain and everything past it goes dark.",
             S(0, 0), SurfaceIndexKind.None, 30, 20, 8f, new Color(0.30f, 0.75f, 1.00f));
-        node.powerRange = 7f;
+        node.powerRange = DesignBalance.Current.powerNodeRange;
         _all[(int)SurfaceBuildingType.PowerNode] = node;
 
         // The bank. Turns an intermittent grid into a grid you can actually build on.
@@ -960,9 +960,9 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.StorageFacility] = store;
 
         var hub = new SurfaceBuildingInfo(SurfaceBuildingType.LogisticsHub, SurfaceBuildingCategory.Civil, "Logistics Hub",
-            $"A substation and depot with its own crews. Carries the city limits {bal.extenderRange} tiles out from it — power reaches that far, so building may too, and power near it is cheap again. The way to grow past the capitol's reach. Must itself be inside the limits.",
+            $"A depot and transmission office with its own crews. Each one widens the capitol's city limits, and every linked Power Node's, by {bal.logisticsRangePerHub} tile (up to +{bal.logisticsMaxBonus} in all). Must itself be inside the limits.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 90, 40, 14f, new Color(0.80f, 0.70f, 0.40f));
-        hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.powerRange = bal.extenderRange;   // a substation (PowerGrid.IsRelay)
+        hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.powerRange = 0f;   // no reach of its own since 2026-12-13: it widens the seat's and nodes' (CapitalRange.HubBonus)
         hub.storageCapacity = 500f; hub.aquaticWater = true;
         _all[(int)SurfaceBuildingType.LogisticsHub] = hub;
 

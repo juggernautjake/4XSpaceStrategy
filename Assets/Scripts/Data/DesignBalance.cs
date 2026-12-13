@@ -103,7 +103,14 @@ public class DesignBalanceData
     public int softBand = 0;                // tiles past the hard range that are allowed, at a price (kept tunable; 0 = off)
     public float softCostMult = 1.35f;      // build cost inside the soft band
     public float softOutputMult = 0.80f;    // output inside the soft band
-    public int extenderRange = 3;           // a Logistics Hub's own hard range
+    public int extenderRange = 3;           // UNUSED since 2026-12-13 (the Logistics Hub no longer has a reach of its own); kept so override files still load
+    // Power Nodes and Logistics Hubs (2026-12-13): "Capitol Build Range needs to BE the Power Grid." A Power Node
+    // that is linked to power carries its own small circle of city limits; a Logistics Hub has none, and
+    // instead widens the seat's and every linked node's circle.
+    public int powerNodeRange = 4;          // a linked Power Node's circle (tiles past its own tile)
+    public int nodeLinkReach = 6;           // a node links to power within this many tiles of a producer or a linked node
+    public int logisticsRangePerHub = 1;    // +tiles on the seat's and every linked node's circle, per Logistics Hub
+    public int logisticsMaxBonus = 5;       // ...but never more than this in total
     public int capitalPowerRange = 6;       // the capitol's power-supply disc (tiles)
     // New cities (2026-12-09): a player-founded Town is a weaker seat with its own small range; a City
     // Center (placed, or a Town upgraded) reaches the normal hard range. Population is in UNITS (100,000).

@@ -43,6 +43,18 @@ using UnityEngine;
 // and Dev Mode ignores them. A building standing outside every circle (an old save's square corners) is
 // left alone: it keeps working, pays the full edge transmission loss, and nothing new goes up beside it.
 //
+// POWER NODES AND LOGISTICS HUBS (2026-12-13): "Capitol Build Range needs to BE the Power Grid."
+//   * A Power Node is LINKED when it stands within DesignBalance.nodeLinkReach (6) tiles of a building
+//     that makes power (the capitol included) or of another linked node. A linked node carries its own
+//     circle of limits, powerNodeRange (4) tiles — it merges with the capitol's, the outline is redrawn
+//     round the union, and the new ground is inside the limits like any other. An unlinked node carries
+//     none. The links themselves are what the power overlay draws as electric-blue wires (Links).
+//   * A Logistics Hub has no circle of its own any more. Each one on a world adds logisticsRangePerHub
+//     (+1) to the seat's circle and every linked node's, up to logisticsMaxBonus (HubBonus). Counted per
+//     WORLD rather than per grid: a hub has to stand inside the limits to be built, so on a world with one
+//     city the two are the same thing, and counting per world keeps the circles independent of the power
+//     derivation that is itself built FROM the circles.
+//
 // COST: the circles are rebuilt only when what they are a function of changes (Signature: the anchor
 // buildings, the ranges, the map width) — checked at most once a frame per world, without allocating —
 // and each building's distance to them is cached against the same signature (Fit).
@@ -66,6 +78,20 @@ public static class CapitalRange
         public int width;
         public readonly List<Anchor> list = new List<Anchor>();
         public readonly Dictionary<PlacedBuilding, Fit> fits = new Dictionary<PlacedBuilding, Fit>();
+        // Power Nodes that are linked to power, and the wires that link them (see Links).
+        public readonly HashSet<PlacedBuilding> linked = new HashSet<PlacedBuilding>();
+        public readonly List<Wire> wires = new List<Wire>();
+        // Where a new node may go: the centres of every producer (with its half-size) and linked node.
+        public readonly List<Anchor> linkPoints = new List<Anchor>();
+    }
+
+    /// One wire between two linked things: cell units (a cell's centre is x + 0.5), `fromProducer` when
+    /// `a` is a building that makes power rather than another node.
+    public struct Wire
+    {
+        public Vector2 a, b;
+        public PlacedBuilding from, to;
+        public bool fromProducer;
     }
 
     // KEYED ON THE BODY OBJECT (ids repeat across systems — see PowerGrid's memo).
@@ -89,6 +115,26 @@ public static class CapitalRange
         return r;
     }
 
+    /// Extra tiles on the seat's circle and every linked node's, from the world's Logistics Hubs.
+    public static int HubBonus(CelestialBody b)
+    {
+        if (b == null) return 0;
+        var d = DesignBalance.Current;
+        int n = SurfaceBuildManager.CountOf(b, SurfaceBuildingType.LogisticsHub);
+        return Mathf.Clamp(n * d.logisticsRangePerHub, 0, Mathf.Max(0, d.logisticsMaxBonus));
+    }
+
+    /// The seat's whole reach: HardRange plus the Logistics Hubs (which sit on top of the cap).
+    public static int SeatRange(CelestialBody b) => HardRange(b) + HubBonus(b);
+
+    /// A linked Power Node's reach.
+    public static int NodeRange(CelestialBody b) => DesignBalance.Current.powerNodeRange + HubBonus(b);
+
+    /// Makes power: what a Power Node may link to (the capitol and the colony base included — both are
+    /// Reactors, SurfaceBuildingDatabase).
+    public static bool IsProducer(SurfaceBuildingInfo info)
+        => info != null && info.energyPerSec > 0f && info.powerRange > 0f;
+
     /// THE seat of government: the capitol, or the landed colony ship before it. One per world. Use
     /// IsAnchor for "do city limits radiate from this building as from a seat".
     public static bool IsSeat(SurfaceBuildingType t)
@@ -102,7 +148,7 @@ public static class CapitalRange
     public static int AnchorRange(CelestialBody b, PlacedBuilding p)
     {
         if (p == null) return -1;
-        if (IsSeat(p.Type) || p.Type == SurfaceBuildingType.CityCenter) return HardRange(b);
+        if (IsSeat(p.Type) || p.Type == SurfaceBuildingType.CityCenter) return SeatRange(b);
         if (p.Type == SurfaceBuildingType.Town && p.founded)
             return Mathf.Min(DesignBalance.Current.townRange, HardRange(b));
         return -1;
@@ -115,13 +161,15 @@ public static class CapitalRange
         => IsSeat(t) || CityGrowth.IsSettlement(t) || t == SurfaceBuildingType.CityCenter
         || t == SurfaceBuildingType.Road || t == SurfaceBuildingType.PowerNode;
 
-    /// A substation's own reach: the Logistics Hub, and grown Cities and Towns. -1 for anything else.
+    /// A substation's own reach: grown Cities and Towns, and the Power Node (its circle counts toward the
+    /// limits only while it is linked — see Anchors). -1 for anything else. The Logistics Hub left this
+    /// list on 2026-12-13: it widens the others instead (HubBonus).
     /// (A grown Town reached 1 tile of build range and lit 2 tiles of power; merged, it reaches 2.)
-    static int ExtenderRange(SurfaceBuildingType t)
+    static int ExtenderRange(CelestialBody b, SurfaceBuildingType t)
     {
         switch (t)
         {
-            case SurfaceBuildingType.LogisticsHub: return DesignBalance.Current.extenderRange;
+            case SurfaceBuildingType.PowerNode: return NodeRange(b);
             case SurfaceBuildingType.City: return 2;
             case SurfaceBuildingType.Town: return 2;
             default: return -1;
@@ -129,24 +177,31 @@ public static class CapitalRange
     }
 
     /// The reach in tiles this building carries the city limits (and its grid) out to, or -1 for none.
-    static int RangeOf(PlacedBuilding p, int hard)
+    /// `seat` is SeatRange and `hard` HardRange for this world (passed in so a rebuild computes them once).
+    static int RangeOf(CelestialBody b, PlacedBuilding p, int seat, int hard)
     {
         if (p == null) return -1;
-        if (IsSeat(p.Type) || p.Type == SurfaceBuildingType.CityCenter) return hard;
+        if (IsSeat(p.Type) || p.Type == SurfaceBuildingType.CityCenter) return seat;
         if (p.Type == SurfaceBuildingType.Town && p.founded) return Mathf.Min(DesignBalance.Current.townRange, hard);
-        return ExtenderRange(p.Type);
+        // A Power Node's upgrades still buy reach: +1 tile of city limits per tier above the first.
+        if (p.Type == SurfaceBuildingType.PowerNode) return ExtenderRange(b, p.Type) + Mathf.Max(0, p.level - 1);
+        return ExtenderRange(b, p.Type);
     }
 
-    /// Does this building carry city limits at all (a seat, a founded city, a substation)?
-    public static bool CarriesLimits(PlacedBuilding p) => p != null && (IsAnchor(p) || ExtenderRange(p.Type) >= 0);
+    /// Does this building carry city limits at all (a seat, a founded city, a substation, a Power Node)?
+    public static bool CarriesLimits(PlacedBuilding p)
+        => p != null && (IsAnchor(p) || p.Type == SurfaceBuildingType.PowerNode
+                         || p.Type == SurfaceBuildingType.City || p.Type == SurfaceBuildingType.Town);
 
     /// The circle a building's reach covers: centre in cell units (cell (x, y) spans x..x+1) and radius.
     /// False when the building carries no city limits. Allocates (the footprint): call on rebuilds only.
+    /// A Power Node's circle is returned whether or not it is linked — this answers "what would it
+    /// cover" (PowerGrid lights it once the node is live); Anchors decides whether it is part of the limits.
     public static bool CircleOf(CelestialBody b, PlacedBuilding p, out Vector2 centre, out float radius)
     {
         centre = Vector2.zero; radius = 0f;
         if (p == null || !CarriesLimits(p)) return false;
-        int range = RangeOf(p, HardRange(b));
+        int range = RangeOf(b, p, SeatRange(b), HardRange(b));
         if (range < 0) return false;
         return CircleFor(p, range, out centre, out radius);
     }
@@ -211,18 +266,22 @@ public static class CapitalRange
     /// Everything the circles depend on, hashed without allocating.
     static long Signature(CelestialBody b, List<PlacedBuilding> all, int hard)
     {
+        var d = DesignBalance.Current;
         long h = 1469598103934665603L;
         h = Mix(h, b.surface != null ? b.surface.width : 0);
         h = Mix(h, hard);
-        h = Mix(h, DesignBalance.Current.townRange);
-        h = Mix(h, DesignBalance.Current.extenderRange);
+        h = Mix(h, HubBonus(b));
+        h = Mix(h, d.townRange);
+        h = Mix(h, d.powerNodeRange);
+        h = Mix(h, d.nodeLinkReach);
         for (int i = 0; i < all.Count; i++)
         {
             var p = all[i];
-            if (p == null || !CarriesLimits(p)) continue;
+            // Producers too: whether a node is linked depends on where the plants stand.
+            if (p == null || !(CarriesLimits(p) || IsProducer(p.Info) || p.Type == SurfaceBuildingType.LogisticsHub)) continue;
             h = Mix(h, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(p));
             h = Mix(h, p.type * 4L + (p.founded ? 1L : 0L));
-            h = Mix(h, p.x); h = Mix(h, p.y); h = Mix(h, p.rotation);
+            h = Mix(h, p.x); h = Mix(h, p.y); h = Mix(h, p.rotation); h = Mix(h, p.level);
             if (p.HasDrawnShape)
             {
                 h = Mix(h, p.cellsX.Count);
@@ -260,17 +319,174 @@ public static class CapitalRange
         s.width = b.surface != null ? b.surface.width : 0;
         s.list.Clear();
         s.fits.Clear();
+        s.linked.Clear();
+        s.wires.Clear();
+        s.linkPoints.Clear();
+
+        int seat = SeatRange(b);
+        LinkNodes(b, all, s);
+
         for (int i = 0; i < all.Count; i++)
         {
             var p = all[i];
             if (p == null) continue;
             if (IsSeat(p.Type)) s.seat = true;
-            int r = RangeOf(p, hard);
+            // An unlinked node carries no limits: it is a pylon standing in the dark.
+            if (p.Type == SurfaceBuildingType.PowerNode && !s.linked.Contains(p)) continue;
+            int r = RangeOf(b, p, seat, hard);
             if (r < 0) continue;
             if (CircleFor(p, r, out var c, out float rad))
                 s.list.Add(new Anchor { cx = c.x, cy = c.y, radius = rad });
         }
         return s;
+    }
+
+    // ============================================================================================
+    // WHICH NODES ARE LINKED (2026-12-13)
+    //
+    // A breadth-first walk out from every building that makes power: a node within nodeLinkReach of a
+    // producer's footprint, or of a node already linked, is linked. Distances are measured centre to centre
+    // with the producer's half-size added, so "six tiles from the capitol" means from its edge, the same
+    // way the circles are measured. Each link is recorded as a wire — node to the nearest thing that
+    // linked it — which is what the power overlay draws.
+    // ============================================================================================
+    static void LinkNodes(CelestialBody b, List<PlacedBuilding> all, AnchorSet s)
+    {
+        float reach = DesignBalance.Current.nodeLinkReach;
+        int seatRange = SeatRange(b), hard = HardRange(b);
+        // Sources a node links to by DISTANCE: buildings that make power. (Not Logistics Hubs: a Hub has
+        // no power of its own, and as a source it could hold up a node chain cut off from every plant.)
+        var sources = new List<(PlacedBuilding p, Vector2 c, float half)>();
+        // ...and the city's own circles (seats, City Centers, founded Towns, grown Cities): a node
+        // standing anywhere inside the city limits is linked, so what carries power and what carries
+        // limits is always the same set of pylons.
+        var seeds = new List<(PlacedBuilding p, Vector2 c, float r)>();
+        var nodes = new List<(PlacedBuilding p, Vector2 c)>();
+        for (int i = 0; i < all.Count; i++)
+        {
+            var p = all[i];
+            if (p == null || p.Info == null) continue;
+            if (p.Type == SurfaceBuildingType.PowerNode)
+            {
+                if (CircleFor(p, 0, out var nc, out _)) nodes.Add((p, nc));
+                continue;
+            }
+            if (IsProducer(p.Info) && CircleFor(p, 0, out var pc, out float half))
+            {
+                sources.Add((p, pc, half));
+                s.linkPoints.Add(new Anchor { cx = pc.x, cy = pc.y, radius = reach + half });
+            }
+            // Only circles whose building makes power itself (the capitol, the colony base, a City
+            // Center): a node must never be linked to something with no power behind it.
+            int r = IsProducer(p.Info) ? RangeOf(b, p, seatRange, hard) : -1;
+            if (r >= 0 && CircleFor(p, r, out var sc, out float srad))
+            {
+                seeds.Add((p, sc, srad));
+                s.linkPoints.Add(new Anchor { cx = sc.x, cy = sc.y, radius = srad });
+            }
+        }
+        if ((sources.Count == 0 && seeds.Count == 0) || nodes.Count == 0) return;
+
+        var done = new bool[nodes.Count];
+        var frontier = new Queue<int>();
+
+        // First ring: nodes inside the limits, or within reach of a source. A wire to EVERY source in
+        // reach (a node between two plants is fed by both); a node linked only by standing inside the
+        // limits is wired to the circle's centre — the capitol, usually.
+        for (int n = 0; n < nodes.Count; n++)
+        {
+            bool linked = false;
+            for (int k = 0; k < sources.Count; k++)
+            {
+                if (Dist(nodes[n].c, sources[k].c, s.width) > reach + sources[k].half) continue;
+                linked = true;
+                s.wires.Add(new Wire { a = sources[k].c, b = nodes[n].c, from = sources[k].p, to = nodes[n].p, fromProducer = true });
+            }
+            if (!linked)
+                for (int k = 0; k < seeds.Count; k++)
+                {
+                    if (Dist(nodes[n].c, seeds[k].c, s.width) > seeds[k].r) continue;
+                    linked = true;
+                    s.wires.Add(new Wire { a = seeds[k].c, b = nodes[n].c, from = seeds[k].p, to = nodes[n].p, fromProducer = true });
+                    break;
+                }
+            if (!linked) continue;
+            done[n] = true;
+            frontier.Enqueue(n);
+        }
+
+        // Then outward, node to node.
+        while (frontier.Count > 0)
+        {
+            int u = frontier.Dequeue();
+            for (int n = 0; n < nodes.Count; n++)
+            {
+                if (done[n]) continue;
+                if (Dist(nodes[n].c, nodes[u].c, s.width) > reach) continue;
+                done[n] = true;
+                frontier.Enqueue(n);
+                s.wires.Add(new Wire { a = nodes[u].c, b = nodes[n].c, from = nodes[u].p, to = nodes[n].p, fromProducer = false });
+            }
+        }
+
+        for (int n = 0; n < nodes.Count; n++)
+            if (done[n])
+            {
+                s.linked.Add(nodes[n].p);
+                s.linkPoints.Add(new Anchor { cx = nodes[n].c.x, cy = nodes[n].c.y, radius = reach });
+            }
+
+        // Node-to-node wires between linked nodes in reach that the walk did not need (a loop in the
+        // chain): drawn too, so a ring of pylons reads as a ring.
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            if (!done[i]) continue;
+            for (int j = i + 1; j < nodes.Count; j++)
+            {
+                if (!done[j] || Dist(nodes[i].c, nodes[j].c, s.width) > reach) continue;
+                if (HasWire(s, nodes[i].p, nodes[j].p)) continue;
+                s.wires.Add(new Wire { a = nodes[i].c, b = nodes[j].c, from = nodes[i].p, to = nodes[j].p, fromProducer = false });
+            }
+        }
+    }
+
+    static bool HasWire(AnchorSet s, PlacedBuilding x, PlacedBuilding y)
+    {
+        foreach (var w in s.wires)
+            if ((w.from == x && w.to == y) || (w.from == y && w.to == x)) return true;
+        return false;
+    }
+
+    static float Dist(Vector2 a, Vector2 c, int width)
+    {
+        float dx = WrapDx(a.x - c.x, width), dy = a.y - c.y;
+        return Mathf.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// Is this Power Node linked to power (and so carrying city limits)?
+    public static bool NodeLinked(CelestialBody b, PlacedBuilding p)
+        => b != null && p != null && Anchors(b).linked.Contains(p);
+
+    /// The wires: producer → node and node → node, for every linked node. Read-only; do not keep.
+    public static List<Wire> Links(CelestialBody b)
+        => b == null ? new List<Wire>() : Anchors(b).wires;
+
+    /// Could a Power Node stand on these cells and be linked? Within nodeLinkReach of a producer's
+    /// footprint or of a linked node — the placement rule (PowerGrid.CanPlantNodeAt).
+    public static bool NodeReachable(CelestialBody b, IEnumerable<Vector2Int> cells)
+    {
+        if (b == null || cells == null) return false;
+        var s = Anchors(b);
+        foreach (var c in cells)
+        {
+            float px = c.x + 0.5f, py = c.y + 0.5f;
+            foreach (var a in s.linkPoints)
+            {
+                float dx = WrapDx(px - a.cx, s.width), dy = py - a.cy;
+                if (dx * dx + dy * dy <= a.radius * a.radius) return true;
+            }
+        }
+        return false;
     }
 
     /// Changes whenever the city limits on this world change shape (the overlay's repaint key).
@@ -335,9 +551,10 @@ public static class CapitalRange
         if (info == null || Exempt(info.type)) return true;
         if (ZoneAt(b, x, y) != RangeZone.Outside) return true;
         int soft = DesignBalance.Current.softBand;
-        why = $"outside the city limits — power can't be carried this far ({HardRange(b)} tiles from the capitol" +
-              $"{(soft > 0 ? $", +{soft} at reduced output" : "")}). Research Power Transmission, build a Logistics Hub " +
-              "nearer, or found a new city (Town)";
+        why = $"outside the city limits — power can't be carried this far ({SeatRange(b)} tiles from the capitol" +
+              $"{(soft > 0 ? $", +{soft} at reduced output" : "")}). Plant a Power Node within " +
+              $"{DesignBalance.Current.nodeLinkReach} tiles of power, build a Logistics Hub, research Power Transmission, " +
+              "or found a new city (Town)";
         return false;
     }
 

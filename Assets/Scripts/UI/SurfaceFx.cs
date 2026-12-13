@@ -1051,7 +1051,7 @@ public class SurfaceFx : MonoBehaviour
             else
             {
                 // Not built yet: the same disc CoverageOf would light, around every footprint cell.
-                float r = info.powerRange;
+                float r = t == SurfaceBuildingType.PowerNode ? CapitalRange.NodeRange(cur) + 0.5f : info.powerRange;
                 int ri = Mathf.CeilToInt(r);
                 foreach (var f in footprint)
                     for (int dy = -ri; dy <= ri; dy++)
@@ -1210,8 +1210,19 @@ public class SurfaceFx : MonoBehaviour
     PowerNet flowNet;
     float pulseTimer;
 
+    // OFF (2026-12-13): "There are far too many green lines ... We don't need those green lines." These
+    // were the feed spans drawn from every plant and pylon to every member of the selected building's
+    // grid, roads included. The power overlay's electric-blue wires (PowerGrid.NodeLinks) say where power
+    // goes; this is kept switchable rather than deleted in case a lighter version is wanted later.
+    static readonly bool ShowFeedLines = false;
+
     void TickFlow(float dt, float t)
     {
+        if (!ShowFeedLines)
+        {
+            if (flowNet != null || flowDirty) { flowDirty = false; flowNet = null; BuildSpans(null); }
+            return;
+        }
         PlacedBuilding sel = SurfaceSelection.Body == cur ? SurfaceSelection.Selected : null;
         PowerNet net = sel != null ? PowerGrid.NetOf(cur, sel) : null;
         // What the wiring depends on, compared field by field: a formatted string here was garbage

@@ -78,6 +78,16 @@ using UnityEngine;
 //   CapitalRange.TransmissionLoss (0 inside half the radius, up to +50% at the edge, less with Power
 //   Transmission research). That is the one draw the grid's demand, the books and the readouts all use.
 //
+//   2026-12-13 — "Capitol Build Range needs to BE the Power Grid":
+//     * A POWER NODE is live when CapitalRange says it is LINKED — within DesignBalance.nodeLinkReach (6)
+//       tiles of a building that makes power or of another linked node — and then lights its circle of
+//       city limits (powerNodeRange, 4, + Logistics Hubs). Linked nodes join the grid of the thing that
+//       linked them. Contact still energises a node too, as before.
+//     * The LOGISTICS HUB is no longer a relay: it widens the seat's and nodes' circles (CapitalRange.HubBonus).
+//     * ROADS no longer conduct and are never grid members: "Roads do not need to be powered."
+//     * A node is live by LINK only, never by contact, and links only to buildings that make power,
+//       so what is powered and what carries city limits are the same set. Each upgrade tier adds a tile.
+//
 //   Unchanged: plants still light their own disc (2-4 tiles x tier); POWER NODES still relay anywhere
 //   (they are exempt from the build gate) — their job is now to LINK separate cities' grids, and to reach
 //   an off-limits outpost (a Road-side relay, an old save's corner building) — and buildings still pass
@@ -276,7 +286,9 @@ public static class PowerGrid
         // The seats' reach follows the city limits (CapitalRange.CircleOf), which research and the sandbox move.
         h = Mix(h, CapitalRange.HardRange(b));
         h = Mix(h, DesignBalance.Current.townRange);
-        h = Mix(h, DesignBalance.Current.extenderRange);
+        h = Mix(h, DesignBalance.Current.powerNodeRange);
+        h = Mix(h, DesignBalance.Current.nodeLinkReach);
+        h = Mix(h, CapitalRange.HubBonus(b));
         for (int i = 0; i < all.Count; i++)
         {
             var p = all[i];
@@ -302,9 +314,9 @@ public static class PowerGrid
         && (IsRelay(info.type)
             || (info.powerRange > 0f && info.energyPerSec > 0f));
 
-    /// Projects only once it is itself energised: the Power Node, and the Logistics Hub substation.
-    public static bool IsRelay(SurfaceBuildingType t)
-        => t == SurfaceBuildingType.PowerNode || t == SurfaceBuildingType.LogisticsHub;
+    /// Projects only once it is itself energised: the Power Node. (The Logistics Hub was one until
+    /// 2026-12-13; it now widens the seat's and nodes' circles instead — CapitalRange.HubBonus.)
+    public static bool IsRelay(SurfaceBuildingType t) => t == SurfaceBuildingType.PowerNode;
 
     /// The tiles one building lights: a Euclidean disc of powerRange x tier around every footprint cell
     /// for a projector, and exactly its own footprint for everything else. (A pylon's disc is shown even
@@ -406,6 +418,7 @@ public static class PowerGrid
 
         var isGen = new bool[n];
         var isNode = new bool[n];
+        var isRoad = new bool[n];
         var live = new bool[n];
         var disc = new HashSet<Vector2Int>[n];
         bool anyGen = false;
@@ -414,9 +427,14 @@ public static class PowerGrid
             var info = all[i].Info;
             isGen[i] = info.energyPerSec > 0f && info.powerRange > 0f;
             isNode[i] = IsRelay(info.type);
-            if (isGen[i])
+            // Roads neither draw nor carry power (2026-12-13). They stay in `all` and keep their
+            // neighbours, because SurfaceSynergy asks this topology who touches whom.
+            isRoad[i] = info.type == SurfaceBuildingType.Road;
+            // A node LINKED to power (CapitalRange) is live from the start, like a plant: its link is
+            // distance, not contact. See the header.
+            if (isGen[i] || (isNode[i] && CapitalRange.NodeLinked(b, all[i])))
             {
-                anyGen = true;
+                if (isGen[i]) anyGen = true;
                 live[i] = true;
                 disc[i] = new HashSet<Vector2Int>();
                 AddReach(b, all[i], own[i], disc[i]);
@@ -442,7 +460,7 @@ public static class PowerGrid
             {
                 if (!live[i]) continue;
                 foreach (var c in disc[i])
-                    if (t.cellOwner.TryGetValue(c, out int j) && hop[j] != 0)
+                    if (t.cellOwner.TryGetValue(c, out int j) && hop[j] != 0 && !isRoad[j])
                     { hop[j] = 0; src[j] = i; queue[tail++] = j; }
             }
 
@@ -452,12 +470,16 @@ public static class PowerGrid
                 if (hop[u] >= limit) continue;
                 int next = hop[u] + 1;
                 foreach (int v in nbr[u])
-                    if (hop[v] > next) { hop[v] = next; via[v] = u; queue[tail++] = v; }
+                    if (hop[v] > next && !isRoad[v]) { hop[v] = next; via[v] = u; queue[tail++] = v; }
             }
 
             bool grew = false;
             for (int i = 0; i < n; i++)
-                if (isNode[i] && !live[i] && hop[i] <= MaxContactHops)
+                // 2026-12-13: a node goes live by LINK only (it was made live above if linked), never by
+                // touching a powered building. Otherwise a pylon could light ground it carries no city
+                // limits over — the one way "the range IS the grid" could disagree with itself. Kept as
+                // a gate rather than deleted so the round structure reads the same if that changes.
+                if (isNode[i] && !live[i] && hop[i] <= MaxContactHops && CapitalRange.NodeLinked(b, all[i]))
                 {
                     live[i] = true;
                     disc[i] = new HashSet<Vector2Int>();
@@ -488,6 +510,13 @@ public static class PowerGrid
             if (!on[i]) continue;
             foreach (int j in nbr[i]) if (on[j]) Union(parent, i, j);
         }
+        // A linked node belongs to the grid of whatever linked it, whether or not their circles happen to
+        // overlap (a small plant's disc and a node six tiles off may not share a tile).
+        foreach (var wire in CapitalRange.Links(b))
+            if (wire.from != null && wire.to != null
+                && t.indexOf.TryGetValue(wire.from, out int wa) && t.indexOf.TryGetValue(wire.to, out int wb)
+                && on[wa] && on[wb])
+                Union(parent, wa, wb);
 
         var byRoot = new Dictionary<int, PowerNet>();
         var netOf = new PowerNet[n];
@@ -824,7 +853,9 @@ public static class PowerGrid
         if (node)
             return pr.Connected
                 ? $"<color=#4DC8FF>extends Grid {pr.net.index}</color>"
-                : "<color=#FF6659>a relay has to start from power — on lit ground, or touching a powered building</color>";
+                : CapitalRange.NodeReachable(b, cells)
+                    ? "<color=#4DC8FF>links to power and carries the city limits out</color>"
+                    : $"<color=#FF6659>a relay has to be within {DesignBalance.Current.nodeLinkReach} tiles of something that makes power, or of a linked node</color>";
         string what = info.powerDraw > 0f ? $"draws {DrawFor(b, info, cells, tiles, drawn):0.0}" : $"banks {info.powerStorage:0}";
         if (pr.Connected)
         {
@@ -845,24 +876,29 @@ public static class PowerGrid
     // WITHIN THE HOP LIMIT. The limit matters: a pylon planted against a building already at the limit
     // would itself be too far, never go live, and stand dark — the rule and the derivation would disagree.
     // ============================================================================================
+    // 2026-12-13: a node no longer has to stand IN power. It has to be within DesignBalance.nodeLinkReach
+    // (6) tiles of a building that makes power — the capitol included — or of another linked node
+    // (CapitalRange.NodeReachable). Contact with a powered building still counts, as it always did.
     public static bool CanPlantNodeAt(CelestialBody b, IEnumerable<Vector2Int> cells, out string why)
     {
         why = null;
         if (b?.surface == null || cells == null) { why = "no ground here"; return false; }
-        var pr = ProspectFor(b, cells);
-        if (pr.Connected) return true;
-        why = pr.near != null
-            ? $"too far from power — that chain is already {pr.nearHop - 1} buildings long (limit {MaxContactHops}); start nearer a plant or pylon"
-            : "a relay has to start from power — put it on lit ground, or against a building that already has some";
+        // One rule, the same set that carries the city limits: inside the limits, or within reach of
+        // power or of a linked node. (Contact alone no longer qualifies — a pylon that took power by
+        // touching a building but carried no limits was the one way the two could disagree.)
+        if (CapitalRange.NodeReachable(b, cells)) return true;
+        why = $"too far from power — a Power Node has to be within {DesignBalance.Current.nodeLinkReach} tiles of " +
+              "something that makes power (the capitol counts) or of another linked Power Node";
         return false;
     }
 
     // ============================================================================================
-    // THE LINES BETWEEN PYLONS — relay-to-relay spans on the same grid and within reach of each other.
+    // THE WIRES — producer to node, and node to node, for every linked node (CapitalRange.Links). The
+    // power overlay draws these in electric blue. Coordinates are cell units: a cell's centre is x + 0.5.
     // ============================================================================================
     public struct NodeLink
     {
-        public Vector2Int a, b;
+        public Vector2 a, b;
         public int net;
     }
 
@@ -870,26 +906,11 @@ public static class PowerGrid
     {
         var links = new List<NodeLink>();
         if (b?.surface == null) return links;
-
-        var relays = new List<PlacedBuilding>();
-        foreach (var net in Nets(b))
-            foreach (var p in net.projectors)
-                if (p.Type == SurfaceBuildingType.PowerNode) relays.Add(p);
-
-        for (int i = 0; i < relays.Count; i++)
-            for (int j = i + 1; j < relays.Count; j++)
-            {
-                var pa = relays[i];
-                var pb = relays[j];
-                var na = NetOf(b, pa);
-                if (na == null || na != NetOf(b, pb)) continue;
-                float r = Mathf.Max(ReachOf(b, pa), ReachOf(b, pb));
-                var ca = new Vector2Int(pa.x, pa.y);
-                var cb = new Vector2Int(pb.x, pb.y);
-                float dx = ca.x - cb.x, dy = ca.y - cb.y;
-                if (dx * dx + dy * dy > r * r) continue;
-                links.Add(new NodeLink { a = ca, b = cb, net = na.index });
-            }
+        foreach (var w in CapitalRange.Links(b))
+        {
+            var net = NetOf(b, w.to) ?? NetOf(b, w.from);
+            links.Add(new NodeLink { a = w.a, b = w.b, net = net != null ? net.index : 0 });
+        }
         return links;
     }
 

@@ -1639,7 +1639,7 @@ public static class SurfaceBuildManager
 
         p.level = Mathf.Clamp(p.level + 1, 1, PlacedBuilding.MaxLevel);
         p.health = 1f;   // a rebuilt structure comes back in full repair
-        // A tier buys a node real REACH (powerRange scales with LevelMult), so this can join two grids
+        // A tier buys a node real REACH (+1 tile of city limits per tier, CapitalRange.RangeOf), so this can join two grids
         // exactly as placing a new node between them would.
         PowerGrid.Invalidate();
 

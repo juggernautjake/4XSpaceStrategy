@@ -4325,7 +4325,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             // What it does to the GRID beyond the +/- energy above: how far it carries power, what it banks.
             var pw = new System.Text.StringBuilder();
-            if (PowerGrid.Projects(info)) pw.Append($" · <color=#4DC8FF>lights {info.powerRange:0.#}</color>");
+            if (PowerGrid.Projects(info)) pw.Append($" · <color=#4DC8FF>lights {(t == SurfaceBuildingType.PowerNode ? CapitalRange.NodeRange(body) : info.powerRange):0.#}</color>");
             if (info.powerStorage > 0f) pw.Append($" · <color=#4DC8FF>banks {info.powerStorage:0}</color>");
 
             bool free = t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
@@ -7288,8 +7288,12 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             // Cell centres, in the map's local space (origin at its middle, which is what anchoring at
             // 0.5,0.5 and offsetting by an anchoredPosition means).
-            Vector2 a = new Vector2((link.a.x + 0.5f - w * 0.5f) * tileW, (link.a.y + 0.5f - h * 0.5f) * tileH);
-            Vector2 bb = new Vector2((link.b.x + 0.5f - w * 0.5f) * tileW, (link.b.y + 0.5f - h * 0.5f) * tileH);
+            // The link's ends are already cell CENTRES in cell units (2026-12-13: a wire can start at a
+            // 2x2 capitol's middle, not only at a 1x1 pylon's cell). A wire across the map's seam would
+            // be drawn the long way round the whole map, so it is left out.
+            if (Mathf.Abs(link.a.x - link.b.x) > w * 0.5f) continue;
+            Vector2 a = new Vector2((link.a.x - w * 0.5f) * tileW, (link.a.y - h * 0.5f) * tileH);
+            Vector2 bb = new Vector2((link.b.x - w * 0.5f) * tileW, (link.b.y - h * 0.5f) * tileH);
 
             Vector2 d = bb - a;
             float len = d.magnitude;
@@ -10065,7 +10069,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         chainRecheckAt = Time.unscaledTime + 0.25f;
 
         drawCells.Clear(); drawSet.Clear();
-        foreach (var c in BuildShapeRules.NodeChain(drawAnchor, cursor, info.powerRange))
+        // Spaced by the LINK reach (2026-12-13): a node links to the one before it within nodeLinkReach.
+        foreach (var c in BuildShapeRules.NodeChain(drawAnchor, cursor, DesignBalance.Current.nodeLinkReach))
             if (drawSet.Add(c)) drawCells.Add(c);
 
         // THE CHAIN IS VALID IF ANY PYLON CAN GO UP, not if all of them can. CommitDraw deliberately
@@ -10117,7 +10122,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         BeginUndoStroke();   // the whole run is one Ctrl+Z
         var one = new List<Vector2Int>(1) { Vector2Int.zero };
         var accepted = new List<Vector2Int>();
-        float reach = info.powerRange;
+        // 2026-12-13: a pylon links to the one before it within nodeLinkReach — the same distance
+        // CapitalRange.LinkNodes tests, centre to centre.
+        float reach = DesignBalance.Current.nodeLinkReach;
         float reach2 = reach * reach;
 
         foreach (var c in cells)

@@ -89,7 +89,10 @@ public class SandboxWindow : MonoBehaviour
         Float("Loss cut per Power Transmission tech", d.transmissionLossCutPerTech, 0f, 0.5f, v => d.transmissionLossCutPerTech = v, "F2");
         Int("Town -> City Center pop (units)", d.townUpgradePop, 1, 400, v => d.townUpgradePop = v);
         Float("Soft band output", d.softOutputMult, 0.2f, 1f, v => d.softOutputMult = v);
-        Int("Logistics Hub reach (tiles)", d.extenderRange, 1, 10, v => d.extenderRange = v);
+        Int("Power Node reach (tiles)", d.powerNodeRange, 1, 10, v => d.powerNodeRange = v);
+        Int("Power Node link distance (tiles)", d.nodeLinkReach, 1, 12, v => d.nodeLinkReach = v);
+        Int("Logistics Hub bonus (tiles each)", d.logisticsRangePerHub, 0, 3, v => d.logisticsRangePerHub = v);
+        Int("Logistics Hub bonus cap (tiles)", d.logisticsMaxBonus, 0, 10, v => d.logisticsMaxBonus = v);
         Float("Capital minimum storage", d.capitalMinStorage, 1000f, 20000f, v => d.capitalMinStorage = v, "F0");
         Float("Storage Facility storage", d.storageFacilityStorage, 100f, 5000f, v => d.storageFacilityStorage = v, "F0");
         Float("Road-connected share", d.shareBase, 0f, 0.5f, v => d.shareBase = v, "F2");
