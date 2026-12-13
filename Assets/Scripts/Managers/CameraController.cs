@@ -308,8 +308,10 @@ public class CameraController : MonoBehaviour
     // Default preference: clicking a planet auto-follows it. Turned off if the user unfollows.
     public static bool AutoFollow = true;
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("CameraController.Update");   // PerfOverlay / Unity Profiler
     private void Update()
     {
+        using var perf = PerfUpdate.Measure();
         // THE GENESIS SEQUENCE OWNS THE CAMERA WHILE IT RUNS.
         //
         // Exclusive, not cooperative. Two systems easing the same transform toward different targets is
@@ -445,8 +447,10 @@ public class CameraController : MonoBehaviour
     /// by its own bounds would put the camera close enough that its own drive flare fills the screen.
     const float ShipFrameHint = 3f;
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("CameraController.LateUpdate");   // PerfOverlay / Unity Profiler
     private void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         // See Update: the sequence owns the camera outright while it runs.
         if (GenesisCamera.Active) return;
 

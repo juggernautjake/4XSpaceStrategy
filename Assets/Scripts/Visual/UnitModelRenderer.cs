@@ -968,8 +968,10 @@ public class UnitModelRenderer : MonoBehaviour
         }
     }
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("UnitModelRenderer.LateUpdate");   // PerfOverlay / Unity Profiler
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         var um = UnitManager.Instance;
         if (um == null) return;
 

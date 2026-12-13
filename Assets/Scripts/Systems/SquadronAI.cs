@@ -73,8 +73,10 @@ public class SquadronAI : MonoBehaviour
         thinkIn = 0f;
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("SquadronAI.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         float dt = Time.deltaTime;
         if (dt <= 0f) return;
 

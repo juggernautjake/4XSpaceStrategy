@@ -229,8 +229,10 @@ public class CoreSystemsTicker : MonoBehaviour
         Instance = go.AddComponent<CoreSystemsTicker>();
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("CoreSystemsTicker.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
         FtlVisuals.Ensure();   // hyperlanes, charge rings, jump flashes (2026-12-10)
         HyperlaneRouteUI.Ensure();   // "?" lane markers + the route-research panel (2026-12-10)

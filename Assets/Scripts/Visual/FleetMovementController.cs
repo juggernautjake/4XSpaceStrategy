@@ -75,8 +75,10 @@ public class FleetMovementController : MonoBehaviour
         TooltipManager.Instance.Hide();
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("FleetMovementController.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (!targeting) { PassivePreview(); HandleRightClickMove(); return; }   // deselect handled by BoxSelectController
         if (cam == null) cam = Camera.main;
         if (cam == null || fleet == null || fleet.Count == 0) { Disarm(); return; }

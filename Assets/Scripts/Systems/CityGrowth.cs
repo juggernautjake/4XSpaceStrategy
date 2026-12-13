@@ -53,8 +53,10 @@ public class CityGrowth : MonoBehaviour
 
     void Awake() { Instance = this; }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("CityGrowth.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (!GameConfig.OrganicCityGrowth) return;
 
         timer += Time.deltaTime;          // scales with game speed: fast-forward really does grow cities

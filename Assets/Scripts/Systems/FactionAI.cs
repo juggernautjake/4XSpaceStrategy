@@ -135,9 +135,11 @@ public class FactionAI : MonoBehaviour
         }
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("FactionAI.Update");   // PerfOverlay / Unity Profiler
     // ---- Per-turn life: grow the worlds, and now and then reach for a new one ----
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (SystemContext.Galaxy == null || _profiles.Count == 0) return;
         _accum += Time.deltaTime;
         if (_accum < StepSeconds) return;
