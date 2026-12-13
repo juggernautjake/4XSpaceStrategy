@@ -1118,8 +1118,10 @@ public class UnitManager : MonoBehaviour
     const float ProbePulsePeriod = 2.5f;   // seconds between probe sensor pulses
     const float ProbeLifetime = 90f;       // a probe eventually loses power / signal
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("UnitManager.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         float dt = Time.deltaTime;   // scaled by game speed
         if (dt <= 0f) return;
 

@@ -229,8 +229,10 @@ public class SurfaceTraffic : MonoBehaviour
 
     // ---- The frame ----------------------------------------------------------------------------------
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("SurfaceTraffic.LateUpdate");   // PerfOverlay / Unity Profiler
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         if (gfx == null) return;
         bool visible = host != null && (host.Visible == null || host.Visible());
         var b = host != null && host.Body != null ? host.Body() : null;

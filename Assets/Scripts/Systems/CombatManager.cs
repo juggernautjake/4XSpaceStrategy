@@ -186,8 +186,10 @@ public class CombatManager : MonoBehaviour
     }
 
     // ============================================================================================
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("CombatManager.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null) return;
 

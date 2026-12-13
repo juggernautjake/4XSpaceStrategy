@@ -964,8 +964,10 @@ public class OrbitalStructuresDriver : MonoBehaviour
     /// After a load the calendar jumps; don't pay that jump out as construction work.
     public static void ResetClock() { if (Instance != null) Instance.lastDay = -1; }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("OrbitalStructuresDriver.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
         double now = GameCalendar.TotalDays;
         float dt = 0f;

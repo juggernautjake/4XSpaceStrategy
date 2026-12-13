@@ -215,8 +215,10 @@ public class BuildingAnimator : MonoBehaviour
 
     // ---- The frame ---------------------------------------------------------------------------------
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("BuildingAnimator.LateUpdate");   // PerfOverlay / Unity Profiler
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         bool visible = host != null && (host.Visible == null || host.Visible());
         var b = host != null && host.Body != null ? host.Body() : null;
         if (!visible || b == null || b.surface == null)

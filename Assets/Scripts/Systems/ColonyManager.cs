@@ -152,8 +152,10 @@ public class ColonyManager : MonoBehaviour
 
     void Awake() { Instance = this; }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("ColonyManager.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         float dt = Time.deltaTime;
         if (dt > 0f) AdvanceConstruction(dt);
 

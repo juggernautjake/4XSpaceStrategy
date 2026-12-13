@@ -190,8 +190,10 @@ public class TradeRouteRenderer : MonoBehaviour
         Instance = go.AddComponent<TradeRouteRenderer>();
     }
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("TradeRouteRenderer.LateUpdate");   // PerfOverlay / Unity Profiler
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         var all = TradeRoutes.All;
         while (lines.Count < all.Count) lines.Add(MakeLine());
         for (int i = 0; i < lines.Count; i++)

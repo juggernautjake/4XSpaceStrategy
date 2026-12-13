@@ -352,8 +352,10 @@ public class GameHUD : MonoBehaviour
     // frame, and only when the whole-day number has actually moved.
     int lastShownDay = -1;
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("GameHUD.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (Time.unscaledTime >= nextEmpireRefresh)
         {
             nextEmpireRefresh = Time.unscaledTime + 1f;

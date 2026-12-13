@@ -363,8 +363,10 @@ public class GalaxyLOD : MonoBehaviour
         return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(boundary - band, boundary + band, h));
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("GalaxyLOD.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         if (cam == null) { cam = Camera.main; if (cam == null) return; }
         var g = SystemContext.Galaxy;
         if (g != builtFor) Rebuild(g);

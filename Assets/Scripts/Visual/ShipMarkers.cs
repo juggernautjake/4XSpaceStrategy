@@ -210,8 +210,10 @@ public class ShipMarkers : MonoBehaviour
 
     // ---- every frame: where the markers go -----------------------------------------------------
 
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("ShipMarkers.LateUpdate");   // PerfOverlay / Unity Profiler
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         if (cam == null) cam = Camera.main;
         bool show = cam != null && GalaxyLOD.SystemMode && !GenesisSequence.Running && !GenesisCamera.Active
                     && UnitManager.Instance != null;

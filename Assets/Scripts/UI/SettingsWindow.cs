@@ -8,7 +8,7 @@ public class SettingsWindow : MonoBehaviour
     public static SettingsWindow Instance;
 
     GameObject root;
-    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT;
+    Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT, perfT;
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS, combatS;
     Button combatFxB;
     TMPro.TMP_Text nowPlayingT;
@@ -91,6 +91,14 @@ public class SettingsWindow : MonoBehaviour
         // Designed ship looks: Generated (from the design's own layout, ShipModelGen) / Class art (off).
         genLooksT = UIFactory.Toggle(col, "Designed ship looks: generated (off = class art)", ShipModelGen.Generated, on => { if (!suppress) ShipModelGen.SetGenerated(on); });
 
+
+        // The corner readout of frame rate, game speed and the costliest systems (PerfOverlay), plus a
+        // "[Perf]" line in the log every ten seconds while it is on.
+        UIFactory.Label(col, "PERFORMANCE", UITheme.SmallSize, UITheme.Accent, 18);
+        perfT = UIFactory.Toggle(col, "Performance overlay", PerfOverlay.On, on => { if (!suppress) PerfOverlay.Set(on); });
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>FPS, frame time, game speed and the costliest systems in the " +
+                             "bottom-right corner; logs a [Perf] summary every 10 s while on.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 30);
 
         UIFactory.Label(col, "BACKGROUND COLOUR", UITheme.SmallSize, UITheme.Accent, 18);
         rS = UIFactory.LabeledSlider(col, "Red", 0f, 1f, 0.02f, _ => ApplyColor(), "F2");
@@ -284,6 +292,7 @@ public class SettingsWindow : MonoBehaviour
         if (combatS != null && a != null) combatS.value = a.CombatVolume;
         SyncCombatFx();
         if (genLooksT != null) genLooksT.isOn = ShipModelGen.Generated;
+        if (perfT != null) perfT.isOn = PerfOverlay.On;
         var bg = SpaceBackground.Instance;
         if (bg != null)
         {

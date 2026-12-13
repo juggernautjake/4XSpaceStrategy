@@ -122,6 +122,7 @@ public static class GameBootstrap
         Safe("LoadingScreen", () => LoadingScreen.Create(canvas.transform));
         Safe("GalaxyLOD", () => GalaxyLOD.Create(canvas.transform));
         Safe("BoxSelectController", () => BoxSelectController.Create(canvas.transform));
+        Safe("PerfOverlay", () => PerfOverlay.Create());                   // before Settings, which reads its switch
         Safe("SettingsWindow", () => SettingsWindow.Create(canvas.transform));
         Safe("TileCatalogWindow", () => TileCatalogWindow.Create(canvas.transform));   // reference viewer for every terrain tile type
         Safe("AncientClueWindow", () => AncientClueWindow.Create(canvas.transform));   // the Vael Codex — ancient-civilisation message fragments

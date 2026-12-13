@@ -225,8 +225,10 @@ public class TerraformManager : MonoBehaviour
         return j != null && j.body != null ? j.body.type : CelestialBodyType.RockyPlanet;
     }
 
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("TerraformManager.Update");   // PerfOverlay / Unity Profiler
     void Update()
     {
+        using var perf = PerfUpdate.Measure();
         float dt = Time.deltaTime;
         if (dt <= 0f || jobs.Count == 0) return;
 
