@@ -16,9 +16,10 @@ using UnityEngine;
 // A support boosts ONLY its own family's targets, and only those whose footprint overlaps its AREA.
 //
 // THE AREA (Chebyshev/square distance from the support's footprint; longitude wraps, the poles clip):
-//   tier 0  the tiles edge-adjacent to the footprint (a "plus" ring) — what you start with
-//   tier 1  the full square ring of radius 1 (corners filled in)          Support Reach I
-//   tier 2..5  squares of radius 2..5                                     Support Reach II..V (5 = max)
+//   tier 0  a square of radius 1 (3x3 round a 1x1 building) — what you start with
+//   tier 1..5  squares of radius 2..6                                     Support Reach I..V (5 = max)
+// (2026-12-13: was a "plus" ring at tier 0 and radius = tier after; the player asked for every booster
+// to start on a full 3x3 and for each research to add one tile of square range.)
 // The REACH techs (SUP_REACH1..5) are SHARED by all three families: one line of research for "support
 // networks", rather than fifteen near-identical nodes. Each family's own identity is its unlock tech.
 //
@@ -127,9 +128,15 @@ public static class SupportBuildings
         return BaseBonus + BonusPerStrengthTech * n;
     }
 
-    /// "the tiles touching it" / "3 tiles all round".
+    /// The square radius (Chebyshev, from the footprint) a support reaches at this tier: 1..MaxTier+1.
+    public static int Radius(int tier) => Mathf.Clamp(tier, 0, MaxTier) + 1;
+
+    /// "1 tile all round" / "3 tiles all round".
     public static string AreaWords(int tier)
-        => tier <= 0 ? "the tiles touching it" : tier == 1 ? "1 tile all round (corners too)" : $"{tier} tiles all round";
+    {
+        int r = Radius(tier);
+        return r == 1 ? "1 tile all round" : $"{r} tiles all round";
+    }
 
     // ---- The area ---------------------------------------------------------------------------------
 
@@ -139,21 +146,12 @@ public static class SupportBuildings
     public static void AddArea(int w, int h, IReadOnlyList<Vector2Int> cells, int tier, bool wrap, HashSet<Vector2Int> into)
     {
         if (cells == null || into == null) return;
-        tier = Mathf.Clamp(tier, 0, MaxTier);
+        int r = Radius(tier);
         for (int i = 0; i < cells.Count; i++)
         {
             var f = cells[i];
-            if (tier == 0)
-            {
-                Put(f.x, f.y, w, h, wrap, into);
-                Put(f.x + 1, f.y, w, h, wrap, into);
-                Put(f.x - 1, f.y, w, h, wrap, into);
-                Put(f.x, f.y + 1, w, h, wrap, into);
-                Put(f.x, f.y - 1, w, h, wrap, into);
-                continue;
-            }
-            for (int dy = -tier; dy <= tier; dy++)
-                for (int dx = -tier; dx <= tier; dx++)
+            for (int dy = -r; dy <= r; dy++)
+                for (int dx = -r; dx <= r; dx++)
                     Put(f.x + dx, f.y + dy, w, h, wrap, into);
         }
     }

@@ -29,7 +29,7 @@ using UnityEngine;
 //
 //   SUPPORT BUILDINGS (2026-12-09, SupportBuildings.cs) are not adjacency rules any more: the Refinery
 //   (-> Mines), Power Distribution (-> power plants) and Irrigation Hub (-> Farmland) boost every target
-//   in their AREA (the touching tiles, then a square 1..5 tiles round with Support Reach research), +20%
+//   in their AREA (a square 1 tile round, then 2..6 with Support Reach research), +20%
 //   (+5% per Support Efficiency tech), strongest support only — one Part, added in Collect below. The
 //   old Refinery->Mine (+25%, shared coverage) and switchyard (+30%) rules are gone.
 //

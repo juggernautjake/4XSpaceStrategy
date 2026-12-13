@@ -795,6 +795,9 @@ Plates **declutter** by priority (systems, selected world, planets, moons — `C
 the galaxy-view proxy (`GalaxyLOD.ProxyStarRadius`). Also draws the map's **hover ring** (the world/sun a click
 would pick) and the **selection ring** round `PlanetUI.Selected` (`UpdateRings`). Since 2026-12-09 the hover ring is
 `MapPicker.UnderCursor` — a closed gravity well is ringed round the whole well (`PlaceRing(..., wellRadius)`).
+Since 2026-12-13 a body plate carries a **habitability disc** on the right of the name when `b.habitability` ≥ 55
+(`HabBand`: red 55 · orange 62 · yellow 70 · yellow-green 77 · green 85); ObjectLabelManager no longer draws the
+type/owner or "Habitability: N/100" lines under a selected world (stars keep their category line).
 
 ### MapPicker.cs  *(Visual — the one tiered map picker, 2026-12-09)*
 One place decides what a left click / hover / right-click means in system view (`MapPicker.Owns` = `GalaxyLOD.SystemMode`;
@@ -1879,8 +1882,8 @@ listed as such. A grid = a connected component of energised buildings (every one
   `SurfaceBuildingType.IrrigationHub`, Agriculture, Free 1-tile, 70/45, 16 days, draws 0.3/tile, aquaticWater; tech
   `AG_IRRIGATION` "Irrigation Networks", Expansion/Society, T1, 60, no prereq; art code-drawn in BuildingArt.DrawTile).
   A support boosts ONLY its family's targets whose footprint overlaps its AREA.
-- **Area** (`AddArea`, footprint included; longitude wraps, poles clip): tier 0 = edge-adjacent tiles ("plus"
-  ring); tier k = Chebyshev square of radius k, max `MaxTier` 5. Tier = Support Reach I..V researched
+- **Area** (`AddArea`, footprint included; longitude wraps, poles clip): Chebyshev square of radius
+  `Radius(tier)` = tier + 1 (2026-12-13: tier 0 is 3×3 round a 1-tile building; was a "plus" ring), max `MaxTier` 5. Tier = Support Reach I..V researched
   (`SUP_REACH1..5`, shared by all families, Industry/Engineering, costs 120/180/240/300/360, chained off F1).
 - **Strength** = `BaseBonus` 0.20 + `BonusPerStrengthTech` 0.05 × Support Efficiency I..IV (`SUP_YIELD1..4`,
   shared, 140/210/280/350, chained off F1) → +40% max. **No stacking**: a target takes its strongest support
@@ -2152,7 +2155,10 @@ banks `foodStockPerSurplus` (0.25) food per population unit per day (`FoodStock.
 - `InspectorTarget` — a tagged union: Body · Unit · Fleet · City · Shipyard · ResearchCenter · Structure · Star.
 - **`Inspect(target)` / `Drill(target)` / `Back()`** — drilling into a planet's shipyard re-targets the
   window and leaves a breadcrumb, so a facility is a subject in its own right, not a sub-panel.
-- Tabs — Planet: Overview · Climate · Ores · Society · Production · Objects · Terraform.
+- Tabs — Planet (2026-12-13): Overview · Orbit · Terraform · Ores · Society · Production · Info (Climate renamed, plus
+  "Why is it like this?"). Overview: stats beside the globe, Surface View button under it, a detail card (surface
+  waffle grid of the top base types with hover tips, Moons if any, Orbital constructs/ships, Points of Interest if
+  any, Average Temperature). No claim section: claiming is no longer a player action (Claim.cs header).
   Ship: Overview · Orders · Stats · Effects. Fleet: Ships · Orders. Star: Overview · Zone · Worlds.
   Shipyard: Overview · Build · Stocks. Research Centre: Overview · Research · Projects.
 - Rebuilds ONLY when `Signature()` changes (subject, tab, structural facts); every value refreshes in

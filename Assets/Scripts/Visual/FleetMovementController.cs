@@ -530,7 +530,7 @@ public class FleetMovementController : MonoBehaviour
             bool canSurvey = reach && !body.Surveyed && Any(group, u => u.Info.canExplore);
             // Any research hull may take an unmapped world too (it maps it first), but not a finished one.
             bool canResearch = reach && Any(group, u => Survey.CanDeepSurvey(body, u, out _));
-            bool canColonize = reach && body.owner != FactionManager.Player && Any(group, u => u.Info.canColonize);
+            bool canColonize = reach && Claim.ColonyShipMayTarget(body) && Any(group, u => u.Info.canColonize);
             // Sending a terraformer to a world is now a first-class map order (it used to live only in the
             // ship panel). Offered when a terraformer is present, the world isn't already terraforming, and
             // it's a world you can actually work — a gas giant has no surface to grind. ToggleTerraform
@@ -711,14 +711,8 @@ public class FleetMovementController : MonoBehaviour
             // Planet View. Both the info and the build/survey context options now open that one window.
             opts.Add(new ContextMenu.Option($"Planet View — {b.name}",
                 () => PlanetViewWindow.Instance?.ShowFor(b)));
-
-            // Claiming is the one action worth offering straight off the map — it's the thing you do to a
-            // world you just found, and it's a single click that would otherwise mean opening a panel.
-            if (Claim.CanClaim(b, out string whyClaim))
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Claim ({ResourceIcons.Price(Claim.BeaconMetal(b), Claim.BeaconEnergy(b))})",
-                    () => Claim.DoClaim(b)));
-            else if (!Claim.IsMine(b) && b.owner == null)
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Can't claim — {whyClaim}", null, false));
+            // No "Claim" here any more (2026-12-13): the player takes a world by settling it with a colony
+            // ship, an order given with ships selected (HandleRightClickMove's colonize option).
         }
         else if (hit.collider.GetComponent<StarInteraction>() is StarInteraction si && si.star != null)
         {
@@ -764,11 +758,6 @@ public class FleetMovementController : MonoBehaviour
             {
                 if (PlanetViewWindow.Instance != null) PlanetViewWindow.Instance.ShowFor(pb);
             }));
-            if (Claim.CanClaim(pb, out string whyNot))
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Claim ({ResourceIcons.Price(Claim.BeaconMetal(pb), Claim.BeaconEnergy(pb))})",
-                    () => Claim.DoClaim(pb)));
-            else if (!Claim.IsMine(pb) && pb.owner == null)
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Claim)}Can't claim — {whyNot}", null, false));
         }
         else if (pick.kind == MapPickKind.Star && pick.star != null && pick.star.star != null)
         {

@@ -260,7 +260,7 @@ public class UnitInfoPanel : MonoBehaviour
     {
         var t = ActionTarget();
         if (current == null || t == null || !current.Info.canColonize) return;
-        if (t.owner == FactionManager.Player) return;
+        if (!Claim.ColonyShipMayTarget(t)) return;
         UnitManager.Instance?.IssueAction(new List<Unit> { current }, OrderKind.Colonize, t, QueueMode);
     }
 
@@ -516,7 +516,7 @@ public class UnitInfoPanel : MonoBehaviour
         string reason = null;
         if (!u.Info.canColonize) reason = "colony ship only";
         else if (t == null) reason = QueueMode ? "queue a destination first" : "travel to a world first";
-        else if (t.owner == FactionManager.Player) reason = "already yours";
+        else if (!Claim.ColonyShipMayTarget(t)) reason = t.settled ? "already yours" : "a landing is already pending here";
         else if (t.habitability < UnitManager.ColonizeMinHabitability)
             reason = $"needs {UnitManager.ColonizeMinHabitability:F0}% hab (this: {t.habitability:F0}%)";
 

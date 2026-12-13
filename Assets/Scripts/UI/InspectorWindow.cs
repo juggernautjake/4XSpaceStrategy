@@ -113,6 +113,10 @@ public partial class InspectorWindow : MonoBehaviour
     InspectorTarget target;
     readonly List<InspectorTab> tabs = new List<InspectorTab>();
     int activeTab;
+    // The open tab by NAME, so it survives tabs appearing in front of it: a planet's Info tab sits after
+    // Ores/Society/Production, which appear when a survey finishes or a colony is founded, and keeping
+    // only the index would slide the player onto whichever tab took Info's place (2026-12-13).
+    string activeTabTitle;
 
     // Where we came from, so drilling into a facility can walk back to its planet.
     readonly List<InspectorTarget> trail = new List<InspectorTarget>();
@@ -262,7 +266,7 @@ public partial class InspectorWindow : MonoBehaviour
         if (!t.IsValid) return;
         if (resetTrail) trail.Clear();
         target = t;
-        activeTab = 0;
+        activeTab = 0; activeTabTitle = null;
         lastSig = null;                       // force a rebuild
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
@@ -274,7 +278,7 @@ public partial class InspectorWindow : MonoBehaviour
         if (!t.IsValid) return;
         trail.Add(target);
         target = t;
-        activeTab = 0;
+        activeTab = 0; activeTabTitle = null;
         lastSig = null;
     }
 
@@ -283,7 +287,7 @@ public partial class InspectorWindow : MonoBehaviour
         if (trail.Count == 0) return;
         target = trail[trail.Count - 1];
         trail.RemoveAt(trail.Count - 1);
-        activeTab = 0;
+        activeTab = 0; activeTabTitle = null;
         lastSig = null;
     }
 
@@ -368,6 +372,9 @@ public partial class InspectorWindow : MonoBehaviour
             foreach (int id in b.buildings) sb.Append(id).Append(',');
             sb.Append('|').Append(b.units != null ? b.units.Count : 0).Append('|');
             sb.Append(b.moons != null ? b.moons.Count : 0).Append('|');
+            // The Overview's surface grid is built once, from the surface map, which can arrive after the
+            // window opens.
+            sb.Append(b.surface != null ? 1 : 0).Append('|');
             // The ships the Orbit tab lists (ShipRoster): docked here or at a moon, or holding in the
             // field — a set body.units alone does not track, so a rival drifting in rebuilds the list.
             sb.Append(ShipRoster.Signature(b)).Append('|').Append(TradeRoutes.Version).Append('|');
@@ -442,6 +449,8 @@ public partial class InspectorWindow : MonoBehaviour
         // A tab can vanish between rebuilds (a planet loses its shipyard) — clamp rather than break.
         var shown = VisibleTabs();
         if (shown.Count == 0) return;
+        if (activeTabTitle != null)
+            for (int i = 0; i < shown.Count; i++) if (shown[i].title == activeTabTitle) { activeTab = i; break; }
         activeTab = Mathf.Clamp(activeTab, 0, shown.Count - 1);
 
         // ...and it can also become LOCKED between rebuilds — the player is reading Climate on a
@@ -454,6 +463,7 @@ public partial class InspectorWindow : MonoBehaviour
             for (int i = 0; i < shown.Count; i++) if (shown[i].IsEnabled) { activeTab = i; break; }
         }
 
+        activeTabTitle = shown[activeTab].title;
         BuildTabStrip(shown);
         shown[activeTab].build(content);
     }
@@ -559,7 +569,7 @@ public partial class InspectorWindow : MonoBehaviour
                         NotificationManager.Instance?.Push($"{tab.title} unavailable", why, null, NotifKind.Info);
                     return;
                 }
-                activeTab = idx; lastSig = null;
+                activeTab = idx; activeTabTitle = tab.title; lastSig = null;
             }, 22);
 
             // The active tab is the one place a persistent highlight is correct: it's state, not hover.

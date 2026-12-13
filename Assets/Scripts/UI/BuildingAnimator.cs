@@ -676,7 +676,7 @@ public class BuildingAnimator : MonoBehaviour
         var e = Add(Kind.Aura, st, st.centre, Color.Lerp(SupportBuildings.Tint(fam), Color.white, 0.3f), 4.5f, 1f, false);
         if (e == null) return;
         float half = Mathf.Max(st.max.x - st.min.x, st.max.y - st.min.y) * 0.5f;
-        e.b = new Vector2(half, half + (tier <= 0 ? 1f : tier + 0.5f));   // from the footprint's edge to the area's
+        e.b = new Vector2(half, half + SupportBuildings.Radius(tier) + 0.5f);   // from the footprint's edge to the area's
     }
 
     /// Packets from a Logistics Hub to the nearest buildings round it, out and back.

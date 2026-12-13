@@ -167,7 +167,7 @@ public class CelestialBody
 
     // A moon of the cradle. NOT a claim — see above — but it does carry the one guarantee the birthright
     // used to smuggle in alongside ownership: the world is guaranteed TERRAFORMABLE to livability
-    // (GalaxyGenerator.Recompute) and needs no tech to claim (Claim.RequiredTechLevel).
+    // (GalaxyGenerator.Recompute) (and, while claiming was a player action, needed no tech to claim).
     //
     // Those two are why this flag exists rather than the moons simply losing `birthrightClaim`. Without
     // them a player would look up at their own moons, find one that no amount of terraforming can make
