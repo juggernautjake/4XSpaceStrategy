@@ -106,8 +106,10 @@ public class GameManager : MonoBehaviour
             OrbitController.SetRevealAlpha(1f);
             if (GenesisCamera.Active) GenesisCamera.Instance?.Release(null);
             LoadingScreen.Instance?.Close();
-            // The world must be running. The sequence starts the clock itself, but not if it never ran.
-            if (TimeControl.IsPaused) TimeControl.Set(1f);
+            // The sequence's own flags, if it was cut off mid-load (an exception, a StopCoroutine).
+            if (GenesisSequence.Running) GenesisSequence.Instance?.Abort();
+            // Time is deliberately NOT restarted here (2026-12-13): a new game stays paused until the
+            // player chooses a cradle world, and HomeworldOnboarding.Claim is what starts the clock.
             generating = false;
             // ...and the opening must start, or a throw mid-intro leaves a game with no world and no way
             // to get one. BeginNewGame is the body's last line; this only fires if that was never reached.
@@ -164,130 +166,223 @@ public class GameManager : MonoBehaviour
         IndexToggles.ResetAll();        // ...and which index overlays were up, which is keyed on bodies
 
         int count = GalaxyGenerator.ClampSystems(systemCount);
+
+        // PAUSED FOR THE WHOLE LOAD, and until the player has chosen a cradle (2026-12-13). The start menu
+        // pauses on open, but New Game can also be started from a running game's Escape menu.
+        TimeControl.Pause();
+        // Belt and braces with ProjectSettings' Run In Background: an alt-tab during the load must not
+        // stop the player loop (that was the 41 s / 95 s "single frame" in the 2026-12-13 log).
+        Application.runInBackground = true;
+
+        var vis = systemVisualizer;
+        var seq = GenesisSequence.Instance;
+        if (vis == null || seq == null || GenesisCamera.Instance == null)
+        {
+            // An unusual scene with no visualizer or no sequence: build everything, show it, hand it over.
+            var g = GalaxyGenerator.Begin(solarSystemGenerator);
+            for (int i = 0; i < count; i++)
+            {
+                var st = GalaxyGenerator.AddSystemStepped(g, solarSystemGenerator, i, count);
+                while (st.MoveNext()) yield return st.Current;
+                screen?.Report((i + 1) / (float)count * 0.9f, $"Forming star system  {i + 1} / {count}");
+            }
+            GalaxyGenerator.Finish(g, SpeciesManager.Current, count);
+            Galaxy = g;
+            FocusedSystem = Galaxy.Home;
+            Visualize();
+            var hp = FindHomePlanet();
+            PlayerEconomy.NewGame(hp, SpeciesManager.Current);
+            UnitManager.Instance?.NewGame(hp);
+            FactionAI.NewGame(Galaxy);
+            ResetForNewGalaxy();
+            if (hp != null) SnapCameraToHome(hp, 0f);
+            screen?.Close();
+            HomeworldOnboarding.BeginNewGame(Galaxy.Home);
+            onDone?.Invoke();
+            yield break;
+        }
+
+        // ============================================================================================
+        // THE LOAD, REBUILT (2026-12-13)
+        //
+        //   0%   The home star appears and grows. The home cluster is rolled in Begin, before any world,
+        //        so it can be on screen from the first frame while the home system is generated.
+        //   18%  The home system exists: the camera pulls back to it and its planets appear one by one,
+        //        most massive first, then the moons and asteroids together, then the orbit lines. 100%.
+        //
+        // Every other system is generated UNDERNEATH that, a few milliseconds per frame, and the bar can
+        // never run ahead of it: GenesisSequence.Tick takes a cap derived from how much of the galaxy
+        // exists. Nothing in this loop does more than one slice of work per frame, so the bar and the
+        // animation keep moving the whole way — which is what the old 63% freeze was not doing.
+        //
+        // The old stall itself (41 s and 95 s "single frames") was the window losing focus with Run In
+        // Background off: Unity stops the player loop, and the next frame's unscaled delta carries the
+        // whole gap. Run In Background is on now (ProjectSettings), and nothing below integrates an
+        // uncapped delta — Tick is handed at most a tenth of a second per frame.
+        // ============================================================================================
         var galaxy = GalaxyGenerator.Begin(solarSystemGenerator);
-        screen?.Report(0.03f, "Seeding " + galaxy.name);
-        yield return null;
+        screen?.Report(0f, "Seeding " + galaxy.name);
 
-        // The systems' share of the bar. The load is still split roughly in half — the systems being
-        // generated, then the homeworld being filmed — but nothing here stages a preview any more: the
-        // first half is the bar and the starfield, and the second is GenesisSequence on the real camera.
-        const float SystemsShare = 0.47f;
-
-        // A floor on how long the first half lasts, in wall-clock seconds.
-        //
-        // The bar is split evenly by PROGRESS, but progress and time are not the same thing: a small
-        // galaxy can generate every system in a second or two, and the whole first half of the load —
-        // including the one caption that names the player's home star — would flash past unread. Padding
-        // to a floor makes the two halves feel even as well as measure even.
-        const float MinStarPhase = 6f;
-        float starPhaseBegan = Time.unscaledTime;
-        for (int i = 0; i < count; i++)
-        {
-            // Announce it BEFORE the work, so the caption describes what is about to be built rather than
-            // what has just finished — during a long step it would otherwise name the previous system.
-            screen?.Report(0.03f + SystemsShare * (i / (float)count),
-                           $"Forming star system  {i + 1} / {count}");
-            yield return null;
-
-            // Stepped: this yields once per WORLD, not once per system, so a system with six planets and
-            // their moons renders a dozen frames instead of one. That is what lets the bar move and the
-            // dots animate during the part of the load that actually takes the time.
-            // Wrapped in the profiler so a stall names itself. An unyielded span IS one MoveNext, so
-            // this measures exactly the thing the loading screen can only report the total of — see
-            // GenProfiler. Silent on a healthy load.
-            var step = GenProfiler.Watch($"system {i + 1}/{count}",
-                                         GalaxyGenerator.AddSystemStepped(galaxy, solarSystemGenerator, i, count));
-            while (step.MoveNext()) yield return step.Current;
-
-            // The home system's star gets NAMED on screen. Passing it as the stage string rather than
-            // writing the caption from anywhere else is deliberate: Report always sets the caption, so a
-            // caption written elsewhere is overwritten by the very next report — which is exactly what
-            // happened the first time this was wired up, and the name never appeared at all.
-            string caption = (i == 0 && galaxy.systems.Count > 0)
-                ? $"{galaxy.systems[0].name} — your home star"
-                : $"Forming star system  {i + 1} / {count}";
-
-            screen?.Report(0.03f + SystemsShare * ((i + 1) / (float)count), caption);
-            // Give the screen a couple of frames to actually animate in.
-            //
-            // One `yield return null` per system means one rendered frame per system, and a bar cannot
-            // look smooth when it is only drawn eight times across the whole load — the fade on the dots
-            // and the easing on the fill both need frames to happen in. A handful of idle frames costs a
-            // few milliseconds against work measured in hundreds.
-            yield return null;
-            yield return null;
-
-            // Hold on the home star long enough to actually read its name.
-            //
-            // Without this it survives about two frames: the next iteration reports "Forming star
-            // system 2" before its own yield, so on a twelve-system galaxy the one caption the player is
-            // meant to remember is on screen for ~30ms. A beat here is the difference between naming
-            // their home star and technically having displayed it.
-            if (i == 0 && count > 1) yield return new WaitForSecondsRealtime(1.1f);
-        }
-
-        // Let the first half run its full time before handing over, so its captions are actually read
-        // rather than glimpsed. Costs nothing on a large galaxy, where generation already outlasts it.
-        while (Time.unscaledTime - starPhaseBegan < MinStarPhase)
-        {
-            screen?.Report(0.03f + SystemsShare, "The system settles");
-            yield return null;
-        }
-
-        // ---- Second half: the homeworld ----
-        screen?.Report(0.50f, "Settling the home world");
-        yield return null;
-        GalaxyGenerator.Finish(galaxy, SpeciesManager.Current, count);
-
-        Galaxy = galaxy;
-        FocusedSystem = Galaxy.Home;
-
-        // The remaining engine work FIRST, so the reveal that follows is uninterrupted.
-        //
-        // Visualize and the economy setup are quick but not free, and a frame that stalls partway through
-        // the tile reveal is exactly the kind of hitch the reveal exists to avoid. Getting them out of the
-        // way means the whole second half of the bar is nothing but the planet forming.
-        // Orbit rings OFF before anything is drawn. They are built eagerly inside Visualize, so without
-        // this they would already be on screen at full brightness the instant the loading panel
-        // dissolves — and the finale saves them for its last beat, where their arrival is what tells the
-        // player they have control. Restored by the finale itself.
+        // Orbit rings OFF before anything is drawn; the last beat gives them back.
         OrbitController.SetRevealAlpha(0f);
 
-        // ---- THE GALAXY'S VISUALS, SPREAD OVER FRAMES ----
-        //
-        // This is where the load actually spent its time, and it used to spend all of it inside a single
-        // frame: a prefab per body and per moon across every system, an ellipse per orbit, and a texture
-        // built for every world drawn as itself. The bar sat on whatever it had last reported — 0.50,
-        // easing toward the next figure — for the whole of it, and then the next report landed and it
-        // appeared to leap. Time-sliced, the bar walks 0.50 to 0.60 through the real work.
-        if (systemVisualizer != null)
+        vis.solarSystemGenerator = solarSystemGenerator;
+        vis.BeginGalaxy(galaxy);
+        GenesisReveal.BeginForming();   // hides the galactic core until the end
+        screen?.SwitchToLiveView();
+
+        Vector3 homePos = GalaxyGenerator.PositionOf(galaxy, 0, count);
+        var homeStar = galaxy.homeStars != null && galaxy.homeStars.Count > 0 ? galaxy.homeStars[0] : null;
+        var forming = vis.CreateFormingStar(homeStar, homePos);
+        seq.BeginStar(forming, homeStar);
+
+        // One frame of work at a time, never more than ~8 ms of generation per frame.
+        const double SliceMs = 8.0;
+        var sw = new System.Diagnostics.Stopwatch();
+
+        float Dt() => Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        string Line(int n) => count > 1 ? $"{seq.Caption}   ·   galaxy {n} / {count}" : seq.Caption;
+
+        // ---- 0% → 18%: the home system's data, while its star grows -------------------------------
         {
-            systemVisualizer.solarSystemGenerator = solarSystemGenerator;
-            var vis = systemVisualizer.VisualizeGalaxyStepped(Galaxy,
-                (f, what) => screen?.Report(Mathf.Lerp(0.50f, 0.60f, f), what));
-            while (vis.MoveNext()) yield return vis.Current;
+            var step = GenProfiler.Watch($"system 1/{count}",
+                                         GalaxyGenerator.AddSystemStepped(galaxy, solarSystemGenerator, 0, count));
+            int steps = 0;
+            bool more = true;
+            while (more)
+            {
+                sw.Restart();
+                while (more && sw.Elapsed.TotalMilliseconds < SliceMs) { more = step.MoveNext(); steps++; }
+                // How far through the home system we are is not knowable in advance (its size falls out
+                // of its star's mass), so the cap approaches the star beat's end and never reaches it.
+                float est = 1f - Mathf.Exp(-steps / 120f);
+                screen?.Report(seq.Tick(Dt(), GenesisSequence.StarEnd * 0.95f * est), Line(0));
+                yield return null;
+            }
         }
-        else Visualize();
+        GalaxyGenerator.FinishHome(galaxy, SpeciesManager.Current, count);
+        Galaxy = galaxy;
+        FocusedSystem = galaxy.Home;
+
+        // Let the star finish growing before the real one replaces it, so the swap is never a jump.
+        while (!seq.StarFormed)
+        {
+            screen?.Report(seq.Tick(Dt(), GenesisSequence.StarEnd * 0.97f), Line(1));
+            yield return null;
+        }
+
+        // ---- The real home system replaces the forming star ---------------------------------------
+        var home = galaxy.Home;
+        if (forming != null) DestroyImmediate(forming);   // before AddSystem: the real star keeps visualObject
+        vis.AddSystem(home);
+        GenesisReveal.ConcealHomeWorlds(home);
+        vis.BuildFocusZone(galaxy);
+        if (SystemContext.Zone != null) SystemContext.Zone.SetVisible(false);   // HomeworldOnboarding shows it
+        // Faces, one world per frame: these are the subject of the shot, and each is a full texture build.
+        {
+            var homeBodies = new List<CelestialBody>(home.AllBodies());
+            var faces = vis.FacesStepped(homeBodies, null, 1);
+            sw.Restart();
+            while (faces.MoveNext())
+            {
+                if (sw.Elapsed.TotalMilliseconds < SliceMs) continue;
+                screen?.Report(seq.Tick(Dt(), GenesisSequence.StarEnd), Line(1));
+                yield return null;
+                sw.Restart();
+            }
+        }
+        seq.SetSystem(home);
+
+        // ---- 18% → 100%: the home system forms while the galaxy is built behind it ----------------
+        int built = 1;
+        float CapFor(float f) => GenesisSequence.StarEnd
+            + (GenesisSequence.SmallEnd - 0.01f - GenesisSequence.StarEnd) * Mathf.Clamp01(f);
+
+        for (int i = 1; i < count; i++)
+        {
+            var step = GenProfiler.Watch($"system {i + 1}/{count}",
+                                         GalaxyGenerator.AddSystemStepped(galaxy, solarSystemGenerator, i, count));
+            int steps = 0;
+            bool more = true;
+            while (more)
+            {
+                sw.Restart();
+                while (more && sw.Elapsed.TotalMilliseconds < SliceMs) { more = step.MoveNext(); steps++; }
+                float inSystem = 0.9f * (1f - Mathf.Exp(-steps / 120f));
+                float restFrac = (i - 1 + inSystem) / Mathf.Max(1, count - 1);
+                screen?.Report(seq.Tick(Dt(), CapFor(restFrac)), Line(built));
+                yield return null;
+            }
+            built = i + 1;
+        }
+
+        // ---- Everything that needs the whole galaxy ------------------------------------------------
+        GalaxyGenerator.FinishRest(galaxy, SpeciesManager.Current);
+        screen?.Report(seq.Tick(Dt(), CapFor(1f)), Line(built));
+        yield return null;
+
+        // The other systems' objects, one system per frame, concealed as they are built. See
+        // GenesisReveal.ConcealSystemVisuals for why only the VISUALS are hidden here.
+        var rest = new List<CelestialBody>();
+        for (int i = 0; i < galaxy.systems.Count; i++)
+        {
+            var sys = galaxy.systems[i];
+            if (sys == home) continue;
+            vis.AddSystem(sys);
+            GenesisReveal.ConcealSystemVisuals(sys);
+            foreach (var b in sys.AllBodies()) if (b != null) rest.Add(b);
+            screen?.Report(seq.Tick(Dt(), CapFor(1f)), Line(built));
+            yield return null;
+        }
 
         var homePlanet = FindHomePlanet();
         PlayerEconomy.NewGame(homePlanet, SpeciesManager.Current);
         UnitManager.Instance?.NewGame(homePlanet);
+        // After every system's visuals exist (the seeded worlds get owner rings) and BEFORE any system is
+        // concealed by data — FactionAI will not plant a capital on a hidden world.
         FactionAI.NewGame(Galaxy);
+        GenesisReveal.ConcealOthers(galaxy);
 
-        // AND NOW HIDE ALMOST ALL OF IT.
-        //
-        // The galaxy is fully generated and fully running from this line onward — orbits turning,
-        // economy ticking, factions thinking — but only the home system's sun(s) are drawn. The
-        // homeworld joins them when the camera takes over, and the rest of the galaxy arrives at the
-        // very end, after the orbit lines.
-        //
-        // AFTER FactionAI.NewGame, and that ordering is load-bearing rather than tidy. FactionAI won't
-        // plant a capital on a concealed world (a rival empire nobody can see or attack), so conceal the
-        // galaxy first and it finds NO candidate anywhere — the game generates with no rival
-        // civilisations at all. Everything that chooses worlds has to have chosen them before the lights
-        // go out.
-        GenesisReveal.Begin();
+        {
+            var faces = vis.FacesStepped(rest, null, 4);
+            sw.Restart();
+            while (faces.MoveNext())
+            {
+                if (sw.Elapsed.TotalMilliseconds < SliceMs) continue;
+                screen?.Report(seq.Tick(Dt(), CapFor(1f)), Line(built));
+                yield return null;
+                sw.Restart();
+            }
+        }
+        VisibilityService.ApplyAll();
+        // Caches keyed on the galaxy REFERENCE were built when it held no systems (BeginGalaxy), and the
+        // reference has not changed since — so they have to be told. Same calls RebuildVisuals makes.
+        GalaxyLOD.RebuildNow();
+        DerelictRenderer.RebuildNow();
+        CometManager.RebuildNow();
+        ResetForNewGalaxy();
 
+        // ---- The last beats run free: moons and asteroids, then the orbit lines, then 100% ---------
+        while (!seq.Done)
+        {
+            screen?.Report(seq.Tick(Dt(), 1f), seq.Caption);
+            yield return null;
+        }
+        screen?.Report(1f, "");
+
+        // Titles over the finished system; the galaxy arrives; the camera goes back to the player.
+        var fin = seq.Finish(home);
+        while (fin.MoveNext()) yield return fin.Current;
+
+        // THE OPENING: frame the home system with the species' zone on and ask for a starting world.
+        // Time stays paused until the player has chosen (HomeworldOnboarding.Claim starts it).
+        HomeworldOnboarding.BeginNewGame(Galaxy.Home);
+        onDone?.Invoke();
+    }
+
+    /// Everything that belonged to the previous galaxy and has to go once the new one exists.
+    void ResetForNewGalaxy()
+    {
         // A new galaxy replaces whatever Dev Mode was holding a baseline for — see DevCheats. After
         // PlayerEconomy.NewGame, so the starting resources are what leaving Dev Mode restores.
         DevCheats.OnGameReplaced();
@@ -296,91 +391,11 @@ public class GameManager : MonoBehaviour
         GalaxyTrash.OnGameReplaced();
         // ...and every build job belonged to a world in the galaxy that just went away.
         // Refund first — the queue is not persisted yet, so dropping it would take the materials too.
-
         SurfaceBuildQueue.RefundAll();
-
         SurfaceBuildQueue.Clear();
         // ...and the "this world used to have a shipyard" record, which is keyed on CelestialBody
         // references that no longer belong to any galaxy. See SurfaceBuildManager.SyncFacilityTiers.
         SurfaceBuildManager.ForgetFacilityHistory();
-        yield return null;
-
-        // ============================================================================================
-        // THE SCREEN BECOMES THE GAME'S OWN CAMERA
-        //
-        // Everything from here is filmed live. The preview stage — a sphere on a private stage rendered
-        // to a texture — has done its job: until Visualize ran a moment ago there was no real galaxy to
-        // point a camera at, and now there is.
-        //
-        // What this buys, and it is the whole reason for the change: the planet that forms IS the
-        // homeworld, not a stand-in matched to it afterwards. The moons ARE the moons, on the radii,
-        // speeds and phases they will still be on when the player takes control — so they are in the
-        // orbital arrangement the game hands over, by construction rather than by a last-second snap.
-        // And the world is lit by its own star, so it has a real TERMINATOR sweeping across it, which is
-        // the only honest cue that a planet the camera is tracking is moving at all.
-        //
-        // The bar stays up over the live view and goes on reporting real work.
-        // ============================================================================================
-        if (homePlanet != null && GenesisSequence.Instance != null && GenesisCamera.Instance != null)
-        {
-            screen?.SwitchToLiveView();
-            GenesisSequence.Instance.FrameHomeStar(Galaxy.Home);
-
-            // The home SYSTEM: no world is the player's yet — they choose one when the intro ends.
-            string homeCaption = $"{Galaxy.Home.name} — your home system";
-            screen?.Report(0.62f, homeCaption);
-
-            // The bar is walked across the remaining span by the sequence's own clock, so what the
-            // player watches fill IS the world being built rather than a number racing ahead of it.
-            var play = GenesisSequence.Instance.Play(homePlanet, () => screen?.Report(1f, ""));
-
-            float total = GenesisSequence.TotalSeconds(homePlanet);
-            float elapsed = 0f;
-            while (play.MoveNext())
-            {
-                // UNCLAMPED, and deliberately back to that after a spell of being capped.
-                //
-                // This is the sequence's OWN clock: every beat in Play is a Wait on unscaled time, so
-                // summing unscaled delta here tracks the beats exactly and the bar arrives at 0.99 as the
-                // last one ends. Capping the delta desynchronises the two — the bar falls behind the
-                // cinematic it is describing and then jumps when completion fires, which is the very
-                // artefact the cap was added to prevent.
-                //
-                // It was added on the theory that a long frame was making the bar leap. It was not: the
-                // stall was Visualize running unsliced, with the bar parked on its creep ceiling. That is
-                // fixed where it happens, above, rather than papered over here.
-                elapsed += Time.unscaledDeltaTime;
-                // Once the bar is full the caption stops being reported too — otherwise the next
-                // iteration writes it straight back over the blank the completion just set, and the
-                // world's name sits under a finished bar for the whole travel-to-centre beat.
-                if (elapsed < total)
-                    screen?.Report(Mathf.Lerp(0.62f, 0.99f, total > 0f ? elapsed / total : 1f),
-                                   homeCaption);
-                yield return play.Current;
-            }
-        }
-        else if (homePlanet != null)
-        {
-            // No sequence available (an unusual scene, or the bootstrap did not run). Hand the player a
-            // finished, visible galaxy rather than a half-built cinematic.
-            GenesisReveal.Finish();
-            OrbitController.SetRevealAlpha(1f);
-            SnapCameraToHome(homePlanet, 0f);
-            screen?.Close();
-        }
-
-        // (There is no separate handoff step any more. The old one existed to cross-fade a preview image
-        // into the real game — two pictures of two different objects, matched as closely as possible and
-        // dissolved between. GenesisSequence films the real world throughout, so there is nothing to
-        // cross-fade FROM: it simply stops holding the camera and gives it back. See
-        // GenesisCamera.Release, which hands over at the same framing the last beat composed.)
-
-        // (The reveal backstop and the `generating` reset both live in GenerateGalaxyRoutine's finally —
-        // see the note there for why they cannot live here.)
-
-        // THE OPENING: frame the home system with the species' zone on and ask for a starting world.
-        HomeworldOnboarding.BeginNewGame(Galaxy.Home);
-        onDone?.Invoke();
     }
 
     /// Put the camera on the real homeworld at PLANETARY zoom, instantly, so the player begins where

@@ -83,6 +83,68 @@ public static class GenesisReveal
         foreach (var m in home.moons) VisibilityService.Apply(m);
     }
 
+    // ============================================================================================
+    // THE NEW-GAME LOAD, A SYSTEM AT A TIME (2026-12-13)
+    //
+    // The galaxy no longer exists in full before the sequence starts: the home system is generated and
+    // shown first, and every other system arrives while it forms. So concealment is applied as things
+    // come into existence instead of in one HideAll over a finished galaxy.
+    //
+    // OTHER SYSTEMS ARE HIDDEN TWICE, deliberately. While they are being built, only their VISUALS are
+    // concealed (ConcealSystemVisuals) — FactionAI.NewGame refuses to plant a capital on a world whose
+    // DATA says it is hidden, and it has to run after every system exists. Once it has, ConcealOthers
+    // writes the Sequence reason onto the data, and Finish gives exactly that back.
+    // ============================================================================================
+
+    /// Start concealing with nothing built yet but the galactic core.
+    public static void BeginForming()
+    {
+        VisibilityService.HideAll(HideReason.Sequence);   // the core, and any system already listed
+        Running = true;
+    }
+
+    /// The home system's worlds start hidden; its sun(s) stay lit. Revealed one by one with RevealBody.
+    public static void ConcealHomeWorlds(StarSystemData home)
+    {
+        if (home == null) return;
+        if (home.hideReason == HideReason.Sequence) home.hideReason = HideReason.None;
+        foreach (var b in home.AllBodies())
+        {
+            if (b.hideReason == HideReason.None) b.hideReason = HideReason.Sequence;
+            if (b.ringHideReason == HideReason.None) b.ringHideReason = HideReason.Sequence;
+        }
+        VisibilityService.ApplySystem(home);
+    }
+
+    /// One world (and its orbit line) joins the forming system.
+    public static void RevealBody(CelestialBody b)
+    {
+        if (!Running || b == null) return;
+        Clear(b);
+        VisibilityService.Apply(b);
+    }
+
+    /// Hide a freshly built non-home system's objects without touching its data. See the note above.
+    public static void ConcealSystemVisuals(StarSystemData sys)
+    {
+        if (sys == null) return;
+        foreach (var s in sys.stars) if (s != null) ConcealBinding.Set(s.visualObject, true);
+        if (sys.combinedStar != null) ConcealBinding.Set(sys.combinedStar.visualObject, true);
+        foreach (var b in sys.AllBodies()) if (b != null) ConcealBinding.Set(b.visualObject, true);
+    }
+
+    /// Every system but home now concealed by data, once FactionAI has chosen its worlds.
+    public static void ConcealOthers(Galaxy g)
+    {
+        if (g == null) return;
+        foreach (var sys in g.systems)
+        {
+            if (sys == null || sys == g.Home) continue;
+            if (sys.hideReason == HideReason.None) sys.hideReason = HideReason.Sequence;
+            VisibilityService.ApplySystem(sys);
+        }
+    }
+
     /// Beat 9: the rest of the galaxy arrives. Gives back exactly what Begin() took and nothing else.
     ///
     /// Idempotent, and deliberately so — it is called from the loading finale AND as a backstop once

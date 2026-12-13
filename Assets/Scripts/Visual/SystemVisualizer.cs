@@ -50,15 +50,57 @@ public class SystemVisualizer : MonoBehaviour
         }
         if (galaxy == null || galaxy.systems.Count == 0) yield break;
 
+        BeginGalaxy(galaxy);
+
+        for (int i = 0; i < galaxy.systems.Count; i++)
+        {
+            AddSystem(galaxy.systems[i]);
+            report?.Invoke(0.55f * (i + 1) / galaxy.systems.Count, $"Placing {galaxy.systems[i].name}");
+            yield return null;
+        }
+
+        BuildFocusZone(galaxy);
+        yield return null;
+
+        // ---- The faces of the worlds that have one ----
+        var all = new List<CelestialBody>();
+        foreach (var sys in galaxy.systems)
+            foreach (var b in sys.AllBodies())
+                if (b != null) all.Add(b);
+
+        var faces = FacesStepped(all, f => report?.Invoke(0.55f + 0.45f * f, "Lighting the worlds"));
+        while (faces.MoveNext()) yield return faces.Current;
+
+        // Every visual above is brand new and knows nothing about what was concealed. Concealment lives
+        // on the DATA (CelestialBody.hideReason and friends), so it survives a rebuild — but it has to be
+        // pushed back at the freshly built objects, or a rare undiscovered world would be drawn in plain
+        // sight the moment the galaxy is generated, and a cloaked one would reappear on every reload.
+        VisibilityService.ApplyAll();
+        report?.Invoke(1f, "Lighting the worlds");
+    }
+
+    // ============================================================================================
+    // THE SAME WORK IN PIECES, for the new-game load (2026-12-13)
+    //
+    // A new game builds the home system first and shows it forming while every other system is still
+    // being generated, so the galaxy's visuals can no longer be built in one pass at the end. These are
+    // the steps VisualizeGalaxyStepped is made of, public so GameManager can call them as each system
+    // comes into existence. VisualizeGalaxyStepped still runs them in order for loads and rebuilds.
+    // ============================================================================================
+
+    /// Clear the old galaxy's objects and point the shared context at the new galaxy. Call once, before
+    /// the first AddSystem.
+    public void BeginGalaxy(Galaxy galaxy)
+    {
         foreach (Transform child in systemParent)
             Destroy(child.gameObject);
 
         // ---- BEFORE ANY BODY IS RENDERED ----
         //
         // RenderSystem asks SystemPresence whether each world is revealed, and SystemPresence answers by
-        // looking the body up in SystemContext.Galaxy. This assignment used to sit at the BOTTOM of this
-        // method, so every one of those questions was asked against the PREVIOUS galaxy — or against
-        // null on a fresh game — and the lookup failed for every body in the new one. The visible
+        // looking the body up in SystemContext.Galaxy. This assignment used to sit at the BOTTOM of the
+        // galaxy pass, so every one of those questions was asked against the PREVIOUS galaxy — or
+        // against null on a fresh game — and the lookup failed for every body in the new one. The visible
         // symptom was the whole home system coming up as black spheres except the homeworld itself,
         // which is revealed by a direct owner check that needs no lookup.
         SystemContext.Galaxy = galaxy;
@@ -72,28 +114,36 @@ public class SystemVisualizer : MonoBehaviour
             centerPivot.transform.localPosition = galaxy.centerPosition;
             CreateBlackHole(centerPivot.transform, galaxy.center, null);
         }
+    }
 
-        for (int i = 0; i < galaxy.systems.Count; i++)
-        {
-            RenderSystem(galaxy.systems[i]);
-            // The Dev-only detection ring. Built here so it exists for every system whether or not Dev
-            // Mode is on right now — it hides itself, and building it lazily on the first toggle would
-            // mean the toggle had to know how to walk the galaxy.
-            DetectionRingVisual.Ensure(galaxy.systems[i]);
-            // The faint solar-system grid out to that same circle, under the planets' gravity wells.
-            // Built for every system up front for the same reason; it shows and hides itself.
-            SystemGridVisual.Ensure(galaxy.systems[i]);
-            report?.Invoke(0.55f * (i + 1) / galaxy.systems.Count, $"Placing {galaxy.systems[i].name}");
-            yield return null;
-        }
+    /// One system's objects: its star(s), worlds and moons, all wearing silhouettes until FacesStepped.
+    public void AddSystem(StarSystemData sys)
+    {
+        // A system added after BeginGalaxy changes what SystemPresence's lookups can find.
+        SystemPresence.Invalidate();
+        RenderSystem(sys);
+        // The Dev-only detection ring. Built here so it exists for every system whether or not Dev
+        // Mode is on right now — it hides itself, and building it lazily on the first toggle would
+        // mean the toggle had to know how to walk the galaxy.
+        DetectionRingVisual.Ensure(sys);
+        // The faint solar-system grid out to that same circle, under the planets' gravity wells.
+        // Built for every system up front for the same reason; it shows and hides itself.
+        SystemGridVisual.Ensure(sys);
+    }
 
-        // Habitable zone for the focused (home) system.
+    /// Habitable zone for the focused (home) system, and the current-system context.
+    public void BuildFocusZone(Galaxy galaxy)
+    {
         var focus = GameManager.Instance != null && GameManager.Instance.FocusedSystem != null
             ? GameManager.Instance.FocusedSystem : galaxy.Home;
         // Never build the band round a system the player has not explored (system fog of war): opening an
         // unexplored star's overview focuses it, and a full rebuild would otherwise draw its green zone —
         // and register its worlds as the current system — around a system that shows only its star.
         if (galaxy.Home != null && focus != galaxy.Home && VisibilityService.Unexplored(focus)) focus = galaxy.Home;
+        if (focus == null) return;
+
+        // Replace, never stack: a new-game load builds this before the rest of the galaxy exists.
+        if (SystemContext.Zone != null) Destroy(SystemContext.Zone.gameObject);
 
         var zoneGo = new GameObject("HabitableZone");
         zoneGo.transform.SetParent(systemParent, false);
@@ -102,18 +152,17 @@ public class SystemVisualizer : MonoBehaviour
 
         SystemContext.Zone = zone;
         SystemContext.Set(focus.bodies, focus.combinedStar, focus.pivot, systemParent, this);
-        yield return null;
+    }
 
-        // ---- The faces of the worlds that have one ----
-        var all = new List<CelestialBody>();
-        foreach (var sys in galaxy.systems)
-            foreach (var b in sys.AllBodies())
-                if (b != null) all.Add(b);
-
-        for (int i = 0; i < all.Count; i++)
+    /// Give every revealed world in `bodies` its real face, a handful per frame.
+    public System.Collections.IEnumerator FacesStepped(IList<CelestialBody> bodies, System.Action<float> report,
+                                                       int perFrame = 8)
+    {
+        perFrame = Mathf.Max(1, perFrame);
+        for (int i = 0; i < bodies.Count; i++)
         {
-            var b = all[i];
-            if (b.visualObject != null && SystemPresence.Revealed(b))
+            var b = bodies[i];
+            if (b != null && b.visualObject != null && SystemPresence.Revealed(b))
             {
                 var fog = b.visualObject.GetComponent<BodyFog>();
                 if (fog != null) Destroy(fog);
@@ -122,19 +171,28 @@ public class SystemVisualizer : MonoBehaviour
 
             // A handful per frame. One per frame would take three hundred frames on a big galaxy and
             // make this step longer than the generation it follows.
-            if ((i & 7) == 7)
+            if ((i + 1) % perFrame == 0)
             {
-                report?.Invoke(0.55f + 0.45f * (i + 1) / all.Count, "Lighting the worlds");
+                report?.Invoke((i + 1) / (float)bodies.Count);
                 yield return null;
             }
         }
+        report?.Invoke(1f);
+    }
 
-        // Every visual above is brand new and knows nothing about what was concealed. Concealment lives
-        // on the DATA (CelestialBody.hideReason and friends), so it survives a rebuild — but it has to be
-        // pushed back at the freshly built objects, or a rare undiscovered world would be drawn in plain
-        // sight the moment the galaxy is generated, and a cloaked one would reappear on every reload.
-        VisibilityService.ApplyAll();
-        report?.Invoke(1f, "Lighting the worlds");
+    /// A lone sun with no system around it yet, for the opening seconds of a new-game load: the home
+    /// cluster is rolled before any world is, so its primary can be on screen from 0%. Drawn by the same
+    /// CreateStarVisual as the real one, so swapping it out when the home system is rendered is invisible.
+    /// The caller owns the returned root and destroys it BEFORE the real system is rendered — this sets
+    /// StarData.visualObject, and the real star has to be the one that keeps it.
+    public GameObject CreateFormingStar(StarData s, Vector3 galaxyPosition)
+    {
+        if (s == null || systemParent == null) return null;
+        var pivot = new GameObject("FormingStar");
+        pivot.transform.SetParent(systemParent, false);
+        pivot.transform.localPosition = galaxyPosition;
+        CreateStarVisual(s, pivot.transform, s);
+        return pivot;
     }
 
     // Re-applies fog / reveal to every body based on whether the empire is in its system (called when

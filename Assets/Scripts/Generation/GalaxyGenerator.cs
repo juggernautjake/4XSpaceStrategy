@@ -111,7 +111,7 @@ public static class GalaxyGenerator
             isBlackHole = gen.isBlackHole,
             combinedStar = gen.currentStar,
             bodies = bodies,
-            galaxyPosition = SpiralPosition(i, systemCount)
+            galaxyPosition = PositionOf(galaxy, i, systemCount)
         };
         LinkBodies(sys);
         galaxy.systems.Add(sys);
@@ -121,12 +121,36 @@ public static class GalaxyGenerator
     /// habitability, and the things scattered across the finished galaxy.
     public static void Finish(Galaxy galaxy, Species homeSpecies, int systemCount)
     {
+        FinishHome(galaxy, homeSpecies, systemCount);
+        FinishRest(galaxy, homeSpecies);
+    }
+
+    /// Phase 3a — the home system made final, the moment system 0 exists and BEFORE any other system is
+    /// generated. The loading screen shows the home system forming while the rest of the galaxy is built
+    /// behind it (GameManager), so the cradle has to be forced first: forcing it later would re-type and
+    /// re-orbit worlds the player has already watched appear.
+    ///
+    /// Moving ForceHomeWorld ahead of systems 1..N shifts where it sits in the shared Random stream, so a
+    /// given seed now produces a different (still deterministic) galaxy than it did before 2026-12-13.
+    public static void FinishHome(Galaxy galaxy, Species homeSpecies, int systemCount)
+    {
         galaxy.homeIndex = 0;
         var home = galaxy.systems[0];
         home.isHome = true;
-        home.galaxyPosition = SpiralPosition(0, systemCount);
+        home.galaxyPosition = PositionOf(galaxy, 0, systemCount);
 
         ForceHomeWorld(home, homeSpecies, galaxy.homeStars);
+        // The home system's ratings now, so the worlds shown forming already carry their real numbers.
+        // Recompute below runs again over the whole galaxy; it is idempotent.
+        RecomputeSystem(home);
+        // ...and repaired now, for the same reason: a repair re-derives climate, which changes the face a
+        // world is drawn with. FinishRest's galaxy-wide pass finds nothing left to fix here.
+        WorldConsistency.Enforce(home, homeSpecies);
+    }
+
+    /// Phase 3b — everything that needs every system: ownership, ratings, modifiers, the scattered extras.
+    public static void FinishRest(Galaxy galaxy, Species homeSpecies)
+    {
         AssignOwnership(galaxy);
         Recompute(galaxy);
         // Every world against its own orbit, the starting options against the zone. Repairs what it
@@ -223,6 +247,127 @@ public static class GalaxyGenerator
     // rescales the entire zoom ladder with it and no constant elsewhere needs touching.
     const float InnerRadius = 1400f;
     const float RadiusStep = 420f;
+
+    // ============================================================================================
+    // GALAXY SHAPES (2026-12-13)
+    //
+    // Disc is the original golden-angle layout, untouched, so an existing preference keeps the galaxy it
+    // always had. The others are sampled: candidates drawn from the shape's density, rejected if they land
+    // closer than MinSeparation to a system already placed.
+    //
+    // A PRIVATE System.Random, seeded from the galaxy's visual seed, never UnityEngine.Random. Positions
+    // are chosen inside the shared generation stream (Finalise), and drawing a variable number of
+    // rejection samples from it would shift every roll after it by a different amount for every shape.
+    //
+    // All positions are computed ONCE per galaxy, on the first request, so the home system's position is
+    // fixed before system 1 exists and does not depend on how many systems come after it beyond the
+    // count the galaxy was started with.
+    // ============================================================================================
+    public enum Shape { Disc, Spiral, Elliptical, Ring }
+
+    /// Chosen in the New Game menu. Read once per galaxy, when its first position is asked for.
+    public static Shape CurrentShape = Shape.Disc;
+
+    public static string ShapeName(Shape s) => s switch
+    {
+        Shape.Spiral => "Spiral arms",
+        Shape.Elliptical => "Elliptical",
+        Shape.Ring => "Ring",
+        _ => "Disc",
+    };
+
+    const float MinSeparation = 1100f;
+
+    static Galaxy layoutFor;
+    static List<Vector3> layout;
+
+    public static Vector3 PositionOf(Galaxy galaxy, int i, int count)
+    {
+        if (CurrentShape == Shape.Disc) return SpiralPosition(i, count);
+        if (layoutFor != galaxy || layout == null || layout.Count < count)
+        {
+            layoutFor = galaxy;
+            layout = BuildLayout(CurrentShape, count, galaxy != null ? galaxy.visualSeed : 1);
+        }
+        return i >= 0 && i < layout.Count ? layout[i] : SpiralPosition(i, count);
+    }
+
+    static List<Vector3> BuildLayout(Shape shape, int count, int seed)
+    {
+        var rng = new System.Random(seed * 7919 + count * 31 + (int)shape);
+        var pts = new List<Vector3>(count);
+
+        // The disc of space the galaxy needs: enough area for every system at the separation, outside the
+        // core's halo. Grows with sqrt(count), so a 300-system galaxy is ~5x wider than a 12, not 25x.
+        float area = count * MinSeparation * MinSeparation * 1.6f;
+        float outer = Mathf.Sqrt(InnerRadius * InnerRadius + area / Mathf.PI);
+        int arms = count < 8 ? 2 : (count < 40 ? 3 : 4);
+        float sep = MinSeparation;
+
+        for (int i = 0; i < count; i++)
+        {
+            Vector3 best = Vector3.zero;
+            bool placed = false;
+            for (int attempt = 0; attempt < 600 && !placed; attempt++)
+            {
+                // Relax slowly if the shape is crowded, rather than failing: a dense ring of 12 is still
+                // a ring with slightly closer neighbours.
+                if (attempt > 0 && attempt % 150 == 0) sep *= 0.9f;
+                var p = Sample(shape, rng, outer, arms);
+                if (FarEnough(pts, p, sep)) { best = p; placed = true; }
+            }
+            if (!placed) best = SpiralPosition(i, count);
+            pts.Add(best);
+        }
+        return pts;
+    }
+
+    static Vector3 Sample(Shape shape, System.Random rng, float outer, int arms)
+    {
+        float U() => (float)rng.NextDouble();
+        // Box–Muller: the scatter around an arm or a ring wants a bell, not a box.
+        float Gauss() => Mathf.Sqrt(-2f * Mathf.Log(Mathf.Max(1e-6f, U()))) * Mathf.Cos(2f * Mathf.PI * U());
+
+        switch (shape)
+        {
+            case Shape.Spiral:
+            {
+                // A logarithmic arm: angle grows with ln(r), which is what makes arms sweep rather than
+                // spoke. Systems crowd toward the arm's spine and thin out between arms.
+                int arm = rng.Next(arms);
+                float t = Mathf.Sqrt(U());   // sqrt: even density per AREA, not per radius
+                float r = Mathf.Lerp(InnerRadius, outer * 1.15f, t);
+                float theta = arm * (2f * Mathf.PI / arms) + 2.2f * Mathf.Log(r / InnerRadius);
+                theta += Gauss() * 0.18f;
+                r += Gauss() * MinSeparation * 0.35f;
+                r = Mathf.Max(InnerRadius, r);
+                return new Vector3(Mathf.Cos(theta) * r, 0f, Mathf.Sin(theta) * r);
+            }
+            case Shape.Elliptical:
+            {
+                float theta = U() * 2f * Mathf.PI;
+                float r = InnerRadius + Mathf.Abs(Gauss()) * (outer - InnerRadius) * 0.75f;
+                return new Vector3(Mathf.Cos(theta) * r * 1.25f, 0f, Mathf.Sin(theta) * r * 0.8f);
+            }
+            case Shape.Ring:
+            {
+                float mid = Mathf.Max(InnerRadius * 1.6f, outer * 1.1f);
+                float theta = U() * 2f * Mathf.PI;
+                float r = mid + Gauss() * MinSeparation * 0.6f;
+                return new Vector3(Mathf.Cos(theta) * r, 0f, Mathf.Sin(theta) * r);
+            }
+            default:
+                return Vector3.zero;
+        }
+    }
+
+    static bool FarEnough(List<Vector3> pts, Vector3 p, float sep)
+    {
+        float s2 = sep * sep;
+        for (int k = 0; k < pts.Count; k++)
+            if ((pts[k] - p).sqrMagnitude < s2) return false;
+        return true;
+    }
 
     static Vector3 SpiralPosition(int i, int count)
     {
@@ -953,8 +1098,12 @@ public static class GalaxyGenerator
 
     static void Recompute(Galaxy galaxy)
     {
+        foreach (var sys in galaxy.systems) RecomputeSystem(sys);
+    }
+
+    static void RecomputeSystem(StarSystemData sys)
+    {
         var species = SpeciesManager.Current;
-        foreach (var sys in galaxy.systems)
             foreach (var b in sys.AllBodies())
             {
                 if (b.habitabilityLocked) { b.terraformability = Habitability.Terraformability(b.hostStar, species, b); continue; }

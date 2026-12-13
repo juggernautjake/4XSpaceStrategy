@@ -13,6 +13,7 @@ public class GenerationMenu : MonoBehaviour
     GameObject root;
     TMP_InputField nameInput;
     Slider systemsS;
+    TMP_Text shapeLabel;
     TMP_Text summary;
 
     int selectedSpecies = 0;
@@ -135,6 +136,19 @@ public class GenerationMenu : MonoBehaviour
         UIFactory.Label(col, "GALAXY", UITheme.SmallSize, UITheme.Accent, 16);
         systemsS = UIFactory.LabeledSlider(col, "Number of systems", 1f, 12f, 5f, _ => UpdateSummary(), "F0");
 
+        // The galaxy's shape: one button that cycles, so the column does not grow by four rows.
+        var shapeBtn = UIFactory.Button(col, "", null, 28);
+        shapeLabel = shapeBtn.GetComponentInChildren<TMP_Text>();
+        shapeBtn.onClick.AddListener(() =>
+        {
+            var all = (GalaxyGenerator.Shape[])System.Enum.GetValues(typeof(GalaxyGenerator.Shape));
+            int next = (System.Array.IndexOf(all, GalaxyGenerator.CurrentShape) + 1) % all.Length;
+            GalaxyGenerator.CurrentShape = all[next];
+            UpdateSummary();
+        });
+        UIFactory.Tooltip(shapeBtn.gameObject,
+            "<b>Galaxy shape</b>\nHow the star systems are laid out around the core. Click to cycle.");
+
         // "Average planets per system" USED TO BE HERE, and it is gone rather than hidden.
         //
         // A system's size is decided by its Solar System Mass allowance now — 100 per solar mass of its
@@ -167,8 +181,9 @@ public class GenerationMenu : MonoBehaviour
     {
         var s = SpeciesDatabase.Get(selectedSpecies);
         summary.text = $"<b>{s.name}</b> · <b>{selectedDifficulty}</b> · " +
-                       $"{Mathf.RoundToInt(systemsS.value)} systems\n" +
+                       $"{Mathf.RoundToInt(systemsS.value)} systems · {GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape)}\n" +
                        $"{EmpireStart.WeaponName(EmpireStart.Weapon)} · {EmpireStart.FtlName(EmpireStart.Ftl)}";
+        if (shapeLabel != null) shapeLabel.text = "Shape: " + GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape);
         RefreshSelection();
     }
 
@@ -342,6 +357,6 @@ public class GenerationMenu : MonoBehaviour
         // Time stays paused until the galaxy exists. Resuming here would run the simulation against a
         // half-built world for the frames generation spans — colony ticks and faction AI on a galaxy
         // whose systems are still being added.
-        GameManager.Instance?.GenerateGalaxyAsync(Mathf.RoundToInt(systemsS.value), TimeControl.Resume);
+        GameManager.Instance?.GenerateGalaxyAsync(Mathf.RoundToInt(systemsS.value));
     }
 }

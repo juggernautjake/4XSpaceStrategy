@@ -149,6 +149,7 @@ public class GenesisCamera : MonoBehaviour
         // dereferences cam.transform. Without this the very first shot of the intro throws.
         if (t == null || cam == null) return;
         subject = t; subjectFraction = screenFraction; anchorX = anchor;
+        subjectRadius = -1f;
         easeSeconds = 0f;
         ClearDrift();
         ApplyPose(SolvePose(t, screenFraction, anchor));
@@ -165,9 +166,37 @@ public class GenesisCamera : MonoBehaviour
         fromRot = cam.transform.rotation;
         ClearDrift();
         subject = t; subjectFraction = screenFraction; anchorX = anchor;
+        subjectRadius = -1f;
         easeSeconds = Mathf.Max(0.01f, seconds);
         easeClock = 0f;
     }
+
+    // ---- Framing a REGION rather than a body (2026-12-13) ----------------------------------------
+    //
+    // The new-game load films the whole home system, and a system has no renderer whose bounds are its
+    // size — its size is its outermost orbit. So the caller states the radius, and the solve uses that
+    // instead of measuring the subject. Also used for a star that is still GROWING: measuring it would
+    // move the camera with every frame of the growth, and the point is that the star grows into the shot.
+    float subjectRadius = -1f;
+
+    /// Frame a sphere of `radius` around `t`, snapping. See Frame.
+    public void FrameRadius(Transform t, float radius, float screenFraction, float anchor)
+    {
+        Frame(t, screenFraction, anchor);
+        subjectRadius = radius;
+        if (t != null && cam != null) ApplyPose(SolvePose(t, screenFraction, anchor));
+    }
+
+    /// Ease to a sphere of `radius` around `t`. See EaseTo.
+    public void EaseToRadius(Transform t, float radius, float screenFraction, float anchor, float seconds)
+    {
+        EaseTo(t, screenFraction, anchor, seconds);
+        subjectRadius = radius;
+    }
+
+    /// The driver is alive. The watchdog below exists for a driver that died without releasing; a load
+    /// that is legitimately long (a big galaxy still generating) calls this every frame it is running.
+    public void KeepAlive() => aliveClock = 0f;
 
     public bool Easing => easeClock < easeSeconds;
 
@@ -301,7 +330,7 @@ public class GenesisCamera : MonoBehaviour
     (Vector3 pos, Quaternion rot) SolvePose(Transform t, float screenFraction, float anchor)
     {
         float vfov = cam.fieldOfView * Mathf.Deg2Rad;
-        float r = WorldRadius(t);
+        float r = subjectRadius > 0f ? subjectRadius : WorldRadius(t);
         float d = DistanceForFraction(r, vfov, screenFraction);
 
         // The sequence keeps the world camera's authored pitch so that when control is handed over
@@ -357,13 +386,22 @@ public class GenesisCamera : MonoBehaviour
         return radius * Mathf.Sqrt(1f + u * u) / u;
     }
 
-    /// The body's real drawn radius. Renderer bounds first — that is what the player is looking at —
-    /// falling back to the transform's scale for anything with no renderer of its own yet.
+    /// The body's real drawn radius, from the renderer's LOCAL bounds scaled into the world.
+    ///
+    /// NOT Renderer.bounds. That is a world-space box around the mesh as it is currently turned, and a
+    /// spinning sphere's box swings between r and about 1.4r every half turn — so the distance solved
+    /// from it pumped in and out with the planet's day, and the camera visibly bobbed along its pitched
+    /// axis (reported 2026-12-13). Local bounds don't rotate with the object, so the radius is constant.
     static float WorldRadius(Transform t)
     {
         var r = t.GetComponentInChildren<Renderer>();
-        if (r != null && r.bounds.extents.sqrMagnitude > 0.0000001f)
-            return Mathf.Max(r.bounds.extents.x, r.bounds.extents.y, r.bounds.extents.z);
+        if (r != null)
+        {
+            var e = r.localBounds.extents;
+            var s = r.transform.lossyScale;
+            float rad = Mathf.Max(Mathf.Abs(e.x * s.x), Mathf.Abs(e.y * s.y), Mathf.Abs(e.z * s.z));
+            if (rad > 0.0001f) return rad;
+        }
         return Mathf.Max(0.05f, t.lossyScale.x * 0.5f);
     }
 

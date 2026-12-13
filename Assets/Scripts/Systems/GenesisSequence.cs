@@ -1,93 +1,64 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
 // ============================================================================================
-// THE GENESIS SEQUENCE — the intro, filmed live
+// THE GENESIS SEQUENCE — the home system forming, from 0% to 100% (rebuilt 2026-12-13)
 //
-// The beats, in order, all on the REAL camera looking at the REAL galaxy:
+// What the player watches, in order, on the REAL camera looking at the REAL objects:
 //
-//   1  The home star ignites, framed left of the loading bar.
-//   2  A binary or trinary's companions emerge and settle into their orbits. (Already true: the real
-//      cluster is built by SystemVisualizer from the same StarCluster layout the game uses.)
-//   3  The camera slides off the star and onto the homeworld, which is where the star's companions
-//      leave the frame — the zoom is close enough to hold just the world and the bar.
-//   4  The homeworld forms: a featureless orb growing continents, mountains and ice.
-//   5  Its moons arrive and form the same way, on their own real orbits.
-//   6  The bar completes and collapses as the camera walks the world to centre, growing a little.
-//   7  Titles.
-//   8  The camera eases back; the orbit lines draw in; the rest of the galaxy arrives.
-//   9  Control.
+//   1  The home star appears as a speck and grows to its size, brightening as it grows. It is on
+//      screen from the first frame of the load, because the home cluster is rolled before any world.
+//   2  The camera eases back to frame the whole home system.
+//   3  The planets appear one at a time, MOST MASSIVE FIRST, each growing from nothing to its size.
+//   4  Every moon and every asteroid appears at once.
+//   5  The orbit lines draw in, and the bar reaches 100%.
+//   6  "Choose your homeworld", the rest of the galaxy appears, and the player chooses a cradle.
 //
-// WHY THIS EXISTS AS ITS OWN CLASS. The beats are a story, and stories belong in one readable place.
-// GameManager's job is to generate a galaxy; LoadingScreen's job is to draw a bar and some text. Neither
-// wants to also know that the camera eases off a star at 47% and that moons arrive one beat apart.
+// THE BAR IS THE SEQUENCE. The old loading screen showed nothing until 63%, then spent its second
+// half filming one planet's terrain morph — the part that froze. Now each beat owns a stretch of the
+// bar, and the bar position IS the sequence's position.
 //
-// EVERY DURATION IS UNSCALED. Generation runs with Time.timeScale at 0, so a sequence on scaled time
-// would simply never advance.
+// THE REST OF THE GALAXY IS BEING GENERATED UNDERNEATH, a slice per frame (GameManager). The sequence
+// can never run ahead of that work: GameManager hands Tick a CAP, the furthest the bar may go given how
+// much of the galaxy exists, and a beat waits at its start until the cap lets it through. On a small
+// galaxy the cap is never the limit and the sequence plays at its natural pace; on a big one the planets
+// arrive as the galaxy fills in behind them. Either way the bar never freezes on a number: something on
+// screen is always either growing or about to.
+//
+// TIME IS PAUSED THROUGHOUT. Every clock here is unscaled. The world does not run until the player has
+// chosen a cradle (HomeworldOnboarding.Claim starts it).
+//
+// Stateful but not a coroutine: GameManager pumps generation on its own stack and calls Tick once per
+// frame, which keeps "how far may the bar go" and "how far has the bar gone" in one place.
 // ============================================================================================
 public class GenesisSequence : MonoBehaviour
 {
     public static GenesisSequence Instance;
 
-    // ---- Pacing. Tuned by eye; every one of these is meant to be adjusted while watching it. --------
-    //
-    // THE ONE KNOB. Every duration below is a base value times this, so the whole sequence can be sped
-    // up or slowed down without changing the RELATIVE weight of the beats — which is the part that was
-    // actually tuned. Raise it and every move, hold and morph stretches together; the crescendo still
-    // lands in the same place, just later.
-    //
-    // At 1.0 the whole thing ran about 21 seconds for a moonless world and 31 with three moons, and the
-    // camera moves in particular read as hurried: the drift from the star to the homeworld is the shot
-    // that establishes the entire scene and it was over in 3.4s. Everything below is slower in its own
-    // right AND multiplied by this.
+    /// Kept as the one knob LoadingScreen's title timings scale with.
     public const float Pace = 1.25f;
 
-    public const float StarHold = 3.2f * Pace;      // the sun alone, before anything moves
-    public const float DriftToWorld = 5.5f * Pace;  // the camera sliding from star to homeworld
-    public const float WorldForms = 14f * Pace;     // the signature beat: terrain developing
-    public const float MoonBeat = 1.0f * Pace;      // gap before each moon starts
-    public const float MoonForms = 4.0f * Pace;     // a moon's own development — quicker; the planet is the subject
-    public const float SettleHold = 2.4f * Pace;    // the finished world simply turning
-    public const float TravelToCentre = 2.2f * Pace;
-    // NOT an independent number. This beat exists to wait out the welcome titles, so it IS their
-    // duration — see LoadingScreen.WelcomeTotal. Set by hand it drifted the moment the pacing changed,
-    // and the sequence sat on a dead, motionless shot for the difference.
-    public const float TitleHold = LoadingScreen.WelcomeTotal;
-    public const float PullBack = 3.2f * Pace;
+    // ---- Where each beat ends on the bar ------------------------------------------------------------
+    public const float StarEnd = 0.18f;      // the star has formed
+    public const float PlanetsEnd = 0.72f;   // every planet is there
+    public const float SmallEnd = 0.88f;     // moons and asteroids; the orbit lines take it to 1
 
-    // A moon is a fraction of its planet's size, so at the planet's framing it is a few dozen pixels.
-    // The camera eases in slightly for the moon beat so their surfaces are legible — the brief's own
-    // §5.4 conflict, solved by moving the camera rather than by lying about how big moons are.
-    public const float MoonFraction = 0.16f;
+    // ---- How long each beat takes when nothing is holding it back (unscaled seconds) ---------------
+    const float StarGrow = 3.6f * Pace;
+    const float SystemPullBack = 3.0f * Pace;
+    const float PlanetGrow = 1.1f * Pace;
+    const float PlanetGap = 0.7f * Pace;     // between one planet starting and the next
+    const float SmallGrow = 1.4f * Pace;
+    const float OrbitFade = 2.0f * Pace;
 
-    // Morph grids. The planet is the showpiece and gets the finer one; a moon is smaller on screen, so
-    // a coarser grid keeps its TILES the same apparent size rather than degrading into noise.
-    public const int PlanetMorphW = 96, PlanetMorphH = 48;
-    public const int MoonMorphW = 40, MoonMorphH = 20;
+    // A star starts as a speck, not as nothing: a sphere at scale zero is invisible, and the beat is
+    // "a small sphere appears and grows".
+    const float SpeckFraction = 0.04f;
 
-    /// How long Play will take for this world, so the loading bar can walk across it honestly.
-    ///
-    /// Derived from the same constants Play uses rather than guessed, and it takes the BODY because the
-    /// moon beats depend on how many it has — a world with three moons runs ten seconds longer than one
-    /// with none, and a bar sized for the average would visibly stall or race on both.
-    public static float TotalSeconds(CelestialBody home)
-    {
-        int moons = home?.moons != null ? home.moons.Count : 0;
-
-        // Measured to the moment the BAR COMPLETES, not to the end of the sequence — the bar is done
-        // when the world is built, and the beats after that (travel to centre, titles, pull-back) are
-        // the coda. Counting them in would leave the bar at ~92% when it is forced to 100%, an
-        // eight-point snap at exactly the beat that is supposed to read as completion.
-        //
-        // The camera push before the moons is deliberately NOT counted: EaseTo does not block, so Play
-        // never waits for it.
-        return StarHold
-             + DriftToWorld
-             + WorldForms + 0.2f
-             + moons * (MoonBeat + MoonForms)
-             + SettleHold;
-    }
+    // How much of the screen the grown star fills before the camera pulls back to the whole system.
+    const float StarScreenFraction = 0.22f;
+    // How much of the screen the whole system fills, under the bar.
+    const float SystemScreenFraction = 0.80f;
 
     public static void Create()
     {
@@ -98,268 +69,316 @@ public class GenesisSequence : MonoBehaviour
 
     void Awake() { Instance = this; }
 
-    /// True while the intro is playing. The player has no control and nothing should act on input.
+    /// True for the whole load. The player has no control and nothing should act on input.
     public static bool Running { get; private set; }
 
     // ---- Skip -------------------------------------------------------------------------------------
     //
-    // A FLAG, NOT A StopCoroutine. Play is not run as a coroutine on this component: GameManager pumps
-    // the enumerator itself with `while (play.MoveNext())` so it can walk the loading bar across the
-    // sequence's own clock. StopAllCoroutines cannot reach an enumerator somebody else is driving, so
-    // the only thing that can end this early is the pump noticing — which is what the checks in Play do.
-    //
-    // STATIC, AND SETTABLE BEFORE THE SEQUENCE STARTS. The Skip button is on screen for the whole load,
-    // and the first half of that load is generation — real work, which cannot be skipped because the
-    // galaxy has to exist before anybody can be handed it. Pressed during generation this means "hand it
-    // over the moment it exists", and Play's first check does exactly that.
+    // Skipping collapses every beat to an instant, but it cannot skip the work: the galaxy has to exist
+    // before anybody can be handed it. So a skip makes the bar follow the generation cap exactly, and
+    // the load ends the moment the galaxy is done.
     static bool skipRequested;
-
-    /// The player has asked to get on with it. Honoured at the top of every beat.
     public static bool SkipRequested => skipRequested;
-
     public static void RequestSkip() => skipRequested = true;
-
-    /// Cleared when a new galaxy starts generating, NOT when the sequence begins — a skip pressed during
-    /// generation has to survive until Play is reached, which is the whole point of it being pressable
-    /// there. See GameManager.GenerateGalaxyAsync.
+    /// Cleared when a new galaxy starts generating. See GameManager.GenerateGalaxyAsync.
     public static void ClearSkip() => skipRequested = false;
 
     void Update()
     {
-        // Esc is the keyboard half of the Skip button. There is no contest for the key here: EscapeMenu
-        // deliberately refuses to open while GameManager.IsGenerating (see the note on its GameRunning),
-        // and that flag covers the whole load including this sequence.
+        // Esc is the keyboard half of the Skip button. EscapeMenu refuses to open while generating.
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
         if (Running || (GameManager.Instance != null && GameManager.Instance.IsGenerating)) RequestSkip();
     }
 
-    /// Frame the home star. Called as soon as the home system's visuals exist, which is long before the
-    /// homeworld's surface is generated — the star is what the first half of the load has to look at.
-    public void FrameHomeStar(StarSystemData home)
+    // ============================================================================================
+    // STATE
+    // ============================================================================================
+
+    class Growth
     {
-        var cam = GenesisCamera.Instance;
-        if (cam == null || home == null) return;
-
-        var t = StarTransform(home);
-        if (t == null) return;
-
-        Running = true;
-        cam.Begin();
-        // A star reads "a bit bigger" than the homeworld will — the compressed ladder, not the real
-        // 100:1, which would leave the planet a speck.
-        cam.Frame(t, GenesisCamera.HomeworldScreenFraction * GenesisCamera.StarSizeRelativeToHome,
-                  GenesisCamera.SubjectAnchorX);
+        public Transform t;
+        public Vector3 full;
+        public float clock, seconds;
+        public bool Done => clock >= seconds;
     }
 
-    /// The rest of the sequence, once the homeworld exists.
-    public IEnumerator Play(CelestialBody home, System.Action onBarComplete)
-    {
-        var cam = GenesisCamera.Instance;
-        if (cam == null || home?.visualObject == null) { Running = false; yield break; }
+    // The star.
+    GameObject starRoot;          // the forming star's pivot (SystemVisualizer.CreateFormingStar)
+    Transform starBody;
+    Vector3 starFull;
+    Light starLight; float starLightFull;
+    Material starMat; Color starEmission;
+    Material coronaMat; Color coronaColor;
+    float starClock;
 
+    // The system, once it exists.
+    StarSystemData system;
+    readonly List<CelestialBody> planets = new List<CelestialBody>();   // most massive first
+    readonly List<CelestialBody> smalls = new List<CelestialBody>();    // moons and belt rocks
+    readonly List<Growth> growing = new List<Growth>();
+    int planetsStarted;
+    bool smallsStarted, orbitsStarted, pulledBack;
+    float orbitAlpha;
+
+    // The sequence's own position in seconds along the timeline below, and the bar it maps to.
+    float clock;
+    public float Bar { get; private set; }
+    public string Caption { get; private set; } = "";
+
+    // ---- The timeline ------------------------------------------------------------------------------
+    float TStar => StarGrow;
+    float TPlanets => TStar + (planets.Count > 0 ? (planets.Count - 1) * PlanetGap + PlanetGrow : 0.5f);
+    float TSmall => TPlanets + (smalls.Count > 0 ? SmallGrow : 0.5f);
+    float TEnd => TSmall + OrbitFade;
+
+    /// The bar for a point on the timeline. Piecewise linear: each beat owns its own stretch of bar.
+    float BarAt(float c)
+    {
+        if (c <= TStar) return StarEnd * Mathf.Clamp01(c / TStar);
+        if (system == null) return StarEnd;
+        if (c <= TPlanets) return Mathf.Lerp(StarEnd, PlanetsEnd, (c - TStar) / Mathf.Max(0.01f, TPlanets - TStar));
+        if (c <= TSmall) return Mathf.Lerp(PlanetsEnd, SmallEnd, (c - TPlanets) / Mathf.Max(0.01f, TSmall - TPlanets));
+        return Mathf.Lerp(SmallEnd, 1f, Mathf.Clamp01((c - TSmall) / Mathf.Max(0.01f, TEnd - TSmall)));
+    }
+
+    /// The furthest point on the timeline whose bar is within `cap`. The inverse of BarAt.
+    float ClockAt(float cap)
+    {
+        if (cap >= 1f) return TEnd;
+        if (cap <= StarEnd || system == null) return TStar * Mathf.Clamp01(cap / StarEnd);
+        if (cap <= PlanetsEnd) return TStar + (TPlanets - TStar) * (cap - StarEnd) / (PlanetsEnd - StarEnd);
+        if (cap <= SmallEnd) return TPlanets + (TSmall - TPlanets) * (cap - PlanetsEnd) / (SmallEnd - PlanetsEnd);
+        return TSmall + (TEnd - TSmall) * (cap - SmallEnd) / (1f - SmallEnd);
+    }
+
+    /// Every beat has happened and every growth has finished.
+    public bool Done => system != null && clock >= TEnd && growing.Count == 0 && orbitAlpha >= 1f;
+
+    /// The star's growth has finished — GameManager waits for this before swapping in the real system,
+    /// so the swap is never a jump in size.
+    public bool StarFormed => starRoot == null || starClock >= StarGrow || skipRequested;
+
+    // ============================================================================================
+    // DRIVING IT
+    // ============================================================================================
+
+    /// Beat 1. `root` is the forming star from SystemVisualizer.CreateFormingStar; the camera is taken
+    /// here and held until Finish.
+    public void BeginStar(GameObject root, StarData star)
+    {
+        ResetState();
         Running = true;
 
-        // One place that ends the sequence early, so every beat bails out in exactly the same way. A
-        // local function rather than a method because it closes over `home` and `onBarComplete` — the two
-        // things "finish this properly" needs, and the two things only this invocation knows.
-        bool Skipping()
+        starRoot = root;
+        Caption = string.IsNullOrEmpty(star?.name) ? "A star ignites" : $"Igniting {star.name}";
+        if (root == null) return;
+
+        // The visual is the pivot's first child ("Star"), with its light and corona beneath it.
+        starBody = root.transform.childCount > 0 ? root.transform.GetChild(0) : root.transform;
+        starFull = starBody.localScale;
+
+        var rend = starBody.GetComponent<Renderer>();
+        if (rend != null)
         {
-            if (!skipRequested) return false;
-            // Complete the bar on the way out. Otherwise it is left part-filled for the frame or two
-            // before the panel closes, which reads as the load having failed rather than been skipped.
-            onBarComplete?.Invoke();
-            Abort(home);
-            return true;
+            starMat = rend.material;
+            starEmission = starMat.HasProperty("_EmissionColor") ? starMat.GetColor("_EmissionColor") : Color.black;
+        }
+        starLight = starBody.GetComponentInChildren<Light>();
+        if (starLight != null) starLightFull = starLight.intensity;
+        var corona = starBody.Find("Corona");
+        var cr = corona != null ? corona.GetComponent<Renderer>() : null;
+        if (cr != null) { coronaMat = cr.material; coronaColor = coronaMat.color; }
+
+        ApplyStar(0f);
+
+        var cam = GenesisCamera.Instance;
+        if (cam != null)
+        {
+            cam.Begin();
+            // Framed for the size the star WILL be, so it grows into the shot instead of the camera
+            // backing away from it.
+            float r = Mathf.Max(0.05f, starFull.x * 0.5f * root.transform.lossyScale.x);
+            cam.FrameRadius(root.transform, r, StarScreenFraction, 0.5f);
+        }
+    }
+
+    /// The star is replaced by the real home system (rendered by SystemVisualizer, its worlds concealed
+    /// by GenesisReveal.ConcealHomeWorlds). Lines up every beat that follows.
+    public void SetSystem(StarSystemData home)
+    {
+        system = home;
+        starRoot = null; starBody = null; starMat = null; coronaMat = null; starLight = null;
+        planets.Clear(); smalls.Clear();
+        if (home == null) return;
+
+        foreach (var b in home.bodies)
+        {
+            if (b == null || b.visualObject == null) continue;
+            if (b.beltId != 0) smalls.Add(b); else planets.Add(b);
+            if (b.moons != null)
+                foreach (var m in b.moons) if (m != null && m.visualObject != null) smalls.Add(m);
+        }
+        planets.Sort((a, b) => b.mass.CompareTo(a.mass));
+    }
+
+    /// Advance one frame. `cap` is the furthest the bar may go given the galaxy generated so far.
+    /// Returns the bar.
+    public float Tick(float dt, float cap)
+    {
+        GenesisCamera.Instance?.KeepAlive();
+        bool skip = skipRequested;
+
+        // The star grows on its own clock: once it has started, it finishes, whatever generation is
+        // doing. It is the one thing on screen while the home system is being generated.
+        if (starRoot != null && starClock < StarGrow)
+        {
+            starClock = skip ? StarGrow : starClock + dt;
+            ApplyStar(Mathf.Clamp01(starClock / StarGrow));
         }
 
-        // Checked before anything moves. The Skip button is live throughout generation, so a request may
-        // already be waiting by the time the homeworld exists to film.
-        if (Skipping()) yield break;
+        float limit = ClockAt(Mathf.Clamp01(cap));
+        clock = skip ? limit : Mathf.Min(clock + dt, limit);
+        // Never backwards: a beat that has fired stays fired, and the bar does not shrink if a cap is
+        // recomputed a hair lower.
+        Bar = Mathf.Max(Bar, BarAt(clock));
 
-        // ============================================================================================
-        // START THE CLOCK. THE WORLD HAS TO BE MOVING.
-        //
-        // Generation runs with Time.timeScale at 0 (StartMenu pauses on open), and OrbitController
-        // advances on SCALED time. So without this every planet and moon sits perfectly still for the
-        // whole sequence — and three of the things this intro is for would silently not happen:
-        //
-        //   * the moons would not be orbiting, so the arrangement the player watches would not be the
-        //     arrangement they are handed a moment later;
-        //   * the homeworld would not travel along its own orbit, so there would be no TERMINATOR
-        //     sweeping across it — the one cue that a planet the camera is tracking is moving at all;
-        //   * the star cluster of a binary home would hang motionless instead of turning about its
-        //     barycentre.
-        //
-        // The player still has no control: the camera belongs to GenesisCamera, CameraController is
-        // standing down, and the click handlers refuse while Running. What starts here is the WORLD, not
-        // the player's turn. Set(1f) rather than Resume(), because TimeControl.last is a process-wide
-        // static — Resume would restore whatever speed the LAST session ended on, and a new galaxy
-        // opening at 5x would run twenty seconds of economy under the cinematic.
-        // ============================================================================================
-        TimeControl.Set(1f);
-
-        // --- The star, alone ---
-        yield return Wait(StarHold);
-        if (Skipping()) yield break;
-
-        // --- Drift to the homeworld -------------------------------------------------------------
-        //
-        // PRIME FIRST, REVEAL SECOND. The homeworld and its moons are player-owned, so their visuals
-        // were built wearing their REAL finished surfaces. Revealing them and starting the morph later
-        // would show the player a completed world that then visibly reverts to a featureless orb — and
-        // each moon popping back to primordial one at a time as its beat arrived. Priming installs the
-        // stage-0 texture without starting the clock, so what appears is already the beginning of itself.
-        // ONE BODY PER FRAME. Priming builds a world's stage-0 frame, and a stage is a full pass of
-        // PlanetTerrainGenerator.SampleNormalized over the morph grid — 4,608 samples for the planet,
-        // 800 for each moon, every one of them going through the tectonics field as well as the noise.
-        // Doing the planet and every moon in a single frame is the whole lot on one tick, and that tick
-        // lands immediately after the bar is handed to this sequence: the bar sits at 63% for as long as
-        // the freeze lasts and then jumps, because the frame that unblocks it carries a delta time worth
-        // seconds straight into the interpolation driving it.
-        //
-        // Spread across frames it is the same work and the bar keeps moving through it.
-        TerrainMorph.Prime(home, PlanetMorphW, PlanetMorphH, 20260720);
-        yield return null;
-        if (home.moons != null)
-            for (int i = 0; i < home.moons.Count; i++)
+        if (system != null)
+        {
+            if (!pulledBack && clock >= TStar)
             {
-                TerrainMorph.Prime(home.moons[i], MoonMorphW, MoonMorphH, 20260721 + i);
+                pulledBack = true;
+                PullBack(skip ? 0.01f : SystemPullBack);
+            }
+
+            while (planetsStarted < planets.Count && clock >= TStar + planetsStarted * PlanetGap)
+            {
+                var p = planets[planetsStarted++];
+                Grow(p, skip ? 0f : PlanetGrow);
+                Caption = $"Forming {p.name}";
+            }
+
+            if (!smallsStarted && planetsStarted >= planets.Count && clock >= TPlanets)
+            {
+                smallsStarted = true;
+                foreach (var s in smalls) Grow(s, skip ? 0f : SmallGrow);
+                if (smalls.Count > 0) Caption = "Moons and asteroids gather";
+            }
+
+            if (!orbitsStarted && smallsStarted && clock >= TSmall)
+            {
+                orbitsStarted = true;
+                Caption = "The orbits settle";
+            }
+            if (orbitsStarted)
+            {
+                orbitAlpha = skip ? 1f : Mathf.Clamp01((clock - TSmall) / Mathf.Max(0.01f, TEnd - TSmall));
+                // Eased so the lines arrive softly rather than at a constant rate.
+                OrbitController.SetRevealAlpha(1f - (1f - orbitAlpha) * (1f - orbitAlpha));
+            }
+        }
+
+        for (int i = growing.Count - 1; i >= 0; i--)
+        {
+            var g = growing[i];
+            if (g.t == null) { growing.RemoveAt(i); continue; }
+            g.clock = skip ? g.seconds : g.clock + dt;
+            float k = g.seconds > 0f ? Mathf.Clamp01(g.clock / g.seconds) : 1f;
+            // Ease out with a whisper of overshoot, so a world "lands" at its size rather than stopping.
+            float e = 1f + 2.2f * Mathf.Pow(k - 1f, 3f) + 1.2f * Mathf.Pow(k - 1f, 2f);
+            g.t.localScale = g.full * Mathf.Max(SpeckFraction, k >= 1f ? 1f : e);
+            if (g.Done) { g.t.localScale = g.full; growing.RemoveAt(i); }
+        }
+
+        return Bar;
+    }
+
+    /// The load is complete: titles, the galaxy arrives, the camera goes back to the player's rig.
+    /// GameManager calls this after Done and after the last of the galaxy's work.
+    public System.Collections.IEnumerator Finish(StarSystemData home)
+    {
+        if (!skipRequested)
+        {
+            LoadingScreen.Instance?.ShowGenesisTitles(home != null ? home.name : null);
+            // The rest of the galaxy arrives under the titles.
+            GenesisReveal.Finish();
+            for (float e = 0f; e < LoadingScreen.WelcomeTotal; e += Time.unscaledDeltaTime)
+            {
+                GenesisCamera.Instance?.KeepAlive();
                 yield return null;
             }
-
-        // The world is revealed BEFORE the camera arrives, not after: the move takes seconds, and a
-        // planet that popped into being at the end of it would undo the whole point of travelling there.
-        GenesisReveal.RevealHomeworld(home);
-
-        cam.EaseTo(home.visualObject.transform, GenesisCamera.HomeworldScreenFraction,
-                   GenesisCamera.SubjectAnchorX, DriftToWorld);
-        yield return Wait(DriftToWorld);
-        if (Skipping()) yield break;
-
-        // --- The world forms --------------------------------------------------------------------
-        //
-        // The camera creeps through this beat. It is the longest in the sequence and the shot has nothing
-        // to do but watch, and a held shot on a subject that is only changing texture reads as a frozen
-        // frame — see GenesisCamera.Drift for why it is a push and a rise rather than an arc.
-        cam.Drift(WorldForms);
-        var morph = TerrainMorph.Begin(home, WorldForms, PlanetMorphW, PlanetMorphH, 20260720);
-        yield return Wait(WorldForms + 0.2f);
-        if (morph != null && !morph.Done) morph.Finish();   // never leave a half-formed world on screen
-        if (Skipping()) yield break;
-
-        // --- Moons ------------------------------------------------------------------------------
-        //
-        // The real moons, on their real orbits. They are already there and already moving; what happens
-        // here is that each in turn develops its surface, exactly as the planet did.
-        var moons = home.moons;
-        if (moons != null && moons.Count > 0)
-        {
-            // Ease in a little so a moon's tiles are legible. The planet stays in frame — this is a
-            // push, not a move.
-            cam.EaseTo(home.visualObject.transform, GenesisCamera.HomeworldScreenFraction * 1.35f,
-                       GenesisCamera.SubjectAnchorX, MoonBeat);
-
-            for (int i = 0; i < moons.Count; i++)
-            {
-                yield return Wait(MoonBeat);
-                if (Skipping()) yield break;
-                var mm = TerrainMorph.Begin(moons[i], MoonForms, MoonMorphW, MoonMorphH, 20260721 + i);
-                yield return Wait(MoonForms);
-                if (mm != null && !mm.Done) mm.Finish();
-                if (Skipping()) yield break;
-            }
         }
-
-        // --- Settle ------------------------------------------------------------------------------
-        yield return Wait(SettleHold);
-        if (Skipping()) yield break;
-
-        // --- The bar closes as the world walks to centre ------------------------------------------
-        //
-        // Together, deliberately: the space the bar occupied is handed straight to the planet rather
-        // than sitting empty in between.
-        onBarComplete?.Invoke();
-        cam.EaseTo(home.visualObject.transform,
-                   GenesisCamera.HomeworldScreenFraction * GenesisCamera.CentreGrowth,
-                   0.5f, TravelToCentre);
-        yield return Wait(TravelToCentre);
-        if (Skipping()) yield break;
-
-        // --- Titles -------------------------------------------------------------------------------
-        LoadingScreen.Instance?.ShowGenesisTitles(home.name);
-        yield return Wait(TitleHold);
-        if (Skipping()) yield break;
-
-        // --- Pull back; the orbits draw in; the galaxy arrives ------------------------------------
-        cam.EaseTo(home.visualObject.transform, GenesisCamera.HomeworldScreenFraction,
-                   0.5f, PullBack);
-
-        // The orbit lines arriving IS the signal that the world is live — held at zero since Visualize
-        // built them precisely so they have somewhere to arrive from.
-        for (float e = 0f; e < PullBack; e += Time.unscaledDeltaTime)
-        {
-            if (Skipping()) yield break;
-            float k = Mathf.Clamp01(e / PullBack);
-            OrbitController.SetRevealAlpha(1f - Mathf.Pow(1f - k, 2f));
-            yield return null;
-        }
-        OrbitController.SetRevealAlpha(1f);
-
-        // ...and then everything that has been hidden since generation finished.
-        GenesisReveal.Finish();
-
-        // --- Control ------------------------------------------------------------------------------
-        Running = false;
-        cam.Release(home.visualObject.transform);
-        TimeControl.Set(1f);
+        Abort();
     }
 
-    /// Abandon the sequence wherever it is and hand the player a finished, visible galaxy.
-    ///
-    /// Every step is idempotent, because this can fire at any point — including in the middle of a beat
-    /// that has already done half its work.
-    ///
-    /// THIS DOES NOT STOP Play. It cannot: Play is an enumerator GameManager pumps on its own stack, and
-    /// StopAllCoroutines only reaches coroutines this component started. What stops Play is Play, at its
-    /// next skip check — so callers reaching for this from outside the sequence want RequestSkip(), which
-    /// routes through those checks and ends up here anyway. The call below is kept for the case this class
-    /// ever does start a coroutine of its own.
-    public void Abort(CelestialBody home)
+    /// End wherever it is and hand over a finished, visible galaxy. Idempotent. Leaves time PAUSED — the
+    /// player has not chosen a world yet, and HomeworldOnboarding owns the clock from here.
+    public void Abort()
     {
-        StopAllCoroutines();
+        // Anything still mid-growth lands at its full size.
+        foreach (var g in growing) if (g.t != null) g.t.localScale = g.full;
+        growing.Clear();
+        if (starBody != null) ApplyStar(1f);
+
         Running = false;
-
-        if (home != null)
-        {
-            GenesisReveal.RevealHomeworld(home);
-            FinishMorph(home);
-            if (home.moons != null) foreach (var m in home.moons) FinishMorph(m);
-        }
-
         GenesisReveal.Finish();
         OrbitController.SetRevealAlpha(1f);
-        GenesisCamera.Instance?.Release(home?.visualObject != null ? home.visualObject.transform : null);
-        TimeControl.Set(1f);
+        if (GenesisCamera.Active) GenesisCamera.Instance?.Release(null);
     }
 
-    static void FinishMorph(CelestialBody b)
+    // ============================================================================================
+    // PIECES
+    // ============================================================================================
+
+    void ResetState()
+    {
+        starRoot = null; starBody = null; starMat = null; coronaMat = null; starLight = null;
+        starClock = 0f; clock = 0f; Bar = 0f; orbitAlpha = 0f;
+        system = null; planets.Clear(); smalls.Clear(); growing.Clear();
+        planetsStarted = 0; smallsStarted = orbitsStarted = pulledBack = false;
+        Caption = "";
+    }
+
+    void ApplyStar(float k)
+    {
+        if (starBody == null) return;
+        // Size eases out (fast at first, settling); brightness lags it, so the star swells and THEN
+        // blazes — "increase in brightness as it increases in size until it meets the required brightness".
+        float size = Mathf.Lerp(SpeckFraction, 1f, 1f - (1f - k) * (1f - k));
+        float bright = k * k;
+        starBody.localScale = starFull * size;
+        if (starMat != null && starMat.HasProperty("_EmissionColor"))
+            starMat.SetColor("_EmissionColor", Color.Lerp(starEmission * 0.15f, starEmission, bright));
+        if (starLight != null) starLight.intensity = starLightFull * Mathf.Lerp(0.1f, 1f, bright);
+        if (coronaMat != null)
+        {
+            var c = coronaColor; c.a *= bright;
+            SpaceMaterials.ApplyColor(coronaMat, c);
+        }
+    }
+
+    void Grow(CelestialBody b, float seconds)
     {
         if (b?.visualObject == null) return;
-        var m = b.visualObject.GetComponent<TerrainMorph>();
-        if (m != null) m.Finish();
+        GenesisReveal.RevealBody(b);
+        var t = b.visualObject.transform;
+        var g = new Growth { t = t, full = t.localScale, clock = 0f, seconds = seconds };
+        t.localScale = g.full * SpeckFraction;
+        growing.Add(g);
     }
 
-    static Transform StarTransform(StarSystemData sys)
+    /// Frame the whole system: its outermost world's distance from the centre, plus that world.
+    void PullBack(float seconds)
     {
-        if (sys == null) return null;
-        // The combined star for a black hole; the first sun otherwise. StarInteraction owns the only
-        // mapping from StarData to the transform drawing it.
-        var s = sys.isBlackHole || sys.stars == null || sys.stars.Count == 0 ? sys.combinedStar : sys.stars[0];
-        return StarInteraction.TransformOf(s) ?? sys.pivot;
-    }
-
-    static IEnumerator Wait(float seconds)
-    {
-        for (float e = 0f; e < seconds; e += Time.unscaledDeltaTime) yield return null;
+        var cam = GenesisCamera.Instance;
+        if (cam == null || system?.pivot == null) return;
+        Vector3 c = system.pivot.position;
+        float r = 1f;
+        foreach (var b in system.AllBodies())
+        {
+            if (b?.visualObject == null) continue;
+            var t = b.visualObject.transform;
+            r = Mathf.Max(r, Vector3.Distance(c, t.position) + t.lossyScale.x * 0.5f);
+        }
+        cam.EaseToRadius(system.pivot, r * 1.05f, SystemScreenFraction, 0.5f, seconds);
     }
 }
