@@ -17,7 +17,7 @@ using UnityEngine;
 //     (ids SO_CIVIC1..4 — they were "Civic Planning"; ids kept so saved research still applies), +3 with
 //     a Planetary Administration on the world, never more than DesignBalance.capitalRangeCap (10);
 //   * a player-FOUNDED Town (PlacedBuilding.founded) reaches DesignBalance.townRange (3);
-//   * SUBSTATIONS carry it further: a Logistics Hub reaches DesignBalance.extenderRange (3) — and relays
+//   * SUBSTATIONS carry it further (until 2026-12-13 — see POWER NODES AND LOGISTICS HUBS below): a Logistics Hub reached DesignBalance.extenderRange (3) — and relays
 //     power like a Power Node once it is itself on the grid — and grown Cities / Towns reach 2.
 //
 // THE SHAPE: Euclidean, from the centre of the building's footprint box with the footprint's half-size
