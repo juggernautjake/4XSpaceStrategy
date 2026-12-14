@@ -1,0 +1,117 @@
+4XSPACEGAME - WHAT WAS DONE (2026-12-13)
+Branch: grid-loading-ui-2026-12-13  (not pushed yet)
+
+Everything you asked for is built on this branch. None of it has been compiled
+or played, because there is no Unity Editor on this PC.
+PLEASE BUILD IN UNITY BEFORE PLAYING.
+Review agents read every slice, and a final pass over the merged branch found
+no clashes between the separate pieces of work.
+
+
+POWER GRID IS NOW THE BUILD RANGE
+---------------------------------
+- Power Nodes
+  - A node links if it is inside the city limits, within 6 tiles of anything
+    that makes power (the capitol counts), or within 6 tiles of another
+    linked node.
+  - A linked node adds its own circle of radius 4 to the city limits, and the
+    dark outline redraws around the whole area.
+  - Each upgrade on a node adds 1 tile.
+  - A node that isn't linked does nothing.
+- Logistics Hubs no longer have a circle of their own. Each one adds +1 to
+  the capitol's range and every linked node's range, up to +5. Hubs are
+  counted per world, not per grid; on a world with one city that is the same
+  thing.
+- Power overlay: electric-blue wires from power buildings to nodes and
+  between nodes.
+- Removed: roads no longer need or carry power, and the green power lines
+  are gone.
+- Old saves: buildings that stood only inside an old Hub's circle, and pylon
+  chains with 6-7 tile gaps, will be outside the limits until you plant a
+  node near them.
+
+
+LOADING SCREEN
+--------------
+- The 41 s / 95 s "frames" and the 63% freeze match the game window losing
+  focus while "Run In Background" was off, which stalls everything. That
+  setting is now on.
+- Camera bob: fixed.
+- New sequence from 0%:
+    1. the star appears small and grows
+    2. the planets appear, largest first
+    3. the moons and asteroids appear together
+    4. the orbit lines appear
+    5. 100%
+- The rest of the galaxy generates behind it, and the game stays paused
+  until you choose your cradle world.
+- Seeds: the same seed now makes a different galaxy than before, because the
+  cradle world is fixed earlier in generation.
+
+
+PLANET WINDOW
+-------------
+- The Claim action is gone everywhere.
+- Tab order: Overview, Orbit, Terraform, then Info last.
+- The Overview card now has:
+    - the hoverable surface mini-grid
+    - the Orbital row with constructs and ships
+    - Points of Interest, only after a survey and only when there are any
+    - Average Temperature
+    - the Surface View button under the globe
+- Habitability icon on the right of the name banner, in five colour bands.
+- Production-boosting buildings cover 3x3 at level 1, and each research step
+  adds a tile.
+- Not built: there are no "harvest" or "attack (planet cracking)" planet
+  orders in the game yet, so only the existing ship orders remain.
+
+
+MAIN MENU AND PERFORMANCE OVERLAY
+---------------------------------
+- The menu is docked on the left, full height, with a randomly chosen planet
+  type spinning slowly in the space to the right.
+- Settings has a new "Performance overlay" toggle. It shows frame rate, game
+  speed and the biggest per-frame costs in a corner, and writes a [Perf] line
+  to the log every 10 seconds.
+- Building animations stay. The overlay will show whether they actually cost
+  much.
+
+
+YOUR QUESTIONS
+--------------
+- Monthly earnings: no. Paying everything once a month puts all that work
+  into one frame, which gives a visible hitch that gets worse as the galaxy
+  grows. Spreading the updates across frames is the fix that scales.
+
+- Hundreds of systems: Unity can handle that; the game's design can't yet,
+  and the cap is still 12 systems. Today every planet's full surface is
+  generated at the start, and every system is fully built and updated every
+  frame. To get there:
+    - Generate a planet's surface only when it's surveyed or opened.
+    - Fully build only the system you're looking at.
+    - Update distant systems less often.
+  docs/galaxy-scale-plan.md has the details and the order to build them in.
+  You can already pick a galaxy shape (Disc, Spiral Arms, Elliptical, Ring)
+  in the New Game menu.
+
+- Making the load more interesting: the same doc has ideas, such as a galaxy
+  mini-map filling in, facts about the forming star, and species tips.
+
+
+WORTH TESTING FIRST
+-------------------
+1. Start a new game and watch the full loading sequence. Try alt-tabbing
+   away during it.
+2. Place Power Nodes and drag out a chain of them. Check that the outline
+   grows and the blue wires appear.
+3. Check that the menu planet's background is transparent. If it isn't, the
+   planet sits in a dark square and a [StartMenu] warning appears in the log.
+4. Open the planet window on owned, unowned and unsurveyed worlds.
+
+
+FULL WRITE-UP
+-------------
+The closing note in:
+  dev-requests/planning/2026-12-13-power-grid-loading-ui-plan.md
+
+The branch isn't pushed yet. Tell Claude if you want it pushed.
