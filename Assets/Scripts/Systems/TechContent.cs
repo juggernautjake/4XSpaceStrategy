@@ -388,7 +388,7 @@ public static class TechContent
         // ================= HIDDEN RARE TECHNOLOGIES =================
         Hidden(all, "HID_CRYSTAL", "Crystalline Armor", ResearchPool.Engineering,
             "Lattice armour grown, not forged. Shrugs off energy weapons.",
-            "Designer: Crystalline Armor.", "Found in Xenocryst samples, or (ores off) once Ablative Armor and Shield Harmonics are both researched.",
+            "Designer: Crystalline Armor.", "Found in Xenocryst samples, rarely in alien or rival wrecks your science ships study, or (ores off) once Ablative Armor and Shield Harmonics are both researched.",
             // Ores on: the Xenocryst find. Ores off (OreGenerator.Enabled false, so no ore is ever discovered):
             // Ablative Armor + Shield Harmonics together, so the tech is not dead in an ore-less game (tech tree v2 A3).
             () => TechManager.OreGateActive

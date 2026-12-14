@@ -5,7 +5,14 @@ using UnityEngine.EventSystems;
 using UnityEngine.Rendering.Universal;
 
 // The main menu shown when the game launches (over the nebula backdrop, time paused):
-// New Game / Load Game / Options / Exit. Starting or loading a game closes it and resumes time.
+// New Game / Load Game / Sandbox / Options / Exit. Starting or loading a game closes it and resumes time.
+//
+// SANDBOX (2026-12-14). "Sandbox button on main menu under New Game / Load Game." It starts a new game
+// exactly as New Game does — the same GenerationMenu wizard and its Start — but marks the start as a
+// sandbox one: once GameManager has finished generating that galaxy, Dev Mode goes on and the Sandbox
+// window opens. Watched from Update (IsGenerating seen true, then false) so neither the wizard nor the
+// generator needs to know about it. New Game, Load Game and reopening this menu cancel a pending sandbox
+// start, so backing out of the wizard and choosing New Game gives an ordinary game.
 //
 // LAYOUT (2026-12-13). "Main Menu shift to the left side of the screen and have it anchored to the left
 // side of the screen and reach the top and bottom of the screen. Keep the width enough to fit the buttons
@@ -67,9 +74,10 @@ public class StartMenu : MonoBehaviour
         UIFactory.Label(side.transform, "<b>4X SPACE STRATEGY</b>", UITheme.TitleSize, UITheme.Accent, 34).alignment = TMPro.TextAlignmentOptions.Center;
         BuildLights(side.transform);
 
-        firstButton = UIFactory.Button(side.transform, "New Game", () => GenerationMenu.Instance?.Open(), 44);
+        firstButton = UIFactory.Button(side.transform, "New Game", () => { CancelSandboxStart(); GenerationMenu.Instance?.Open(); }, 44);
         UIFactory.HoverTint(firstButton);
-        UIFactory.HoverTint(UIFactory.Button(side.transform, "Load Game", () => SaveLoadMenu.Instance?.Open(), 44));
+        UIFactory.HoverTint(UIFactory.Button(side.transform, "Load Game", () => { CancelSandboxStart(); SaveLoadMenu.Instance?.Open(); }, 44));
+        UIFactory.HoverTint(UIFactory.Button(side.transform, "Sandbox", StartSandbox, 44));
         UIFactory.HoverTint(UIFactory.Button(side.transform, "Options", () => SettingsWindow.Instance?.Open(), 44));
         UIFactory.HoverTint(UIFactory.Button(side.transform, "Exit", Exit, 44), new Color(0.40f, 0.17f, 0.17f, 1f));
 
@@ -96,8 +104,35 @@ public class StartMenu : MonoBehaviour
         row.AddComponent<BlinkingLights>().lights = dots;
     }
 
+    // ---- Sandbox start (2026-12-14) ----
+    bool sandboxPending;        // the next generated galaxy is a sandbox one
+    bool sandboxSawGenerating;  // ...and its generation has started
+
+    void StartSandbox()
+    {
+        sandboxPending = true;
+        sandboxSawGenerating = false;
+        GenerationMenu.Instance?.Open();
+    }
+
+    void CancelSandboxStart() { sandboxPending = false; sandboxSawGenerating = false; }
+
+    void Update()
+    {
+        if (!sandboxPending) return;
+        var gm = GameManager.Instance;
+        if (gm == null) return;
+        if (gm.IsGenerating) { sandboxSawGenerating = true; return; }
+        if (!sandboxSawGenerating) return;
+        // Generation finished: the galaxy exists.
+        CancelSandboxStart();
+        GameMode.SetDev(true);
+        SandboxWindow.Instance?.Open();
+    }
+
     public void Open()
     {
+        CancelSandboxStart();
         TimeControl.Pause();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();

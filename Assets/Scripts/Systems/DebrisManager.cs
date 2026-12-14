@@ -19,6 +19,14 @@ using UnityEngine;
 //     reveals a hidden tech and finishes it outright at 100%;
 //   - the tech is already known          -> debrisResearchPoints (60) into that tech's pool.
 // The field is then used up. Fields are saved (CoreSystemsDTO.debris) and drawn as a dim scatter.
+//
+// CRYSTALLINE ARMOR (2026-12-14). The outline: rare crystalline armour comes "via anomaly OR debris", but
+// TechFor never named HID_CRYSTAL, so debris could not give it. Now each alien or rival wreck (any owner but
+// the player) has a CrystalChance roll to carry a grown lattice (DebrisField.crystal, saved). Studying such a
+// field ALSO puts debrisTechProgress into Crystalline Armor through TechManager.AddInsight — the same call
+// every debris lesson uses, which reveals the hidden tech with its own notification and respects the
+// prerequisite cap — unless the player already has it, may not have it (another species' tech) or its
+// insight is already capped. Nothing about the lattice is shown before the study completes.
 // ============================================================================================
 public class DebrisField
 {
@@ -32,6 +40,8 @@ public class DebrisField
     // fogged space, so it stays undrawn until something of the player's sees it; once seen it is
     // remembered (the last-known picture). Saved as DebrisDTO.unseen.
     [System.NonSerialized] public bool seen;
+    // 2026-12-14: an alien / rival wreck in it carried a crystalline lattice (see CRYSTALLINE ARMOR above).
+    public bool crystal;
 }
 
 [System.Serializable]
@@ -43,6 +53,8 @@ public class DebrisDTO
     // Inverted ("unseen", not "seen") so a save from before the flag existed loads with false here,
     // i.e. every field already seen — that is how those saves drew them.
     public bool unseen;
+    // 2026-12-14: DebrisField.crystal. A save from before reads false (no lattice), which is what it had.
+    public bool crystal;
 }
 
 public static class DebrisManager
@@ -90,9 +102,15 @@ public static class DebrisManager
         }
     }
 
+    /// Chance that one alien / rival wreck carries a crystalline lattice (2026-12-14).
+    const float CrystalChance = 0.06f;
+    const string CrystalTech = "HID_CRYSTAL";
+
     public static DebrisField SpawnFrom(Unit victim, Vector3 at)
     {
         if (victim == null) return null;
+        // 2026-12-14: rolled per wreck, so a big battle against aliens is likelier to leave a lattice.
+        bool crystal = victim.owner != FactionManager.Player && Random.value < CrystalChance;
         string what = victim.Info != null ? victim.Info.name : "vessel";
         // A wreck inside an existing field's study radius joins it rather than starting another, so a
         // battle leaves one field to study, not fifty.
@@ -103,9 +121,12 @@ public static class DebrisManager
             {
                 // Alien wreckage is the rarer lesson: it upgrades a field started by our own wrecks.
                 if (tech == "HID_ALIEN") f.tech = tech;
+                if (crystal) f.crystal = true;
                 return f;
             }
-        return Spawn(at, TechFor(victim), $"{what} wreckage");
+        var nf = Spawn(at, TechFor(victim), $"{what} wreckage");
+        nf.crystal = crystal;
+        return nf;
     }
 
     /// Fields in unexplored, unsensed space are not drawn (VisibilityService.FoggedAt) — wreckage must not
@@ -193,17 +214,34 @@ public static class DebrisManager
             ResearchManager.AddPoints(pool, bal.debrisResearchPoints);
             body = $"+{bal.debrisResearchPoints} {pool} research from technology we already know.";
         }
+        if (f.crystal)
+        {
+            string lattice = StudyCrystal(bal);
+            if (lattice != null) body += "\n" + lattice;
+        }
         NotificationManager.Instance?.Push($"Debris studied: {f.source}", body, null, NotifKind.Research);
         TechDiscovery.OnDebrisStudied(f);   // secret-tech clues (debris:<techId>)
         if (f.visual != null) Object.Destroy(f.visual);
         fields.Remove(f);
     }
 
+    /// The lattice in a studied field: insight into Crystalline Armor when it can still be learned this way
+    /// (2026-12-14). Returns the line for the study's notification, or null when nothing was learned.
+    static string StudyCrystal(DesignBalanceData bal)
+    {
+        var t = TechDatabase.Get(CrystalTech);
+        if (t == null || t.deprecated || TechManager.IsResearched(t.id) || !TechManager.SpeciesMet(t)) return null;
+        if (!TechManager.RequirementsMet(t) && TechManager.InsightOf(t.id) >= TechManager.InsightCapUnmet - 0.001f) return null;
+        bool finished = TechManager.AddInsight(t.id, bal.debrisTechProgress, "A crystalline lattice was found growing through the wreckage.");
+        return finished ? $"A crystalline lattice in the wreck completed our understanding of {t.name}."
+                        : $"A crystalline lattice grew through the wreck: +{bal.debrisTechProgress * 100f:0}% toward {t.name} ({TechManager.InsightOf(t.id) * 100f:0}% understood).";
+    }
+
     public static List<DebrisDTO> Export()
     {
         var l = new List<DebrisDTO>();
         foreach (var f in fields)
-            l.Add(new DebrisDTO { id = f.id, x = f.position.x, y = f.position.y, z = f.position.z, progress = f.progress, tech = f.tech, source = f.source, unseen = !f.seen });
+            l.Add(new DebrisDTO { id = f.id, x = f.position.x, y = f.position.y, z = f.position.z, progress = f.progress, tech = f.tech, source = f.source, unseen = !f.seen, crystal = f.crystal });
         return l;
     }
 
@@ -213,7 +251,7 @@ public static class DebrisManager
         if (list == null) return;
         foreach (var d in list)
         {
-            var f = new DebrisField { id = d.id, position = new Vector3(d.x, d.y, d.z), progress = d.progress, tech = d.tech, source = d.source, seen = !d.unseen };
+            var f = new DebrisField { id = d.id, position = new Vector3(d.x, d.y, d.z), progress = d.progress, tech = d.tech, source = d.source, seen = !d.unseen, crystal = d.crystal };
             fields.Add(f);
             if (f.id >= nextId) nextId = f.id + 1;
             Draw(f);

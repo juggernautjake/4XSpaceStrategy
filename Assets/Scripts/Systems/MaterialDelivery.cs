@@ -12,8 +12,8 @@ using UnityEngine;
 //   1. HAULING — the materials travel from the nearest STORAGE POINT on the world (the capitol or colony
 //      base, a Storage Depot / Facility, a Logistics Hub, or a grown settlement) to the site. Distance is
 //      the Chebyshev tile distance to the site's nearest cell. Vehicles cover DesignBalance roadHaulSpeed
-//      tiles a day when a road runs within a tile of the site AND of the source (the road network carries
-//      them), otherwise offRoadHaulSpeed.
+//      tiles a day when a road runs within a tile of the site AND of the source and those roads are one
+//      connected network (2026-12-14: RoadConnects), otherwise offRoadHaulSpeed.
 //      Short of Labor the haul is slower (BuildScaling.TimeFactorFor), never stopped.
 //   2. BUILDING — exactly as before (Labor, Industry, roads' build-speed bonus).
 // The job's ETA includes the haul, and the queue reads "materials arriving in ~3 days from the Capitol".
@@ -36,6 +36,48 @@ public static class MaterialDelivery
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++)
                     if (roads.Contains(new Vector2Int(c.x + dx, c.y + dy))) return true;
+        return false;
+    }
+
+    // SAME NETWORK (2026-12-14). `byRoad` used to ask only "is there a road near the source" and "is there a
+    // road near the site" — two unconnected stubs on opposite sides of the world counted as a road haul.
+    // Now the roads touching the source are walked (4-neighbour, the same adjacency CityLogistics uses for
+    // its networks) and the haul is by road only if that walk reaches a road touching the site. CityLogistics'
+    // own walk is private and groups CITIES, not arbitrary sites, so this is a small local copy.
+    static readonly Vector2Int[] RoadDirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
+
+    static bool RoadConnects(List<Vector2Int> from, List<Vector2Int> to, HashSet<Vector2Int> roads)
+    {
+        // Road tiles "near" a footprint: within one tile, diagonals included (as RoadNear).
+        var goal = new HashSet<Vector2Int>();
+        foreach (var c in to)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    var n = new Vector2Int(c.x + dx, c.y + dy);
+                    if (roads.Contains(n)) goal.Add(n);
+                }
+        if (goal.Count == 0) return false;
+
+        var seen = new HashSet<Vector2Int>();
+        var q = new Queue<Vector2Int>();
+        foreach (var c in from)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    var n = new Vector2Int(c.x + dx, c.y + dy);
+                    if (roads.Contains(n) && seen.Add(n)) q.Enqueue(n);
+                }
+        while (q.Count > 0)
+        {
+            var cur = q.Dequeue();
+            if (goal.Contains(cur)) return true;
+            foreach (var d in RoadDirs)
+            {
+                var n = cur + d;
+                if (roads.Contains(n) && seen.Add(n)) q.Enqueue(n);
+            }
+        }
         return false;
     }
 
@@ -67,7 +109,9 @@ public static class MaterialDelivery
         string from = best?.Info?.name;
         if (best != null && bestD > 1)
         {
-            bool byRoad = roads.Count > 0 && RoadNear(b, job.cells, roads) && RoadNear(b, bestCells, roads);
+            // 2026-12-14: the two ends must be on the SAME road network, not merely each near some road.
+            bool byRoad = roads.Count > 0 && RoadNear(b, job.cells, roads) && RoadNear(b, bestCells, roads)
+                          && RoadConnects(bestCells, job.cells, roads);
             float speed = byRoad ? bal.roadHaulSpeed : bal.offRoadHaulSpeed;
             days = Mathf.Min(bal.maxHaulDays, bestD / Mathf.Max(0.1f, speed));
             from = $"{best.Info?.name ?? "storage"}, {bestD} tiles{(byRoad ? " by road" : " overland")}";
