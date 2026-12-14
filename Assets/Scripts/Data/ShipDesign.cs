@@ -521,6 +521,63 @@ public partial class ShipDesign
         Normalize();
     }
 
+    // 2026-12-14 (outline §9, "Construct Recenter" and the arrow-key nudge): move the WHOLE design by
+    // (dx, dy) cells — every tile, every v3 mount anchor and attachment root, and the skin's per-cell
+    // finish / paint maps, so nothing drifts off the tile it was painted on. All or nothing: if any tile,
+    // mount or attachment would leave the canvas, it returns false and changes NOTHING (the designer then
+    // says so instead of clipping the ship). Facings are relative to the bow, so they need no change.
+    // A skin map entry whose cell has no tile (stale paint) is dropped if it would fall off the canvas —
+    // it describes nothing, and refusing on it would leave a design that can never be moved.
+    public bool Shift(int dx, int dy)
+    {
+        if (dx == 0 && dy == 0) return true;
+        if (!CanShift(dx, dy)) return false;
+        foreach (var p in parts) if (p != null) { p.x += dx; p.y += dy; }
+        foreach (var m in mounts) if (m != null) { m.x += dx; m.y += dy; }
+        foreach (var a in attachments) if (a != null) { a.x += dx; a.y += dy; }
+        if (skin != null)
+        {
+            skin.finishMap = ShiftCellMap(skin.finishMap, dx, dy);
+            skin.paintMap = ShiftCellMap(skin.paintMap, dx, dy);
+        }
+        return true;
+    }
+
+    /// Would Shift(dx, dy) keep every tile, mount anchor and attachment root on the canvas? (No change made.)
+    public bool CanShift(int dx, int dy)
+    {
+        foreach (var p in parts) if (p != null && !InCanvas(p.x + dx, p.y + dy)) return false;
+        foreach (var m in mounts) if (m != null && !InCanvas(m.x + dx, m.y + dy)) return false;
+        foreach (var a in attachments) if (a != null && !InCanvas(a.x + dx, a.y + dy)) return false;
+        return true;
+    }
+
+    /// A skin cell map ("x,y,...;x,y,...") moved by (dx, dy). Entries that don't parse are kept as they are;
+    /// an entry that would leave the canvas is dropped (Shift already refused if a TILE would, so only stale
+    /// paint on an empty cell can get here).
+    static string ShiftCellMap(string map, int dx, int dy)
+    {
+        if (string.IsNullOrEmpty(map)) return map;
+        var sb = new StringBuilder();
+        foreach (var item in map.Split(';'))
+        {
+            if (item.Length == 0) continue;
+            string moved = item;
+            int c1 = item.IndexOf(',');
+            int c2 = c1 >= 0 ? item.IndexOf(',', c1 + 1) : -1;
+            if (c1 > 0 && c2 > c1 + 1
+                && int.TryParse(item.Substring(0, c1), out int x) && int.TryParse(item.Substring(c1 + 1, c2 - c1 - 1), out int y))
+            {
+                int nx = x + dx, ny = y + dy;
+                if (!InCanvas(nx, ny)) continue;
+                moved = nx.ToString() + "," + ny.ToString() + item.Substring(c2);
+            }
+            if (sb.Length > 0) sb.Append(';');
+            sb.Append(moved);
+        }
+        return sb.ToString();
+    }
+
     // ---- Systems ----
     static int Key(int x, int y) => x * 1000 + y;
 
@@ -954,6 +1011,48 @@ public partial class ShipDesign
         int a = rng != null ? rng.Next(NameA.Length) : Random.Range(0, NameA.Length);
         int b = rng != null ? rng.Next(NameB.Length) : Random.Range(0, NameB.Length);
         return NameA[a] + " " + NameB[b];
+    }
+
+    // 2026-12-14 (outline §9, flavoured names): a name that sounds like the job. Small first/second-word
+    // pools per kind of ship — scouts and surveyors, carriers, warships, civilian haulers / builders /
+    // colony ships, and the station-like giants (Titans, and any hull whose id says Station / Starbase) —
+    // picked from the hull id and the role id. Anything that matches none of them (a modded hull, an
+    // empty role) falls back to the generic list above, so this never returns an empty name.
+    static readonly string[] ScoutA = { "Far", "Swift", "Wandering", "Quiet", "Keen", "Lone", "Distant", "Silver", "Restless", "Errant" };
+    static readonly string[] ScoutB = { "Pathfinder", "Seeker", "Lantern", "Compass", "Wayfarer", "Kestrel", "Outrider", "Horizon", "Starling", "Scout" };
+    static readonly string[] CarrierA = { "Mother", "Hive", "Broad", "Iron", "Watchful", "Endless", "Gathering", "High", "Storm", "Patient" };
+    static readonly string[] CarrierB = { "Nest", "Roost", "Aerie", "Swarm", "Hangar", "Eyrie", "Flock", "Beacon", "Haven", "Matron" };
+    static readonly string[] WarA = { "Iron", "Crimson", "Grim", "Valiant", "Unbroken", "Vengeful", "Fell", "Ardent", "Savage", "Burning" };
+    static readonly string[] WarB = { "Lance", "Halberd", "Spear", "Talon", "Reaver", "Hammer", "Fang", "Blade", "Warden", "Vanguard" };
+    static readonly string[] CivilA = { "Steady", "Patient", "Broad", "Homeward", "Good", "Honest", "Long", "Hopeful", "Plain", "Faithful" };
+    static readonly string[] CivilB = { "Hauler", "Drover", "Mule", "Harvest", "Pilgrim", "Settler", "Furrow", "Tender", "Barrow", "Hearth" };
+    static readonly string[] StationA = { "Eternal", "Unmoving", "Great", "Silent", "Bright", "Imperial", "Deep", "Ancient", "Iron", "Northern" };
+    static readonly string[] StationB = { "Bastion", "Citadel", "Bulwark", "Keep", "Monolith", "Throne", "Spire", "Anchor", "Fortress", "Crown" };
+
+    /// Station-like hull: the Titan today, and any hull id naming a station or starbase (none ship yet).
+    static bool StationLike(string hull)
+    {
+        if (string.IsNullOrEmpty(hull)) return false;
+        string h = hull.ToLowerInvariant();
+        return h == "titan" || h.Contains("station") || h.Contains("starbase");
+    }
+
+    /// A random name flavoured by the hull id and role id (see the pools above); generic when neither matches.
+    public static string RandomName(string hull, string role, System.Random rng = null)
+    {
+        string h = (hull ?? "").ToLowerInvariant(), r = (role ?? "").ToLowerInvariant();
+        string[] a = null, b = null;
+        if (StationLike(hull)) { a = StationA; b = StationB; }
+        else if (r == "carrier") { a = CarrierA; b = CarrierB; }
+        else if (h == "scout" || h == "science" || r == "scoutraider" || r == "explorer" || r == "surveyor") { a = ScoutA; b = ScoutB; }
+        else if (h == "cargo" || h == "construction" || h.Contains("colony") || r == "freighter" || r == "constructor" || r.Contains("colony"))
+        { a = CivilA; b = CivilB; }
+        else if (h == "fighter" || h == "bomber" || h == "corvette" || h == "missileboat" || h == "gunship"
+                 || h == "destroyer" || h == "cruiser" || h == "battleship" || h == "dreadnought") { a = WarA; b = WarB; }
+        if (a == null) return RandomName(rng);
+        int ia = rng != null ? rng.Next(a.Length) : Random.Range(0, a.Length);
+        int ib = rng != null ? rng.Next(b.Length) : Random.Range(0, b.Length);
+        return a[ia] + " " + b[ib];
     }
 }
 

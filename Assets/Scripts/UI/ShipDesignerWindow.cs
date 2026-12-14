@@ -49,6 +49,14 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     RawImage hullThumb;   // the hull's model class, as a thumbnail in the hull stepper (ShipThumbnails)
     UnityEngine.UI.Button paintButton, moveButton, arcsButton, mirrorButton;
     bool showAllArcs;
+    // FORWARD ARROW (2026-12-14, outline §9): the old fixed "< stern ... bow >" caption is now an arrow
+    // overlay on the canvas pointing at the bow (+x), on by default for ships and toggled by "Fwd". The
+    // choice is remembered in PlayerPrefs (the designer had no prefs before; same try/catch pattern as
+    // MapGridToggle / PerfOverlay, so a locked prefs store never breaks the window).
+    const string ForwardPrefKey = "ShipDesigner.ForwardArrow";
+    bool showForward = true;
+    UnityEngine.UI.Button forwardButton;
+    GameObject forwardArrow;
     // MIRROR (polish 2026-12-09): paint / erase on one side of the ship's long axis and the other side
     // follows. The axis is a ROW SUM (y + mirrorY = mirrorAxis2): even = on a row (that row is its own
     // mirror), odd = between two rows. Fixed when the toggle goes on or a design loads, so it doesn't
@@ -119,6 +127,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     // ---- undo: whole-layout snapshots, which are small ----
     readonly List<string> undo = new List<string>();
     readonly List<string> redo = new List<string>();
+    // 2026-12-14: each step also keeps the skin (JSON; null = none), kept in step with undo / redo. The layout
+    // snapshot leaves the skin out, and Shift moves the skin's finish / paint maps, so without this an Undo of
+    // Recenter or a nudge would put the tiles back but leave the paint where it was moved to.
+    readonly List<string> undoSkin = new List<string>();
+    readonly List<string> redoSkin = new List<string>();
     const int UndoDepth = 60;
 
     const float TopBar = 70f;
@@ -160,7 +173,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         nameField = UIFactory.InputField(row1, "Design name", "", 28);
         Width(nameField.gameObject, 210f);
         nameField.onEndEdit.AddListener(v => { if (working != null) { working.name = v; BuildStats(); } });
-        Btn(row1, "Random", () => { if (working == null) return; working.name = ShipDesign.RandomName(); nameField.text = working.name; BuildStats(); }, 70f);
+        Btn(row1, "Random", () => { if (working == null) return; working.name = ShipDesign.RandomName(working.hull, working.role); nameField.text = working.name; BuildStats(); }, 70f);
         hullLabel = Stepper(row1, () => StepHull(-1), () => StepHull(1), 292f);
         hullThumb = ShipThumbnails.Icon(hullLabel.transform.parent, UnitType.Fighter, ShipThumbnails.PlayerCiv, 28f, null);
         hullThumb.transform.SetSiblingIndex(1);   // between "<" and the hull's name
@@ -180,14 +193,23 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         Btn(row2, "Clear", ClearAll, 56f);
         arcsButton = Btn(row2, "Arcs", () => { showAllArcs = !showAllArcs; RefreshTools(); RefreshGrid(); }, 52f);
         UIFactory.Tooltip(arcsButton.gameObject, "Show every weapon and point-defence firing arc (hover one to see just its own). Mouse wheel over a system turns it.");
+        // 2026-12-14: forward-arrow toggle (see showForward).
+        forwardButton = Btn(row2, "Fwd", ToggleForward, 44f);
+        UIFactory.Tooltip(forwardButton.gameObject, "Show the forward arrow on the canvas: it points at the bow, the way the ship flies.");
         mirrorButton = Btn(row2, "Mirror", ToggleMirror, 60f);
         UIFactory.Tooltip(mirrorButton.gameObject, "Symmetry: paint or erase on one side of the ship's long axis (the gold line) and the other side follows. " +
             "The axis is set through the middle of the ship when you turn this on.");
         var fitButton = Btn(row2, "Fit", FitView, 40f);
         UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
+        // 2026-12-14 (outline §9 "Construct Recenter"): move the whole design to the middle of the canvas, so
+        // a ship built against one edge has room to grow. The arrow keys nudge it one tile at a time.
+        var centreButton = Btn(row2, "Center", Recenter, 56f);
+        UIFactory.Tooltip(centreButton.gameObject, "Move the whole design to the middle of the canvas (Undo puts it back). " +
+            "The arrow keys nudge it one tile at a time.");
         BuildView3DButton(row2);   // Design | View 3D (ShipDesignerWindow.View3D.cs)
         Spacer(row2, 10f);
-        Btn(row2, "New", NewDesign, 56f);
+        // 2026-12-14: the small "New" button that stood here moved to a large "+ New Design" at the top of
+        // the design list (outline §9), which also makes room for Center and Fwd on this row.
         Btn(row2, "Save", SaveDesign, 56f);
         Btn(row2, "Copy", CopyDesign, 56f);
         Btn(row2, "Delete", DeleteDesign, 64f);
@@ -220,6 +242,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         var listBox = Region(content, 0f, 0.21f, 0f, 0.34f, 4f, 0f);
         UIFactory.VerticalLayout(listBox, 2, new RectOffset(2, 2, 2, 2));
         UIFactory.Label(listBox, "DESIGNS FOR THIS HULL", UITheme.SmallSize, UITheme.Accent, 16);
+        // 2026-12-14 (outline §9): a large, obvious "+ New Design" at the head of the list, in place of the
+        // 56-px "New" in the tool row. Same action: a fresh design for the hull on the bench.
+        var newBtn = UIFactory.Button(listBox, "<b>+ New Design</b>", NewDesign, 34);
+        newBtn.GetComponent<Image>().color = UITheme.ButtonActive;
+        UIFactory.Tooltip(newBtn.gameObject, "Start a new design for this hull (with a fitting random name).");
         var listHold = UIFactory.NewUI(listBox, "ListBox");
         UIFactory.AddLayout(listHold, 100).flexibleHeight = 1;
         UIFactory.ScrollView(listHold.transform, out listHolder);
@@ -269,6 +296,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         hoverText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
         problemsText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Warn);
 
+        try { showForward = PlayerPrefs.GetInt(ForwardPrefKey, 1) != 0; } catch { showForward = true; }
         GameMode.OnChanged += OnDevChanged;
         TechManager.OnChanged += OnTechChanged;
         DesignBalance.OnChanged += OnDevChanged;       // sandbox sliders change limits and bonuses live
@@ -323,6 +351,19 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (!UIFactory.IsTypingInField() && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && Input.GetKeyDown(KeyCode.Z))
         {
             if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) Redo(); else Undo();
+        }
+        // FINE NUDGE (2026-12-14, outline §9): the arrow keys move the whole design one tile (ShipDesign.Shift,
+        // one undo step each). Only on the Design side (not View 3D), not mid-stroke, and only while the designer
+        // has focus (KeysFocus: front window, no text field, no pause menu). Ctrl/Alt + arrow is left alone.
+        if (!v3On && stroke == Stroke.None && KeysFocus()
+            && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)
+            && !Input.GetKey(KeyCode.LeftAlt) && !Input.GetKey(KeyCode.RightAlt))
+        {
+            int ndx = 0, ndy = 0;
+            if (Input.GetKeyDown(KeyCode.LeftArrow)) ndx = -1; else if (Input.GetKeyDown(KeyCode.RightArrow)) ndx = 1;
+            if (Input.GetKeyDown(KeyCode.UpArrow)) ndy = -1; else if (Input.GetKeyDown(KeyCode.DownArrow)) ndy = 1;   // +y is down the grid
+            if ((ndx != 0 || ndy != 0) && !ShiftDesign(ndx, ndy))
+                SetStatus("Can't nudge that way: part of the design would leave the canvas.", false);
         }
     }
 
@@ -409,6 +450,103 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         UpdateCursor();
     }
 
+    /// 2026-12-14: may the designer's plain keys (arrow nudge, View 3D's WASD orbit) act this frame? Open, no
+    /// text field focused (the name box, a prompt), no pause menu, and no other WINDOW (UIFactory.Window
+    /// roots carry WindowFit) open in front of it — clicking a window's title bar brings it to the front.
+    bool KeysFocus()
+    {
+        if (!IsOpen || UIFactory.IsTypingInField()) return false;
+        if (EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen) return false;
+        var t = root.transform;
+        var parent = t.parent;
+        if (parent == null) return true;
+        for (int i = t.GetSiblingIndex() + 1; i < parent.childCount; i++)
+        {
+            var c = parent.GetChild(i);
+            if (c.gameObject.activeSelf && c.GetComponent<WindowFit>() != null) return false;
+        }
+        return true;
+    }
+
+    // ---- recenter / nudge (2026-12-14, outline §9) ----
+    /// Move the whole design by (dx, dy) tiles as one undo step. False (and no undo step, no change) when
+    /// any of it would leave the canvas — checked BEFORE PushUndo, which would otherwise clear Redo for nothing.
+    bool ShiftDesign(int dx, int dy)
+    {
+        if (working == null || (dx == 0 && dy == 0)) return false;
+        if (!working.CanShift(dx, dy)) return false;
+        PushUndo();
+        working.Shift(dx, dy);
+        RecomputeAxis();   // the mirror line goes with the ship (and stays hidden if Mirror is off)
+        RefreshEdit();
+        return true;
+    }
+
+    /// Shift the design so the centre of its bounds sits on the canvas's centre, then frame it.
+    void Recenter()
+    {
+        if (working == null || !working.Bounds(out int x0, out int y0, out int x1, out int y1)) { SetStatus("Nothing to recenter yet.", false); return; }
+        int dx = (ShipDesign.CanvasW - 1 - (x0 + x1)) / 2;
+        int dy = (ShipDesign.CanvasH - 1 - (y0 + y1)) / 2;
+        if (dx == 0 && dy == 0) { SetStatus("Already centred.", true); FitView(); return; }
+        if (!ShiftDesign(dx, dy)) { SetStatus("Can't recenter: part of the design would leave the canvas.", false); return; }
+        FitView();
+        SetStatus("Recentred — Undo puts it back.", true);
+    }
+
+    // ---- forward arrow (2026-12-14) ----
+    void ToggleForward()
+    {
+        showForward = !showForward;
+        try { PlayerPrefs.SetInt(ForwardPrefKey, showForward ? 1 : 0); PlayerPrefs.Save(); } catch { }
+        RefreshTools();
+    }
+
+    /// Every hull today is a ship; a future station / starbase hull has no bow, so no arrow.
+    static bool IsShipHull(string hullId)
+    {
+        if (string.IsNullOrEmpty(hullId)) return true;
+        string h = hullId.ToLowerInvariant();
+        return !h.Contains("station") && !h.Contains("starbase");
+    }
+
+    /// The arrow overlay along the top of the canvas viewport: "stern ———> bow", in the old caption's colours.
+    /// Built of plain Images (a shaft and a two-bar head) rather than a glyph the font might not have.
+    GameObject BuildForwardArrow(RectTransform parent)
+    {
+        var go = UIFactory.NewUI(parent, "ForwardArrow");
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1f); rt.pivot = new Vector2(0.5f, 1f);
+        rt.sizeDelta = new Vector2(240f, 22f); rt.anchoredPosition = new Vector2(0f, -2f);
+        var col = new Color(1f, 0.69f, 0.44f, 0.9f);   // #FFB070, the old "bow >"
+        var shaft = UIFactory.Panel(rt, "Shaft", col);
+        shaft.raycastTarget = false;
+        var srt = shaft.rectTransform;
+        srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 0.5f); srt.pivot = new Vector2(0.5f, 0.5f);
+        srt.sizeDelta = new Vector2(120f, 3f); srt.anchoredPosition = Vector2.zero;
+        for (int i = 0; i < 2; i++)
+        {
+            // Each head bar's RIGHT end sits on the shaft's tip; turned ±40° it makes the ">".
+            var bar = UIFactory.Panel(rt, "Head", col);
+            bar.raycastTarget = false;
+            var brt = bar.rectTransform;
+            brt.anchorMin = brt.anchorMax = new Vector2(0.5f, 0.5f); brt.pivot = new Vector2(1f, 0.5f);
+            brt.sizeDelta = new Vector2(14f, 3f); brt.anchoredPosition = new Vector2(61f, 0f);
+            brt.localRotation = Quaternion.Euler(0f, 0f, i == 0 ? 40f : -40f);
+        }
+        var stern = UIFactory.Text(rt, "<size=11><color=#9FB4C8>stern</color></size>", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Right);
+        stern.raycastTarget = false;
+        var trt = stern.rectTransform;
+        trt.anchorMin = new Vector2(0f, 0f); trt.anchorMax = new Vector2(0f, 1f); trt.pivot = new Vector2(0f, 0.5f);
+        trt.sizeDelta = new Vector2(52f, 0f); trt.anchoredPosition = Vector2.zero;
+        var bow = UIFactory.Text(rt, "<size=11><color=#FFB070><b>BOW</b></color></size>", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
+        bow.raycastTarget = false;
+        var bwt = bow.rectTransform;
+        bwt.anchorMin = new Vector2(1f, 0f); bwt.anchorMax = new Vector2(1f, 1f); bwt.pivot = new Vector2(1f, 0.5f);
+        bwt.sizeDelta = new Vector2(52f, 0f); bwt.anchoredPosition = Vector2.zero;
+        return go;
+    }
+
     // ---- mirror ----
     void ToggleMirror()
     {
@@ -449,12 +587,19 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (moveButton != null) moveButton.GetComponent<Image>().color = !paintMode ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (arcsButton != null) arcsButton.GetComponent<Image>().color = showAllArcs ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (mirrorButton != null) mirrorButton.GetComponent<Image>().color = mirror ? UITheme.ButtonActive : UITheme.ButtonBg;
+        bool shipHull = working == null || IsShipHull(working.hull);
+        if (forwardButton != null)
+        {
+            forwardButton.GetComponent<Image>().color = showForward && shipHull ? UITheme.ButtonActive : UITheme.ButtonBg;
+            forwardButton.interactable = shipHull;
+        }
+        if (forwardArrow != null) forwardArrow.SetActive(showForward && shipHull);
         if (hintText != null)
             hintText.text = paintMode
                 ? "PAINT anywhere: the ship is what you paint (one piece, bow right). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases; Ctrl+click picks a tile's component. " +
                   "Weapons, point defence and drives must touch open space directly (armour can't cover a muzzle); reactors, shields, bridges may be buried. " +
                   "Every ship but a fighter or bomber squadron needs a Control Room (Control). " +
-                  "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc). Ctrl+Z / Ctrl+Shift+Z undo / redo."
+                  "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc). Arrow keys nudge the whole design; Center recentres it. Ctrl+Z / Ctrl+Shift+Z undo / redo."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
                   "A weapon's, point defence's or drive's main tile must touch open space. Wheel over a weapon turns its arc; elsewhere it zooms. Middle-drag pans. Right-drag erases.";
     }
@@ -528,8 +673,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         var h = DesignBalance.Hull(hull);
         source = null;
-        working = new ShipDesign { hull = hull, size = h != null ? h.size : 1, name = ShipDesign.RandomName() };
-        working.role = ShipDesignLibrary.DefaultRole(hull);
+        // 2026-12-14: the role first, so the random name can be flavoured by hull AND role.
+        string role = ShipDesignLibrary.DefaultRole(hull);
+        working = new ShipDesign { hull = hull, size = h != null ? h.size : 1, role = role, name = ShipDesign.RandomName(hull, role) };
         nameField.text = working.name;
         ClearHistory();
         needFit = true;
@@ -619,29 +765,40 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     }
 
     // ---- undo / redo ----
-    void ClearHistory() { undo.Clear(); redo.Clear(); }
+    void ClearHistory() { undo.Clear(); redo.Clear(); undoSkin.Clear(); redoSkin.Clear(); }
+
+    string SkinSnap() => working != null && working.skin != null ? working.skin.ToJson() : null;
 
     void PushUndo()
     {
         if (working == null) return;
         wheelGroup = -1;   // any other edit ends a burst of wheel-turning
         undo.Add(working.LayoutSnapshot());
-        if (undo.Count > UndoDepth) undo.RemoveAt(0);
+        undoSkin.Add(SkinSnap());
+        if (undo.Count > UndoDepth) { undo.RemoveAt(0); undoSkin.RemoveAt(0); }
         redo.Clear();
+        redoSkin.Clear();
     }
 
     /// A stroke that changed nothing (every tile refused) leaves no undo step behind.
     void DropUndoIfUnchanged()
     {
-        if (working != null && undo.Count > 0 && undo[undo.Count - 1] == working.LayoutSnapshot()) undo.RemoveAt(undo.Count - 1);
+        if (working != null && undo.Count > 0 && undo[undo.Count - 1] == working.LayoutSnapshot())
+        {
+            undo.RemoveAt(undo.Count - 1);
+            undoSkin.RemoveAt(undoSkin.Count - 1);
+        }
     }
 
     void Undo()
     {
         if (working == null || undo.Count == 0) return;
         redo.Add(working.LayoutSnapshot());
+        redoSkin.Add(SkinSnap());
         Restore(undo[undo.Count - 1]);
+        working.skin = ShipSkin.FromJson(undoSkin[undoSkin.Count - 1]);
         undo.RemoveAt(undo.Count - 1);
+        undoSkin.RemoveAt(undoSkin.Count - 1);
         RefreshAll();
     }
 
@@ -649,8 +806,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         if (working == null || redo.Count == 0) return;
         undo.Add(working.LayoutSnapshot());
+        undoSkin.Add(SkinSnap());
         Restore(redo[redo.Count - 1]);
+        working.skin = ShipSkin.FromJson(redoSkin[redoSkin.Count - 1]);
         redo.RemoveAt(redo.Count - 1);
+        redoSkin.RemoveAt(redoSkin.Count - 1);
         RefreshAll();
     }
 
@@ -897,12 +1057,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         board.sizeDelta = new Vector2(w * cellSize, ht * cellSize);
         board.localScale = new Vector3(zoom, zoom, 1f);
 
-        var caption = UIFactory.Text(gridHolder, "<size=11><color=#9FB4C8>< stern</color></size>                                        <size=11><color=#FFB070>bow  ></color></size>",
-            UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Center);
-        caption.raycastTarget = false;
-        var crt = caption.rectTransform;
-        crt.anchorMin = new Vector2(0, 1); crt.anchorMax = new Vector2(1, 1); crt.pivot = new Vector2(0.5f, 1);
-        crt.sizeDelta = new Vector2(0, 18); crt.anchoredPosition = Vector2.zero;
+        // 2026-12-14: the fixed "< stern ... bow >" caption became the toggleable forward arrow (BuildForwardArrow).
+        forwardArrow = BuildForwardArrow(gridHolder);
 
         for (int y = 0; y < ht; y++)
             for (int x = 0; x < w; x++)
@@ -950,7 +1106,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         mirrorCursor.enabled = false;
         PlaceAxis();
 
-        caption.transform.SetAsLastSibling();
+        forwardArrow.transform.SetAsLastSibling();
+        RefreshTools();   // the arrow's visibility (Fwd toggle, ship hull)
         RefreshGrid();
         UpdateCursor();
     }
