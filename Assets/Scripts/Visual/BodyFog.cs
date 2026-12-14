@@ -33,10 +33,29 @@ public class BodyFog : MonoBehaviour
     const float PollSeconds = 0.25f;
     float nextPoll;
 
+    // ---- STAGGERED, AND NO MORE THAN A COUPLE OF REVEALS A FRAME (2026-12-14) ----------------
+    // Every body used to start at nextPoll = 0, so every fogged world in the galaxy polled in the SAME
+    // frame, four times a second — a periodic lump instead of an even trickle. The first poll is now a
+    // random point inside the first period, which spreads them across it for good (each then steps by
+    // PollSeconds from its own offset).
+    //
+    // And a reveal is not cheap: PlanetAppearance.Apply builds the world's texture and atmosphere. A
+    // fleet arriving in a crowded system revealed every body in it in one frame; a load or a Dev reveal
+    // could do the whole galaxy at once. So at most MaxRevealsPerFrame go through in any one frame
+    // (counted across all instances); the rest stay fogged and try again next frame — a few frames
+    // later, not a quarter-second later, since they already know the answer.
+    const int MaxRevealsPerFrame = 2;
+    static int revealFrame = -1;
+    static int revealsThisFrame;
+
+    /// One section for every instance: the interesting number is what all the fog costs together.
+    static readonly PerfSection PerfUpdate = PerfProbe.Section("BodyFog.Update");
+
     public void Init(CelestialBody b)
     {
         body = b;
         rend = GetComponent<Renderer>();
+        nextPoll = Random.Range(0f, PollSeconds);
         ApplyFog();
     }
 
@@ -77,9 +96,14 @@ public class BodyFog : MonoBehaviour
 
         nextPoll -= Time.unscaledDeltaTime;
         if (nextPoll > 0f) return;
-        nextPoll = PollSeconds;
+        using var perf = PerfUpdate.Measure();
 
-        if (!SystemPresence.Revealed(body)) return;
+        if (!SystemPresence.Revealed(body)) { nextPoll = PollSeconds; return; }
+
+        // Over this frame's reveal budget: leave nextPoll at or below zero so the very next frame asks again.
+        if (revealFrame != Time.frameCount) { revealFrame = Time.frameCount; revealsThisFrame = 0; }
+        if (revealsThisFrame >= MaxRevealsPerFrame) return;
+        revealsThisFrame++;
 
         revealed = true;
         PlanetAppearance.Apply(body, gameObject);   // full reveal (texture + atmosphere)

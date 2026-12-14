@@ -1099,8 +1099,14 @@ public class SimpleAudio : MonoBehaviour
         if (UnitSelection.Selected.Count == 0) lastSelectSig = 0;
     }
 
+    // PERF (2026-12-14): the first time a voice is asked for, ShipVoices.Build synthesises it on the spot,
+    // on the main thread, in the frame the player clicked a ship. Named so that first-click hitch shows
+    // up as itself in the overlay and the slow-frame log rather than as a mystery.
+    static readonly PerfSection PerfVoiceClip = PerfProbe.Section("Audio.VoiceClip");
+
     AudioClip VoiceClip(ShipVoice v, bool order)
     {
+        using var perf = PerfVoiceClip.Measure();
         int i = (int)v;
         if (shipVoiceFull == null || i < 0 || i >= shipVoiceFull.Length) return null;
         if (shipVoiceFull[i] == null)

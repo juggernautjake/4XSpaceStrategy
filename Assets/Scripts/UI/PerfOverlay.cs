@@ -25,7 +25,24 @@ using TMPro;
 //
 // Its own canvas at 4990: above every window (100) so a window cannot bury it, below the tooltips (5000)
 // so it cannot hide one.
+//
+// ---- UNEXPLAINED SLOW FRAMES (2026-12-14) ----------------------------------------------------
+// PerfProbe's spike line only fires when ONE measured call takes 30 ms. A 300 ms hitch made of ten
+// 30 ms-ish pieces, or of something nobody has wrapped in a section yet, said nothing at all. So every
+// frame over SlowFrameMs now logs one line: the frame's length, every section that ran in it with its
+// own total, and how many gen-0 collections happened — "[Perf] slow frame 412 ms: Load.Apply 380.2 ms,
+// Load.Apply.Surfaces 301.7 ms (x40), ..., GC gen0 +2". If the sections add up to far less than the
+// frame, the cost is somewhere unmeasured (or in rendering), which is itself the answer.
+//
+// It runs with the overlay OFF too: the per-frame accumulator in PerfSection is always kept (two adds a
+// call), and this check is a subtraction and a compare per frame. At most one line a second.
+//
+// Runs FIRST in the frame (DefaultExecutionOrder) so that "since the last check" is one whole frame:
+// last frame's Updates, LateUpdates and rendering, then this frame's input and FixedUpdates. The gap is
+// measured on realtimeSinceStartup between two of these checks rather than read from unscaledDeltaTime,
+// so it is exactly the span the sections were collected over.
 // ============================================================================================
+[DefaultExecutionOrder(-10000)]
 public class PerfOverlay : MonoBehaviour
 {
     public static PerfOverlay Instance;
@@ -52,6 +69,15 @@ public class PerfOverlay : MonoBehaviour
     readonly StringBuilder sb = new StringBuilder(512);
     readonly List<PerfSection> ranked = new List<PerfSection>();
     readonly List<KeyValuePair<string, double>> logRows = new List<KeyValuePair<string, double>>();
+
+    // Slow-frame logger (2026-12-14).
+    const float SlowFrameMs = 100f;
+    const int SlowFrameSections = 10;
+    float lastCheckRealtime = -1f;   // < 0: no previous check yet
+    float lastSlowLog = -10f;
+    int lastGen0 = -1;
+    bool lostFocus;
+    readonly StringBuilder slowSb = new StringBuilder(256);
 
     public static void Create()
     {
@@ -109,6 +135,7 @@ public class PerfOverlay : MonoBehaviour
 
     void Update()
     {
+        CheckSlowFrame();
         if (!On) return;
 
         // Unscaled: the frame rate is a fact about the machine, not about the game's speed — a paused
@@ -130,6 +157,35 @@ public class PerfOverlay : MonoBehaviour
             logFrames = 0; logElapsed = 0f; logWorstDt = 0f;
         }
     }
+
+    /// Log the previous frame if it ran over SlowFrameMs, naming what ran in it; then start a new frame.
+    void CheckSlowFrame()
+    {
+        float now = Time.realtimeSinceStartup;
+        int gen0 = System.GC.CollectionCount(0);
+        if (lastCheckRealtime >= 0f && !lostFocus)
+        {
+            float ms = (now - lastCheckRealtime) * 1000f;
+            if (ms > SlowFrameMs && now - lastSlowLog >= 1f)
+            {
+                lastSlowLog = now;
+                slowSb.Clear();
+                slowSb.Append("[Perf] slow frame ").Append(ms.ToString("0")).Append(" ms: ");
+                PerfProbe.AppendFrame(slowSb, SlowFrameSections);
+                slowSb.Append(", GC gen0 +").Append(lastGen0 >= 0 ? gen0 - lastGen0 : 0);
+                Debug.LogWarning(slowSb.ToString());
+            }
+        }
+        // A frame that spanned an alt-tab (or the editor's pause) is long because nobody was drawing,
+        // not because anything was slow: skip the one after focus came back.
+        lostFocus = false;
+        lastCheckRealtime = now;
+        lastGen0 = gen0;
+        PerfProbe.EndFrame();
+    }
+
+    void OnApplicationFocus(bool focused) { lostFocus = true; }   // either way: the gap straddles it
+    void OnApplicationPause(bool paused) { if (paused) lostFocus = true; }
 
     void Refresh()
     {
