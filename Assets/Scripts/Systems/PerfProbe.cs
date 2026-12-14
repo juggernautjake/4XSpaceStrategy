@@ -31,6 +31,7 @@ public sealed class PerfSection
     internal ProfilerMarker marker;
     internal long ticks;      // this overlay window (about a second)
     internal long logTicks;   // this log period (about ten seconds)
+    internal float lastSpikeLog = -10f;   // realtime of the last spike warning (rate limit)
 
     /// Average cost per frame over the last completed window, in milliseconds.
     public double MsPerFrame { get; internal set; }
@@ -53,6 +54,9 @@ public static class PerfProbe
     public static IReadOnlyList<PerfSection> Sections => sections;
 
     static readonly double MsPerTick = 1000.0 / Stopwatch.Frequency;
+
+    /// A single measured call at least this long is logged by name as a spike.
+    public const double SpikeMs = 30.0;
 
     /// The section with this name, made on first ask. Call once, into a static field — not per frame.
     public static PerfSection Section(string name)
@@ -77,9 +81,9 @@ public static class PerfProbe
         {
             section = s;
             s.marker.Begin();
-            // 0 = "not timing". A scope opened before the overlay came on stays untimed, rather than
-            // being charged from the beginning of time.
-            start = Enabled ? Stopwatch.GetTimestamp() : 0L;
+            // Always timed (two timestamps, cheap) so spikes are named with the overlay off; the averages only
+            // accumulate while Enabled. 0 = a default(Scope), never opened.
+            start = Stopwatch.GetTimestamp();   // always: the spike warning works with the overlay off too
         }
 
         public void Dispose()
@@ -88,8 +92,16 @@ public static class PerfProbe
             section.marker.End();
             if (start == 0L) return;
             long d = Stopwatch.GetTimestamp() - start;
-            section.ticks += d;
-            section.logTicks += d;
+            if (Enabled) { section.ticks += d; section.logTicks += d; }
+            // SPIKES (2026-12-13): an average per frame hides a half-second stall once every ten seconds
+            // (the first play-test log showed exactly that). Name any single call over SpikeMs as it
+            // happens, at most once a second per section so a slow frame cannot flood the console.
+            double ms = d * MsPerTick;
+            if (ms >= SpikeMs && UnityEngine.Time.realtimeSinceStartup - section.lastSpikeLog >= 1f)
+            {
+                section.lastSpikeLog = UnityEngine.Time.realtimeSinceStartup;
+                UnityEngine.Debug.LogWarning($"[Perf] spike: {section.Name} took {ms:0} ms in one call");
+            }
         }
     }
 

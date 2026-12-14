@@ -1062,13 +1062,33 @@ public static class SurfaceBuildManager
         int w = b.surface.width, h = b.surface.height;
 
         // Spiral-ish: try the centre first so a colony grows outward from its landing site.
-        int cx = w / 2, cy = h / 2;
-        for (int r = 0; r < Mathf.Max(w, h); r++)
+        int cx = w / 2, cy = h / 2, rMax = Mathf.Max(w, h);
+
+        // THE CITY LIMITS BOUND THE SEARCH (2026-12-13). A search that FAILS used to walk every ring out
+        // to the full map width — ~1.6 million candidates on a big world, each allocating a footprint and
+        // a "why not" string — and rival worlds (RivalFleets.Develop) run up to eight failing searches per
+        // world every 18 days once their limits are full: the recurring half-second stall in the first
+        // play-test's [Perf] log. With a seat on the world, nothing outside its limits can be built, so
+        // spiral from the limits' middle over their bounding box only, and skip — without allocating —
+        // any anchor so far outside that no footprint from it could reach in.
+        bool limited = !GameMode.DevMode && info != null && !CapitalRange.Exempt(t) && CapitalRange.HasSeat(b);
+        RectInt box = default;   // declared outside: `out var` inside && is not definitely assigned below
+        bool boxed = limited && CapitalRange.LimitsBounds(b, out box);
+        if (boxed)
+        {
+            cx = box.x + box.width / 2; cy = box.y + box.height / 2;
+            rMax = Mathf.Max(box.width, box.height) / 2 + 2;
+        }
+        float skipBeyond = DesignBalance.Current.softBand + 6f;   // 6: wider than any fixed footprint
+
+        for (int r = 0; r < rMax; r++)
             for (int dy = -r; dy <= r; dy++)
                 for (int dx = -r; dx <= r; dx++)
                 {
                     if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;   // ring only
                     int x = cx + dx, y = cy + dy;
+                    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+                    if (limited && CapitalRange.Excess(b, x, y) > skipBeyond) continue;
                     bool ok = true;
                     var cells = SurfaceBuildingDatabase.Footprint(t, x, y, 0);
                     foreach (var c in cells)

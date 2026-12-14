@@ -234,31 +234,47 @@ public class CoreSystemsTicker : MonoBehaviour
     {
         using var perf = PerfUpdate.Measure();
         if (GameManager.Instance != null && GameManager.Instance.IsGenerating) { lastDay = -1; return; }
-        FtlVisuals.Ensure();   // hyperlanes, charge rings, jump flashes (2026-12-10)
-        HyperlaneRouteUI.Ensure();   // "?" lane markers + the route-research panel (2026-12-10)
+        using (PEnsure.Measure()) FtlVisuals.Ensure();   // hyperlanes, charge rings, jump flashes (2026-12-10)
+        using (PEnsure.Measure()) HyperlaneRouteUI.Ensure();   // "?" lane markers + the route-research panel (2026-12-10)
         double now = GameCalendar.TotalDays;
         if (lastDay < 0 || now < lastDay) { lastDay = now; return; }
         float dt = Mathf.Min((float)(now - lastDay), MaxStepDays);
         lastDay = now;
 
+        // Each step timed on its own (2026-12-13): the first play-test log put a ~0.5 s stall somewhere in
+        // this method every ten seconds or so. PerfProbe names any call over 30 ms. (Diagnosed as RivalFleets.Develop's failing whole-map FindSpot searches — fixed there and in FindSpot — but every step is timed so a different culprit would show up by name.)
         // Reveals are cheap lambdas, but there are a dozen of them: four times a second is plenty.
         revealIn -= Time.unscaledDeltaTime;
-        if (revealIn <= 0f) { revealIn = 0.25f; TechManager.CheckReveals(); }
+        if (revealIn <= 0f) { revealIn = 0.25f; using (PReveals.Measure()) TechManager.CheckReveals(); }
         // Secret-tech discovery: polled clues every two real seconds (also while paused), rival study by days.
-        TechDiscovery.Tick(dt);
+        using (PDiscovery.Measure()) TechDiscovery.Tick(dt);
 
         if (dt <= 0f) return;
-        PlanetHealth.Tick(dt);
-        Bombardment.Tick(dt);
-        DebrisManager.Tick(dt);
-        FactionResearch.Tick(dt);
-        RivalFleets.Tick(dt);
-        TradeRoutes.Tick(dt);
-        Hyperlanes.Tick(dt);
-        AnomalyResurvey.Tick(dt);
-        ShipRepair.Tick(dt);
-        FogOwnerRings.Tick();
+        using (PHealth.Measure()) PlanetHealth.Tick(dt);
+        using (PBombard.Measure()) Bombardment.Tick(dt);
+        using (PDebris.Measure()) DebrisManager.Tick(dt);
+        using (PResearch.Measure()) FactionResearch.Tick(dt);
+        using (PRivalFleets.Measure()) RivalFleets.Tick(dt);
+        using (PTrade.Measure()) TradeRoutes.Tick(dt);
+        using (PLanes.Measure()) Hyperlanes.Tick(dt);
+        using (PResurvey.Measure()) AnomalyResurvey.Tick(dt);
+        using (PRepair.Measure()) ShipRepair.Tick(dt);
+        using (PFogRings.Measure()) FogOwnerRings.Tick();
     }
+
+    static readonly PerfSection PEnsure = PerfProbe.Section("Core.Ensure");
+    static readonly PerfSection PReveals = PerfProbe.Section("Core.TechReveals");
+    static readonly PerfSection PDiscovery = PerfProbe.Section("Core.TechDiscovery");
+    static readonly PerfSection PHealth = PerfProbe.Section("Core.PlanetHealth");
+    static readonly PerfSection PBombard = PerfProbe.Section("Core.Bombardment");
+    static readonly PerfSection PDebris = PerfProbe.Section("Core.Debris");
+    static readonly PerfSection PResearch = PerfProbe.Section("Core.FactionResearch");
+    static readonly PerfSection PRivalFleets = PerfProbe.Section("Core.RivalFleets");
+    static readonly PerfSection PTrade = PerfProbe.Section("Core.TradeRoutes");
+    static readonly PerfSection PLanes = PerfProbe.Section("Core.Hyperlanes");
+    static readonly PerfSection PResurvey = PerfProbe.Section("Core.AnomalyResurvey");
+    static readonly PerfSection PRepair = PerfProbe.Section("Core.ShipRepair");
+    static readonly PerfSection PFogRings = PerfProbe.Section("Core.FogOwnerRings");
 }
 
 // ============================================================================================

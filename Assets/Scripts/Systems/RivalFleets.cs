@@ -27,7 +27,7 @@ public static class RivalFleets
     static readonly Dictionary<int, float> clock = new Dictionary<int, float>();
     static readonly HashSet<int> warned = new HashSet<int>();
 
-    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); }
+    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); fullAt.Clear(); }
 
     public static int Target(int worlds) => Mathf.Clamp(2 + worlds, 2, MaxPerFaction);
 
@@ -45,6 +45,8 @@ public static class RivalFleets
     // ============================================================================================
     const float DevelopDays = 18f;
     static readonly Dictionary<CelestialBody, float> devClock = new Dictionary<CelestialBody, float>();
+    // Worlds where the last development pass found room for nothing, and their building count then.
+    static readonly Dictionary<CelestialBody, long> fullAt = new Dictionary<CelestialBody, long>();
     static readonly SurfaceBuildingType[] DevOrder =
     {
         SurfaceBuildingType.Farm, SurfaceBuildingType.CombustionPlant, SurfaceBuildingType.Mine,
@@ -77,7 +79,13 @@ public static class RivalFleets
             int cap = Mathf.Min(14, 3 + b.population / 15);
             if (built.Count >= cap) continue;
             // The capitol isn't in DevOrder: count from the first building after it, so the farm comes first.
+            // A world whose limits are full fails every search below, every cycle. Once a pass places
+            // nothing, wait until its building count changes (a structure lost or replaced by another count)
+            // or its city limits change before searching again (2026-12-13: these failing searches were the play-test's stall).
+            long fullKey = built.Count * 1000003L ^ CapitalRange.LimitsSignature(b);   // limits grow with research too
+            if (fullAt.TryGetValue(b, out long was) && was == fullKey) continue;
             int start = Mathf.Max(0, built.Count - 1) % DevOrder.Length;
+            bool placed = false;
             for (int k = 0; k < DevOrder.Length; k++)
             {
                 var type = DevOrder[(start + k) % DevOrder.Length];
@@ -86,8 +94,10 @@ public static class RivalFleets
                 if (info != null && info.index != SurfaceIndexKind.None
                     && SurfaceIndex.Best(b, info.index) < SurfaceIndex.Floor(info.index)) continue;
                 if (SurfaceBuildManager.FindSpot(b, type, out int x, out int y)
-                    && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) break;
+                    && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) { placed = true; break; }
             }
+            if (placed) fullAt.Remove(b);
+            else fullAt[b] = fullKey;
         }
     }
 

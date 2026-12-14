@@ -535,6 +535,30 @@ public static class CapitalRange
     /// Tiles past the nearest circle at this cell's centre (<= 0 = inside), float.MaxValue with none.
     public static float Excess(CelestialBody b, int x, int y) => SignedDistance(b, x + 0.5f, y + 0.5f);
 
+    /// The cell rectangle that holds every circle of the city limits (plus the soft band and a margin),
+    /// for searches that would otherwise scan the whole map (SurfaceBuildManager.FindSpot). False when
+    /// there is no seat, or the limits cross the map's east-west seam — search everything then.
+    public static bool LimitsBounds(CelestialBody b, out RectInt box)
+    {
+        box = default;
+        if (b?.surface == null) return false;
+        var s = Anchors(b);
+        if (!s.seat || s.list.Count == 0) return false;
+        float pad = DesignBalance.Current.softBand + 1f;
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        foreach (var a in s.list)
+        {
+            x0 = Mathf.Min(x0, a.cx - a.radius - pad); x1 = Mathf.Max(x1, a.cx + a.radius + pad);
+            y0 = Mathf.Min(y0, a.cy - a.radius - pad); y1 = Mathf.Max(y1, a.cy + a.radius + pad);
+        }
+        int ix0 = Mathf.FloorToInt(x0), ix1 = Mathf.CeilToInt(x1);
+        if (ix0 < 0 || ix1 >= b.surface.width) return false;   // wraps the seam
+        int iy0 = Mathf.Max(0, Mathf.FloorToInt(y0)), iy1 = Mathf.Min(b.surface.height - 1, Mathf.CeilToInt(y1));
+        if (iy1 < iy0) return false;
+        box = new RectInt(ix0, iy0, ix1 - ix0 + 1, iy1 - iy0 + 1);
+        return true;
+    }
+
     public static RangeZone ZoneAt(CelestialBody b, int x, int y)
     {
         if (b == null || GameMode.DevMode || !HasSeat(b)) return RangeZone.Unrestricted;
