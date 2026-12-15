@@ -170,7 +170,7 @@ public static class Industry
         if (need <= 0f) { fed[b] = 1f; return; }
         float have = Mathf.Max(0f, PlayerEconomy.Get(ResourceType.Metal));
         float take = Mathf.Min(need, have);
-        if (take > 0f) PlayerEconomy.Add(ResourceType.Metal, -take);
+        if (take > 0f) PlayerEconomy.Add(ResourceType.Metal, -take, b);   // 2026-12-14: this world's cities first
         fed[b] = Mathf.Clamp01(take / need);
     }
 

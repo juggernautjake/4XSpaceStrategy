@@ -24,6 +24,10 @@ using UnityEngine.UI;
 //   round the site with amber beacons and sparks while the job runs, a lifter hovering over it lowering
 //   a truss on a cable; when the job finishes or is cancelled, the convoy drives home. Per-tile
 //   construction drawing is ConstructionFx's / BuildingAnimator's; this only brings the crew.
+//   REAL FREIGHT (2026-12-14, CityFreight): every shipment between this world's cities gets a hauler that
+//   sits on the shipment's REAL route at its REAL progress (loading at the source, then driving; it fades
+//   out when the cargo is delivered). Hover: "Freight: 120 metal, 40 energy · Town → Fusion Reactor, by
+//   road, 2 days left". Up to 2 x MaxConvoys at once; everything else stays cosmetic.
 //   Night: lights come up where the world's night side is (a terminator from the spin and the calendar;
 //   tidally locked worlds have a fixed night side; a day shorter than 2.5 days reads as constant dusk,
 //   because a terminator sweeping the map every second would only strobe).
@@ -179,6 +183,8 @@ public class SurfaceTraffic : MonoBehaviour
         public float puffT, trailT, blink;
         public float side;                // keep-right offset on a road, eased in and out
         public int legs;                  // legs flown (a round trip is two)
+        public CityFreight.Shipment ship; // 2026-12-14: a real shipment this hauler stands for (StepShip)
+        public bool shipDone;             // its shipment has arrived: fading out
     }
 
     sealed class Convoy
@@ -275,7 +281,7 @@ public class SurfaceTraffic : MonoBehaviour
         float tdt = Mathf.Min(0.05f, Time.unscaledDeltaTime) * Mathf.Sqrt(ts);
         clock += tdt;
 
-        if (now >= nextConvoySync) { nextConvoySync = now + 0.25f; SyncConvoys(); }
+        if (now >= nextConvoySync) { nextConvoySync = now + 0.25f; SyncConvoys(); SyncShipments(); }
         if (tdt > 0f)
         {
             Spawn(tdt);
@@ -365,6 +371,7 @@ public class SurfaceTraffic : MonoBehaviour
                 v.alive = true; v.convoy = null; v.lane = null; v.legs = 0; v.back = false; v.fade = 0f; v.bank = 0f;
                 v.puffT = Rand() * 0.1f; v.trailT = Rand() * 0.1f; v.blink = Rand() * 10f; v.drift = Vector2.zero;
                 v.small = false; v.orbitOut = false; v.alt = 0f; v.seg = 0; v.timer = 0f; v.side = 0f; v.label = null;
+                v.ship = null; v.shipDone = false;
                 alive++;
                 return v;
             }
@@ -518,6 +525,7 @@ public class SurfaceTraffic : MonoBehaviour
     void Step(Veh v, float dt, float timeScale)
     {
         v.timer += dt; v.blink += dt;
+        if (v.ship != null) { StepShip(v, dt); return; }   // 2026-12-14: real freight
         if (v.convoy != null) { StepConvoy(v, dt, timeScale); return; }
         switch (v.phase)
         {
@@ -665,11 +673,91 @@ public class SurfaceTraffic : MonoBehaviour
             var job = jobs[j];
             if (job == null || job.cells == null || job.cells.Count == 0) continue;
             // Roads are paved by ConstructionFx's own paver, one job per cell — no convoy for each.
-            if (job.type == SurfaceBuildingType.Road) continue;
+            if (CityFreight.IsRoad(job.type)) continue;
             bool known = false;
             for (int i = 0; i < convoys.Count; i++) if (convoys[i].job == job) { known = true; break; }
             if (!known) { NewConvoy(job); crews++; }
         }
+    }
+
+    // ---- REAL FREIGHT (2026-12-14, CityFreight) ---------------------------------------------------------
+    // One hauler per shipment on this world (in CityFreight order, at most 2 x MaxConvoys). Its path buffer
+    // holds the shipment's own route (thinned to MaxPts) so the hover draws where it is really going; its
+    // position is the shipment's, eased, because the game clock moves shipments once a colony step.
+
+    void SyncShipments()
+    {
+        if (plan == null || cur == null) return;
+        var list = CityFreight.All;
+        int have = 0;
+        for (int i = 0; i < MaxV; i++)
+        {
+            var v = veh[i];
+            if (!v.alive || v.ship == null) continue;
+            bool live = false;
+            for (int j = 0; j < list.Count; j++) if (list[j] == v.ship) { live = true; break; }
+            if (!live) v.shipDone = true;
+            else if (!v.shipDone) have++;
+        }
+        int budget = SurfaceTrafficSettings.MaxConvoys * 2;
+        for (int j = 0; j < list.Count && have < budget; j++)
+        {
+            var s = list[j];
+            if (s.body != cur) continue;
+            bool known = false;
+            for (int i = 0; i < MaxV; i++) if (veh[i].alive && veh[i].ship == s) { known = true; break; }
+            if (known) continue;
+            if (!NewShipVehicle(s)) break;
+            have++;
+        }
+    }
+
+    bool NewShipVehicle(CityFreight.Shipment s)
+    {
+        if (alive >= Mathf.Min(MaxV, SurfaceTrafficSettings.MaxVehicles)) return false;
+        var v = Alloc();
+        if (v == null) return false;
+        freightAlive++;   // Free() counts every craft without a convoy as freight
+        v.ship = s; v.kind = TripKind.Goods; v.craft = TrafficCraft.Hauler; v.label = null;
+        v.cargo = new Color(0.86f, 0.62f, 0.32f); v.loaded = true; v.roundTrip = false;
+        v.ground = true; v.onRoad = s.roadShare >= 0.5f;
+        v.skims = SurfaceTrafficRoutes.Skims(race, v.craft);
+        v.cruise = SurfaceTrafficRoutes.CruiseAlt(race, v.craft); v.alt = v.cruise;
+        v.size = Size(TrafficCraft.Hauler) * 1.1f;
+        int b0 = v.id * MaxPts, n = s.path.Count;
+        if (n == 0) { vpath[b0] = new Vector2(s.to.x + 0.5f, s.to.y + 0.5f); v.count = 1; }
+        else if (n <= MaxPts) { for (int i = 0; i < n; i++) vpath[b0 + i] = s.path[i]; v.count = n; }
+        else
+        {
+            for (int i = 0; i < MaxPts; i++) vpath[b0 + i] = s.path[Mathf.RoundToInt(i * (n - 1) / (float)(MaxPts - 1))];
+            v.count = MaxPts;
+        }
+        Measure(v);
+        v.pos = s.Position(out float hd); v.heading = hd;
+        v.s = s.DistanceFraction() * v.len;
+        v.fade = 0f;
+        Enter(v, Phase.Cruise, 0f);
+        return true;
+    }
+
+    void StepShip(Veh v, float dt)
+    {
+        if (v.shipDone)
+        {
+            v.fade -= dt * 2f;
+            if (v.fade <= 0f) Free(v);
+            return;
+        }
+        var s = v.ship;
+        v.fade = Mathf.Min(1f, v.fade + dt * 2.5f);
+        var p = s.Position(out float hd);
+        var was = v.pos;
+        v.pos = Vector2.Lerp(v.pos, p, 1f - Mathf.Exp(-dt * 6f));
+        if (!s.Loading && (v.pos - was).sqrMagnitude > 1e-7f) Turn(v, hd, dt, 7f);
+        v.s = s.DistanceFraction() * v.len;
+        v.alt = v.cruise + (v.skims ? Mathf.Sin(v.blink * 6f) * 0.02f : 0f);
+        v.side = v.onRoad ? Mathf.MoveTowards(v.side, 0.13f, dt * 0.5f) : Mathf.MoveTowards(v.side, 0f, dt * 0.5f);
+        if (!s.Loading) Trail(v, dt);
     }
 
     void NewConvoy(SurfaceBuildJob job)
@@ -1150,6 +1238,16 @@ public class SurfaceTraffic : MonoBehaviour
     string Describe(Veh v)
     {
         sb.Length = 0;
+        if (v.ship != null)
+        {
+            var s = v.ship;
+            sb.Append("Freight: ").Append(s.CargoWords()).Append(" · ").Append(s.fromName).Append(" → ").Append(s.toName);
+            if (v.shipDone) { sb.Append(" (delivered)"); return sb.ToString(); }
+            sb.Append(s.roadShare >= 0.5f ? ", by road" : ", overland");
+            if (s.Loading) sb.Append(" (loading)");
+            sb.Append(", ").Append(GameCalendar.Days(s.DaysLeft)).Append(" left");
+            return sb.ToString();
+        }
         if (v.convoy != null)
         {
             var c = v.convoy; var job = c.job;

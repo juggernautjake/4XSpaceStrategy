@@ -63,6 +63,11 @@ public class SurfaceBuildJob
     /// Where the materials come from, for the readout ("from the Capitol, 9 tiles, by road").
     public string deliveryFrom;
     public bool Delivered => deliveryLeft == 0f;
+    /// 2026-12-14 (CityFreight): the local haul's own countdown (deliveryLeft is the larger of this and the
+    /// days until the job's last shipment from another city arrives), and the share of what was paid that
+    /// came from OTHER WORLDS (an import, MaterialDelivery). -1 = not yet worked out.
+    public float localLeft = -1f;
+    public float importShare;
 
     public int Tiles => cells != null ? cells.Count : 0;
 
@@ -234,7 +239,10 @@ public static class SurfaceBuildQueue
         // exactly as it discounts a placed one.
         int cm = Mathf.RoundToInt(ColonyManager.DiscCost(info.costMetal) * mult);
         int ce = Mathf.RoundToInt(ColonyManager.DiscCost(info.costEnergy) * mult);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, SpeciesCosts.KindForTiles(tiles)))
+        // 2026-12-14 (CityFreight): paid AT THE SITE — its own city first, then this world's other cities
+        // (which ship their part over), then other worlds (an import). `draws` is the receipt.
+        var draws = new List<CityStock.Draw>();
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(cm, ce, SpeciesCosts.KindForTiles(tiles), b, cells[0], draws))
         {
             why = $"not enough resources — {SpeciesCosts.Words(cm, ce, SpeciesCosts.KindForTiles(tiles))} for {tiles} tiles";
             return null;
@@ -255,6 +263,7 @@ public static class SurfaceBuildQueue
         };
 
         For(b).Add(job);
+        if (!GameMode.DevMode) CityFreight.Dispatch(b, job, draws);   // 2026-12-14: other cities ship their part
         OnChanged?.Invoke();
         if (GameMode.DevMode) FinishNow(b);   // Dev Mode builds instantly — see FinishNow
         return job;
@@ -286,7 +295,8 @@ public static class SurfaceBuildQueue
 
         int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
         var fixedKind = SpeciesCosts.KindForTiles(info.Cells);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, fixedKind))
+        var draws = new List<CityStock.Draw>();   // 2026-12-14: located spend, see Enqueue
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(cm, ce, fixedKind, b, new Vector2Int(x, y), draws))
         {
             why = SurfaceBuildManager.ShortfallText(cm, ce, fixedKind) ?? $"not enough resources — {SpeciesCosts.Words(cm, ce, fixedKind)}";
             return null;
@@ -306,6 +316,7 @@ public static class SurfaceBuildQueue
         };
 
         For(b).Add(job);
+        if (!GameMode.DevMode) CityFreight.Dispatch(b, job, draws);   // 2026-12-14: other cities ship their part
         OnChanged?.Invoke();
         if (GameMode.DevMode) FinishNow(b);   // Dev Mode builds instantly — see FinishNow
         return job;
@@ -366,7 +377,8 @@ public static class SurfaceBuildQueue
     {
         var list = For(b);
         if (list == null || job == null || !list.Remove(job)) return;
-        PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
+        // 2026-12-14: trucks already on the road unload at the site's city; the rest is refunded there.
+        CityFreight.RefundJob(b, job);
         SurfaceLabor.Invalidate();
         OnChanged?.Invoke();
     }
@@ -498,7 +510,7 @@ public static class SurfaceBuildQueue
                 NotificationManager.Instance?.Push($"{name} complete", $"Built on {b.name}.", null, NotifKind.Info);
                 return;
             }
-            PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
+            CityFreight.RefundJob(b, job);   // 2026-12-14: into the site's city
             NotificationManager.Instance?.Push($"{name} could not be completed",
                 $"The site on {b.name} is no longer buildable. Materials refunded.", null, NotifKind.Danger);
             return;
@@ -525,7 +537,7 @@ public static class SurfaceBuildQueue
         // possible combination, because they would never learn it had happened.
         //
         // Refunded rather than re-queued: if the ground is permanently gone, re-queueing loops forever.
-        PlayerEconomy.Refund(job.metalPaid, job.energyPaid, job.Kind);
+        CityFreight.RefundJob(b, job);   // 2026-12-14: into the site's city
         NotificationManager.Instance?.Push($"{name} could not be completed",
             $"The site on {b.name} is no longer buildable. Materials refunded.", null, NotifKind.Danger);
     }
@@ -559,6 +571,7 @@ public static class SurfaceBuildQueue
         foreach (var job in due)
         {
             if (!list.Remove(job)) continue;   // a completion before it may have changed the queue
+            CityFreight.ConsumeJob(job);       // 2026-12-14: its trucks' cargo is used here, not unloaded later
             job.elapsed = job.duration;
             Complete(b, job);
         }

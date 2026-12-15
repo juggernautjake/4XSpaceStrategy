@@ -123,9 +123,10 @@ public class TerraformManager : MonoBehaviour
         int m = TerraformProjects.MetalCost(p, b), e = TerraformProjects.EnergyCost(p, b), w = TerraformProjects.WaterCost(p, b);
         if (!GameMode.DevMode)
         {
-            PlayerEconomy.Add(ResourceType.Metal, -m);
-            PlayerEconomy.Add(ResourceType.Energy, -e);
-            if (w > 0) PlayerEconomy.Add(ResourceType.Water, -w);
+            // 2026-12-14: drawn from this world's cities first (CityStock.DrawOrder).
+            PlayerEconomy.Add(ResourceType.Metal, -m, b);
+            PlayerEconomy.Add(ResourceType.Energy, -e, b);
+            if (w > 0) PlayerEconomy.Add(ResourceType.Water, -w, b);
         }
 
         var job = new TerraformJob
@@ -201,9 +202,9 @@ public class TerraformManager : MonoBehaviour
     public void Cancel(TerraformJob j)
     {
         if (j == null || !jobs.Remove(j)) return;
-        if (j.metalPaid > 0) PlayerEconomy.Add(ResourceType.Metal, j.metalPaid);
-        if (j.energyPaid > 0) PlayerEconomy.Add(ResourceType.Energy, j.energyPaid);
-        if (j.waterPaid > 0) PlayerEconomy.Add(ResourceType.Water, j.waterPaid);
+        if (j.metalPaid > 0) PlayerEconomy.Add(ResourceType.Metal, j.metalPaid, j.body);
+        if (j.energyPaid > 0) PlayerEconomy.Add(ResourceType.Energy, j.energyPaid, j.body);
+        if (j.waterPaid > 0) PlayerEconomy.Add(ResourceType.Water, j.waterPaid, j.body);
 
         // Abandoning a remodel drops the transition: the world keeps its original type and the half-formed
         // new world melts back off the map on the next regen.
@@ -449,7 +450,7 @@ public class TerraformManager : MonoBehaviour
                     float had = b.resources.Get(ResourceType.Water);
                     float recovered = had * 0.45f;
                     b.resources.Add(ResourceType.Water, -had * 0.9f);
-                    PlayerEconomy.Add(ResourceType.Water, recovered);
+                    PlayerEconomy.Add(ResourceType.Water, recovered, b);
                 }
                 if (b.type == CelestialBodyType.OceanPlanet) Reshape(b, CelestialBodyType.RockyPlanet);
                 else RescoreType(b);

@@ -67,6 +67,11 @@ public static class GameStateSerializer
         game.ecoWater = PlayerEconomy.Get(ResourceType.Water);
         game.ecoFood = PlayerEconomy.Get(ResourceType.Food);
         game.foodStockVersion = 1;
+        // Per-city stock and the freight on the roads (2026-12-14, CityStock / CityFreight). The eco* sums
+        // above stay for the load menu and older builds; a stockVersion-1 load restores these instead.
+        game.stockVersion = 1;
+        game.cityStocks = CityStock.Export();
+        game.shipments = CityFreight.Export();
         game.waterUpkeepVersion = WaterSupply.SaveVersion;
         game.units = UnitManager.Instance != null ? UnitManager.Instance.ExportUnitDTOs() : new List<UnitDTO>();
         game.buildQueue = UnitManager.Instance != null ? UnitManager.Instance.ExportBuildQueue() : new List<BuildOrderDTO>();
@@ -509,11 +514,20 @@ public static class GameStateSerializer
             if (home == null && homeSys.bodies.Count > 0) home = homeSys.bodies[0];
         }
 
-        if (game.ecoMetal <= 0f && game.ecoEnergy <= 0f && game.ecoWater <= 0f)
+        // (A stockVersion-1 save records its economy even when it is empty, so only an older one is seeded.)
+        if (game.stockVersion < 1 && game.ecoMetal <= 0f && game.ecoEnergy <= 0f && game.ecoWater <= 0f)
             PlayerEconomy.NewGame(home, SpeciesManager.Current);   // older save without economy: seed a start
         else
         {
             PlayerEconomy.Import(game.ecoMetal, game.ecoEnergy, game.ecoWater, game.ecoFood);
+            // 2026-12-14: a save with per-city ledgers restores them (and its trucks); an older one keeps the
+            // single pool just imported into the reserve, which CityStock.Maintain splits across the cities by
+            // storage, the capital taking the remainder.
+            if (game.stockVersion >= 1 && game.cityStocks != null)
+            {
+                PlayerEconomy.ImportCities(game.cityStocks, byId);
+                CityFreight.Import(game.shipments, byId);
+            }
             // A save from before the Food stockpile: a race that builds with food now (the Sylvans) is given
             // its opening food so it is not stalled on load (SpeciesEconomy / SpeciesCosts).
             if (game.foodStockVersion < 1 && SpeciesCosts.PlayerUsesFood && game.ecoFood <= 0f)

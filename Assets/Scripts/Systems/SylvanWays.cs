@@ -70,6 +70,7 @@ public static class SylvanWays
         p.growthBonus[SurfaceBuildingType.Town] = bal.sylvanSeedlingGrowth;
         p.foodOf[SurfaceBuildingType.Town] = bal.sylvanSeedlingFood;
         p.noFood.Add(SurfaceBuildingType.Road);
+        p.noFood.Add(SurfaceBuildingType.Interstate);
 
         // ---- Names ----
         void N(SurfaceBuildingType t, string n) => p.names[t] = n;
@@ -112,6 +113,7 @@ public static class SylvanWays
         N(SurfaceBuildingType.Capacitor, "Sap Cell");
         N(SurfaceBuildingType.PowerDistribution, "Root Switchyard");
         N(SurfaceBuildingType.Road, "Root Path");
+        N(SurfaceBuildingType.Interstate, "Root Highway");   // 2026-12-14
         N(SurfaceBuildingType.LogisticsHub, "Waygrove");
         N(SurfaceBuildingType.PlanetaryAdministration, "Council Grove");
 
@@ -128,6 +130,7 @@ public static class SylvanWays
         p.blurbs[SurfaceBuildingType.Mine] = p.blurbs[SurfaceBuildingType.DeepCoreMine] =
             "SYLVAN — roots draw ore slowly: a Sylvan mine digs less than other races'. ";
         p.noBlurb.Add(SurfaceBuildingType.Road);
+        p.noBlurb.Add(SurfaceBuildingType.Interstate);
         p.noBlurb.Add(SurfaceBuildingType.SunGrove);     // already Sylvan, and say so themselves
         p.noBlurb.Add(SurfaceBuildingType.MotherTree);
         return p;

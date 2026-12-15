@@ -119,13 +119,13 @@ public static class WorldEconomy
         return t;
     }
 
-    /// This world's part of the empire's (pooled) stockpile of `r`, and what it can hold. Stock lives in
-    /// cities (CityLogistics): each world holds the share of the stock its storage is of the empire's,
-    /// so the worlds' shares add up to the HUD's empire figure.
+    /// This world's stock of `r`, and what it can hold. 2026-12-14: stock really lives in cities now
+    /// (CityStock), so this is the sum of this world's cities' own ledgers — the worlds still add up to the
+    /// HUD's empire figure (plus the reserve, which only holds anything before a capitol stands).
     public static void Stored(CelestialBody b, ResourceType r, out float held, out float capacity)
     {
         capacity = b != null ? CityLogistics.WorldStorage(b) : 0f;
-        held = PlayerEconomy.Get(r) * CityLogistics.StockShare(capacity);
+        held = CityStock.WorldTotal(b, r);
     }
 
     /// "+1.2" / "-0.4" / "0", coloured green, red or grey.

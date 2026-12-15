@@ -78,6 +78,8 @@ public class Tech
     public float sensorRange;    // +fractional sensor range
     public int sensorTier;       // sensors level this reaches (re-surveys need DesignBalance.resurveySensorTier)
     public int fleetLogistics;   // +1 Fleet Logistics level: support capacity and designer interior space
+    public int freightSpeed;     // 2026-12-14: +1 Freight Logistics level (CityFreight speed, DesignBalance.freightSpeedPerTech)
+    public int freightCapacity;  // 2026-12-14: +1 Containerised Freight level (CityFreight loading, freightCapacityPerTech)
 
     // ---- Tech tree v2 (2026-12-10, docs/tech-tree-v2.md, phase A1) --------------------------------
     // Every field defaults to "nothing special", so a node that names none of them behaves exactly as before.
@@ -166,6 +168,11 @@ public static class TechEffects
     public static float SensorRangeMult => 1f + SensorTechs * DesignBalance.Current.sensorRangePerTech;
     public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
     public static int FleetLogisticsLevel = 0;
+    // 2026-12-14 freight (CityFreight): counted transport techs, x DesignBalance per-tech values when read.
+    public static int FreightSpeedTechs = 0;      // Freight Logistics
+    public static int FreightCapacityTechs = 0;   // Containerised Freight
+    public static float FreightSpeedMult => 1f + FreightSpeedTechs * DesignBalance.Current.freightSpeedPerTech;
+    public static float FreightCapacityMult => 1f + FreightCapacityTechs * DesignBalance.Current.freightCapacityPerTech;
 
     // ---- Tech tree v2 hooks (2026-12-10, phase A1; READ since A3, one place each): PopGrowthMult ->
     // Population.BirthRate; WaterNeedCut -> WaterSupply.Demand; SatisfactionBonus -> Satisfaction.Breakdown;
@@ -225,6 +232,7 @@ public static class TechEffects
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
         CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
+        FreightSpeedTechs = 0; FreightCapacityTechs = 0;
         PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f; FtlChargeCut = 0f; QuakeDamageCut = 0f;
         RuinSchematicChance = 0f;
         // Sized once (enum lengths never shrink: both enums are append-only), then refilled in place.
@@ -1742,6 +1750,7 @@ public static class TechManager
         float rr = 0f, bc = 0f, bt = 0f, tc = 0f, ts = 0f, rm = 0f, oy = 0f, ss = 0f;
         int sp = 0, rc = 0;
         int cr = 0, st = 0, fl = 0; float sh = 0f, sr = 0f;
+        int frs = 0, frc = 0;   // 2026-12-14 freight techs
         float ftlBest = 0f;
         float pg = 0f, wc = 0f, sat = 0f, fcc = 0f, qdc = 0f, rsc = 0f;
         foreach (var id in researched)
@@ -1765,6 +1774,7 @@ public static class TechManager
             if (t.shareBonus > 0f) sh += 1f;
             if (t.sensorRange > 0f) sr += 1f;
             fl += t.fleetLogistics;
+            frs += t.freightSpeed; frc += t.freightCapacity;
             if (t.sensorTier > st) st = t.sensorTier;
         }
         rm += ftlBest;
@@ -1794,6 +1804,8 @@ public static class TechManager
         TechEffects.SensorTechs = Mathf.RoundToInt(sr);
         TechEffects.SensorTier = st;
         TechEffects.FleetLogisticsLevel = fl;
+        TechEffects.FreightSpeedTechs = frs;
+        TechEffects.FreightCapacityTechs = frc;
         ShipUpgrades.TechRange = 1f + rm;   // multiplies the empire-level range bonus
         TechHooks.MarkDirty();              // per-owner in-place upgrades (weapons, plating, reactors) re-read
     }

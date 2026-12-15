@@ -130,6 +130,7 @@ public static class ConstructionFx
 
             // ---- roads and logistics ----
             case SurfaceBuildingType.Road: cat = ConstructionCategory.Road; return true;
+            case SurfaceBuildingType.Interstate: cat = ConstructionCategory.Road; return true;   // 2026-12-14
             case SurfaceBuildingType.LogisticsHub: cat = ConstructionCategory.Road; return true;
 
             // ---- civic and administration ----

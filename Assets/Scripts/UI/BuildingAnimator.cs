@@ -296,12 +296,12 @@ public class BuildingAnimator : MonoBehaviour
         if (list != null)
         {
             foreach (var p in list)
-                if (p != null && p.Type == SurfaceBuildingType.Road)
+                if (p != null && CityFreight.IsRoad(p.Type))
                     foreach (var c in SurfaceBuildingDatabase.Footprint(p)) roadCells.Add(c);
 
             foreach (var p in list)
             {
-                if (p == null || !Owns(p.Type) || p.Type == SurfaceBuildingType.Road) continue;
+                if (p == null || !Owns(p.Type) || CityFreight.IsRoad(p.Type)) continue;
                 var cells = SurfaceBuildingDatabase.Footprint(p);
                 if (cells == null || cells.Count == 0) continue;
                 var st = NewStatus(p, null, cells, sp);
@@ -692,7 +692,7 @@ public class BuildingAnimator : MonoBehaviour
         for (int i = 0; i < MaxLinks; i++) bestD[i] = float.MaxValue;
         foreach (var p in all)
         {
-            if (p == null || p == st.p || p.Type == SurfaceBuildingType.Road) continue;
+            if (p == null || p == st.p || CityFreight.IsRoad(p.Type)) continue;
             var cells = SurfaceBuildingDatabase.Footprint(p);
             if (cells == null || cells.Count == 0) continue;
             var at = new Vector2(cells[0].x + 0.5f, cells[0].y + 0.5f);

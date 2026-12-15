@@ -608,7 +608,7 @@ public static class SurfaceBuildManager
 
         int m = ColonyManager.DiscCost(info.costMetal), e = ColonyManager.DiscCost(info.costEnergy);
         // The founding capitol is free — it is the civilisation's seat, not a purchase.
-        if (!GameMode.DevMode && !Founding(b, t) && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(info.Cells))) return false;
+        if (!GameMode.DevMode && !Founding(b, t) && !PlayerEconomy.SpendAt(m, e, SpeciesCosts.KindForTiles(info.Cells), b, new Vector2Int(x, y), null)) return false;   // 2026-12-14: drawn from the nearest city first
 
         if (b.placedBuildings == null) b.placedBuildings = new List<PlacedBuilding>();
         float eff = EfficiencyAt(b, t, x, y, rotation);
@@ -1541,7 +1541,7 @@ public static class SurfaceBuildManager
         if (!CanUpgrade(b, p, out _)) return false;
         var info = p.Info;
         int m = ColonyManager.DiscCost(info.upgradeMetal), e = ColonyManager.DiscCost(info.upgradeEnergy);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, SpeciesCosts.KindForTiles(p.TileCount), b, new Vector2Int(p.x, p.y), null)) return false;
 
         var to = info.upgradesTo.Value;
         p.type = (int)to;
@@ -1605,7 +1605,7 @@ public static class SurfaceBuildManager
     {
         if (!CanRepair(b, p, out _)) return false;
         RepairCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, SpeciesCosts.KindForTiles(p.TileCount), b, new Vector2Int(p.x, p.y), null)) return false;
 
         p.health = 1f;
         // A structure back to full condition is drawing and delivering full power again, and the grid's
@@ -1665,7 +1665,7 @@ public static class SurfaceBuildManager
     {
         if (!CanUpgradeLevel(b, p, out _)) return false;
         LevelUpCost(p, out int m, out int e);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, SpeciesCosts.KindForTiles(p.TileCount))) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, SpeciesCosts.KindForTiles(p.TileCount), b, new Vector2Int(p.x, p.y), null)) return false;
 
         p.level = Mathf.Clamp(p.level + 1, 1, PlacedBuilding.MaxLevel);
         p.health = 1f;   // a rebuilt structure comes back in full repair
@@ -1715,7 +1715,8 @@ public static class SurfaceBuildManager
             // The same rule as DemolishCells: 85% of what the whole structure cost, rounded up.
             int whole = SurfaceBuildingDatabase.Footprint(p).Count;
             RefundOfCut(p, whole, 0, out int rm, out int re);
-            PlayerEconomy.Refund(rm, re, SpeciesCosts.StandingRefundKind(p.Type, whole));   // never more metal than paid (SpeciesCosts)
+            // 2026-12-14: into the nearest city (CityStock), not the empire at large.
+            PlayerEconomy.RefundAt(b, new Vector2Int(p.x, p.y), rm, re, SpeciesCosts.StandingRefundKind(p.Type, whole));   // never more metal than paid (SpeciesCosts)
         }
     }
 
@@ -1830,7 +1831,7 @@ public static class SurfaceBuildManager
             {
                 RefundOfCut(p, own.Count, keep.Count, out int rm, out int re);
                 // Per building, converted as it was paid (SpeciesCosts — a large building's metal share).
-                PlayerEconomy.Refund(rm, re, SpeciesCosts.StandingRefundKind(p.Type, own.Count));
+                PlayerEconomy.RefundAt(b, new Vector2Int(p.x, p.y), rm, re, SpeciesCosts.StandingRefundKind(p.Type, own.Count));
             }
 
             // Free the ground either way.
@@ -1974,7 +1975,8 @@ public static class SurfaceBuildManager
         {
             var info = p.Info;
             // siting x size x tech level x condition x power x synergy — SurfaceOutput, the one formula.
-            if (info.metalPerSec > 0f) PlayerEconomy.Add(ResourceType.Metal, SurfaceOutput.Metal(b, p) * dt);
+            // 2026-12-14: output goes into this building's own city (CityStock.LedgerFor), not one pool.
+            if (info.metalPerSec > 0f) PlayerEconomy.AddFrom(b, p, ResourceType.Metal, SurfaceOutput.Metal(b, p) * dt);
 
             // A generator's output belongs to its GRID, and PowerGrid.Tick has already spent it on that
             // grid's load and sent whatever was left to the stockpile. Paying it out again here would
@@ -1982,9 +1984,9 @@ public static class SurfaceBuildManager
             // to put its power but the empire's books. (Every real plant lights its own ground, so in
             // practice this branch is for anything a future edit adds without a powerRange.)
             if (info.energyPerSec > 0f && PowerGrid.NetOf(b, p) == null)
-                PlayerEconomy.Add(ResourceType.Energy, SurfaceOutput.Energy(b, p) * dt);
+                PlayerEconomy.AddFrom(b, p, ResourceType.Energy, SurfaceOutput.Energy(b, p) * dt);
 
-            if (info.waterPerSec > 0f) PlayerEconomy.Add(ResourceType.Water, SurfaceOutput.Water(b, p) * dt);
+            if (info.waterPerSec > 0f) PlayerEconomy.AddFrom(b, p, ResourceType.Water, SurfaceOutput.Water(b, p) * dt);
         }
 
         // Factories eat their metal now, before the build queue ticks on the speed it buys (Industry.cs).

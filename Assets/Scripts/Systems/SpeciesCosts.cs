@@ -165,6 +165,6 @@ public static class FoodStock
     public static void Tick(CelestialBody b, float dt)
     {
         float r = RateOf(b);
-        if (r > 0f && dt > 0f) PlayerEconomy.Add(ResourceType.Food, r * dt);
+        if (r > 0f && dt > 0f) PlayerEconomy.Add(ResourceType.Food, r * dt, b);   // 2026-12-14: banked in this world's seat
     }
 }

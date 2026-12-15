@@ -165,6 +165,16 @@ public class DesignBalanceData
     public float offRoadHaulSpeed = 2f;
     public float maxHaulDays = 12f;
     public float importDays = 10f;      // extra haul when a job's materials must come from other worlds
+    // Freight between cities (2026-12-14, CityFreight; outline §3 "50% rough terrain, 100% roads, 150%
+    // interstate highways"). Tiles per day on a road; the other two are multipliers of it.
+    public float freightRoadSpeed = 6f;
+    public float freightOffRoadMult = 0.5f;
+    public float freightInterstateMult = 1.5f;
+    public float freightLoadRate = 400f;   // units loaded + unloaded per day, x the capacity techs
+    public float freightMaxDays = 30f;     // no shipment takes longer than this
+    // Transport techs (P4): each Freight Logistics tech's speed and each Containerised Freight's capacity.
+    public float freightSpeedPerTech = 0.25f;
+    public float freightCapacityPerTech = 0.5f;
 
     // ---- Research pools (outline §6) -------------------------------------------------------------
     public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;

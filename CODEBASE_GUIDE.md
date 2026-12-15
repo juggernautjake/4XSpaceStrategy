@@ -1630,8 +1630,8 @@ cursor window adds "each 2x2: price". `GhostKey` includes the toggle, the area b
 
 **Planet stats strip (2026-12-09)** — bottom-middle, between the tabs and the modifier badges, on every tab
 of an owned world: METAL / ENERGY / WATER / FOOD / RESEARCH with made (+green), used (-red), net per day and
-stored/capacity (`WorldEconomy.Of` + `WorldEconomy.Stored` = this world's share of the pooled stock,
-`CityLogistics.StockShare(WorldStorage)`); hover = full breakdown. 3 Hz (`RefreshEconStrip`). The HUD's
+stored/capacity (`WorldEconomy.Of` + `WorldEconomy.Stored` = since 2026-12-14 the sum of this world's cities'
+own stock, `CityStock.WorldTotal`); hover = full breakdown. 3 Hz (`RefreshEconStrip`). The HUD's
 resource readout is empire-wide: pooled stock / summed storage, plus the net rate = `WorldEconomy.Empire()`
 (every owned world's books added, 1 s memo); the HUD hover lists the empire books.
 
@@ -3130,6 +3130,53 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   5k, district storage on top), road networks (union-find over Road cells), no road storage sharing (a world
   pools its cities; the share % is for trade partners, `ReachableShare`), specialisation bonus, road build speed (`Industry.SpeedMult`).
   `PlayerEconomy.Capacity` = Σ `WorldStorage` (≥ `unsettledStorage`).
+- **CityStock** (2026-12-14, transport plan `dev-requests/planning/2026-12-14-transport-plan.md`) — PER-CITY
+  STOCKPILES. A `Ledger` per city keyed (world, city building origin x,y) + one empire `Reserve` (pre-capitol stock,
+  an old save's pool, a lost world's stock). `PlayerEconomy` is a facade: `Get` = Σ ledgers (`Total`), so the HUD and
+  `CanAfford` are unchanged. Income: `PlayerEconomy.AddFrom(b, p, t, amt)` (surface output, Deep Core Mine) → the
+  building's district city (`LedgerFor`), capped at that city's `Storage`, spilling into same-road-network cities with
+  room (`Deposit`); `Add(t, amt, body, cell?)` located income/charges (PowerGrid surplus, Industry metal, FoodStock,
+  terraforming); unlocated `Add` / `Refund` land at the capital (`CapitalLedger`: home birthright world's seat).
+  Spending: `SpendAt(m, e, kind, body, cell?, draws)` draws in `DrawOrder` (that world's cities nearest the cell, capital
+  city, capital world, other worlds, reserve last) and records `Draw`s; plain `Spend` = no site. `RefundAt` is
+  uncapped. `Maintain` (≤ once a frame, from `IncomeLedger`/`LedgerFor`/`DrawOrder`): ledgers of vanished cities move
+  to the nearest city on the world, of unowned worlds to the reserve; the reserve is split by city storage (capital
+  takes the remainder). `SetStock` raises at the capital / cuts capital-first / zero clears all. Readouts:
+  `WorldTotal`, `CityAmount`; `WorldEconomy.Stored` and `CityLogistics.Readout` show real per-city stock.
+- **CityFreight** (2026-12-14) — real shipments between a world's cities. `SurfaceBuildQueue.Enqueue/EnqueueFixed`
+  pay with `PlayerEconomy.SpendAt(..., b, site, draws)`; `Dispatch(b, job, draws)`: the site's own city = on hand,
+  each OTHER city on the world = a `Shipment` (cargo per resource, source city cell, site, unload city), other worlds
+  = `job.importShare` (MaterialDelivery adds `importDays` × share, Cargo Haulers −25%). Route: Dijkstra over the grid
+  (8-neighbour, x wraps; one full search per source city per frame, `Search` / `Tree`), per tile
+  `freightRoadSpeed` (6/day) × `freightOffRoadMult` 0.5 off-road / 1 road / `freightInterstateMult` 1.5 interstate
+  (orthogonal step, both tiles), ÷ nothing else; ×`TechEffects.FreightSpeedMult`; + loading
+  `cargo / (freightLoadRate × FreightCapacityMult)` days; capped `freightMaxDays`. Routed at departure (cut roads
+  affect new shipments). `Tick(b, dt)` from `ColonyManager.TickColony` before the queue; arrival with its job still
+  queued = consumed, else unloads (uncapped) into its destination city. `MaterialDelivery`: `job.localLeft` = local
+  haul countdown, `deliveryLeft = max(localLeft, PendingDays(job))`, so the build waits for the last truck.
+  `RefundJob` (cancel / failed completion): trucks on the road keep going and unload at the site's city, the rest
+  of what was paid is refunded there. `Maintain` (from `CityStock.Maintain`): shipments on unowned worlds → reserve.
+  `Readout(b)` lines in `CityLogistics.Readout` and the planet stats hover (`PlanetViewWindow.CityStockLines`).
+  SURPLUS: income a full city (and its network) cannot take is booked as `Ledger.overflow` (part of `amt`) when the
+  world has another city; `ShipSurplus(b)` (start of `Tick`) trucks it to the nearest city with room (minus `Inbound`),
+  topping up a truck still loading at the dock (`Shipment.surplus`, unloads capped); with no room anywhere it is lost.
+- **Freight in Surface traffic (2026-12-14):** `SurfaceTraffic.SyncShipments` (with `SyncConvoys`, 4 Hz) gives each
+  `CityFreight` shipment on the viewed world a Hauler (`Veh.ship`; ≤ 2 × MaxConvoys), its path buffer = the shipment's
+  route thinned to `MaxPts`; `StepShip` eases `v.pos` to `Shipment.Position` (loading at the source, then driving),
+  `v.s = DistanceFraction × len` for the hover's route dots; arrival → `shipDone`, fade out. `Describe` "Freight: …".
+- **Interstate + transport techs (2026-12-14):** `SurfaceBuildingType.Interstate` (appended; toolboxOnly, 1×1 fixed,
+  tech `SO_INTERSTATE` "Interstate Highways"). `CityFreight.IsRoad(t)` (Road or Interstate) replaced the `== Road`
+  checks in CityLogistics networks, MaterialDelivery, PowerGrid, CapitalRange.Exempt, SurfaceTrafficRoutes,
+  BuildingAnimator, SurfaceTraffic convoys; ConstructionFx paves it; SylvanWays "Root Highway". Art:
+  `BuildingArtSpecies.InterstateTile/DrawInterstate` (wider band, double centre line, dashed lanes; joins like a road).
+  Toolbox slot 3 "HW" (`PlanetViewToolbox`, slots now: 2 RD, 3 HW, 4 ST, 5 BR). Techs (`TechContent`, after SO_CARGO):
+  `SO_FREIGHT1` Freight Logistics (`Tech.freightSpeed` → `TechEffects.FreightSpeedTechs` × `freightSpeedPerTech` 0.25),
+  `SO_FREIGHT2` Containerised Freight (`freightCapacity` → × `freightCapacityPerTech` 0.5 load rate), `SO_INTERSTATE`.
+- **Save (2026-12-14):** `SaveGame.stockVersion` 1, `cityStocks` (`CityStockDTO`: bodyId (−1 reserve), city x,y, 4
+  amounts; `CityStock.Export/Import`) and `shipments` (`ShipmentDTO`: body, source city, destination, unload city,
+  cargo, elapsed/duration; `CityFreight.Export/Import` re-derives the route and resumes at the same fraction; loaded
+  shipments have no job, so they unload into their city). `eco*` still written as the sums. Older saves: the pool goes
+  to the reserve (`PlayerEconomy.Import`) and `CityStock.Maintain` splits it by city storage, capital gets the remainder.
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).

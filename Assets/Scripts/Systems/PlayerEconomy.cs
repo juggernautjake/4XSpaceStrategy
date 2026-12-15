@@ -4,13 +4,21 @@ using UnityEngine;
 
 // The player's resource stockpile (Metal / Energy / Water / Food), used to build ships. Starting resources
 // are set from the home planet type, the chosen species, and the difficulty level.
+//
+// 2026-12-14 (outline §3/§10, transport plan): THE STOCK LIVES IN CITIES. This class keeps its API but
+// is now a facade over CityStock's per-city ledgers: Get is the SUM of every city's stock (so the top bar
+// and every CanAfford keep their meaning), income lands in a city (the building's district, or the
+// capital when no site is given) and a spend draws from cities in CityStock.DrawOrder. The located
+// overloads (Add / SpendAt / RefundAt with a world and cell) are what make a build at a city draw from
+// that city first; CityFreight ships whatever it had to take from the world's OTHER cities.
 public static class PlayerEconomy
 {
-    static readonly Dictionary<ResourceType, float> stock = new Dictionary<ResourceType, float>();
-
     public static event Action OnChanged;
 
-    public static float Get(ResourceType t) => stock.TryGetValue(t, out var v) ? v : 0f;
+    public static float Get(ResourceType t) => CityStock.Total(t);
+
+    /// Raise OnChanged after CityStock / CityFreight moved stock directly (a shipment unloading).
+    public static void NotifyChanged() => OnChanged?.Invoke();
 
     // How much of each resource the empire can hold at once. Storage Facilities (and a world's capitol)
     // raise this; income above the ceiling is thrown away. That's what makes warehousing a real
@@ -44,15 +52,26 @@ public static class PlayerEconomy
 
     public static bool AtCapacity(ResourceType t) => Get(t) >= Capacity(t) - 0.01f;
 
-    public static void Add(ResourceType t, float amount)
+    public static void Add(ResourceType t, float amount) => Add(t, amount, null, null);
+
+    /// Income (positive) or a charge (negative) at a world, optionally a cell on it (2026-12-14).
+    ///
+    /// INCOME is capped per CITY now (CityStock.Deposit: its storage, then its road network's spare room),
+    /// and still never pulls stock DOWN: a city over its ceiling (a lost depot, an older save) keeps what it
+    /// holds. A charge draws from CityStock.DrawOrder — this world's cities nearest the cell first.
+    public static void Add(ResourceType t, float amount, CelestialBody where, Vector2Int? at = null)
     {
-        // Only INCOME is capped. A refund or a negative adjustment must always land in full, or
-        // cancelling a build at a full stockpile would quietly destroy the refund.
-        float v = Get(t) + amount;
-        // Income stops AT the ceiling, but never pulls stock DOWN to it: a ceiling that shrinks (a lost
-        // capitol, an older save under new storage rules) must not wipe what is already stored.
-        if (amount > 0f) v = Mathf.Max(Get(t), Mathf.Min(v, Capacity(t)));
-        stock[t] = v;
+        if (amount > 0f) CityStock.Deposit(CityStock.IncomeLedger(where, at), t, amount, true);
+        else if (amount < 0f) CityStock.Withdraw(t, -amount, where, at, null);
+        else return;
+        OnChanged?.Invoke();
+    }
+
+    /// A surface building's output: into its own district's city (CityStock.LedgerFor), capped.
+    public static void AddFrom(CelestialBody b, PlacedBuilding p, ResourceType t, float amount)
+    {
+        if (amount <= 0f) return;
+        CityStock.Deposit(CityStock.LedgerFor(b, p), t, amount, true);
         OnChanged?.Invoke();
     }
 
@@ -72,26 +91,40 @@ public static class PlayerEconomy
 
     public static bool Spend(int metal, int energy) => Spend(metal, energy, CostKind.Building);
 
-    public static bool Spend(int metal, int energy, CostKind kind)
+    public static bool Spend(int metal, int energy, CostKind kind) => SpendAt(metal, energy, kind, null, null, null);
+
+    /// Spend AT a place (2026-12-14): drawn from CityStock.DrawOrder(where, at) — that world's cities
+    /// nearest the cell first, then the capital, then everywhere. Affordability is still the EMPIRE's
+    /// (CanAfford): an off-planet purchase is paid instantly from wherever the stock is, and a surface
+    /// build ships what its own city lacks (CityFreight). `draws`, when given, records each source.
+    public static bool SpendAt(int metal, int energy, CostKind kind, CelestialBody where, Vector2Int? at,
+                               List<CityStock.Draw> draws)
     {
         if (!CanAfford(metal, energy, kind)) return false;
         var c = SpeciesCosts.ForPlayer(metal, energy, kind);
-        stock[ResourceType.Metal] = Get(ResourceType.Metal) - c.metal;
-        stock[ResourceType.Energy] = Get(ResourceType.Energy) - c.energy;
-        if (c.food > 0) stock[ResourceType.Food] = Get(ResourceType.Food) - c.food;
+        CityStock.Withdraw(ResourceType.Metal, c.metal, where, at, draws);
+        CityStock.Withdraw(ResourceType.Energy, c.energy, where, at, draws);
+        if (c.food > 0) CityStock.Withdraw(ResourceType.Food, c.food, where, at, draws);
         OnChanged?.Invoke();
         return true;
     }
 
     /// Give back (part of) a price paid through Spend. `metal` / `energy` are in the AUTHORED units the
     /// purchase was priced in (what jobs record as metalPaid / energyPaid), converted exactly as Spend
-    /// converted them.
+    /// converted them. Lands at the capital (RefundAt for a place).
     public static void Refund(float metal, float energy, CostKind kind = CostKind.Building)
+        => RefundAt(null, null, metal, energy, kind);
+
+    /// A refund that lands in the city nearest (where, at) — uncapped: a refund always lands in full, or
+    /// cancelling a build at a full city would quietly destroy it.
+    public static void RefundAt(CelestialBody where, Vector2Int? at, float metal, float energy, CostKind kind = CostKind.Building)
     {
         SpeciesCosts.SplitForPlayer(metal, energy, kind, out float m, out float e, out float f);
-        if (m != 0f) Add(ResourceType.Metal, m);
-        if (e != 0f) Add(ResourceType.Energy, e);
-        if (f != 0f) Add(ResourceType.Food, f);
+        var l = CityStock.IncomeLedger(where, at);
+        if (m != 0f) CityStock.Deposit(l, ResourceType.Metal, m, false);
+        if (e != 0f) CityStock.Deposit(l, ResourceType.Energy, e, false);
+        if (f != 0f) CityStock.Deposit(l, ResourceType.Food, f, false);
+        OnChanged?.Invoke();
     }
 
     /// The least any new game starts with — see NewGame.
@@ -100,7 +133,11 @@ public static class PlayerEconomy
     // Starting resources: base by home planet type, scaled by difficulty + a species flavour bonus.
     public static void NewGame(CelestialBody home, Species species)
     {
-        stock.Clear();
+        // 2026-12-14: the opening stock waits in the empire reserve until the capitol is founded, then
+        // CityStock.Maintain moves it there.
+        CityStock.Clear();
+        CityFreight.Clear();   // the old game's trucks
+        var stock = new Dictionary<ResourceType, float>();
 
         float metal = 220, energy = 160, water = 120;
         if (home != null)
@@ -139,6 +176,7 @@ public static class PlayerEconomy
         // with its profile's stockpile (SpeciesEconomy — the Sylvans), so its first builds are affordable.
         stock[ResourceType.Food] = species != null
             ? Mathf.Max(0f, SpeciesEconomy.For(SpeciesDatabase.All.IndexOf(species)).startFood) : 0f;
+        foreach (var kv in stock) CityStock.Deposit(CityStock.Reserve, kv.Key, kv.Value, false);
         OnChanged?.Invoke();
     }
 
@@ -162,10 +200,27 @@ public static class PlayerEconomy
     // Save/load.
     public static void Import(float metal, float energy, float water) => Import(metal, energy, water, 0f);
 
+    //
+    // 2026-12-14: a save from before per-city stock (or one without ledgers) puts its one pool in the
+    // empire reserve; CityStock.Maintain then splits it across the cities by storage, the capital taking
+    // the remainder. A newer save restores its ledgers through CityStock.Import instead.
     public static void Import(float metal, float energy, float water, float food)
     {
-        stock[ResourceType.Metal] = metal; stock[ResourceType.Energy] = energy; stock[ResourceType.Water] = water;
-        stock[ResourceType.Food] = Mathf.Max(0f, food);
+        CityStock.Clear();
+        CityFreight.Clear();
+        var r = CityStock.Reserve;
+        if (metal != 0f) r.amt[(int)ResourceType.Metal] = metal;
+        if (energy != 0f) r.amt[(int)ResourceType.Energy] = energy;
+        if (water != 0f) r.amt[(int)ResourceType.Water] = water;
+        r.amt[(int)ResourceType.Food] = Mathf.Max(0f, food);
+        CityStock.Recount();
+        OnChanged?.Invoke();
+    }
+
+    /// Restore per-city ledgers from a save (2026-12-14).
+    public static void ImportCities(List<CityStockDTO> cities, Dictionary<int, CelestialBody> byId)
+    {
+        CityStock.Import(cities, byId);
         OnChanged?.Invoke();
     }
 
@@ -175,9 +230,16 @@ public static class PlayerEconomy
     /// decision. This is the deliberate exception for the Dev Mode grant controls: a grant that silently
     /// clipped to the 3,000 ceiling would read as the button being broken. Everything granted is
     /// ordinary stock afterwards — spendable, saved, and kept when Dev Mode is switched back off.
+    ///
+    /// 2026-12-14: a raise lands at the capital (uncapped), a cut is drawn capital-first, and zero clears
+    /// every city.
     public static void SetStock(ResourceType t, float value)
     {
-        stock[t] = Mathf.Max(0f, value);
+        value = Mathf.Max(0f, value);
+        float d = value - Get(t);
+        if (value <= 0f) CityStock.Zero(t);
+        else if (d > 0f) CityStock.Deposit(CityStock.CapitalLedger(), t, d, false);
+        else if (d < 0f) CityStock.Withdraw(t, -d, null, null, null);
         OnChanged?.Invoke();
     }
 }

@@ -231,7 +231,7 @@ public class ColonyManager : MonoBehaviour
     public bool StartEstablishCity(CelestialBody b)
     {
         if (!CanEstablishCity(b, out _)) return false;
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(CityMetal, CityEnergy, CostKind.LargeBuilding)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(CityMetal, CityEnergy, CostKind.LargeBuilding, b, null, null)) return false;   // 2026-12-14: this world's cities first
         building.Add(new Construction { body = b, type = BuildingType.City, establishCity = true, duration = CityBuildTime, Label = "Founding city" });
         CompleteDevConstruction();
         return true;
@@ -272,7 +272,7 @@ public class ColonyManager : MonoBehaviour
     {
         if (!CanUpgradeShipyard(b, out _, out int next)) return false;
         int m = ShipyardUpgradeMetal(next), e = ShipyardUpgradeEnergy(next);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, CostKind.Ship)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, CostKind.Ship, b, null, null)) return false;
         building.Add(new Construction { body = b, shipyardUpgrade = true, duration = ShipyardUpgradeTime(next), Label = $"Upgrading shipyard to Lv{next}" });
         CompleteDevConstruction();
         return true;
@@ -312,7 +312,7 @@ public class ColonyManager : MonoBehaviour
     {
         if (!CanUpgradeLab(b, out _, out int next)) return false;
         int m = LabUpgradeMetal(next), e = LabUpgradeEnergy(next);
-        if (!GameMode.DevMode && !PlayerEconomy.Spend(m, e, CostKind.LargeBuilding)) return false;
+        if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, CostKind.LargeBuilding, b, null, null)) return false;
         building.Add(new Construction { body = b, labUpgrade = true, duration = LabUpgradeTime(next), Label = $"Upgrading research centre to Lv{next}" });
         CompleteDevConstruction();
         return true;
@@ -355,10 +355,11 @@ public class ColonyManager : MonoBehaviour
         if (!GameMode.DevMode)
         {
             // Back as they were paid (SpeciesCosts: a Sylvan gets its food back, not metal).
-            if (c.shipyardUpgrade) { int nl = c.body.shipyardLevel + 1; PlayerEconomy.Refund(ShipyardUpgradeMetal(nl), ShipyardUpgradeEnergy(nl), CostKind.Ship); }
-            else if (c.labUpgrade) { int nl = c.body.researchCenterLevel + 1; PlayerEconomy.Refund(LabUpgradeMetal(nl), LabUpgradeEnergy(nl), CostKind.LargeBuilding); }
-            else if (c.establishCity) { PlayerEconomy.Refund(CityMetal, CityEnergy, CostKind.LargeBuilding); }
-            else { var info = BuildingDatabase.Get(c.type); PlayerEconomy.Refund(DiscCost(info.costMetal), DiscCost(info.costEnergy)); }
+            // 2026-12-14: back into that world's seat (CityStock), the capital if it has none.
+            if (c.shipyardUpgrade) { int nl = c.body.shipyardLevel + 1; PlayerEconomy.RefundAt(c.body, null, ShipyardUpgradeMetal(nl), ShipyardUpgradeEnergy(nl), CostKind.Ship); }
+            else if (c.labUpgrade) { int nl = c.body.researchCenterLevel + 1; PlayerEconomy.RefundAt(c.body, null, LabUpgradeMetal(nl), LabUpgradeEnergy(nl), CostKind.LargeBuilding); }
+            else if (c.establishCity) { PlayerEconomy.RefundAt(c.body, null, CityMetal, CityEnergy, CostKind.LargeBuilding); }
+            else { var info = BuildingDatabase.Get(c.type); PlayerEconomy.RefundAt(c.body, null, DiscCost(info.costMetal), DiscCost(info.costEnergy)); }
         }
     }
 
@@ -484,6 +485,9 @@ public class ColonyManager : MonoBehaviour
         // game builds nothing and a game at 5x builds five times as fast, matching every other timed
         // thing here. Ticked after output, so a building that completes this step starts producing on
         // the next one rather than retroactively.
+        // 2026-12-14: freight between this world's cities moves first, so a job whose last truck arrives
+        // this step is delivered on this step (CityFreight / MaterialDelivery).
+        CityFreight.Tick(b, dt);
         SurfaceBuildQueue.Tick(b, dt);
         for (int i = 0; i < 3; i++) researchSplitScratch[i] = 0f;
         float researchRate = TechEffects.ResearchRateMult * dt;
@@ -602,9 +606,10 @@ public class ColonyManager : MonoBehaviour
             PlayerEconomy.Get(ResourceType.Energy) >= energy &&
             PlayerEconomy.Get(ResourceType.Metal) >= metal)
         {
-            PlayerEconomy.Add(ResourceType.Water, -water);
-            PlayerEconomy.Add(ResourceType.Energy, -energy);
-            PlayerEconomy.Add(ResourceType.Metal, -metal);
+            // 2026-12-14: drawn from this world's cities first (CityStock.DrawOrder).
+            PlayerEconomy.Add(ResourceType.Water, -water, b);
+            PlayerEconomy.Add(ResourceType.Energy, -energy, b);
+            PlayerEconomy.Add(ResourceType.Metal, -metal, b);
             b.habitability = Mathf.Min(ceiling, b.habitability + gain);
             b.isHabitable = b.habitability >= Colony.FoundThreshold;
 

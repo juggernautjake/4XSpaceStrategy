@@ -156,7 +156,7 @@ public static class SurfaceTrafficRoutes
     {
         if (info == null) return false;
         var t = info.type;
-        if (t == SurfaceBuildingType.Road || t == SurfaceBuildingType.PowerNode || t == SurfaceBuildingType.Capacitor) return false;
+        if (CityFreight.IsRoad(t) || t == SurfaceBuildingType.PowerNode || t == SurfaceBuildingType.Capacitor) return false;
         if (IsHousing(t) && !CapitalRange.IsSeat(t)) return false;
         return info.category == SurfaceBuildingCategory.Industry || info.category == SurfaceBuildingCategory.Science
             || info.category == SurfaceBuildingCategory.Military || IsPort(t) || CapitalRange.IsSeat(t)
@@ -232,7 +232,7 @@ public static class SurfaceTrafficRoutes
             if (p == null || p.Info == null) continue;
             var cells = SurfaceBuildingDatabase.Footprint(p);
             if (cells == null || cells.Count == 0) continue;
-            if (p.Type == SurfaceBuildingType.Road)
+            if (CityFreight.IsRoad(p.Type))   // 2026-12-14: traffic drives interstates as roads
             {
                 foreach (var c in cells)
                     if (c.y >= 0 && c.y < plan.H) { plan.road[c.y * plan.W + ((c.x % plan.W) + plan.W) % plan.W] = true; plan.roadTiles++; }

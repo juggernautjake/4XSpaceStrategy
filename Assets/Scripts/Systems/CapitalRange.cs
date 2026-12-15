@@ -177,7 +177,7 @@ public static class CapitalRange
 
     public static bool Exempt(SurfaceBuildingType t)
         => IsSeat(t) || CityGrowth.IsSettlement(t) || t == SurfaceBuildingType.CityCenter
-        || t == SurfaceBuildingType.Road || t == SurfaceBuildingType.PowerNode;
+        || CityFreight.IsRoad(t) || t == SurfaceBuildingType.PowerNode;   // 2026-12-14: interstates too
 
     /// A substation's own reach: grown Cities and Towns, and the Power Node (its circle counts toward the
     /// limits only while it is linked — see Anchors). -1 for anything else. The Logistics Hub left this

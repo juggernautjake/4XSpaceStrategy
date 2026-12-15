@@ -44,7 +44,10 @@ public enum SurfaceBuildingType
     // architecture, offered in the tray only to that species. Terrans: Arcology. Aquarii: Tidal Generator,
     // Spawning Reef. Pyrothians: Magma Forge, Resonance Spire. Cryithn: Deep Archive, Cryo Vault. Sylvans:
     // Sun Grove, Mother Tree. Appended (ordinals are in saves) like everything above.
-    Arcology, TidalGenerator, SpawningReef, MagmaForge, ResonanceSpire, DeepArchive, CryoVault, SunGrove, MotherTree
+    Arcology, TidalGenerator, SpawningReef, MagmaForge, ResonanceSpire, DeepArchive, CryoVault, SunGrove, MotherTree,
+    // 2026-12-14 (transport plan, outline §3 "150% interstate highways"): the fast road. Painted from the
+    // toolbox like Road (toolboxOnly), counts as road everywhere a road counts (CityFreight.IsRoad).
+    Interstate
 }
 
 // What a structure is FOR. The build menu is a row of coloured tabs over this, so a long catalogue stays
@@ -953,6 +956,13 @@ public static class SurfaceBuildingDatabase
         road.requiredTech = "SO_ROADS"; road.toolboxOnly = true; road.baseHealth = 40;
         _all[(int)SurfaceBuildingType.Road] = road;
 
+        // 2026-12-14: the Interstate Highway — a road that freight runs half again as fast on (CityFreight).
+        var interstate = new SurfaceBuildingInfo(SurfaceBuildingType.Interstate, SurfaceBuildingCategory.Civil, "Interstate Highway",
+            "A divided, graded highway. Freight between cities runs at 150% speed along it (100% on an ordinary road, 50% overland), and it joins road networks exactly as a road does. Painted from the toolbox; may run anywhere on the map.",
+            S(0, 0), SurfaceIndexKind.None, 6, 1, 3f, new Color(0.42f, 0.42f, 0.44f));
+        interstate.requiredTech = "SO_INTERSTATE"; interstate.toolboxOnly = true; interstate.baseHealth = 60;
+        _all[(int)SurfaceBuildingType.Interstate] = interstate;
+
         var store = new SurfaceBuildingInfo(SurfaceBuildingType.StorageFacility, SurfaceBuildingCategory.Civil, "Storage Facility",
             $"A single yard of containers. +{bal.storageFacilityStorage:0} storage for this city and +{bal.storageFacilityLabor:0} Labor. Paint many at once with the toolbox brush.",
             S(0, 0), SurfaceIndexKind.None, 25, 5, 4f, new Color(0.66f, 0.64f, 0.58f));
@@ -1027,6 +1037,7 @@ public static class SurfaceBuildingDatabase
         BuildSpeciesUnique(bal);
 
         Drawn(SurfaceBuildingType.Road, BuildDrawMode.Fixed, 1);
+        Drawn(SurfaceBuildingType.Interstate, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.StorageFacility, BuildDrawMode.Fixed, 1);
         Drawn(SurfaceBuildingType.LogisticsHub, BuildDrawMode.Fixed, 4);
         Drawn(SurfaceBuildingType.DeepCoreMine, BuildDrawMode.Fixed, 4);

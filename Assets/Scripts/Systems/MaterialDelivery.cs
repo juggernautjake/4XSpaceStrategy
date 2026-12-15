@@ -19,9 +19,14 @@ using UnityEngine;
 // The job's ETA includes the haul, and the queue reads "materials arriving in ~3 days from the Capitol".
 //
 // Dev Mode skips it (the instant-build path sets the job's elapsed past its duration and completes it).
-// A world with no storage point hauls from the job's own site (no local haul) — but it holds none of the
-// empire's stock either, so its materials are IMPORTED (up to importDays; see Plan).
 // Queue jobs are not saved (they are refunded on load), so nothing here is persisted.
+//
+// 2026-12-14 (transport plan, CityFreight): the stock is really in cities now. The job paid at its site
+// (PlayerEconomy.SpendAt); what its own city held is hauled locally as above; what OTHER CITIES on this
+// world held is on the road as CityFreight shipments, and the job is not delivered until the last one
+// arrives (deliveryLeft = max(local haul, freight days)); what came from OTHER WORLDS (job.importShare) is
+// an import, importDays x that share, as before. The old "share of the empire pool this world can reach"
+// estimate (CityLogistics.ReachableShare) is no longer used for this.
 // ============================================================================================
 public static class MaterialDelivery
 {
@@ -93,7 +98,7 @@ public static class MaterialDelivery
         {
             if (p == null) continue;
             var cells = SurfaceBuildingDatabase.Footprint(p);
-            if (p.Type == SurfaceBuildingType.Road) { foreach (var c in cells) roads.Add(c); continue; }
+            if (CityFreight.IsRoad(p.Type)) { foreach (var c in cells) roads.Add(c); continue; }
             if (!IsStoragePoint(p.Type)) continue;
             int d = int.MaxValue;
             foreach (var c in cells)
@@ -117,17 +122,12 @@ public static class MaterialDelivery
             from = $"{best.Info?.name ?? "storage"}, {bestD} tiles{(byRoad ? " by road" : " overland")}";
         }
 
-        // IMPORTS: the empire's stock is held in its cities (CityLogistics.StockShare). If this world (with
-        // its road network and trade partners) holds less than the job needs, the rest is shipped in from
-        // other worlds — up to importDays more, in proportion to how much had to come from elsewhere.
-        float needM = job.metalPaid, needE = job.energyPaid;
-        if (needM + needE > 0f)
+        // IMPORTS (2026-12-14): the share of the job's materials that came out of OTHER WORLDS' cities
+        // (CityFreight.Dispatch sets it from the spend's receipt) is shipped in — up to importDays more, in
+        // proportion. Materials from this world's other cities are real shipments (CityFreight) instead.
+        if (job.metalPaid + job.energyPaid > 0f)
         {
-            float reach = CityLogistics.ReachableShare(b);
-            float haveM = (PlayerEconomy.Get(ResourceType.Metal) + needM) * reach;
-            float haveE = (PlayerEconomy.Get(ResourceType.Energy) + needE) * reach;
-            float shortM = Mathf.Max(0f, needM - haveM), shortE = Mathf.Max(0f, needE - haveE);
-            float shortFrac = Mathf.Clamp01((shortM + shortE) / (needM + needE));
+            float shortFrac = Mathf.Clamp01(job.importShare);
             if (shortFrac > 0.01f)
             {
                 // Cargo Haulers: bulk freighters bring imports in a quarter sooner.
@@ -136,21 +136,29 @@ public static class MaterialDelivery
                 from = (from == null ? "" : from + "; ") + $"{shortFrac * 100f:0}% imported from other worlds";
             }
         }
-        job.deliveryLeft = days;
+        // Freight from this world's other cities (2026-12-14).
+        string freight = CityFreight.SourcesOf(job);
+        if (freight != null) from = (from == null ? "" : from + "; ") + "shipping from " + freight;
+        job.localLeft = days;
+        job.deliveryLeft = Mathf.Max(days, CityFreight.PendingDays(job));
         job.deliveryFrom = from;
     }
 
     public static void Advance(CelestialBody b, SurfaceBuildJob job, float dt)
     {
         if (job.deliveryLeft < 0f) Plan(b, job);
-        if (job.deliveryLeft <= 0f) { job.deliveryLeft = 0f; return; }
-        job.deliveryLeft = Mathf.Max(0f, job.deliveryLeft - dt);
+        // 2026-12-14: the local haul counts down on its own; the job stays undelivered while any of its
+        // shipments from other cities is still on the road (CityFreight ticks those on the game clock).
+        job.localLeft = Mathf.Max(0f, job.localLeft - dt);
+        float freight = CityFreight.PendingDays(job);
+        job.deliveryLeft = Mathf.Max(job.localLeft, freight);
+        if (job.deliveryLeft <= 0f) job.deliveryLeft = 0f;
     }
 
     public static float DaysLeft(CelestialBody b, SurfaceBuildJob job)
     {
         if (job == null) return 0f;
         if (job.deliveryLeft < 0f) Plan(b, job);
-        return Mathf.Max(0f, job.deliveryLeft);
+        return Mathf.Max(0f, Mathf.Max(job.deliveryLeft, CityFreight.PendingDays(job)));
     }
 }
