@@ -134,7 +134,9 @@ public partial class ShipDesign
     /// Cell shape codes (§2.1): 0 square; 1–4 right triangle (solid corner c0..c3); 5–8 quarter-round; 9–16 wedges.
     /// 2026-12-14 (designer pieces, Data/ShipPieces.cs): 17 slope, 18 half, 19 corner, 20 inner corner — 3D lattice
     /// plate shapes oriented by the part's rot. An older build reads 17+ as square (its ShapeMax was 16).
-    public const byte ShapeSquare = 0, ShapeMax = 20;
+    /// 2026-12-14 hull shapes: 21..45 (ShipShapes: quarter, panel, truss, 1:2 and 2:1 slopes, hips, valleys, bevels,
+    /// curves, cylinder, cone, angled plate, pyramid, prow). An older build reads them as square.
+    public const byte ShapeSquare = 0, ShapeMax = ShipShapes.Last;
     public const int LayoutV3 = 3;
     /// 2026-12-14 (3D lattice designer): ShipDesignDTO.layoutVersion of a design with a tile off layer 0 or a
     /// rotated piece. Informational: the layout string carries z / rot per entry, nothing branches on it.

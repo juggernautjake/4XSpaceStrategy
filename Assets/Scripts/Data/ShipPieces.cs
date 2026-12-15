@@ -11,11 +11,12 @@ using UnityEngine;
 //   * PieceArch — the piece's visual archetype (which mini-mesh it gets): a kinetic barrel is not a beam
 //     lens is not a missile pod; a chemical bell is not an ion grid. From the component id first (every
 //     shipped id is named here), then its kind / family, so a block added later still gets a sensible look.
-//   * Rotation helpers for ShipDesignPart.rot (yaw bits 0-1 clockwise seen from above, pitch bits 2-3 nose-up):
-//     the piece's forward vector, how much of a drive's push goes along the keel, and the rotation of a
-//     MIRRORED copy (so a mirrored wing / nozzle / wedge faces the mirrored way).
-//   * Hull plate SHAPES for the 3D lattice (ShipDesignPart.shape 17..20: slope, half, corner, inner corner),
-//     appended after the v3 plan-shape codes 1..16 (docs/ship-design-v3.md §2.1), which keep their meaning.
+//   * Rotation helpers for ShipDesignPart.rot (yaw bits 0-1 clockwise seen from above, pitch bits 2-3 nose-up,
+//     bit 4 the keel reflection flag): the piece's forward vector, how much of a drive's push goes along the
+//     keel, and the rot of a MIRRORED copy (a true mirror image: MirrorRot / MirrorPieceRot).
+//   * Hull plate SHAPES for the 3D lattice (ShipDesignPart.shape 17..20: slope, half, corner, inner corner;
+//     21..45 since the 2026-12-14 hull shapes pass), appended after the v3 plan-shape codes 1..16
+//     (docs/ship-design-v3.md §2.1), which keep their meaning. Their geometry lives in ShipShapes.
 //
 // Pure data and math: safe from any thread once ShipComponents has been built on the main thread.
 // ============================================================================================
@@ -58,43 +59,23 @@ public static class ShipPieces
     /// The quarter-round (v3 code 5) offered as the "Round" plate.
     public const byte ShapeRound = 5;
 
-    /// The brush shapes the designer offers for armour-class plates, in button order.
-    public static readonly byte[] BrushShapes = { ShapeCube, ShapeSlope, ShapeHalf, ShapeCorner, ShapeInnerCorner, ShapePrism, ShapeRound };
+    /// The brush shapes the designer offers for armour-class plates, in button order (2026-12-14 hull shapes:
+    /// the full ShipShapes palette, grouped Blocks / Slopes / Corners / Curves / Details).
+    public static readonly byte[] BrushShapes = AllBrushShapes();
 
-    public static string ShapeName(byte s)
+    static byte[] AllBrushShapes()
     {
-        switch (s)
-        {
-            case ShapeCube: return "Cube";
-            case ShapeSlope: return "Slope";
-            case ShapeHalf: return "Half";
-            case ShapeCorner: return "Corner";
-            case ShapeInnerCorner: return "Inner corner";
-            default:
-                if (s >= 1 && s <= 4) return "Prism";
-                if (s >= 5 && s <= 8) return "Round";
-                if (s >= 9 && s <= 16) return "Wedge";
-                return "Cube";
-        }
+        var l = new System.Collections.Generic.List<byte>();
+        foreach (var g in ShipShapes.Palette) l.AddRange(g);
+        return l.ToArray();
     }
 
-    /// How much of the cube a shape fills (for readouts; stats stay per tile until v3 P3 area stats).
-    public static float ShapeVolume(byte s)
-    {
-        switch (s)
-        {
-            case ShapeSlope: return 0.5f;
-            case ShapeHalf: return 0.5f;
-            case ShapeCorner: return 1f / 6f;
-            case ShapeInnerCorner: return 5f / 6f;
-            default:
-                if (s >= 1 && s <= 4) return 0.5f;
-                if (s >= 5 && s <= 8) return 0.785f;
-                if (s >= 9 && s <= 12) return 0.25f;
-                if (s >= 13 && s <= 16) return 0.75f;
-                return 1f;
-        }
-    }
+    /// The shape's name (ShipShapes catalogue; codes 1..16 "Prism" / "Round" / "Wedge").
+    public static string ShapeName(byte s) => ShipShapes.Name(s);
+
+    /// How much of the cube a shape fills. 2026-12-14 hull shapes: armour-class plates now weigh, cost and give
+    /// hull points by it (ShipDesignStats.Of), and armour by ShipShapes.ArmourFactor.
+    public static float ShapeVolume(byte s) => ShipShapes.Volume(s);
 
     /// A FULL cube (hides the face of the neighbour it touches).
     public static bool IsFullCube(byte s) => s == ShapeCube;
@@ -125,8 +106,17 @@ public static class ShipPieces
     }
 
     /// The piece's up in lattice axes (perpendicular to Forward): nose-up pitch tilts it toward the stern.
+    /// 2026-12-14 hull shapes: then ROLL (ShipDesign.RotRoll) turns it about Forward, a quarter turn toward the
+    /// piece's right each step.
     public static Vector3Int Up(int rot)
     {
+        int roll = ShipDesign.RotRoll(rot);
+        if (roll != 0)
+        {
+            Vector3Int f = Forward(rot), u = Up(rot & 15);
+            for (int i = 0; i < roll; i++) u = Cross(u, f);   // up -> right (right = up × forward) -> down -> left
+            return u;
+        }
         int yaw = ShipDesign.RotYaw(rot), pitch = ShipDesign.RotPitch(rot);
         int ux = 0, uz = 0;
         switch (pitch) { case 0: uz = 1; break; case 1: ux = -1; break; case 2: uz = -1; break; default: ux = 1; break; }
@@ -134,6 +124,9 @@ public static class ShipPieces
         for (int i = 0; i < yaw; i++) { int nx = -y, ny = x; x = nx; y = ny; }
         return new Vector3Int(x, y, uz);
     }
+
+    static Vector3Int Cross(Vector3Int a, Vector3Int b)
+        => new Vector3Int(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 
     /// A drive's push along the keel: 1 when its forward is the bow (exhaust astern, every drive before the
     /// lattice), 0 for a sideways / vertical / reversed drive. See LateralDrive.
@@ -145,15 +138,69 @@ public static class ShipPieces
     public const float LateralEvasionMult = 1.5f;
 
     /// The rot of a piece reflected across the designer's mirror planes (mask bit 1 X fore-aft, 2 Y
-    /// port-starboard, 4 Z dorsal-ventral). Every piece is symmetric across its own vertical keel plane, so a
-    /// reflection is a rotation: Y (y, p) -> (-y, p); X (y, p) -> (2 - y, p); Z (y, p) -> (2 - y, p + 2).
+    /// port-starboard, 4 Z dorsal-ventral).
+    /// 2026-12-14 designer mirror (Jacob: "it does not actually mirror the parts on the other side, but duplicates
+    /// them with the same orientation"): the old rule assumed every piece is symmetric across its own keel plane,
+    /// so a reflection could be written as a rotation. That is false for a corner plate (cut normal (1,1,1)) or a
+    /// delta wing, and its Z rule was wrong for a piece turned to port / starboard. Now it is exact for ANY piece:
+    /// with K the piece's keel reflection (local x -> -x) and S the mirror, S·R·P = (S·R·K)·(K·P). S·R·K is the
+    /// rotation whose forward is S·Forward and whose up is S·Up (found among the 16 yaw/pitch codes: a reflection
+    /// keeps an axis horizontal or vertical, so it is always there; rolled pieces search the roll codes too), and K·P toggles the reflection flag once per
+    /// plane. Use MirrorPieceRot to also drop the flag where it changes nothing (keel-symmetric pieces).
     public static byte MirrorRot(int rot, int mask)
     {
-        int y = ShipDesign.RotYaw(rot), p = ShipDesign.RotPitch(rot);
-        if ((mask & 1) != 0) y = 2 - y;
-        if ((mask & 2) != 0) y = -y;
-        if ((mask & 4) != 0) { y = 2 - y; p += 2; }
-        return ShipDesign.MakeRot(y, p);
+        Vector3Int f = Forward(rot), u = Up(rot);
+        bool flip = ShipDesign.RotFlip(rot);
+        for (int b = 1; b <= 4; b <<= 1)
+        {
+            if ((mask & b) == 0) continue;
+            if (b == 1) { f.x = -f.x; u.x = -u.x; }
+            else if (b == 2) { f.y = -f.y; u.y = -u.y; }
+            else { f.z = -f.z; u.z = -u.z; }
+            flip = !flip;
+        }
+        for (int roll = 0; roll < 4; roll++)
+            for (int c = 0; c < 16; c++)
+            {
+                int code = c | (roll << ShipDesign.RotRollShift);
+                if (Forward(code) == f && Up(code) == u) return (byte)(code | (flip ? ShipDesign.RotFlipBit : 0));
+            }
+        return (byte)(rot & 15);   // unreachable: the 64 yaw / pitch / roll codes hold all 24 orientations
+    }
+
+    /// Is this piece its own mirror image across its keel plane (so the reflection flag changes nothing)? Cubes,
+    /// slopes, half plates, drives (round bells), straight wings, fins and spines are; corner and inner-corner
+    /// plates, delta wings and struts (the Sylvan strut branches to one side) are not. Plan shapes 1..16 mirror
+    /// through their shape code (MirrorShape), so they never carry the flag.
+    public static bool KeelSymmetric(ComponentDef c, byte shape)
+    {
+        if (c == null) return true;
+        if (c.structure)
+        {
+            var a = ArchOf(c);
+            return a != PieceArch.DeltaWing && a != PieceArch.Strut;
+        }
+        if (c.kind == ComponentKind.Thruster) return true;
+        if (shape >= 1 && shape <= 16) return true;
+        return shape == ShapeCube || shape == ShapeSlope || shape == ShapeHalf;
+    }
+
+    // (2026-12-14 hull shapes: shaped plates 17+ go through ShipShapes.Canonical in MirrorPieceRot instead: every
+    // shape in the catalogue is its own mirror image under SOME rotation, so its twin needs no flag at all.)
+
+    /// The rot of a mirror twin of a piece of `c` with this shape (MirrorRot, the reflection flag cleared where
+    /// the piece is keel-symmetric so saves stay clean).
+    public static byte MirrorPieceRot(ComponentDef c, byte shape, int rot, int mask)
+    {
+        // 2026-12-14 rotate any part: an UNTURNED system's twin stays unturned (its fitting mounts by the auto rule
+        // and its arc mirrors through MirrorFacing), exactly as before systems could turn. A turned one mirrors
+        // exactly, flag kept (a fitting need not be symmetric).
+        if (c != null && !c.structure && c.kind != ComponentKind.Thruster && !ShipDesign.IsArmour(c))
+            return rot == 0 ? (byte)0 : MirrorRot(rot, mask);
+        byte r = MirrorRot(rot, mask);
+        if (shape > 16 && ShipShapes.Known(shape) && (c == null || !c.structure)) return ShipShapes.Canonical(shape, r);
+        if (KeelSymmetric(c, shape)) r = (byte)(r & ~ShipDesign.RotFlipBit);
+        return r;
     }
 
     /// A weapon facing (ShipDesignPart.facing 0 auto / 1..8) reflected: Y mirrors the bearing (b -> -b), X

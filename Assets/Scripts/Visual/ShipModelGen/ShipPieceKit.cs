@@ -158,7 +158,11 @@ public static class ShipPieceKit
             if (n != null)
             {
                 pc.occ |= (byte)(1 << dd);
-                if (IsSolid(ShipPieces.ArchOf(n.id), n.shape)) pc.solid |= (byte)(1 << dd);
+                // 2026-12-14 hull shapes: "solid" = the neighbour COVERS this cell's face there (its face toward us
+                // holds all of ours): a cube against a cube or a slope's full back; a slope's side triangle against
+                // a cube or the same triangle of a flush slope / corner. Covered faces are not drawn.
+                ulong mine = OwnFace(pc, dd), theirs = ShipShapes.FaceToward(n, ShipShapes.Opposite(dd));
+                if (mine != 0 && (mine & ~theirs) == 0) pc.solid |= (byte)(1 << dd);
             }
             else if (dd <= Down || d.Outside(nx, ny, nz)) pc.open |= (byte)(1 << dd);
         }
@@ -181,6 +185,15 @@ public static class ShipPieceKit
         return pc;
     }
 
+    /// The coverage of a cell's own face toward `dir` (ShipShapes face samples): a full cube all of it, thin
+    /// structure none, a shaped plate its shape's.
+    static ulong OwnFace(PieceCell pc, int dir)
+    {
+        if (ShipPieces.IsThinStructure(pc.arch)) return 0;
+        if (pc.shape == 0 || !ShipShapes.Known(pc.shape)) return ShipShapes.FullFace;
+        return ShipShapes.FaceSig(pc.shape, pc.rot, dir);
+    }
+
     /// Clear the "solid neighbour" bit toward direction `dir` (the designer: a neighbour drawn as a see-through
     /// ghost does not hide this cell's face).
     public static PieceCell Unsolid(PieceCell pc, int dir) { pc.solid &= (byte)~(1 << dir); return pc; }
@@ -201,6 +214,13 @@ public static class ShipPieceKit
             return DirIndex(new Vector3Int(-f.x, -f.y, -f.z));
         }
         if (c.arch == PieceArch.SpinalRail || c.arch == PieceArch.SpinalLance || c.arch == PieceArch.Cracker) return Bow;
+        // 2026-12-14 rotate any part: a system turned by hand (rot != 0) stands on the face its up points out of,
+        // when nothing sits against that face; else the auto rule below (as for every unturned system).
+        if (c.rot != 0 && !ShipPieces.IsHullBlock(c.arch) && FrameKind(c.arch) != Frame.Centre)
+        {
+            int d = DirIndex(ShipPieces.Up(c.rot));
+            if (!Has(c.occ, d)) return d;
+        }
         int faceSide = SideOfFacing(c.facing);
         bool door = c.arch == PieceArch.Hangar || c.arch == PieceArch.HeavyDeck || c.arch == PieceArch.Brood;
         if (door)
@@ -233,7 +253,7 @@ public static class ShipPieceKit
         if (!thin)
         {
             if (ShipPieces.IsFullCube(c.shape)) Body(m, c, centre, pf, lod);
-            else Shaped(m, c, centre, pf);
+            else Shaped(m, c, centre, pf, lod);
         }
         if (ShipPieces.IsHullBlock(c.arch) && !thin) return;
         if (lod >= 2 && !ShipPieces.IsEngineArch(c.arch) && !thin && !(c.primary && ShipPieces.IsWeaponArch(c.arch))) return;
@@ -245,7 +265,7 @@ public static class ShipPieceKit
 
         var fit = Fitting(c.arch, ProfileIndex(pf), pf, lod, c.primary, c.pal);
         FrameOf(c, centre, out Rot3 R, out Vector3 t);
-        if (FrameKind(c.arch) == Frame.Mount && (c.mount != Up && c.mount != Down))
+        if (FrameKind(c.arch) == Frame.Mount && (c.mount != Up && c.mount != Down) && !TurnedMount(c, out _, out _))
         {
             // A side mount: a short bracket out of the wall to a sponson the fitting stands on.
             Vector3 n = ModelDir(c.mount);
@@ -289,7 +309,19 @@ public static class ShipPieceKit
     }
 
     /// The model-space rotation of a piece turned by rot (forward, up from ShipPieces).
-    public static Rot3 RotOf(int rot) => Basis(ModelDir(ShipPieces.Up(rot)), ModelDir(ShipPieces.Forward(rot)));
+    /// 2026-12-14 designer mirror: with rot's reflection flag (ShipDesign.RotFlip) the piece's local x is negated
+    /// first (a mirror twin is the true mirror image), so the matrix has determinant -1: normals still transform
+    /// by it (orthogonal), GenMesh.Tri re-winds from them, and Stamp reverses the copied triangles.
+    public static Rot3 RotOf(int rot)
+    {
+        var R = Basis(ModelDir(ShipPieces.Up(rot)), ModelDir(ShipPieces.Forward(rot)));
+        if (ShipDesign.RotFlip(rot)) { R.m00 = -R.m00; R.m10 = -R.m10; R.m20 = -R.m20; }
+        return R;
+    }
+
+    /// Does R reflect (determinant < 0)? Then copied triangles must be wound the other way.
+    static bool Mirrors(Rot3 R)
+        => R.m00 * (R.m11 * R.m22 - R.m12 * R.m21) - R.m01 * (R.m10 * R.m22 - R.m12 * R.m20) + R.m02 * (R.m10 * R.m21 - R.m11 * R.m20) < 0f;
 
     static Vector3 FacingDir(int deg)
     {
@@ -297,18 +329,48 @@ public static class ShipPieceKit
         return new Vector3(Mathf.Sin(r), 0f, Mathf.Cos(r));
     }
 
+    /// 2026-12-14 rotate any part: is this system turned by hand and standing on the face its rot's up points out
+    /// of (MountOf honoured it)? Then `n` is that face's outward normal and `f` the fitting's forward (model
+    /// space): a gun's firing facing laid into the face, anything else its rot's forward. A gun on a side wall
+    /// that fires straight out of that wall keeps the sponson (false: upright on a bracket, as before).
+    static bool TurnedMount(PieceCell c, out Vector3 n, out Vector3 f)
+    {
+        n = f = Vector3.zero;
+        if (c.rot == 0 || ShipPieces.IsHullBlock(c.arch) || ShipPieces.IsEngineArch(c.arch)) return false;
+        if (c.mount != DirIndex(ShipPieces.Up(c.rot))) return false;
+        n = ModelDir(c.mount);
+        if (ShipPieces.IsWeaponArch(c.arch))
+        {
+            Vector3 fd = FacingDir(c.facing);
+            f = fd - n * Vector3.Dot(fd, n);
+            if (f.sqrMagnitude < 0.25f) return false;
+            f.Normalize();
+            return true;
+        }
+        f = ModelDir(ShipPieces.Forward(c.rot));
+        return true;
+    }
+
+    /// Negate a frame's local x (the reflection flag: the fitting is drawn as its mirror image; Stamp re-winds).
+    static Rot3 FlipX(Rot3 R) { R.m00 = -R.m00; R.m10 = -R.m10; R.m20 = -R.m20; return R; }
+
     static void FrameOf(PieceCell c, Vector3 centre, out Rot3 R, out Vector3 t)
     {
+        bool flip = ShipDesign.RotFlip(c.rot);
         switch (FrameKind(c.arch))
         {
             case Frame.Exhaust:
             {
                 Vector3 e = ModelDir(c.mount);
                 Vector3 up = Mathf.Abs(e.y) > 0.5f ? Vector3.forward : Vector3.up;
-                R = Basis(up, e); t = centre + e * 0.5f; return;
+                // 2026-12-14 rotate any part: a ROLLED drive turns its nozzle about the thrust axis by its rot's up
+                // (unrolled drives keep the old frame, so old ships look the same); a flagged one is mirrored.
+                if (ShipDesign.RotRoll(c.rot) != 0) up = ModelDir(ShipPieces.Up(c.rot));
+                R = Basis(up, e); if (flip) R = FlipX(R); t = centre + e * 0.5f; return;
             }
             case Frame.Door:
             {
+                if (TurnedMount(c, out Vector3 tn, out Vector3 tf)) { R = Basis(tn, tf); if (flip) R = FlipX(R); t = centre + tn * 0.5f; return; }
                 Vector3 n = ModelDir(c.mount);
                 Vector3 f = Mathf.Abs(n.y) > 0.5f ? Vector3.forward : Vector3.up;
                 R = Basis(n, f); t = centre + n * 0.5f; return;
@@ -319,6 +381,8 @@ public static class ShipPieceKit
                 t = centre; return;
             default:
             {
+                // 2026-12-14 rotate any part: a turned system stands on its chosen face, rolled and flipped as set.
+                if (TurnedMount(c, out Vector3 tn, out Vector3 tf)) { R = Basis(tn, tf); if (flip) R = FlipX(R); t = centre + tn * 0.5f; return; }
                 Vector3 fd = FacingDir(c.facing);
                 if (c.mount == Up) { R = Basis(Vector3.up, fd); t = centre + Vector3.up * 0.5f; return; }
                 if (c.mount == Down) { R = Basis(Vector3.down, fd); t = centre + Vector3.down * 0.5f; return; }
@@ -339,10 +403,12 @@ public static class ShipPieceKit
             dst.uv.Add(src.uv[i]);
             dst.uvKind.Add(src.uvKind[i]);
         }
+        bool flip = Mirrors(R);   // 2026-12-14 designer mirror: a reflected copy keeps its faces outward
         for (int k = 0; k < GenMesh.Slots; k++)
         {
             var s = src.tris[k]; var d = dst.tris[k];
-            for (int q = 0; q < s.Count; q++) d.Add(s[q] + b0);
+            if (!flip) { for (int q = 0; q < s.Count; q++) d.Add(s[q] + b0); continue; }
+            for (int q = 0; q + 2 < s.Count; q += 3) { d.Add(s[q] + b0); d.Add(s[q + 2] + b0); d.Add(s[q + 1] + b0); }
         }
     }
 
@@ -511,43 +577,18 @@ public static class ShipPieceKit
     }
 
     // ============================================================================================
-    // SHAPED PLATES: the cube cut by planes (ShipPieces shape codes), oriented by rot
+    // SHAPED PLATES: the cube cut by planes (ShipShapes catalogue), oriented by rot
+    // 2026-12-14 hull shapes: the planes now come from Data/ShipShapes.cs (one source for the mesh, the designer
+    // icons, auto-orient and the stats), a shape may be several convex parts (valleys; their INNER split faces are
+    // never drawn), a face that lies on the cell's cube face is hidden when the neighbour there covers it (the
+    // `solid` bits, now coverage: a slope's back against a cube, two flush slopes side by side), curved planes get
+    // smooth radial normals, and the race's form language reaches the shapes (see Shaped).
     // ============================================================================================
-    struct CutPlane { public Vector3 n; public float d; public CutPlane(Vector3 nn, float dd) { n = nn; d = dd; } }
-
-    static void ShapePlanes(byte s, List<CutPlane> planes, out int planYaw)
-    {
-        planYaw = 0;
-        switch (s)
-        {
-            case ShipPieces.ShapeSlope: planes.Add(new CutPlane(new Vector3(0f, 1f, 1f), 0f)); return;
-            case ShipPieces.ShapeHalf: planes.Add(new CutPlane(Vector3.up, 0f)); return;
-            case ShipPieces.ShapeCorner: planes.Add(new CutPlane(new Vector3(1f, 1f, 1f), -0.5f)); return;
-            case ShipPieces.ShapeInnerCorner: planes.Add(new CutPlane(new Vector3(1f, 1f, 1f), 0.5f)); return;
-        }
-        if (s < 1 || s > 16) return;
-        planYaw = (s - 1) % 4;
-        if (s <= 4) planes.Add(new CutPlane(new Vector3(1f, 0f, 1f), 0f));
-        else if (s <= 8)
-            for (int k = 1; k <= 3; k++)
-            {
-                float a = k * 22.5f * Mathf.Deg2Rad, ca = Mathf.Cos(a), sa = Mathf.Sin(a);
-                planes.Add(new CutPlane(new Vector3(ca, 0f, sa), 1f - 0.5f * ca - 0.5f * sa));
-            }
-        else
-        {
-            // Wedges keep their long axis along the keel (doc §2.1): the corner flips the cut, it does not turn it.
-            int corner = (s - 9) % 4;
-            float fx = corner == 2 || corner == 3 ? -1f : 1f, fz = corner == 1 || corner == 2 ? -1f : 1f;
-            planYaw = 0;
-            planes.Add(new CutPlane(new Vector3(fx, 0f, 0.5f * fz), s <= 12 ? -0.25f : 0.25f));
-        }
-    }
-
     static readonly Vector3[] CubeN = { Vector3.up, Vector3.down, Vector3.forward, Vector3.back, Vector3.right, Vector3.left };
 
-    /// The unit cube (±0.5) clipped by `planes` (keep n·p ≤ d): convex faces with their normals.
-    static void ClipCube(List<CutPlane> planes, List<List<Vector3>> faces, List<Vector3> normals)
+    /// The unit cube (±0.5) clipped by `planes` (keep n·p ≤ d): convex faces with their normals and their source
+    /// (0..5 = a cube face in CubeN order, 6 + i = planes[i]). A plane that cuts nothing adds no face.
+    static void ClipCube(ShapePlane[] planes, List<List<Vector3>> faces, List<Vector3> normals, List<int> src)
     {
         for (int f = 0; f < 6; f++)
         {
@@ -557,12 +598,14 @@ public static class ShipPieceKit
             Vector3 c = n * 0.5f;
             faces.Add(new List<Vector3> { c - u * 0.5f - v * 0.5f, c + u * 0.5f - v * 0.5f, c + u * 0.5f + v * 0.5f, c - u * 0.5f + v * 0.5f });
             normals.Add(n);
+            src.Add(f);
         }
-        foreach (var pl in planes)
+        for (int pi = 0; pi < planes.Length; pi++)
         {
-            Vector3 pn = pl.n.normalized;
-            float pd = pl.d / pl.n.magnitude;
+            Vector3 pn = planes[pi].n;
+            float pd = planes[pi].d;
             var cap = new List<Vector3>();
+            bool cut = false;
             for (int i = faces.Count - 1; i >= 0; i--)
             {
                 var poly = faces[i];
@@ -571,6 +614,7 @@ public static class ShipPieceKit
                 {
                     Vector3 a = poly[k], b = poly[(k + 1) % poly.Count];
                     float da = Vector3.Dot(pn, a) - pd, db = Vector3.Dot(pn, b) - pd;
+                    if (da > 1e-5f) cut = true;
                     if (da <= 1e-5f) outP.Add(a);
                     if ((da < -1e-5f && db > 1e-5f) || (da > 1e-5f && db < -1e-5f))
                     {
@@ -579,9 +623,10 @@ public static class ShipPieceKit
                     }
                     else if (Mathf.Abs(da) <= 1e-5f) cap.Add(a);
                 }
-                if (outP.Count < 3) { faces.RemoveAt(i); normals.RemoveAt(i); }
+                if (outP.Count < 3) { faces.RemoveAt(i); normals.RemoveAt(i); src.RemoveAt(i); }
                 else faces[i] = outP;
             }
+            if (!cut) continue;   // the plane only touches the solid (a cylinder side on a cube face): no cap
             // the cap: the cut's points sorted round their centre
             var uniq = new List<Vector3>();
             foreach (var p in cap) { bool dup = false; foreach (var q in uniq) if ((q - p).sqrMagnitude < 1e-8f) { dup = true; break; } if (!dup) uniq.Add(p); }
@@ -592,31 +637,176 @@ public static class ShipPieceKit
             Vector3 bu = Mathf.Abs(pn.y) < 0.9f ? Vector3.Cross(pn, Vector3.up).normalized : Vector3.Cross(pn, Vector3.right).normalized;
             Vector3 bv = Vector3.Cross(pn, bu);
             uniq.Sort((p, q) => Mathf.Atan2(Vector3.Dot(p - cen, bv), Vector3.Dot(p - cen, bu)).CompareTo(Mathf.Atan2(Vector3.Dot(q - cen, bv), Vector3.Dot(q - cen, bu))));
-            faces.Add(uniq); normals.Add(pn);
+            faces.Add(uniq); normals.Add(pn); src.Add(6 + pi);
         }
     }
 
-    static void Shaped(GenMesh m, PieceCell c, Vector3 centre, PieceProfile pf)
+    /// The lattice direction (Up..Port) a model-space unit vector points along, or -1.
+    static int DirOfModel(Vector3 v)
     {
-        var planes = new List<CutPlane>();
-        ShapePlanes(c.shape, planes, out int planYaw);
+        for (int d = 0; d < 6; d++) if (Vector3.Dot(D(d), v) > 0.9f) return d;
+        return -1;
+    }
+
+    static void Shaped(GenMesh m, PieceCell c, Vector3 centre, PieceProfile pf, int lod)
+    {
+        var info = ShipShapes.Info(c.shape);
+        if (info == null) { Body(m, c, centre, pf, lod); return; }
+        if (info.truss) { Truss(m, c, centre, pf, lod); return; }
+        Rot3 R = RotOf(c.rot);
+        bool smooth = !pf.facet;                                    // Cryithn keeps every curve faceted (crystal)
+        float soften = pf.bevelSegs >= 3 ? 0.30f : pf.bevelSegs == 2 ? 0.15f : 0f;   // Aquarii / Sylvan: softer cut faces
+        bool hullBlock = ShipPieces.IsHullBlock(c.arch);
+        var rng = lod == 0 ? new GenRng(ShipGenHash.Hash3(0x5A9Eu + (uint)c.z * 7919u + c.shape, c.x, c.y)) : null;
+        int slot = m.Use(HULL);
         var faces = new List<List<Vector3>>();
         var normals = new List<Vector3>();
-        ClipCube(planes, faces, normals);
-        Rot3 R = RotOf(c.rot);
-        Rot3 Y = Rot3.Euler(0f, 90f * planYaw, 0f);
-        int slot = m.Use(HULL);
-        for (int f = 0; f < faces.Count; f++)
+        var src = new List<int>();
+        var decor = new List<List<Vector3>>();
+        var decorN = new List<Vector3>();
+        foreach (var part in info.parts)
         {
-            var poly = faces[f];
-            Vector3 n = R.Mul(Y.Mul(normals[f]));
-            int first = m.Vert(centre + R.Mul(Y.Mul(poly[0])), n), prev = -1;
-            for (int k = 1; k < poly.Count; k++)
+            faces.Clear(); normals.Clear(); src.Clear();
+            ClipCube(part, faces, normals, src);
+            for (int f = 0; f < faces.Count; f++)
             {
-                int iv = m.Vert(centre + R.Mul(Y.Mul(poly[k])), n);
-                if (prev >= 0) m.Tri(slot, first, prev, iv);
-                prev = iv;
+                var poly = faces[f];
+                ShapePlane pl = default;
+                bool fromPlane = src[f] >= 6;
+                if (fromPlane)
+                {
+                    pl = part[src[f] - 6];
+                    if (pl.inner) continue;   // the split between two convex parts: inside the solid
+                }
+                Vector3 n = R.Mul(normals[f]);
+                if (!fromPlane)
+                {
+                    // On the cell's own cube face: hidden when the neighbour there covers it.
+                    int dir = DirOfModel(n);
+                    if (dir >= 0 && Has(c.solid, dir)) continue;
+                }
+                bool curved = fromPlane && pl.smooth && smooth;
+                var idx = new int[poly.Count];
+                for (int k = 0; k < poly.Count; k++)
+                {
+                    Vector3 nl = normals[f];
+                    if (curved) nl = ShipShapes.SmoothNormal(pl, poly[k]);
+                    else if (fromPlane && soften > 0f) nl = Xf.Norm(normals[f] + soften * Xf.Norm(poly[k]));
+                    idx[k] = m.Vert(centre + R.Mul(poly[k]), R.Mul(nl));
+                }
+                for (int k = 2; k < poly.Count; k++) m.Tri(slot, idx[0], idx[k - 1], idx[k]);
+                if (fromPlane && !pl.smooth && lod == 0 && PolyArea(poly) > 0.12f)
+                {
+                    var w = new List<Vector3>(poly.Count);
+                    foreach (var p in poly) w.Add(centre + R.Mul(p));
+                    decor.Add(w); decorN.Add(n);
+                }
             }
+        }
+        if (lod > 0 || !hullBlock) return;
+        // ---- the race's form language on the cut (sloped) faces, as Body does on a cube's open faces ----
+        for (int i = 0; i < decor.Count; i++)
+        {
+            var poly = decor[i];
+            Vector3 n = decorN[i];
+            Vector3 cen = Vector3.zero;
+            foreach (var p in poly) cen += p;
+            cen /= poly.Count;
+            if (c.arch == PieceArch.Plate && pf.plate > 0f) RaisedPoly(m, poly, cen, n, pf.plate, HULL, Mark(c.pal));   // Terran / Pyrothian plating
+            else if (c.arch == PieceArch.Bulkhead) RaisedPoly(m, poly, cen, n, Mathf.Max(0.03f, pf.plate * 1.6f), HULL, DARK);
+            if (pf.vents && c.arch == PieceArch.Plate)
+            {
+                // a glowing slit across the slab (Pyrothian)
+                var slit = new List<Vector3>(poly.Count);
+                foreach (var p in poly) slit.Add(cen + (p - cen) * 0.28f + n * (pf.plate + 0.006f));
+                FlatPoly(m, slit, n, Glow(c.pal));
+            }
+            if (pf.crystals && rng.F() < 0.3f) GenPrim.Prism(m, new Xf(cen + (poly[0] - cen) * rng.Range(0f, 0.4f), Along(n)), 0.07f, 0.26f, 5, ACC);
+            if (pf.spikes && rng.F() < 0.3f) GenPrim.Prism(m, new Xf(cen, Along(n)), 0.06f, 0.24f, 4, DARK);
+            if (pf.ribs)
+            {
+                // two living ribs across the face, along its longest edge
+                Vector3 e = Vector3.zero;
+                for (int k = 0; k < poly.Count; k++) { Vector3 d = poly[(k + 1) % poly.Count] - poly[k]; if (d.sqrMagnitude > e.sqrMagnitude) e = d; }
+                Vector3 across = Xf.Norm(Vector3.Cross(n, e));
+                for (int r = -1; r <= 1; r += 2)
+                {
+                    Vector3 o = cen + across * (0.18f * r) + n * 0.03f;
+                    Rod(m, o - e * 0.42f, o + e * 0.42f, 0.04f, 0.04f, 5, ACC);
+                }
+            }
+        }
+    }
+
+    /// Euler angles (GenPrim / Xf convention) that turn +Y onto `n`.
+    static Vector3 Along(Vector3 n)
+    {
+        float pitch = Mathf.Acos(Mathf.Clamp(n.y, -1f, 1f)) * Mathf.Rad2Deg;
+        float yaw = Mathf.Atan2(n.x, n.z) * Mathf.Rad2Deg;
+        return new Vector3(pitch, yaw, 0f);
+    }
+
+    static float PolyArea(List<Vector3> poly)
+    {
+        Vector3 s = Vector3.zero;
+        for (int k = 2; k < poly.Count; k++) s += Vector3.Cross(poly[k - 1] - poly[0], poly[k] - poly[0]);
+        return s.magnitude * 0.5f;
+    }
+
+    static void FlatPoly(GenMesh m, List<Vector3> poly, Vector3 n, int paint)
+    {
+        int slot = m.Use(paint);
+        int first = m.Vert(poly[0], n), prev = m.Vert(poly[1], n);
+        for (int k = 2; k < poly.Count; k++) { int iv = m.Vert(poly[k], n); m.Tri(slot, first, prev, iv); prev = iv; }
+    }
+
+    /// A raised plate on a polygon face (the shaped-plate RaisedPanel): its top inset toward the centre and lifted
+    /// along n, sloped sides.
+    static void RaisedPoly(GenMesh m, List<Vector3> poly, Vector3 cen, Vector3 n, float lift, int top, int side)
+    {
+        int cnt = poly.Count;
+        var lo = new Vector3[cnt];
+        var hi = new Vector3[cnt];
+        for (int k = 0; k < cnt; k++)
+        {
+            lo[k] = cen + (poly[k] - cen) * 0.88f + n * 0.002f;
+            hi[k] = cen + (poly[k] - cen) * 0.76f + n * lift;
+        }
+        int slot = m.Use(top);
+        int first = m.Vert(hi[0], n), prev = m.Vert(hi[1], n);
+        for (int k = 2; k < cnt; k++) { int iv = m.Vert(hi[k], n); m.Tri(slot, first, prev, iv); prev = iv; }
+        slot = m.Use(side);
+        for (int e = 0; e < cnt; e++)
+        {
+            int e2 = (e + 1) % cnt;
+            Vector3 mid = (lo[e] + lo[e2]) * 0.5f - cen;
+            Vector3 nn = Xf.Norm(n * 0.6f + Xf.Norm(mid - n * Vector3.Dot(mid, n)));
+            int p0 = m.Vert(lo[e], nn), p1 = m.Vert(lo[e2], nn), p2 = m.Vert(hi[e2], nn), p3 = m.Vert(hi[e], nn);
+            m.Tri(slot, p0, p1, p2); m.Tri(slot, p0, p2, p3);
+        }
+    }
+
+    /// The open-frame TRUSS (ShipShapes.Truss): a bar along each of the cube's 12 edges, and (lod 0) a cross-brace
+    /// on each side open to space. Fully symmetric, so rot does not matter.
+    static void Truss(GenMesh m, PieceCell c, Vector3 centre, PieceProfile pf, int lod)
+    {
+        float t = 0.11f * pf.bulk, o = 0.5f - t * 0.5f;
+        for (int axis = 0; axis < 3; axis++)
+            for (int s1 = -1; s1 <= 1; s1 += 2)
+                for (int s2 = -1; s2 <= 1; s2 += 2)
+                {
+                    Vector3 p = axis == 0 ? new Vector3(0f, s1 * o, s2 * o) : axis == 1 ? new Vector3(s1 * o, 0f, s2 * o) : new Vector3(s1 * o, s2 * o, 0f);
+                    Bx(m, centre + p, axis == 0 ? 1f : t, axis == 1 ? 1f : t, axis == 2 ? 1f : t, HULL);
+                }
+        if (lod > 0) return;
+        for (int d = 0; d < 6; d++)
+        {
+            if (!Has(c.open, d)) continue;
+            Vector3 n = D(d);
+            Vector3 u = Mathf.Abs(n.y) > 0.5f ? Vector3.right : Vector3.up;
+            Vector3 v = Vector3.Cross(n, u);
+            Vector3 fc = centre + n * o;
+            Rod(m, fc - (u + v) * o, fc + (u + v) * o, t * 0.32f, t * 0.32f, Mathf.Max(4, Seg(pf, 1)), pf.ribs ? ACC : DARK);
         }
     }
 
@@ -690,6 +880,15 @@ public static class ShipPieceKit
     static int Seg(PieceProfile pf, int lod) => Mathf.Max(4, pf.segs >> lod);
 
     static void Bx(GenMesh m, Vector3 c, float sx, float sy, float sz, int paint) => GenPrim.Box(m, new Xf(c), sx, sy, sz, paint, true);
+
+    /// 2026-12-14 rotate any part: an arrow from a to b (shaft and cone, HULL slot) — the designer's orientation
+    /// gizmo on the placement preview.
+    public static void Arrow(GenMesh m, Vector3 a, Vector3 b, float r)
+    {
+        Vector3 s = a + (b - a) * 0.7f;
+        Rod(m, a, s, r, r, 6, HULL);
+        Rod(m, s, b, r * 2.6f, 0.002f, 8, HULL);
+    }
 
     /// A capped cylinder from a to b.
     static void Rod(GenMesh m, Vector3 a, Vector3 b, float r0, float r1, int seg, int paint)
@@ -1325,6 +1524,17 @@ public static class ShipPieceKit
     /// Small detail on a non-primary machinery cell's open top (glow vents, nodes, antennas).
     static void MinorFitting(GenMesh m, PieceCell c, Vector3 centre, PieceProfile pf)
     {
+        // 2026-12-14 rotate any part: a turned system's small fitting is built upright at the origin and stamped
+        // onto the face it stands on (rolled / flipped with it).
+        if (c.mount != Up && TurnedMount(c, out _, out _))
+        {
+            var local = new GenMesh();
+            var up = c; up.mount = Up; up.rot = 0;
+            MinorFitting(local, up, new Vector3(0f, -0.5f, 0f), pf);
+            FrameOf(c, centre, out Rot3 R, out Vector3 tt);
+            Stamp(m, local, R, tt);
+            return;
+        }
         if (c.mount != Up) return;
         Vector3 t = centre + Vector3.up * 0.5f;
         switch (c.arch)

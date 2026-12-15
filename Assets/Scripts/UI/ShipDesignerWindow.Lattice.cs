@@ -299,6 +299,7 @@ public partial class ShipDesignerWindow
     void L3Keys()
     {
         if (stroke != Stroke.None || !KeysFocus()) return;
+        L5ShapeKeys();   // 2026-12-14 hull shapes: [ ] shape, K auto-orient, Alt+R roll (ShipDesignerWindow.Shapes.cs)
         if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)) return;
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         int step = Input.GetKeyDown(KeyCode.PageUp) ? 1 : Input.GetKeyDown(KeyCode.PageDown) ? -1 : 0;

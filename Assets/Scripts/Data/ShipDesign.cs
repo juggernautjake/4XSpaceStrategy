@@ -73,6 +73,9 @@ public class ShipDesignPart
     /// Orientation of a DIRECTIONAL piece (ShipDesign.IsDirectional: drives, shaped armour / frame) in 90°
     /// steps: bits 0-1 yaw (quarter turns clockwise seen from above, 0 = toward the bow), bits 2-3 pitch
     /// (quarter turns nose-up). No roll. Always 0 on a cube (Normalize clears it). Written "^r" in the layout.
+    /// 2026-12-14 designer mirror: bit 4 (16, ShipDesign.RotFlipBit) = the piece's own geometry is REFLECTED
+    /// across its keel plane (local starboard <-> port) before the rotation, so a mirror twin of a one-sided
+    /// piece (corner plate, delta wing) is its true mirror image, not the same piece on the other side.
     public byte rot;
 
     public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, z = z, id = id, group = group, primary = primary, facing = facing, shape = shape, rot = rot };
@@ -513,13 +516,34 @@ public partial class ShipDesign
         if (c == null) return false;
         if (c.kind == ComponentKind.Thruster) return true;
         if (c.structure) return true;   // 2026-12-14 designer pieces: struts, spines, wings and fins always turn
-        return IsArmour(c) && p != null && p.shape != 0;
+        // 2026-12-14 (Jacob: "rotate and flip building parts ... so we can place them in different parts and places
+        // on the different geometries of the ship"): every SYSTEM turns too (its fitting stands on the face its up
+        // points out of: a side wall, the belly, beside a slope), except a spinal mount, which always runs along the
+        // keel. A plain armour / frame cube has nothing to turn. Unturned systems stay rot 0, so old layouts are
+        // byte-for-byte the same.
+        if (!IsArmour(c)) return !c.spinal;
+        return p != null && p.shape != 0;
     }
 
-    /// Plain helpers for the 16 rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3).
+    /// Plain helpers for the rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3), and (2026-12-14 designer
+    /// mirror) the keel REFLECTION flag, bit 4. MakeRot(yaw, pitch) never sets the flag; RotYaw / RotPitch ignore it,
+    /// so Forward / Up (and every drive's thrust) are the same with or without it.
     public static int RotYaw(int rot) => rot & 3;
     public static int RotPitch(int rot) => (rot >> 2) & 3;
     public static byte MakeRot(int yaw, int pitch) => (byte)((((yaw % 4) + 4) % 4) | ((((pitch % 4) + 4) % 4) << 2));
+    public const int RotFlipBit = 16;
+    /// 2026-12-14 hull shapes: bits 5-6 = ROLL, quarter turns about the piece's own forward axis (applied before
+    /// pitch and yaw), so every one of the 24 orientations of a shaped plate is reachable (an upright slope, a
+    /// sideways hip). Forward (and so every drive's thrust) ignores it.
+    public const int RotRollShift = 5;
+    /// Highest valid rot code (yaw, pitch, the reflection flag and roll). Older builds read anything above 15 as 0.
+    public const int RotMax = 127;
+    public static bool RotFlip(int rot) => (rot & RotFlipBit) != 0;
+    public static int RotRoll(int rot) => (rot >> RotRollShift) & 3;
+    public static byte MakeRot(int yaw, int pitch, bool flip) => (byte)(MakeRot(yaw, pitch) | (flip ? RotFlipBit : 0));
+    public static byte MakeRot(int yaw, int pitch, int roll, bool flip) => (byte)(MakeRot(yaw, pitch, flip) | ((((roll % 4) + 4) % 4) << RotRollShift));
+    /// The same rot with its roll set to `roll` (yaw, pitch and the flag kept).
+    public static byte WithRoll(int rot, int roll) => MakeRot(RotYaw(rot), RotPitch(rot), roll, RotFlip(rot));
 
     /// A one-layer design as the 2D pipeline expects it (the model generator, thumbnails): the design itself
     /// when it is flat; else a copy with, per (x, y) column, its TOPMOST tile moved to layer 0 (normalized).
@@ -614,7 +638,7 @@ public partial class ShipDesign
                 int caret = rest.IndexOf('^');
                 if (caret >= 0)
                 {
-                    if (!int.TryParse(rest.Substring(caret + 1), out rot) || rot < 0 || rot > 15) rot = 0;
+                    if (!int.TryParse(rest.Substring(caret + 1), out rot) || rot < 0 || rot > RotMax) rot = 0;   // 2026-12-14: + the mirror flag (16)
                     rest = rest.Substring(0, caret);
                 }
                 int facing = 0;
@@ -850,7 +874,7 @@ public partial class ShipDesign
         // 2026-12-14 lattice: only a directional piece keeps a rotation (cubes are never rotated).
         foreach (var p in parts)
         {
-            if (p.rot > 15) p.rot = 0;
+            if (p.rot > RotMax) p.rot = 0;   // 2026-12-14 designer mirror / hull shapes: bit 4 the reflection flag, bits 5-6 roll
             if (p.rot != 0 && !IsDirectional(ShipComponents.Get(p.id), p)) p.rot = 0;
         }
 
@@ -1133,7 +1157,10 @@ public partial class ShipDesign
     {
         var p = At(x, y, z);
         if (p == null || !IsDirectional(ShipComponents.Get(p.id), p)) return false;
-        p.rot = pitch ? MakeRot(RotYaw(p.rot), RotPitch(p.rot) + 1) : MakeRot(RotYaw(p.rot) + 1, RotPitch(p.rot));
+        // 2026-12-14 designer mirror: turning keeps the piece's reflection flag (a mirrored corner stays mirrored).
+        bool flip = RotFlip(p.rot);
+        int roll = RotRoll(p.rot);   // 2026-12-14 hull shapes: and its roll
+        p.rot = pitch ? MakeRot(RotYaw(p.rot), RotPitch(p.rot) + 1, roll, flip) : MakeRot(RotYaw(p.rot) + 1, RotPitch(p.rot), roll, flip);
         return true;
     }
 
@@ -1380,6 +1407,7 @@ public partial class ShipDesignStats
         s.sensor = 25f + 2f * wsize;
         s.mass = wsize * DesignBalance.Current.hullMassPerSize;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
+        float shapedMetal = 0f, shapedEnergy = 0f;   // 2026-12-14 hull shapes: shaped plates' share of a cube's price
         s.platingMult = TechHooks.PlatingMult(owner);
         s.reactorMult = TechHooks.ReactorMult(owner);
 
@@ -1402,11 +1430,17 @@ public partial class ShipDesignStats
             foreach (var p in sys)
             {
                 var c = ShipComponents.Get(p.id); if (c == null) continue;
-                s.metal += c.metal; s.energy += c.energy;
-                s.mass += ShipDesign.TileMass(c);
+                // 2026-12-14 hull shapes: an armour / frame plate cut to a shape weighs, costs and holds hull by its
+                // VOLUME (a slope is half a cube) and armours by ShipShapes.ArmourFactor (volume x a small bonus for
+                // angled faces). Cubes and every non-armour piece: 1, exactly as before.
+                float vol = 1f, armK = 1f;
+                if (p.shape != 0 && ShipDesign.IsArmour(c)) { vol = ShipShapes.Volume(p.shape); armK = ShipShapes.ArmourFactor(p.shape); }
+                if (vol == 1f) { s.metal += c.metal; s.energy += c.energy; }
+                else { shapedMetal += c.metal * vol; shapedEnergy += c.energy * vol; }
+                s.mass += ShipDesign.TileMass(c) * vol;
                 if (c.power > 0f) s.powerUse += c.power; else s.powerGen -= c.power * s.reactorMult;   // Containment Fields
                 s.supply += c.supply;
-                s.hp += c.hp; s.armor += c.kind == ComponentKind.Armor ? c.armor * s.platingMult : c.armor;   // Hardened Plating
+                s.hp += c.hp * vol; s.armor += (c.kind == ComponentKind.Armor ? c.armor * s.platingMult : c.armor) * armK;   // Hardened Plating
                 s.shield += c.shield; s.shieldRegen += c.shieldRegen;
                 s.repairMult = Mathf.Max(s.repairMult, c.repairMult); s.selfRepair += c.selfRepair;
                 s.squadronRegrow = Mathf.Max(s.squadronRegrow, c.squadronRegrow); s.energyAccuracy += c.energyAccuracy;
@@ -1437,9 +1471,10 @@ public partial class ShipDesignStats
                 if (screens && c.pd == PdType.Tracking) s.pdTracking += c.pdValue;
                 else if (screens && c.pd == PdType.Flak) s.pdFlak += c.pdValue;
                 else if (screens && c.pd == PdType.Pdc) s.pdPdc += c.pdValue;
-                if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
+                if (c.kind == ComponentKind.Armor) { float aw = c.armor * armK; armorWeight += aw; vsK += aw * c.vsKinetic; vsE += aw * c.vsEnergy; vsX += aw * c.vsExplosive; }
             }
         }
+        s.metal += Mathf.RoundToInt(shapedMetal); s.energy += Mathf.RoundToInt(shapedEnergy);
         // Layout facts (ShipPerformance.cs, 2026-12-10): thrust line, reactor feed, fire control, shield tap,
         // fabrication line, handling, armour coverage — where the blocks sit, not only how many.
         var lay = ShipLayout.Analyse(d, systems);
