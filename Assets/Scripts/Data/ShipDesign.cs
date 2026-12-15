@@ -73,6 +73,9 @@ public class ShipDesignPart
     /// Orientation of a DIRECTIONAL piece (ShipDesign.IsDirectional: drives, shaped armour / frame) in 90°
     /// steps: bits 0-1 yaw (quarter turns clockwise seen from above, 0 = toward the bow), bits 2-3 pitch
     /// (quarter turns nose-up). No roll. Always 0 on a cube (Normalize clears it). Written "^r" in the layout.
+    /// 2026-12-14 designer mirror: bit 4 (16, ShipDesign.RotFlipBit) = the piece's own geometry is REFLECTED
+    /// across its keel plane (local starboard <-> port) before the rotation, so a mirror twin of a one-sided
+    /// piece (corner plate, delta wing) is its true mirror image, not the same piece on the other side.
     public byte rot;
 
     public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, z = z, id = id, group = group, primary = primary, facing = facing, shape = shape, rot = rot };
@@ -516,10 +519,17 @@ public partial class ShipDesign
         return IsArmour(c) && p != null && p.shape != 0;
     }
 
-    /// Plain helpers for the 16 rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3).
+    /// Plain helpers for the rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3), and (2026-12-14 designer
+    /// mirror) the keel REFLECTION flag, bit 4. MakeRot(yaw, pitch) never sets the flag; RotYaw / RotPitch ignore it,
+    /// so Forward / Up (and every drive's thrust) are the same with or without it.
     public static int RotYaw(int rot) => rot & 3;
     public static int RotPitch(int rot) => (rot >> 2) & 3;
     public static byte MakeRot(int yaw, int pitch) => (byte)((((yaw % 4) + 4) % 4) | ((((pitch % 4) + 4) % 4) << 2));
+    public const int RotFlipBit = 16;
+    /// Highest valid rot code (yaw, pitch and the reflection flag). Older builds read anything above 15 as 0.
+    public const int RotMax = 31;
+    public static bool RotFlip(int rot) => (rot & RotFlipBit) != 0;
+    public static byte MakeRot(int yaw, int pitch, bool flip) => (byte)(MakeRot(yaw, pitch) | (flip ? RotFlipBit : 0));
 
     /// A one-layer design as the 2D pipeline expects it (the model generator, thumbnails): the design itself
     /// when it is flat; else a copy with, per (x, y) column, its TOPMOST tile moved to layer 0 (normalized).
@@ -614,7 +624,7 @@ public partial class ShipDesign
                 int caret = rest.IndexOf('^');
                 if (caret >= 0)
                 {
-                    if (!int.TryParse(rest.Substring(caret + 1), out rot) || rot < 0 || rot > 15) rot = 0;
+                    if (!int.TryParse(rest.Substring(caret + 1), out rot) || rot < 0 || rot > RotMax) rot = 0;   // 2026-12-14: + the mirror flag (16)
                     rest = rest.Substring(0, caret);
                 }
                 int facing = 0;
@@ -850,7 +860,7 @@ public partial class ShipDesign
         // 2026-12-14 lattice: only a directional piece keeps a rotation (cubes are never rotated).
         foreach (var p in parts)
         {
-            if (p.rot > 15) p.rot = 0;
+            if (p.rot > RotMax) p.rot = 0;   // 2026-12-14 designer mirror: 16..31 carry the reflection flag
             if (p.rot != 0 && !IsDirectional(ShipComponents.Get(p.id), p)) p.rot = 0;
         }
 
@@ -1133,7 +1143,9 @@ public partial class ShipDesign
     {
         var p = At(x, y, z);
         if (p == null || !IsDirectional(ShipComponents.Get(p.id), p)) return false;
-        p.rot = pitch ? MakeRot(RotYaw(p.rot), RotPitch(p.rot) + 1) : MakeRot(RotYaw(p.rot) + 1, RotPitch(p.rot));
+        // 2026-12-14 designer mirror: turning keeps the piece's reflection flag (a mirrored corner stays mirrored).
+        bool flip = RotFlip(p.rot);
+        p.rot = pitch ? MakeRot(RotYaw(p.rot), RotPitch(p.rot) + 1, flip) : MakeRot(RotYaw(p.rot) + 1, RotPitch(p.rot), flip);
         return true;
     }
 

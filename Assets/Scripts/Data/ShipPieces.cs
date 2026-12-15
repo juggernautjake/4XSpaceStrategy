@@ -11,9 +11,9 @@ using UnityEngine;
 //   * PieceArch — the piece's visual archetype (which mini-mesh it gets): a kinetic barrel is not a beam
 //     lens is not a missile pod; a chemical bell is not an ion grid. From the component id first (every
 //     shipped id is named here), then its kind / family, so a block added later still gets a sensible look.
-//   * Rotation helpers for ShipDesignPart.rot (yaw bits 0-1 clockwise seen from above, pitch bits 2-3 nose-up):
-//     the piece's forward vector, how much of a drive's push goes along the keel, and the rotation of a
-//     MIRRORED copy (so a mirrored wing / nozzle / wedge faces the mirrored way).
+//   * Rotation helpers for ShipDesignPart.rot (yaw bits 0-1 clockwise seen from above, pitch bits 2-3 nose-up,
+//     bit 4 the keel reflection flag): the piece's forward vector, how much of a drive's push goes along the
+//     keel, and the rot of a MIRRORED copy (a true mirror image: MirrorRot / MirrorPieceRot).
 //   * Hull plate SHAPES for the 3D lattice (ShipDesignPart.shape 17..20: slope, half, corner, inner corner),
 //     appended after the v3 plan-shape codes 1..16 (docs/ship-design-v3.md §2.1), which keep their meaning.
 //
@@ -145,15 +145,56 @@ public static class ShipPieces
     public const float LateralEvasionMult = 1.5f;
 
     /// The rot of a piece reflected across the designer's mirror planes (mask bit 1 X fore-aft, 2 Y
-    /// port-starboard, 4 Z dorsal-ventral). Every piece is symmetric across its own vertical keel plane, so a
-    /// reflection is a rotation: Y (y, p) -> (-y, p); X (y, p) -> (2 - y, p); Z (y, p) -> (2 - y, p + 2).
+    /// port-starboard, 4 Z dorsal-ventral).
+    /// 2026-12-14 designer mirror (Jacob: "it does not actually mirror the parts on the other side, but duplicates
+    /// them with the same orientation"): the old rule assumed every piece is symmetric across its own keel plane,
+    /// so a reflection could be written as a rotation. That is false for a corner plate (cut normal (1,1,1)) or a
+    /// delta wing, and its Z rule was wrong for a piece turned to port / starboard. Now it is exact for ANY piece:
+    /// with K the piece's keel reflection (local x -> -x) and S the mirror, S·R·P = (S·R·K)·(K·P). S·R·K is the
+    /// rotation whose forward is S·Forward and whose up is S·Up (found among the 16 yaw/pitch codes: a reflection
+    /// keeps an axis horizontal or vertical, so it is always there), and K·P toggles the reflection flag once per
+    /// plane. Use MirrorPieceRot to also drop the flag where it changes nothing (keel-symmetric pieces).
     public static byte MirrorRot(int rot, int mask)
     {
-        int y = ShipDesign.RotYaw(rot), p = ShipDesign.RotPitch(rot);
-        if ((mask & 1) != 0) y = 2 - y;
-        if ((mask & 2) != 0) y = -y;
-        if ((mask & 4) != 0) { y = 2 - y; p += 2; }
-        return ShipDesign.MakeRot(y, p);
+        Vector3Int f = Forward(rot), u = Up(rot);
+        bool flip = ShipDesign.RotFlip(rot);
+        for (int b = 1; b <= 4; b <<= 1)
+        {
+            if ((mask & b) == 0) continue;
+            if (b == 1) { f.x = -f.x; u.x = -u.x; }
+            else if (b == 2) { f.y = -f.y; u.y = -u.y; }
+            else { f.z = -f.z; u.z = -u.z; }
+            flip = !flip;
+        }
+        for (int c = 0; c < 16; c++)
+            if (Forward(c) == f && Up(c) == u) return (byte)(c | (flip ? ShipDesign.RotFlipBit : 0));
+        return (byte)(rot & 15);   // unreachable: every reflected (forward, up) pair has a code
+    }
+
+    /// Is this piece its own mirror image across its keel plane (so the reflection flag changes nothing)? Cubes,
+    /// slopes, half plates, drives (round bells), straight wings, fins and spines are; corner and inner-corner
+    /// plates, delta wings and struts (the Sylvan strut branches to one side) are not. Plan shapes 1..16 mirror
+    /// through their shape code (MirrorShape), so they never carry the flag.
+    public static bool KeelSymmetric(ComponentDef c, byte shape)
+    {
+        if (c == null) return true;
+        if (c.structure)
+        {
+            var a = ArchOf(c);
+            return a != PieceArch.DeltaWing && a != PieceArch.Strut;
+        }
+        if (c.kind == ComponentKind.Thruster) return true;
+        if (shape >= 1 && shape <= 16) return true;
+        return shape == ShapeCube || shape == ShapeSlope || shape == ShapeHalf;
+    }
+
+    /// The rot of a mirror twin of a piece of `c` with this shape (MirrorRot, the reflection flag cleared where
+    /// the piece is keel-symmetric so saves stay clean).
+    public static byte MirrorPieceRot(ComponentDef c, byte shape, int rot, int mask)
+    {
+        byte r = MirrorRot(rot, mask);
+        if (KeelSymmetric(c, shape)) r = (byte)(r & ~ShipDesign.RotFlipBit);
+        return r;
     }
 
     /// A weapon facing (ShipDesignPart.facing 0 auto / 1..8) reflected: Y mirrors the bearing (b -> -b), X

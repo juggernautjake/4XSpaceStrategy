@@ -305,7 +305,8 @@ public partial class ShipDesignerWindow
                 var m = kv.Value;
                 int mf = fdeg;
                 if (ShipDesign.HasArc(c) && !c.spinal) mf = (ShipPieces.MirrorFacing(fdeg / 45 + 1, kv.Key) - 1) * 45;
-                var mc = ShipPieceKit.CellFor(working, m.x, m.y, m.z, selectedComponent, ShipPieces.MirrorRot(rot, kv.Key), ShipPieces.MirrorShape(shape, kv.Key), mf, true);
+                byte ms = ShipPieces.MirrorShape(shape, kv.Key);   // 2026-12-14 designer mirror: the twin's true mirror image
+                var mc = ShipPieceKit.CellFor(working, m.x, m.y, m.z, selectedComponent, ShipPieces.MirrorPieceRot(c, ms, rot, kv.Key), ms, mf, true);
                 l3Starts.Add(gm.v.Count); l3Tints.Add(Color.clear); l3Muls.Add(0.9f);
                 ShipPieceKit.EmitCell(gm, mc, CellCentre(m.x, m.y, m.z), pf, 0, null);
             }
@@ -343,7 +344,7 @@ public partial class ShipDesignerWindow
         byte shape = BrushShapeFor(c);
         if (shape != 0) p.shape = ShipPieces.MirrorShape(shape, mask);
         byte rot = BrushRotFor(c);
-        p.rot = ShipDesign.IsDirectional(c, p) ? ShipPieces.MirrorRot(rot, mask) : (byte)0;
+        p.rot = ShipDesign.IsDirectional(c, p) ? (mask == 0 ? rot : ShipPieces.MirrorPieceRot(c, p.shape, rot, mask)) : (byte)0;   // 2026-12-14: a true reflection
         int yaw = ShipDesign.RotYaw(brushRot);
         if (p.primary && ShipDesign.HasArc(c) && !c.spinal && yaw != 0)
             p.facing = ShipPieces.MirrorFacing(yaw * 2 + 1, mask);
@@ -351,8 +352,9 @@ public partial class ShipDesignerWindow
 
     void RotateBrush(bool pitch)
     {
-        brushRot = pitch ? ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot), ShipDesign.RotPitch(brushRot) + 1)
-                         : ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot) + 1, ShipDesign.RotPitch(brushRot));
+        bool flip = ShipDesign.RotFlip(brushRot);   // 2026-12-14 designer mirror: keep the flag
+        brushRot = pitch ? ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot), ShipDesign.RotPitch(brushRot) + 1, flip)
+                         : ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot) + 1, ShipDesign.RotPitch(brushRot), flip);
         var c = ShipComponents.Get(selectedComponent);
         string what;
         if (c != null && ShipDesign.HasArc(c) && !c.spinal)
@@ -412,7 +414,7 @@ public partial class ShipDesignerWindow
             foreach (var kv in MirrorCopies(cell))
             {
                 var tw = working.At(kv.Value.x, kv.Value.y, kv.Value.z);
-                if (tw != null && tw.id == p.id && ShipDesign.IsDirectional(c, tw)) tw.rot = ShipPieces.MirrorRot(r, kv.Key);
+                if (tw != null && tw.id == p.id && ShipDesign.IsDirectional(c, tw)) tw.rot = ShipPieces.MirrorPieceRot(c, tw.shape, r, kv.Key);   // 2026-12-14: its mirror image, flag and all
             }
         SetStatus($"{c.name}: points {DirName(ShipPieces.Forward(r))} (yaw {ShipDesign.RotYaw(r) * 90}°, pitch {ShipDesign.RotPitch(r) * 90}°).", true);
         RefreshEdit();
@@ -605,7 +607,7 @@ public partial class ShipDesignerWindow
             else
             {
                 Put(c.id, wx, Y1 + 1, 0, 0);
-                Put(c.id, wx, Y0 - 1, 0, ShipPieces.MirrorRot(0, 2));
+                Put(c.id, wx, Y0 - 1, 0, ShipPieces.MirrorPieceRot(c, 0, 0, 2));   // the port twin: a true mirror image
             }
             wx += 4;
         }

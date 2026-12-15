@@ -289,7 +289,19 @@ public static class ShipPieceKit
     }
 
     /// The model-space rotation of a piece turned by rot (forward, up from ShipPieces).
-    public static Rot3 RotOf(int rot) => Basis(ModelDir(ShipPieces.Up(rot)), ModelDir(ShipPieces.Forward(rot)));
+    /// 2026-12-14 designer mirror: with rot's reflection flag (ShipDesign.RotFlip) the piece's local x is negated
+    /// first (a mirror twin is the true mirror image), so the matrix has determinant -1: normals still transform
+    /// by it (orthogonal), GenMesh.Tri re-winds from them, and Stamp reverses the copied triangles.
+    public static Rot3 RotOf(int rot)
+    {
+        var R = Basis(ModelDir(ShipPieces.Up(rot)), ModelDir(ShipPieces.Forward(rot)));
+        if (ShipDesign.RotFlip(rot)) { R.m00 = -R.m00; R.m10 = -R.m10; R.m20 = -R.m20; }
+        return R;
+    }
+
+    /// Does R reflect (determinant < 0)? Then copied triangles must be wound the other way.
+    static bool Mirrors(Rot3 R)
+        => R.m00 * (R.m11 * R.m22 - R.m12 * R.m21) - R.m01 * (R.m10 * R.m22 - R.m12 * R.m20) + R.m02 * (R.m10 * R.m21 - R.m11 * R.m20) < 0f;
 
     static Vector3 FacingDir(int deg)
     {
@@ -339,10 +351,12 @@ public static class ShipPieceKit
             dst.uv.Add(src.uv[i]);
             dst.uvKind.Add(src.uvKind[i]);
         }
+        bool flip = Mirrors(R);   // 2026-12-14 designer mirror: a reflected copy keeps its faces outward
         for (int k = 0; k < GenMesh.Slots; k++)
         {
             var s = src.tris[k]; var d = dst.tris[k];
-            for (int q = 0; q < s.Count; q++) d.Add(s[q] + b0);
+            if (!flip) { for (int q = 0; q < s.Count; q++) d.Add(s[q] + b0); continue; }
+            for (int q = 0; q + 2 < s.Count; q += 3) { d.Add(s[q] + b0); d.Add(s[q + 2] + b0); d.Add(s[q + 1] + b0); }
         }
     }
 

@@ -143,6 +143,7 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A+M] Race shape variants for every part type (5 races).
 - [ ] [A+M] The built ship in game and its thumbnail match the design, including Z layers.
 - [ ] [A] Old saved designs (before the lattice, `hullScale` marker) load and upgrade correctly (formatVersion 5).
+- [ ] [A+M] Mirror X / Y / Z makes a true mirror image (2026-12-14): a Corner plate, Inner corner and Delta Wing placed on one side appear reflected on the other (not the same piece moved across); a drive / slope twin is unchanged from before; R on either twin turns both and they stay mirror images; the in-game model shows the twin's faces lit from outside (no inside-out faces).
 
 ## 10. Races (each of the 5)
 For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:

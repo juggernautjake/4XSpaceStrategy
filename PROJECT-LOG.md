@@ -148,6 +148,7 @@ Setup: the Editor is driven by `AgentScripts/PlayTest.cs` (start a game as any s
 - 77fa0b3 — gravity-well grid faint close in
 - 1e721a2 — genesis film draw order; grid fades inside the well; ring width ceiling
 - Merges: 4201b15, 58f9311, ea14352, e868f28, 62f512d
+- hull-shapes-2026-12-14 — designer mirror: true reflections. `ShipDesignPart.rot` bit 4 (16) = the piece is reflected across its keel plane; `ShipPieces.MirrorRot` is exact for every piece (forward/up reflected, flag toggled per plane; the old Z rule was also wrong for pieces turned to port/starboard); keel-symmetric pieces drop the flag (`MirrorPieceRot`); `ShipPieceKit.RotOf` / `Stamp` draw a flagged piece mirrored with its faces outward. Old saves unchanged (rot 0..15 means what it did).
 
 ### In flight (parallel worktrees; each merges after Claude compiles and play-tests it)
 - `combat-fx-2026-12-14`: staged ship explosions, damage looks by health, coherent repair with visuals.
