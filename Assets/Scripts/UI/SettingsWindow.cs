@@ -2,7 +2,8 @@ using UnityEngine;
 using UnityEngine.UI;
 
 // Unified settings: sound (volume/mute) and the space background / view. This is the one place for
-// the "game vibe" controls, opened from the pause menu or the HUD.
+// the "game vibe" controls, opened from the pause menu or the HUD. Since 2026-12-14 in three tabs:
+// Audio, Graphics, Gameplay (see "Tabs" below).
 public class SettingsWindow : MonoBehaviour
 {
     public static SettingsWindow Instance;
@@ -32,20 +33,65 @@ public class SettingsWindow : MonoBehaviour
         Instance.Build(parent);
     }
 
+    // ---- Tabs (2026-12-14) ----
+    // "Audio tab: Master Volume at top, then organized sliders for music, ambience, SFX." The one long
+    // scrolling list became three tabs — Audio, Graphics, Gameplay — each its own scroll view, shown one at
+    // a time. No setting was added or removed, and every control still writes and persists through exactly
+    // the call it did before; only where it is drawn changed. Audio now leads with Master Volume, then
+    // Mute, then the sound effects (Effects, Combat, Hum), Ambience and Music.
+    enum Tab { Audio, Graphics, Gameplay }
+    static readonly string[] TabNames = { "Audio", "Graphics", "Gameplay" };
+    GameObject[] tabPages;
+    Button[] tabButtons;
+
     void Build(Transform parent)
     {
         var content = UIFactory.Window(parent, "Settings", new Vector2(440, 490), out root, out _);
         root.GetComponent<RectTransform>().anchoredPosition = Vector2.zero;
 
-        mainScroll = UIFactory.ScrollView(content, out RectTransform col);
+        // Tab strip across the top of the content area; the pages fill the rest below it.
+        var strip = UIFactory.NewUI(content, "Tabs");
+        var srt = strip.GetComponent<RectTransform>();
+        srt.anchorMin = new Vector2(0f, 1f); srt.anchorMax = new Vector2(1f, 1f);
+        srt.pivot = new Vector2(0.5f, 1f);
+        srt.sizeDelta = new Vector2(0f, 28f);
+        srt.anchoredPosition = Vector2.zero;
+        var hl = strip.AddComponent<HorizontalLayoutGroup>();
+        hl.spacing = 4;
+        hl.childControlWidth = true; hl.childControlHeight = true;
+        hl.childForceExpandWidth = true; hl.childForceExpandHeight = true;
 
-        UIFactory.Label(col, "SOUND", UITheme.SmallSize, UITheme.Accent, 18);
-        muteT = UIFactory.Toggle(col, "Mute all sound", false, on => { if (!suppress) SimpleAudio.Instance?.SetMuted(on); });
+        var pages = UIFactory.NewUI(content, "Pages").GetComponent<RectTransform>();
+        UIFactory.Stretch(pages, 0f, 0f, 34f, 0f);
+
+        tabPages = new GameObject[TabNames.Length];
+        tabButtons = new Button[TabNames.Length];
+        var cols = new RectTransform[TabNames.Length];
+        ScrollRect[] scrolls = new ScrollRect[TabNames.Length];
+        for (int i = 0; i < TabNames.Length; i++)
+        {
+            var page = UIFactory.NewUI(pages, TabNames[i] + "Page");
+            UIFactory.Stretch(page.GetComponent<RectTransform>());
+            scrolls[i] = UIFactory.ScrollView(page.transform, out RectTransform pageCol);
+            cols[i] = pageCol;
+            tabPages[i] = page;
+            var tab = (Tab)i;   // captured per iteration
+            tabButtons[i] = UIFactory.Button(strip.transform, TabNames[i], () => ShowTab(tab), 26);
+        }
+        mainScroll = scrolls[(int)Tab.Audio];
+
+        // ================= AUDIO =================
+        var col = cols[(int)Tab.Audio];
         volS = UIFactory.LabeledSlider(col, "Master Volume", 0f, 1f, 0.8f, v => { if (!suppress) SimpleAudio.Instance?.SetVolume(v); }, "F2");
+        muteT = UIFactory.Toggle(col, "Mute all sound", false, on => { if (!suppress) SimpleAudio.Instance?.SetMuted(on); });
+
+        UIFactory.Label(col, "SOUND EFFECTS", UITheme.SmallSize, UITheme.Accent, 18);
         effS = UIFactory.LabeledSlider(col, "Effects (clicks & alerts)", 0f, 1f, 0.9f, v => { if (!suppress) SimpleAudio.Instance?.SetEffectsVolume(v); }, "F2");
         combatS = UIFactory.LabeledSlider(col, "Combat sounds (weapons, hits, fires)", 0f, 1f, 0.9f, v => { if (!suppress) SimpleAudio.Instance?.SetCombatVolume(v); }, "F2");
         humS = UIFactory.LabeledSlider(col, "Deep Hum (constant drone)", 0f, 1f, 1.0f, v => { if (!suppress) SimpleAudio.Instance?.SetHumVolume(v); }, "F2");
         BuildDroneStyleButtons(col);
+
+        UIFactory.Label(col, "AMBIENCE", UITheme.SmallSize, UITheme.Accent, 18);
         ambS = UIFactory.LabeledSlider(col, "Ambient Chirps & Space Noises", 0f, 1f, 0.6f, v => { if (!suppress) SimpleAudio.Instance?.SetAmbientVolume(v); }, "F2");
 
         // The songs (MusicDirector): their own knob and mute, persisted. Master mute still silences them.
@@ -57,20 +103,16 @@ public class SettingsWindow : MonoBehaviour
         // Every song: click one to play it now (MusicPlayerUI.cs).
         MusicTrackList.Build(col, mainScroll, 178f);
 
+        // ================= GRAPHICS =================
+        col = cols[(int)Tab.Graphics];
         UIFactory.Label(col, "BACKGROUND / VIEW", UITheme.SmallSize, UITheme.Accent, 18);
         spaceT = UIFactory.Toggle(col, "Show space background", true, on => { if (!suppress) SpaceBackground.Instance?.SetEnabled(on); });
         // The background's own controls sit with its switch (they used to come after the SHIPS section,
         // where "the solid colour below" pointed at nothing in particular).
-        UIFactory.Label(col, "<size=10><color=#7C8CA0>When off, the solid colour at the bottom of this list is used.</color></size>",
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>When off, the solid colour at the bottom of this tab is used.</color></size>",
                         UITheme.SmallSize, UITheme.SubText, 18);
         UIFactory.Button(col, "Regenerate Space", () => SpaceBackground.Instance?.Regenerate(), 30);
 
-        // Taste, not balance — some people want a world to stay exactly as they built it.
-        cityGrowthT = UIFactory.Toggle(col, "Organic city growth", GameConfig.OrganicCityGrowth,
-            on => { if (!suppress) GameConfig.SetOrganicCityGrowth(on); });
-        UIFactory.Label(col, "<size=10><color=#7C8CA0>Colonies grow their own settlements as they populate, and those " +
-                             "take up ground you might have wanted. Off: worlds only ever hold what you place.</color></size>",
-                        UITheme.SmallSize, UITheme.SubText, 30);
         UIFactory.Label(col, "SHIPS", UITheme.SmallSize, UITheme.Accent, 18);
         pixelT = UIFactory.Toggle(col, "Pixelated ships", ShipPixelation.On, on => { if (!suppress) ShipPixelation.Set(on); });
         UIFactory.Label(col, "<size=10><color=#7C8CA0>Hulls are drawn at half resolution with crisp pixels; planets, " +
@@ -91,7 +133,6 @@ public class SettingsWindow : MonoBehaviour
         // Designed ship looks: Generated (from the design's own layout, ShipModelGen) / Class art (off).
         genLooksT = UIFactory.Toggle(col, "Designed ship looks: generated (off = class art)", ShipModelGen.Generated, on => { if (!suppress) ShipModelGen.SetGenerated(on); });
 
-
         // The corner readout of frame rate, game speed and the costliest systems (PerfOverlay), plus a
         // "[Perf]" line in the log every ten seconds while it is on.
         UIFactory.Label(col, "PERFORMANCE", UITheme.SmallSize, UITheme.Accent, 18);
@@ -107,7 +148,35 @@ public class SettingsWindow : MonoBehaviour
         swatch = UIFactory.Panel(col, "Swatch", new Color(0.02f, 0.03f, 0.06f));
         UIFactory.AddLayout(swatch.gameObject, 26);
 
+        // ================= GAMEPLAY =================
+        col = cols[(int)Tab.Gameplay];
+        UIFactory.Label(col, "COLONIES", UITheme.SmallSize, UITheme.Accent, 18);
+        // Taste, not balance — some people want a world to stay exactly as they built it.
+        cityGrowthT = UIFactory.Toggle(col, "Organic city growth", GameConfig.OrganicCityGrowth,
+            on => { if (!suppress) GameConfig.SetOrganicCityGrowth(on); });
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>Colonies grow their own settlements as they populate, and those " +
+                             "take up ground you might have wanted. Off: worlds only ever hold what you place.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 30);
+
+        ShowTab(Tab.Audio);
         root.SetActive(false);
+    }
+
+    /// Show one tab's page and mark its button (driven through the ColorBlock, as SyncDroneStyle explains).
+    void ShowTab(Tab tab)
+    {
+        if (tabPages == null) return;
+        for (int i = 0; i < tabPages.Length; i++)
+        {
+            bool on = i == (int)tab;
+            if (tabPages[i] != null) tabPages[i].SetActive(on);
+            if (tabButtons == null || i >= tabButtons.Length || tabButtons[i] == null) continue;
+            var c = tabButtons[i].colors;
+            c.normalColor = on ? UITheme.ButtonActive : UITheme.ButtonBg;
+            c.highlightedColor = c.normalColor;
+            c.selectedColor = c.normalColor;
+            tabButtons[i].colors = c;
+        }
     }
 
     // ---- The three hums ----
@@ -225,6 +294,7 @@ public class SettingsWindow : MonoBehaviour
     public void OpenMusic()
     {
         Open();
+        ShowTab(Tab.Audio);   // 2026-12-14: the music section lives on the Audio tab
         ScrollToMusic();
         scrollToMusicFrames = 2;
     }

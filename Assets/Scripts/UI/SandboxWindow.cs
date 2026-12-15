@@ -6,7 +6,8 @@ using TMPro;
 // ============================================================================================
 // SANDBOX / CREATIVE MODE (2026-12-08 outline §10) — Dev Mode only
 //
-// Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B. Four sections:
+// Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B — and, since 2026-12-14, by the
+// main menu's Sandbox button once its new galaxy is generated (StartMenu). Four sections:
 //   BALANCE  — live sliders over DesignBalance: city limits, transmission loss and soft band, storage, sharing, roads,
 //              fleet logistics, planet HP, sensors, debris; a hull's size range and interior space;
 //              a role's bonuses. Save writes persistentDataPath/design-balance.json (read on every start),
@@ -60,6 +61,15 @@ public class SandboxWindow : MonoBehaviour
         if (show) { root.GetComponent<RectTransform>().SetAsLastSibling(); Rebuild(); }
     }
 
+    /// Show the window (no toggle) — the main menu's Sandbox start opens it once the galaxy exists
+    /// (2026-12-14). Dev Mode must already be on, as for Toggle.
+    public void Open()
+    {
+        if (root == null || !GameMode.DevMode) return;
+        if (!root.activeSelf) Toggle();
+        else root.GetComponent<RectTransform>().SetAsLastSibling();
+    }
+
     void Update()
     {
         if (Input.GetKey(KeyCode.LeftControl) && Input.GetKey(KeyCode.LeftShift) && Input.GetKeyDown(KeyCode.B) && !UIFactory.IsTypingInField())
@@ -110,6 +120,8 @@ public class SandboxWindow : MonoBehaviour
         Float("Ionized duration (days)", d.ionDurationDays, 0.5f, 20f, v => d.ionDurationDays = v, "F1");
         Float("Ion fire-rate loss per stack", d.ionFireRatePerStack, 0f, 0.3f, v => d.ionFireRatePerStack = v, "F2");
         Float("Ion speed loss per stack", d.ionSpeedPerStack, 0f, 0.3f, v => d.ionSpeedPerStack = v, "F2");
+        // Soft zoom resistance (2026-12-14): wheel notches a zoom boundary absorbs before crossing (0 = off).
+        Float("Zoom resistance at boundaries (notches)", d.zoomResistance, 0f, 6f, v => d.zoomResistance = v, "F1");
 
         // ---- one hull ----
         var hulls = d.hulls;

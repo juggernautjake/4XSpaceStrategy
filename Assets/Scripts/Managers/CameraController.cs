@@ -1076,6 +1076,27 @@ public class CameraController : MonoBehaviour
             Debug.Log($"[Zoom] scroll={scroll:F3} x{factor:F2}  {targetHeight:F1} -> want {want:F1} -> got {got:F1}  [{why}]");
         }
 
+        // SOFT ZOOM RESISTANCE (2026-12-14). "Blocks small accidental wheel nudges across boundaries while
+        // allowing deliberate smooth transitions." A notch that would cross a level boundary (system <->
+        // galaxy view, entering / leaving a world's or moon's local gravity) is BANKED instead: the camera
+        // goes up to the boundary and stops there. Only when the bank reaches DesignBalance.zoomResistance
+        // notches inside ZoomBankWindow does the crossing notch go through. See ZoomBoundaryAhead.
+        int zoomSign = scroll > 0f ? 1 : -1;
+        if (zoomSign != zoomBankSign || Time.unscaledTime - zoomBankTime > ZoomBankWindow) zoomBank = 0f;
+        zoomBankSign = zoomSign;
+        zoomBankTime = Time.unscaledTime;
+        if (ZoomBoundaryAhead(scroll, got, out float hold))
+        {
+            float strength = DesignBalance.Current.zoomResistance;
+            zoomBank += Mathf.Abs(scroll) / WheelNotch;
+            if (strength > 0f && zoomBank < strength)
+            {
+                if (ZoomLog) Debug.Log($"[Zoom] boundary ahead: banked {zoomBank:F2} of {strength:F2} notches; holding at {hold:F1}");
+                got = hold;
+            }
+            else zoomBank = 0f;   // crossed: the next boundary starts a fresh bank
+        }
+
         // LOCAL GRAVITY (2026-12-09; replaced the 2026-10-09 planet zoom lock). Zooming in over a world's
         // gravity well enters it and the camera rides along with the world; zooming in over a moon's own
         // region inside it moves the ride to the moon; zooming back out past the exit height (with
@@ -1122,6 +1143,84 @@ public class CameraController : MonoBehaviour
         }
 
         targetHeight = got;
+    }
+
+    // ---- SOFT ZOOM RESISTANCE (2026-12-14) ------------------------------------------------------------
+    // One wheel notch is ~x1.8 height, so a single stray nudge could swap the whole map to galaxy view or
+    // drop the camera into a planet's gravity. The bank absorbs that nudge; a deliberate scroll (several
+    // notches in quick succession, same direction) passes after zoomResistance notches. Reversing, or a
+    // pause longer than ZoomBankWindow, empties the bank. zoomResistance 0 = off (old behaviour).
+    float zoomBank;                    // notches banked against the boundary ahead
+    float zoomBankTime = -10f;         // unscaled time of the last wheel input
+    int zoomBankSign;                  // +1 zooming in, -1 out
+    const float ZoomBankWindow = 0.35f;
+    /// Input.GetAxis("Mouse ScrollWheel") per wheel notch at Unity's default sensitivity (exp(0.1 x 6) =
+    /// the ~x1.8 per notch above). Trackpads deliver fractions of it, which bank as fractions.
+    const float WheelNotch = 0.1f;
+    /// How far past a boundary a held notch stops short of it (fraction of the boundary height).
+    const float ZoomHoldMargin = 0.01f;
+
+    /// Would this notch (heading to `got`, in the same frame as targetHeight) cross a level boundary? If so,
+    /// `hold` is the furthest it may go without crossing (never further than the notch itself asked, and
+    /// never backwards past where the zoom is already heading). Pure test: changes nothing.
+    bool ZoomBoundaryAhead(float scroll, float got, out float hold)
+    {
+        hold = targetHeight;
+        bool zoomIn = scroll > 0f;
+
+        if (gravityBody != null)
+        {
+            if (lockBlend < 1f) return false;   // mid-glide: GravityWheel makes no hand-overs either
+            if (!zoomIn)
+            {
+                // Leaving the ridden moon (to its planet) or planet (to free look): see GravityWheel.
+                float exitH = EnterHeightFor(gravityBody) * ExitHeightFactor;
+                if (targetHeight <= exitH && got > exitH)
+                {
+                    hold = Mathf.Max(targetHeight, exitH * (1f - ZoomHoldMargin));
+                    return true;
+                }
+                return false;
+            }
+            // Riding a planet: a moon under the cursor would take the ride on this notch.
+            if (gravityBody.parentBody != null || followTarget == null) return false;
+            if (cam == null) cam = GetComponent<Camera>();
+            if (cam == null) return false;
+            float py = followTarget.position.y;
+            var moon = MoonOn(gravityBody, cam.ScreenPointToRay(Input.mousePosition), py + got);
+            if (moon == null) return false;
+            float moonHold = moon.visualObject.transform.position.y + EnterHeightFor(moon) * (1f + ZoomHoldMargin) - py;
+            hold = Mathf.Min(targetHeight, Mathf.Max(got, moonHold));
+            return true;
+        }
+
+        if (following || GenesisSequence.Running) return false;
+
+        // System view <-> galaxy view (GalaxyLOD.ApplyDetail: out past the ceiling, back in below the floor).
+        float ceil = GalaxyLOD.SystemViewCeiling;
+        if (ceil > 0f)
+        {
+            if (!zoomIn && GalaxyLOD.SystemMode && targetHeight < ceil && got >= ceil)
+            {
+                hold = Mathf.Max(targetHeight, ceil * (1f - ZoomHoldMargin));
+                return true;
+            }
+            float floorH = GalaxyLOD.SystemViewFloor;
+            if (zoomIn && !GalaxyLOD.SystemMode && targetHeight >= floorH && got < floorH)
+            {
+                hold = Mathf.Min(targetHeight, floorH * (1f + ZoomHoldMargin));
+                return true;
+            }
+        }
+
+        // Free look into a world's (or moon's) local gravity: the same test TryEnterGravityOnZoom makes.
+        if (zoomIn && TryEnterGravityOnZoom(got, out _, false, out CelestialBody host) && host != null)
+        {
+            float hostHold = host.visualObject.transform.position.y + EnterHeightFor(host) * (1f + ZoomHoldMargin);
+            hold = Mathf.Min(targetHeight, Mathf.Max(got, hostHold));
+            return true;
+        }
+        return false;
     }
 
     /// The slowest panning gets, as a fraction of the speed at height 20 (see HandlePanning).
@@ -1489,9 +1588,14 @@ public class CameraController : MonoBehaviour
 
     /// A wheel notch IN from free look: enter the well (or moon) the zoom is heading into. `gotAbs` is the
     /// new zoom as a world height; on success `gotRel` is it re-expressed above the body.
-    bool TryEnterGravityOnZoom(float gotAbs, out float gotRel)
+    bool TryEnterGravityOnZoom(float gotAbs, out float gotRel) => TryEnterGravityOnZoom(gotAbs, out gotRel, true, out _);
+
+    /// 2026-12-14: with `commit` false this is only the TEST (soft zoom resistance asks whether a notch
+    /// would enter, without entering); `host` is the planet whose well it would enter.
+    bool TryEnterGravityOnZoom(float gotAbs, out float gotRel, bool commit, out CelestialBody host)
     {
         gotRel = gotAbs;
+        host = null;
         if (!GalaxyLOD.SystemMode) return false;
         if (cam == null) cam = GetComponent<Camera>();
         if (cam == null) return false;
@@ -1500,7 +1604,7 @@ public class CameraController : MonoBehaviour
         if (r.direction.y > -0.0001f || f.y > -0.0001f) return false;
         Vector2 k = new Vector2(r.direction.x / r.direction.y - f.x / f.y, r.direction.z / r.direction.y - f.z / f.y);
 
-        var host = GravityHostOn(r, 1f);
+        host = GravityHostOn(r, 1f);
         if (host == null) return false;
         float hy = host.visualObject.transform.position.y;
         float hRel = gotAbs - hy;
@@ -1509,7 +1613,8 @@ public class CameraController : MonoBehaviour
         // the view already off its edge.
         if (!RayAtHeight(r, hy, out Vector3 gp)) return false;
         Vector3 dest = new Vector3(gp.x + hRel * k.x, hy, gp.z + hRel * k.y);
-        if (RegionFrac2(host, dest) > 1f) return false;
+        if (RegionFrac2(host, dest) > 1f) { host = null; return false; }
+        if (!commit) return true;
 
         // A moon under the cursor at its own enter height takes the ride directly.
         var target = host;

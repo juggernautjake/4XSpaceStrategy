@@ -319,6 +319,13 @@ public class DesignBalanceData
     public float flingSpeed = 320f;
     public float flingEnergyMult = 1f;
 
+    // ---- Camera (2026-12-14) -----------------------------------------------------------------------------
+    // Soft zoom resistance (CameraController.ZoomBoundaryAhead): wheel notches, inside a 0.35 s window, that
+    // a level boundary (system <-> galaxy view, entering / leaving local gravity) absorbs before the zoom
+    // crosses it. 0 = off; fractions count trackpad scrolls. A NEW field, so no balanceVersion bump: a file
+    // saved before it simply has no entry, and FromJsonOverwrite leaves this default in place.
+    public float zoomResistance = 2f;
+
     public List<HullBalance> hulls = new List<HullBalance>();
     public List<RoleBalance> roles = new List<RoleBalance>();
 }
