@@ -123,6 +123,13 @@ public class GenesisSequence : MonoBehaviour
     // The sequence's own position in seconds along the timeline below, and the bar it maps to.
     float clock;
     public float Bar { get; private set; }
+
+    // ---- The film's matter and light (2026-12-14) ---------------------------------------------------
+    // Dust, ignition flash, protoplanetary disc and accretion glows (Visual/GenesisFx). Created in
+    // BeginStar, destroyed in Abort, and told about every beat below. Purely visual: nothing in the
+    // timeline, the bar or the generation cap reads it, so a missing one changes nothing but the look.
+    GenesisFx fx;
+    bool ignited;
     public string Caption { get; private set; } = "";
 
     // ---- The timeline ------------------------------------------------------------------------------
@@ -171,7 +178,11 @@ public class GenesisSequence : MonoBehaviour
         Running = true;
 
         starRoot = root;
-        Caption = string.IsNullOrEmpty(star?.name) ? "A star ignites" : $"Igniting {star.name}";
+        Caption = string.IsNullOrEmpty(star?.name) ? "A stellar nursery stirs" : $"A cloud collapses into {star.name}";
+
+        // The load's own music: a swelling nebula bed that follows the beats below (2026-12-14).
+        MusicDirector.SetContext(MusicContext.Genesis);
+        MusicDirector.GenesisCue(GenesisMusicBeat.Nebula);
         if (root == null) return;
 
         // The visual is the pivot's first child ("Star"), with its light and corona beneath it.
@@ -200,6 +211,19 @@ public class GenesisSequence : MonoBehaviour
             // backing away from it.
             float r = Mathf.Max(0.05f, starFull.x * 0.5f * root.transform.lossyScale.x);
             cam.FrameRadius(root.transform, r, StarScreenFraction, 0.5f);
+            // A slow push in while the cloud collapses, so the opening shot is never a still.
+            cam.Drift(StarGrow);
+        }
+
+        // THE NEBULA (2026-12-14). Sized to the shot: the star will fill StarScreenFraction of the
+        // viewport height, so the frame's half-height at the star is about r / StarScreenFraction and a
+        // cloud a little wider than that fills the screen. Seeded per load from the clock and the star's
+        // name — never from UnityEngine.Random, which generation is drawing from on these same frames.
+        {
+            float r = Mathf.Max(0.05f, starFull.x * 0.5f * root.transform.lossyScale.x);
+            int seed = System.Environment.TickCount ^ (star?.name != null ? star.name.GetHashCode() : 0x5f3759df);
+            fx = GenesisFx.Begin(root.transform.position, star != null ? star.color : Color.white,
+                                 r, r / StarScreenFraction * 1.2f, seed);
         }
     }
 
@@ -211,6 +235,8 @@ public class GenesisSequence : MonoBehaviour
         starRoot = null; starBody = null; starMat = null; coronaMat = null; starLight = null;
         planets.Clear(); smalls.Clear();
         if (home == null) return;
+        // No forming star (an unusual scene): the ignition beat still happens, at the swap.
+        IgniteOnce(skipRequested);
 
         foreach (var b in home.bodies)
         {
@@ -220,6 +246,11 @@ public class GenesisSequence : MonoBehaviour
                 foreach (var m in b.moons) if (m != null && m.visualObject != null) smalls.Add(m);
         }
         planets.Sort((a, b) => b.mass.CompareTo(a.mass));
+
+        // The ignition ring spreads into a protoplanetary disc across the whole system, laned where the
+        // worlds will form. Skipped outright on a skip — there is nothing to watch.
+        if (skipRequested) KillFx();
+        else if (fx != null && home.pivot != null) fx.SetSystem(home.pivot.position, SystemRadius(), planets);
     }
 
     /// Advance one frame. `cap` is the furthest the bar may go given the galaxy generated so far.
@@ -235,7 +266,11 @@ public class GenesisSequence : MonoBehaviour
         {
             starClock = skip ? StarGrow : starClock + dt;
             ApplyStar(Mathf.Clamp01(starClock / StarGrow));
+            fx?.SetStarProgress(starClock / StarGrow);
+            // IGNITION: the moment the star reaches its size, a flash over the swap to the real one.
+            if (starClock >= StarGrow) IgniteOnce(skip);
         }
+        if (skip && fx != null) KillFx();
 
         float limit = ClockAt(Mathf.Clamp01(cap));
         clock = skip ? limit : Mathf.Min(clock + dt, limit);
@@ -254,15 +289,20 @@ public class GenesisSequence : MonoBehaviour
             while (planetsStarted < planets.Count && clock >= TStar + planetsStarted * PlanetGap)
             {
                 var p = planets[planetsStarted++];
+                // The clump first: it reads the world's full size, which Grow is about to shrink.
+                fx?.PlanetStarted(p, PlanetGrow);
                 Grow(p, skip ? 0f : PlanetGrow);
-                Caption = $"Forming {p.name}";
+                if (!skip) MusicDirector.GenesisCue(GenesisMusicBeat.PlanetFormed);
+                Caption = $"{p.name} accretes from the disc";
             }
 
             if (!smallsStarted && planetsStarted >= planets.Count && clock >= TPlanets)
             {
                 smallsStarted = true;
+                fx?.SmallsStarted(smalls);
                 foreach (var s in smalls) Grow(s, skip ? 0f : SmallGrow);
-                if (smalls.Count > 0) Caption = "Moons and asteroids gather";
+                if (!skip) MusicDirector.GenesisCue(GenesisMusicBeat.SmallBodies);
+                Caption = smalls.Count > 0 ? "Moons and asteroids gather" : "The last of the dust clears";
             }
 
             if (!orbitsStarted && smallsStarted && clock >= TSmall)
@@ -299,6 +339,14 @@ public class GenesisSequence : MonoBehaviour
     {
         if (!skipRequested)
         {
+            // THE REVEAL (2026-12-14): the dust fades, the music resolves, and the camera eases back a
+            // little further while the title card names the system — so the galaxy arriving round it
+            // has somewhere to arrive into.
+            fx?.FadeOut();
+            MusicDirector.GenesisCue(GenesisMusicBeat.Reveal);
+            if (system?.pivot != null)
+                GenesisCamera.Instance?.EaseToRadius(system.pivot, SystemRadius() * 1.05f * RevealPullBack,
+                                                     SystemScreenFraction, 0.5f, LoadingScreen.WelcomeTotal);
             LoadingScreen.Instance?.ShowGenesisTitles(home != null ? home.name : null);
             // The rest of the galaxy arrives under the titles.
             GenesisReveal.Finish();
@@ -319,7 +367,10 @@ public class GenesisSequence : MonoBehaviour
         foreach (var g in growing) if (g.t != null) g.t.localScale = g.full;
         growing.Clear();
         if (starBody != null) ApplyStar(1f);
+        KillFx();
 
+        // The film's music hands over to the game's — once, on the way out of a sequence that ran.
+        if (Running) MusicDirector.GenesisCue(GenesisMusicBeat.End);
         Running = false;
         GenesisReveal.Finish();
         OrbitController.SetRevealAlpha(1f);
@@ -337,6 +388,24 @@ public class GenesisSequence : MonoBehaviour
         system = null; planets.Clear(); smalls.Clear(); growing.Clear();
         planetsStarted = 0; smallsStarted = orbitsStarted = pulledBack = false;
         Caption = "";
+        KillFx();
+        ignited = false;
+    }
+
+    /// The star lights: the flash, the shock ring, and the music's ignition hit. Once per load.
+    void IgniteOnce(bool skip)
+    {
+        if (ignited) return;
+        ignited = true;
+        fx?.Ignite();
+        if (!skip) MusicDirector.GenesisCue(GenesisMusicBeat.Ignite);
+        Caption = "Ignition";
+    }
+
+    void KillFx()
+    {
+        if (fx != null) Destroy(fx.gameObject);
+        fx = null;
     }
 
     void ApplyStar(float k)
@@ -372,6 +441,16 @@ public class GenesisSequence : MonoBehaviour
     {
         var cam = GenesisCamera.Instance;
         if (cam == null || system?.pivot == null) return;
+        cam.EaseToRadius(system.pivot, SystemRadius() * 1.05f, SystemScreenFraction, 0.5f, seconds);
+    }
+
+    /// How much further out the camera drifts while the title card is up (2026-12-14).
+    const float RevealPullBack = 1.18f;
+
+    /// The home system's reach: its outermost world's distance from the centre, plus that world.
+    float SystemRadius()
+    {
+        if (system?.pivot == null) return 1f;
         Vector3 c = system.pivot.position;
         float r = 1f;
         foreach (var b in system.AllBodies())
@@ -380,6 +459,6 @@ public class GenesisSequence : MonoBehaviour
             var t = b.visualObject.transform;
             r = Mathf.Max(r, Vector3.Distance(c, t.position) + t.lossyScale.x * 0.5f);
         }
-        cam.EaseToRadius(system.pivot, r * 1.05f, SystemScreenFraction, 0.5f, seconds);
+        return r;
     }
 }

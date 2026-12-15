@@ -363,11 +363,15 @@ public class LoadingScreen : MonoBehaviour
         if (welcomeLabel != null) welcomeLabel.gameObject.SetActive(false);
         if (skipButton != null) skipButton.gameObject.SetActive(true);
 
+        if (titleCard != null) titleCard.gameObject.SetActive(false);
+
         SetStage("");
         root.SetActive(true);
         // In front of every window that may already be open behind it.
         root.GetComponent<RectTransform>().SetAsLastSibling();
         Apply(0f);
+        // The HUD goes for the length of the film (2026-12-14) — see HideGameUI.
+        HideGameUI();
     }
 
     public void Close()
@@ -376,7 +380,49 @@ public class LoadingScreen : MonoBehaviour
         // on paths where the screen already went away.
         bool wasOpen = root != null && root.activeSelf;
         if (root != null) root.SetActive(false);
+        RestoreGameUI();
         if (wasOpen) LoadingFiesta.Play();
+    }
+
+    // ---- The game's UI, hidden for the film (2026-12-14) ----------------------------------------
+    //
+    // "The game HUD top bar stays visible and overlaps the 'Generating the universe...' title." Once
+    // SwitchToLiveView clears this panel's background the canvas behind it shows through — the command
+    // bar, its resource strip, the music strip, the corner toggles — a game HUD over a game that is still
+    // being made, and in the bar's case right on top of the headline. So everything VISIBLE on the canvas
+    // when the screen opens (that is not a window and not this screen) is faded out with a CanvasGroup and
+    // put back on Close, exactly the way StartMenu does it; a CanvasGroup rather than SetActive so the
+    // owners' Updates and coroutines keep running. Close runs on every way out of a load (the generation
+    // routine's finally calls it), so the HUD cannot be stranded hidden.
+    readonly List<(CanvasGroup group, float alpha, bool blocks)> hiddenUI = new List<(CanvasGroup, float, bool)>();
+
+    void HideGameUI()
+    {
+        RestoreGameUI();
+        var canvas = root != null ? root.transform.parent : null;
+        if (canvas == null) return;
+        for (int i = 0; i < canvas.childCount; i++)
+        {
+            var c = canvas.GetChild(i).gameObject;
+            if (c == root || c == gameObject || !c.activeSelf) continue;
+            if (c.GetComponent<Graphic>() == null || c.GetComponent<WindowChrome>() != null) continue;
+            var cg = UIFactory.Ensure<CanvasGroup>(c);
+            if (cg.alpha <= 0f) continue;   // already hidden by its owner: not ours to restore
+            hiddenUI.Add((cg, cg.alpha, cg.blocksRaycasts));
+            cg.alpha = 0f;
+            cg.blocksRaycasts = false;
+        }
+    }
+
+    void RestoreGameUI()
+    {
+        foreach (var h in hiddenUI)
+        {
+            if (h.group == null) continue;
+            h.group.alpha = h.alpha;
+            h.group.blocksRaycasts = h.blocks;
+        }
+        hiddenUI.Clear();
     }
 
     // ============================================================================================
@@ -445,11 +491,16 @@ public class LoadingScreen : MonoBehaviour
         EnsureWelcome();
         if (welcomeLabel == null) return;
 
-        welcomeLabel.text = string.IsNullOrWhiteSpace(homeName)
-            ? "Your universe awaits..."
-            // No world is the player's yet — they choose one once the intro hands over (HomeworldOnboarding).
-            : "Choose your homeworld";
+        // THE TITLE CARD (2026-12-14): the system's name, large and letter-spaced, between a small
+        // overline and the call to action — over a soft dark band so it reads against any star.
+        bool named = !string.IsNullOrWhiteSpace(homeName);
+        overLabel.text = named ? "A NEW STAR SYSTEM IS BORN" : "YOUR UNIVERSE AWAITS";
+        nameLabel.text = named ? homeName.ToUpperInvariant() : "";
+        // No world is the player's yet — they choose one once the intro hands over (HomeworldOnboarding).
+        welcomeLabel.text = named ? "Choose your homeworld" : "";
+        titleCard.gameObject.SetActive(true);
         welcomeLabel.gameObject.SetActive(true);
+        SetTitleAlpha(0f, 0f);
         StartCoroutine(FadeTitles());
     }
 
@@ -469,49 +520,126 @@ public class LoadingScreen : MonoBehaviour
     RectTransform welcomeRT;
     TMP_Text welcomeLabel;
 
+    // The title card (2026-12-14): a band, an overline, the name, and the call to action (welcomeLabel).
+    RectTransform titleCard;
+    RawImage titleBand;
+    TMP_Text overLabel, nameLabel;
+    static Texture2D bandTex;
+
+    const float NameSpacingFrom = 42f, NameSpacingTo = 14f;
+
     IEnumerator FadeTitles()
     {
         if (welcomeLabel == null) yield break;
 
         for (float e = 0f; e < WelcomeFadeIn; e += Time.unscaledDeltaTime)
         {
-            var c = welcomeLabel.color; c.a = Mathf.Clamp01(e / WelcomeFadeIn); welcomeLabel.color = c;
+            float k = Mathf.Clamp01(e / WelcomeFadeIn);
+            SetTitleAlpha(k, 1f - (1f - k) * (1f - k));
             yield return null;
         }
-        var full = welcomeLabel.color; full.a = 1f; welcomeLabel.color = full;
+        SetTitleAlpha(1f, 1f);
 
-        for (float e = 0f; e < WelcomeHold; e += Time.unscaledDeltaTime) yield return null;
+        // The name keeps settling through the hold, so the card is never a still.
+        for (float e = 0f; e < WelcomeHold; e += Time.unscaledDeltaTime)
+        {
+            if (nameLabel != null) nameLabel.characterSpacing = NameSpacingTo - 3f * Mathf.Clamp01(e / WelcomeHold);
+            yield return null;
+        }
 
         for (float e = 0f; e < WelcomeFadeOut; e += Time.unscaledDeltaTime)
         {
-            var c = welcomeLabel.color; c.a = 1f - Mathf.Clamp01(e / WelcomeFadeOut); welcomeLabel.color = c;
+            SetTitleAlpha(1f - Mathf.Clamp01(e / WelcomeFadeOut), -1f);
             yield return null;
         }
         welcomeLabel.gameObject.SetActive(false);   // gone, not merely transparent
+        if (titleCard != null) titleCard.gameObject.SetActive(false);
         Close();
+    }
+
+    /// Fade the whole card to `a`; `settle` (0..1, or negative to leave it) walks the name's letter
+    /// spacing in from wide to its resting width.
+    void SetTitleAlpha(float a, float settle)
+    {
+        if (welcomeLabel != null) { var c = welcomeLabel.color; c.a = a; welcomeLabel.color = c; }
+        if (overLabel != null) { var c = overLabel.color; c.a = a * 0.85f; overLabel.color = c; }
+        if (nameLabel != null)
+        {
+            var c = nameLabel.color; c.a = a; nameLabel.color = c;
+            if (settle >= 0f) nameLabel.characterSpacing = Mathf.Lerp(NameSpacingFrom, NameSpacingTo, settle);
+        }
+        if (titleBand != null) titleBand.color = new Color(0f, 0f, 0f, 0.62f * a);
     }
 
     void EnsureWelcome()
     {
         if (welcomeLabel != null || root == null) return;
 
-        // PARENTED TO THE PANEL, NOT TO THE CAPTION COLUMN, and anchored to the SCREEN's centre.
+        // PARENTED TO THE PANEL, NOT TO THE CAPTION COLUMN — the column is at the top of the screen and the
+        // middle belongs to the system being filmed.
         //
-        // This used to hang off `barTrack.parent` at -150, which read as "below the planet" only because
-        // the column happened to be centred. The column is at the top of the screen now (that is the
-        // whole point — the middle belongs to the star and the planet), and inheriting that would have
-        // put the welcome message up in the caption stack instead of under the world it names.
-        //
-        // Anchoring to the panel's centre says what was actually meant, and is now independent of where
-        // the captions live.
-        welcomeLabel = UIFactory.Text(root.transform, "", 34, UITheme.Accent, TextAlignmentOptions.Center);
+        // THE LOWER THIRD (2026-12-14). The sequence now frames the WHOLE home system in the middle of the
+        // screen for the reveal, so a card centred on it would sit on the star. It lives in the lower third,
+        // on a soft band, like a film's title over its establishing shot.
+        titleCard = UIFactory.NewUI(root.transform, "TitleCard").GetComponent<RectTransform>();
+        titleCard.anchorMin = new Vector2(0f, 0.14f); titleCard.anchorMax = new Vector2(1f, 0.14f);
+        titleCard.pivot = new Vector2(0.5f, 0.5f);
+        titleCard.sizeDelta = new Vector2(0f, 190f);
+        titleCard.anchoredPosition = Vector2.zero;
+
+        titleBand = UIFactory.NewUI(titleCard, "Band").AddComponent<RawImage>();
+        titleBand.texture = BandTexture();
+        titleBand.raycastTarget = false;
+        UIFactory.Stretch(titleBand.rectTransform);
+
+        overLabel = UIFactory.Text(titleCard, "", 18, UITheme.SubText, TextAlignmentOptions.Center);
+        overLabel.characterSpacing = 18f;
+        Place(overLabel.rectTransform, 52f, 26f);
+
+        nameLabel = UIFactory.Text(titleCard, "", 64, Color.white, TextAlignmentOptions.Center);
+        nameLabel.fontStyle = FontStyles.Bold;
+        nameLabel.textWrappingMode = TextWrappingModes.NoWrap;
+        nameLabel.overflowMode = TextOverflowModes.Overflow;
+        // White at the top to the accent at the foot: a title, not a label.
+        nameLabel.enableVertexGradient = true;
+        nameLabel.colorGradient = new VertexGradient(Color.white, Color.white, UITheme.Accent, UITheme.Accent);
+        Place(nameLabel.rectTransform, 2f, 76f);
+
+        welcomeLabel = UIFactory.Text(titleCard, "", 26, UITheme.Accent, TextAlignmentOptions.Center);
+        welcomeLabel.characterSpacing = 4f;
         welcomeRT = welcomeLabel.rectTransform;
-        welcomeRT.anchorMin = new Vector2(0, 0.5f); welcomeRT.anchorMax = new Vector2(1, 0.5f);
-        welcomeRT.pivot = new Vector2(0.5f, 0.5f);
-        welcomeRT.sizeDelta = new Vector2(0, 46);
-        // Below the planet, which the sequence has just walked to the centre of the screen.
-        welcomeRT.anchoredPosition = new Vector2(0, -150f);
+        Place(welcomeRT, -54f, 34f);
         welcomeLabel.gameObject.SetActive(false);
+        titleCard.gameObject.SetActive(false);
+    }
+
+    static void Place(RectTransform rt, float y, float h)
+    {
+        rt.anchorMin = new Vector2(0f, 0.5f); rt.anchorMax = new Vector2(1f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.sizeDelta = new Vector2(0f, h);
+        rt.anchoredPosition = new Vector2(0f, y);
+    }
+
+    /// A band that is solid in the middle and feathers to nothing at the top and bottom edges and
+    /// toward the sides, so it reads as shade behind the text rather than as a box.
+    static Texture2D BandTexture()
+    {
+        if (bandTex != null) return bandTex;
+        const int W = 64, H = 32;
+        bandTex = new Texture2D(W, H, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color32[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float v = Mathf.Abs((y + 0.5f) / H * 2f - 1f);
+                float u = Mathf.Abs((x + 0.5f) / W * 2f - 1f);
+                float a = (1f - v * v) * (1f - Mathf.Pow(u, 4f));
+                px[y * W + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255f));
+            }
+        bandTex.SetPixels32(px);
+        bandTex.Apply(false, true);
+        return bandTex;
     }
 
     // ============================================================================================
