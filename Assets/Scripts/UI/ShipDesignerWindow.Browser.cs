@@ -673,6 +673,12 @@ public partial class ShipDesignerWindow
 public class DesignerPartHover : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
 {
     public System.Action onEnter, onExit;
-    public void OnPointerEnter(PointerEventData e) => onEnter?.Invoke();
-    public void OnPointerExit(PointerEventData e) => onExit?.Invoke();
+    bool inside;
+    public void OnPointerEnter(PointerEventData e) { inside = true; onEnter?.Invoke(); }
+    public void OnPointerExit(PointerEventData e) { inside = false; onExit?.Invoke(); }
+    // 2026-12-15: a row rebuilt (every search keystroke, a click, a ★) or hidden while the pointer is on it gets
+    // no pointer-exit from the EventSystem, so the card kept believing that row was hovered: it stayed up after
+    // the pointer had left the list, or (window closed and reopened) came back on its own. Leaving the hierarchy
+    // counts as the pointer leaving.
+    void OnDisable() { if (inside) { inside = false; onExit?.Invoke(); } }
 }

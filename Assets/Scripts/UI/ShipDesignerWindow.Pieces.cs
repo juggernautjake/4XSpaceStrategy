@@ -298,7 +298,11 @@ public partial class ShipDesignerWindow
         var pf = ShipPieceKit.ProfileOf(civ);
         var gm = new GenMesh();
         l3Starts.Clear(); l3Tints.Clear(); l3Muls.Clear();
-        l3Starts.Add(0); l3Tints.Add(Color.clear); l3Muls.Add(1.1f);
+        // 2026-12-15: a click here that would be refused shows its preview RED (the hint strip under the view says
+        // why). Asked only when the preview is rebuilt: the key above changes with the cell / brush, and every
+        // edit resets it (the geometry rebuild), so the verdict is never stale.
+        var verdictTint = PaintVerdict(hover, out _) ? Color.clear : new Color(1f, 0.22f, 0.18f, 0.7f);
+        l3Starts.Add(0); l3Tints.Add(verdictTint); l3Muls.Add(1.1f);
         var pc = ShipPieceKit.CellFor(working, hover.x, hover.y, hover.z, selectedComponent, rot, shape, fdeg, true);
         ShipPieceKit.EmitCell(gm, pc, CellCentre(hover.x, hover.y, hover.z), pf, 0, null);
         if (AnyMirror)
@@ -309,7 +313,7 @@ public partial class ShipDesignerWindow
                 if (ShipDesign.HasArc(c) && !c.spinal) mf = (ShipPieces.MirrorFacing(fdeg / 45 + 1, kv.Key) - 1) * 45;
                 byte ms = ShipPieces.MirrorShape(shape, kv.Key);   // 2026-12-14 designer mirror: the twin's true mirror image
                 var mc = ShipPieceKit.CellFor(working, m.x, m.y, m.z, selectedComponent, ShipPieces.MirrorPieceRot(c, ms, rot, kv.Key), ms, mf, true);
-                l3Starts.Add(gm.v.Count); l3Tints.Add(Color.clear); l3Muls.Add(0.9f);
+                l3Starts.Add(gm.v.Count); l3Tints.Add(verdictTint); l3Muls.Add(0.9f);
                 ShipPieceKit.EmitCell(gm, mc, CellCentre(m.x, m.y, m.z), pf, 0, null);
             }
         L5Gizmo(gm, c, CellCentre(hover.x, hover.y, hover.z), rot, fdeg);   // 2026-12-14 rotate any part: forward / up / right arrows

@@ -48,6 +48,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     Image powerFillImg, spaceFillImg;
     RawImage hullThumb;   // the hull's model class, as a thumbnail in the hull stepper (ShipThumbnails)
     UnityEngine.UI.Button paintButton, moveButton, arcsButton, mirrorButton;
+    UnityEngine.UI.Button undoButton, redoButton;   // 2026-12-15: greyed out when their history is empty
     bool showAllArcs;
     // FORWARD ARROW (2026-12-14, outline §9): the old fixed "< stern ... bow >" caption is now an arrow
     // overlay on the canvas pointing at the bow (+x), on by default for ships and toggled by "Fwd". The
@@ -204,8 +205,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         moveButton = Btn(row2, "Move", () => SetMode(false), 64f);
         UIFactory.Tooltip(paintButton.gameObject, "Paint systems anywhere on the canvas — the ship is what you paint (right-drag erases).");
         UIFactory.Tooltip(moveButton.gameObject, "Drag a system's main tile (turret, nozzle, core) onto another of its own tiles.");
-        Btn(row2, "Undo", Undo, 56f);
-        Btn(row2, "Redo", Redo, 56f);
+        // 2026-12-15: kept, so they grey out when there is nothing to undo / redo (Update), and named in tooltips.
+        undoButton = Btn(row2, "Undo", Undo, 56f);
+        redoButton = Btn(row2, "Redo", Redo, 56f);
+        UIFactory.Tooltip(undoButton.gameObject, "Undo the last edit (Ctrl+Z): painting, erasing, turning, flipping, shapes, bevels, nudges, Clear...");
+        UIFactory.Tooltip(redoButton.gameObject, "Redo (Ctrl+Y or Ctrl+Shift+Z).");
         Btn(row2, "Clear", ClearAll, 56f);
         arcsButton = Btn(row2, "Arcs", () => { showAllArcs = !showAllArcs; RefreshTools(); RefreshGrid(); }, 52f);
         UIFactory.Tooltip(arcsButton.gameObject, "Show every weapon and point-defence firing arc (hover one to see just its own). Mouse wheel over a system turns it.");
@@ -360,11 +364,19 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         }
         // A release outside every cell (or outside the window) still ends the stroke.
         if (stroke != Stroke.None && !Input.GetMouseButton(0) && !Input.GetMouseButton(1)) EndStroke();
-        // Ctrl+Z / Ctrl+Shift+Z. Not Ctrl+Y: Y is the fleets' at-will key (ControlGroups.AtWillKey).
-        if (!UIFactory.IsTypingInField() && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && Input.GetKeyDown(KeyCode.Z))
+        // Ctrl+Z / Ctrl+Shift+Z, and (2026-12-15) Ctrl+Y for redo too, the other common binding: ControlGroups'
+        // at-will key is a BARE Y (it ignores Y with Ctrl held), so Ctrl+Y is free. Not mid-stroke: an undo under
+        // a held brush would restore a layout the stroke then keeps painting into.
+        if (!UIFactory.IsTypingInField() && stroke == Stroke.None && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
         {
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) Redo(); else Undo();
+            if (Input.GetKeyDown(KeyCode.Z))
+            {
+                if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) Redo(); else Undo();
+            }
+            else if (Input.GetKeyDown(KeyCode.Y)) Redo();
         }
+        if (undoButton != null && undoButton.interactable != (undo.Count > 0)) undoButton.interactable = undo.Count > 0;
+        if (redoButton != null && redoButton.interactable != (redo.Count > 0)) redoButton.interactable = redo.Count > 0;
         // FINE NUDGE (2026-12-14, outline §9): the arrow keys move the whole design one tile (ShipDesign.Shift,
         // one undo step each). Only on the Design side (not View 3D), not mid-stroke, and only while the designer
         // has focus (KeysFocus: front window, no text field, no pause menu). Ctrl/Alt + arrow is left alone.
@@ -877,6 +889,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
 
     void Undo()
     {
+        // 2026-12-15: say so, rather than a key that seems to do nothing.
+        if (working != null && undo.Count == 0) { SetStatus("Nothing to undo.", false); return; }
         if (working == null || undo.Count == 0) return;
         redo.Add(working.LayoutSnapshot());
         redoSkin.Add(SkinSnap());
@@ -887,11 +901,14 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
         // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
         if (AnyMirror) RecomputeAxis();
+        l3Dirty = true;   // 2026-12-15: the 3D build view redraws the restored layout at once
         RefreshAll();
+        SetStatus($"Undone{(undo.Count > 0 ? $" ({undo.Count} more step{(undo.Count == 1 ? "" : "s")})" : "")}. Ctrl+Y redoes it.", true);
     }
 
     void Redo()
     {
+        if (working != null && redo.Count == 0) { SetStatus("Nothing to redo.", false); return; }
         if (working == null || redo.Count == 0) return;
         undo.Add(working.LayoutSnapshot());
         undoSkin.Add(SkinSnap());
@@ -902,7 +919,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
         // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
         if (AnyMirror) RecomputeAxis();
+        l3Dirty = true;
         RefreshAll();
+        SetStatus("Redone.", true);
     }
 
     void Restore(string snap)

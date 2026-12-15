@@ -26,8 +26,9 @@ public partial class ShipDesign
     /// Which capped group a part counts in: 1 weapon systems, 2 hangar systems, 0 none.
     public static int LimitGroupOf(ComponentDef c)
     {
-        if (c == null || !c.IsWeapon) return 0;
-        return c.family == WeaponFamily.Hangar || c.hangarOnly ? 2 : 1;
+        if (c == null) return 0;
+        if (c.hangarOnly || (c.IsWeapon && c.family == WeaponFamily.Hangar)) return 2;   // a hangar bay is a Bay, not a Weapon
+        return c.IsWeapon ? 1 : 0;
     }
 
     /// The cap of a limit group on this design's hull (-1 = none).

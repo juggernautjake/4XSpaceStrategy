@@ -192,6 +192,11 @@ public partial class ShipDesignerWindow
         }
         if (want == null) { if (icShownSource != 0) HideCard(); return; }
 
+        // 2026-12-15: keep the card on top. It was raised only when it was (re)filled, so a pinned card went UNDER
+        // the Controls panel or View 3D opened after it (both raise themselves) and looked like it never opened.
+        if (icRoot.gameObject.activeSelf && icRoot.parent != null && icRoot.GetSiblingIndex() != icRoot.parent.childCount - 1)
+            icRoot.SetAsLastSibling();
+
         int group = int.MinValue;
         if (src == 2) { var p = working.At(hover.x, hover.y, hover.z); if (p != null) group = p.group; }
         if (want == icShownId && src == icShownSource && selectedComponent == icShownSel && group == icShownGroup) return;
