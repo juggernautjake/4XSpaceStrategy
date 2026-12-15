@@ -68,6 +68,9 @@ public class CivShipStyle
         for (int i = 0; i < styles.Length; i++) styles[i].decoration = i;
     }
 
+    // Colours (2026-12-14): hull / accent / emissive come from RacePalette (Data/RacePalette.cs), the one per-race
+    // colour table the stations, the HUD and the codex read too. Terran, Aquarii and Pyrothian values are the
+    // ones written here before; the Cryithn hull is icier and the Sylvan livery bark instead of violet.
     static Table Defaults() => new Table
     {
         // Clean engineering: terraced decks, bevelled edges, box greebles, a cobalt dorsal stripe.
@@ -75,7 +78,7 @@ public class CivShipStyle
         {
             name = "Terran", profile = 1, steps = 3, blur = 0, bias = 0f, bulk = 0.6f, falloff = 1.3f, keelRatio = 0.55f,
             rim = 0.22f, heightScale = 0.85f, flat = false, greebleDensity = 1f, step = 0.22f, finish = HullFinish.Angular, segments = 10, armourLift = 1f, panel = 0,
-            hull = new Color(0.66f, 0.68f, 0.72f), accent = new Color(0.16f, 0.40f, 0.86f), emissive = new Color(0.55f, 0.80f, 1f),
+            hull = RacePalette.For(0).hull, accent = RacePalette.For(0).accent, emissive = RacePalette.For(0).emissive,
             smoothness = 0.45f, metallic = 0.4f,
         },
         // Living hulls: a smoothed, swelling whale-body, dorsal and ventral fins, droplet domes.
@@ -84,7 +87,7 @@ public class CivShipStyle
             name = "Aquarii", profile = 0, steps = 0, blur = 2, wobble = 0.12f, bias = -0.15f, bulk = 0.95f, falloff = 1.6f,
             keelRatio = 0.85f, rim = 0.10f, heightScale = 0.7f, flat = false, greebleDensity = 0.25f, step = 0.15f, finish = HullFinish.Smooth, segments = 12,
             armourLift = 0.6f, panel = 1,
-            hull = new Color(0.52f, 0.74f, 0.76f), accent = new Color(0.95f, 0.66f, 0.22f), emissive = new Color(0.20f, 1f, 0.85f),
+            hull = RacePalette.For(1).hull, accent = RacePalette.For(1).accent, emissive = RacePalette.For(1).emissive,
             smoothness = 0.7f, metallic = 0.1f,
         },
         // Lava: a jagged, dark, stepped hull with spikes on the rim and glowing seams.
@@ -93,7 +96,7 @@ public class CivShipStyle
             name = "Pyrothian", profile = 1, steps = 2, blur = 0, jag = 0.55f, bias = 0.05f, bulk = 0.7f, falloff = 1.1f,
             keelRatio = 0.5f, rim = 0.18f, heightScale = 0.95f, flat = true, greebleDensity = 0.8f, step = 0.24f, finish = HullFinish.Plated, segments = 7,
             armourLift = 1f, panel = 2,
-            hull = new Color(0.24f, 0.20f, 0.19f), accent = new Color(0.78f, 0.26f, 0.08f), emissive = new Color(1f, 0.42f, 0.05f),
+            hull = RacePalette.For(2).hull, accent = RacePalette.For(2).accent, emissive = RacePalette.For(2).emissive,
             smoothness = 0.2f, metallic = 0.2f,
         },
         // Crystal: a faceted ridge down the medial axis, shards along the rim, a glowing spine crystal.
@@ -101,7 +104,7 @@ public class CivShipStyle
         {
             name = "Cryithn", profile = 2, steps = 0, blur = 0, bias = 0f, bulk = 1.0f, falloff = 2.6f, keelRatio = 0.75f,
             rim = 0.10f, heightScale = 0.75f, flat = true, greebleDensity = 0.35f, step = 0.26f, finish = HullFinish.Faceted, segments = 6, armourLift = 0.9f, panel = 3,
-            hull = new Color(0.80f, 0.78f, 0.92f), accent = new Color(0.56f, 0.34f, 0.90f), emissive = new Color(0.72f, 0.62f, 1f),
+            hull = RacePalette.For(3).hull, accent = RacePalette.For(3).accent, emissive = RacePalette.For(3).emissive,
             smoothness = 0.8f, metallic = 0.25f,
         },
         // Grown: a smooth wobbling hull, rib arches over the deck, leaf fins at the stern.
@@ -110,7 +113,7 @@ public class CivShipStyle
             name = "Sylvan", profile = 0, steps = 0, blur = 2, wobble = 0.30f, bias = -0.1f, bulk = 0.75f, falloff = 2.0f,
             keelRatio = 0.7f, rim = 0.14f, heightScale = 0.8f, flat = false, greebleDensity = 0.2f, step = 0.16f, finish = HullFinish.Organic, segments = 10,
             armourLift = 0.7f, panel = 4,
-            hull = new Color(0.40f, 0.48f, 0.30f), accent = new Color(0.62f, 0.36f, 0.76f), emissive = new Color(0.55f, 1f, 0.40f),
+            hull = RacePalette.For(4).hull, accent = RacePalette.For(4).accent, emissive = RacePalette.For(4).emissive,
             smoothness = 0.35f, metallic = 0f,
         },
     };

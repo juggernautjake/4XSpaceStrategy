@@ -169,11 +169,16 @@ public static class OrbitalStructureVisuals
         body.transform.SetParent(root.transform, false);
         body.transform.localScale = Vector3.one * (ModelSize(type) * 0.5f);
 
-        Color hull = Color.Lerp(new Color(0.42f, 0.45f, 0.52f), owner, 0.18f);
+        // 2026-12-14: the race's station colour (RacePalette) under the owner's 18%, instead of one steel grey
+        // for everyone — Aquarii pearl-teal, Pyrothian basalt, Cryithn ice, Sylvan bark, Terran steel as before.
+        // The Lit cache is keyed by colour, so this is at most a few more shared materials, not one per model.
+        int race = species < 0 ? SpeciesManager.CurrentIndex : species;
+        var pal = RacePalette.For(race);
+        Color hull = Color.Lerp(pal.station, owner, 0.18f);
         if (type == UnitType.WormholeGate) BuildGate(body.transform, hull);
         else if (type == UnitType.FlingBeacon) BuildBeacon(body.transform, hull);
-        else BuildGenericStation(body.transform, hull);
-        var prof = SpeciesEconomy.For(species < 0 ? SpeciesManager.CurrentIndex : species);
+        else BuildGenericStation(body.transform, hull, pal.panel);
+        var prof = SpeciesEconomy.For(race);
         if (prof.organicStations) GrowOrganicFinish(body.transform, prof);
         OwnMaterials(root);
         return root;
@@ -293,14 +298,16 @@ public static class OrbitalStructureVisuals
         vine.transform.localRotation = Quaternion.Euler(70f, 0f, 20f);
     }
 
-    static void BuildGenericStation(Transform t, Color hull)
+    // `panel` (2026-12-14): the race's panel colour (RacePalette.panel); it was the Terran solar blue for all.
+    static void BuildGenericStation(Transform t, Color hull, Color panel)
     {
         var metal = Lit(hull);
         Part(PrimitiveType.Sphere, t, "Hub", Vector3.zero, Vector3.one * 0.6f, metal);
         var ring = TorusObject(t, "Ring", metal);
         ring.transform.localScale = new Vector3(0.95f, 1f, 0.95f);
-        Part(PrimitiveType.Cube, t, "PanelL", new Vector3(-0.75f, 0f, 0f), new Vector3(0.5f, 0.03f, 0.35f), Lit(new Color(0.25f, 0.35f, 0.6f)));
-        Part(PrimitiveType.Cube, t, "PanelR", new Vector3(0.75f, 0f, 0f), new Vector3(0.5f, 0.03f, 0.35f), Lit(new Color(0.25f, 0.35f, 0.6f)));
+        var panelMat = Lit(panel);
+        Part(PrimitiveType.Cube, t, "PanelL", new Vector3(-0.75f, 0f, 0f), new Vector3(0.5f, 0.03f, 0.35f), panelMat);
+        Part(PrimitiveType.Cube, t, "PanelR", new Vector3(0.75f, 0f, 0f), new Vector3(0.5f, 0.03f, 0.35f), panelMat);
         Part(PrimitiveType.Cylinder, t, "Spire", new Vector3(0f, 0.45f, 0f), new Vector3(0.08f, 0.3f, 0.08f), metal);
     }
 
