@@ -84,7 +84,8 @@ public static class ShipDamage
         return st;
     }
 
-    static int Key(int x, int y) => x * 1000 + y;
+    // 2026-12-14 (3D lattice designer): cells keyed in 3D; layer 0 gives the old key.
+    static int Key(int x, int y, int z) => ShipDesign.CellKey(x, y, z);
 
     /// The next tile to lose: a working tile on the surface (touching space or a wrecked tile), furthest
     /// toward the shooter; ties by a fixed hash so the order is stable.
@@ -92,7 +93,7 @@ public static class ShipDamage
     {
         var idx = new Dictionary<int, int>(d.parts.Count);
         float cx = 0f, cy = 0f;
-        for (int i = 0; i < d.parts.Count; i++) { idx[Key(d.parts[i].x, d.parts[i].y)] = i; cx += d.parts[i].x; cy += d.parts[i].y; }
+        for (int i = 0; i < d.parts.Count; i++) { idx[Key(d.parts[i].x, d.parts[i].y, d.parts[i].z)] = i; cx += d.parts[i].x; cy += d.parts[i].y; }
         cx /= d.parts.Count; cy /= d.parts.Count;
         int best = -1; float bestScore = float.NegativeInfinity;
         for (int i = 0; i < d.parts.Count; i++)
@@ -100,13 +101,15 @@ public static class ShipDamage
             if (st.down[i]) continue;
             var p = d.parts[i];
             bool surface = false;
-            for (int k = 0; k < 4 && !surface; k++)
+            // Six faces on a layered design (the lattice); a flat one keeps the old four (its deck plating is implied).
+            int faces = d.IsLayered ? 6 : 4;
+            for (int k = 0; k < faces && !surface; k++)
             {
-                int nx = p.x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = p.y + (k == 2 ? 1 : k == 3 ? -1 : 0);
-                if (!idx.TryGetValue(Key(nx, ny), out int j) || st.down[j]) surface = true;
+                int nx = p.x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = p.y + (k == 2 ? 1 : k == 3 ? -1 : 0), nz = p.z + (k == 4 ? 1 : k == 5 ? -1 : 0);
+                if (!idx.TryGetValue(Key(nx, ny, nz), out int j) || st.down[j]) surface = true;
             }
             if (!surface) continue;
-            float score = (p.x - cx) * st.dir.x + (p.y - cy) * st.dir.y + ((p.x * 73856093 ^ p.y * 19349663) & 1023) / 4096f;
+            float score = (p.x - cx) * st.dir.x + (p.y - cy) * st.dir.y + ((p.x * 73856093 ^ p.y * 19349663 ^ p.z * 83492791) & 1023) / 4096f;
             if (score > bestScore) { bestScore = score; best = i; }
         }
         return best;

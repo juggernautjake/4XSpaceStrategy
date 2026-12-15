@@ -182,25 +182,29 @@ public static class ShipBlockArt
         /// Forget everything (the next Refresh re-keys every cell).
         public void Reset() { primed = false; }
 
-        public void Refresh(ShipDesign d)
+        public void Refresh(ShipDesign d) => Refresh(d, 0);
+
+        /// 2026-12-14 (3D lattice designer): the board draws ONE LAYER of the design — the designer's Plan view of
+        /// its active layer. Layer 0 is every design made before the lattice.
+        public void Refresh(ShipDesign d, int z)
         {
             if (d == null) return;
             TrimIfFull();
             if (seenGeneration != generation) { seenGeneration = generation; primed = false; }   // our tiles were destroyed
             System.Array.Clear(cell, 0, cell.Length);
             foreach (var p in d.parts)
-                if (p != null && ShipDesign.InCanvas(p.x, p.y)) cell[p.y * W + p.x] = p;
-            var open = d.OutsideMap();
+                if (p != null && p.z == z && ShipDesign.InCanvas(p.x, p.y)) cell[p.y * W + p.x] = p;
+            var open = d.OutsideMap(z);
 
             // Per system: the facing of guns / point defence, the exhaust side of drives.
             sysFacing.Clear(); openCount.Clear(); sysExhaust.Clear();
             foreach (var p in d.parts)
             {
-                if (p == null || !ShipDesign.InCanvas(p.x, p.y)) continue;
+                if (p == null || p.z != z || !ShipDesign.InCanvas(p.x, p.y)) continue;
                 var pc = ShipComponents.Get(p.id);
                 if (pc == null) continue;
                 if (p.primary && ShipDesign.HasArc(pc))
-                    sysFacing[p.group] = pc.spinal ? 0 : p.facing >= 1 && p.facing <= 8 ? (p.facing - 1) * 45 : d.AutoFacing(p.x, p.y);
+                    sysFacing[p.group] = pc.spinal ? 0 : p.facing >= 1 && p.facing <= 8 ? (p.facing - 1) * 45 : d.AutoFacing(p.x, p.y, p.z);
                 if (pc.kind != ComponentKind.Thruster) continue;
                 for (int i = 0; i < 4; i++)
                 {
@@ -212,7 +216,7 @@ public static class ShipBlockArt
             }
             foreach (var p in d.parts)
             {
-                if (p == null || sysExhaust.ContainsKey(p.group)) continue;
+                if (p == null || p.z != z || sysExhaust.ContainsKey(p.group)) continue;
                 var pc = ShipComponents.Get(p.id);
                 if (pc == null || pc.kind != ComponentKind.Thruster) continue;
                 sysExhaust[p.group] = ExhaustOf(p.group);

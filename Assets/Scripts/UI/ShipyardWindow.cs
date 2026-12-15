@@ -293,7 +293,12 @@ public class ShipyardWindow : MonoBehaviour
         foreach (var d in ShipDesignLibrary.All)
         {
             dsb.Append(d.name).Append(d.hull).Append(d.role).Append(d.size).Append('s').Append(d.species).Append(':');   // species: the card's thumbnail style
-            foreach (var part in d.parts) dsb.Append(part.id).Append(part.x).Append('.').Append(part.y).Append(';');
+            foreach (var part in d.parts)
+            {
+                dsb.Append(part.id).Append(part.x).Append('.').Append(part.y);
+                if (part.z != 0 || part.rot != 0) dsb.Append('.').Append(part.z).Append('^').Append(part.rot);   // 2026-12-14 lattice
+                dsb.Append(';');
+            }
             dsb.Append(',');
         }
         foreach (var hb in DesignBalance.Current.hulls) dsb.Append(ShipDesignLibrary.HullUnlocked(hb) ? '1' : '0');

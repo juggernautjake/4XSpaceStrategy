@@ -14,8 +14,9 @@ using UnityEngine;
 //
 //   S   Dev Mode "Design as" species, an int 0..4 (the old positional "|S<n>", now one tag of many).
 //   V3  schema marker; written iff any of C, M, X is.
-//   C   cell shapes, only the non-zero ones: "x,y,shape" joined by ';' (shape 1..ShapeMax, §2.1).
-//   M   multi-tile weapon mounts: "x,y,rot" (anchor tile, footprint rotation 0..3). The footprint and the
+//   C   cell shapes, only the non-zero ones: "x,y,shape[,z]" joined by ';' (shape 1..ShapeMax, §2.1; z = layer
+//       when not 0, 2026-12-14 lattice).
+//   M   multi-tile weapon mounts: "x,y,rot[,z]" (anchor tile, footprint rotation 0..3; z = layer, 2026-12-14). The footprint and the
 //       size class come from the anchor tile's component (MountSizeOf), never from the string.
 //   X   exterior attachments: "id@x,y,side,size,design,dihedral,sweep,z,region,m" (m = mirrored 0/1).
 //
@@ -51,8 +52,10 @@ public class ShipMount
     public int x, y;
     /// Footprint rotation 0..3 (90° steps clockwise in plan).
     public int rot;
+    /// 2026-12-14 lattice: the anchor tile's layer (0 for every mount before the lattice). Layout "M x,y,r[,z]".
+    public int z;
 
-    public ShipMount Copy() => new ShipMount { x = x, y = y, rot = rot };
+    public ShipMount Copy() => new ShipMount { x = x, y = y, rot = rot, z = z };
 }
 
 /// An exterior attachment (§4.1): wing, fin, radiator, antenna, … rooted on a hull cell's edge, outside the
@@ -131,6 +134,20 @@ public partial class ShipDesign
     /// Cell shape codes (§2.1): 0 square; 1–4 right triangle (solid corner c0..c3); 5–8 quarter-round; 9–16 wedges.
     public const byte ShapeSquare = 0, ShapeMax = 16;
     public const int LayoutV3 = 3;
+    /// 2026-12-14 (3D lattice designer): ShipDesignDTO.layoutVersion of a design with a tile off layer 0 or a
+    /// rotated piece. Informational: the layout string carries z / rot per entry, nothing branches on it.
+    public const int LayoutLattice = 4;
+
+    /// True when any tile sits off layer 0 or carries a rotation (the lattice designer's data).
+    public bool UsesLattice
+    {
+        get
+        {
+            foreach (var p in parts) if (p.z != 0 || p.rot != 0) return true;
+            foreach (var m in mounts) if (m != null && m.z != 0) return true;
+            return false;
+        }
+    }
     public const string V3Mark = "V3";
 
     /// True when the design uses any v3 layout feature (a shaped cell, a mount or an attachment).
@@ -144,22 +161,25 @@ public partial class ShipDesign
         }
     }
 
-    /// ShipDesignDTO.layoutVersion: 0 = pre-v3, 3 = uses v3 data.
-    public int LayoutVersion => UsesV3Layout ? LayoutV3 : 0;
+    /// ShipDesignDTO.layoutVersion: 0 = pre-v3, 3 = uses v3 data, 4 = uses the 3D lattice (2026-12-14).
+    public int LayoutVersion => UsesLattice ? LayoutLattice : UsesV3Layout ? LayoutV3 : 0;
 
     // ---- accessors (for the mesher, the designer and the race recipes) ----
     /// The shape of the tile at (x, y); 0 (square) when empty.
-    public byte ShapeAt(int x, int y) { var p = At(x, y); return p != null ? p.shape : ShapeSquare; }
+    public byte ShapeAt(int x, int y) => ShapeAt(x, y, 0);
+    public byte ShapeAt(int x, int y, int z) { var p = At(x, y, z); return p != null ? p.shape : ShapeSquare; }
 
-    /// The mount anchored at (x, y), or null.
-    public ShipMount MountAt(int x, int y)
+    /// The mount anchored at (x, y) (layer 0), or null.
+    public ShipMount MountAt(int x, int y) => MountAt(x, y, 0);
+
+    public ShipMount MountAt(int x, int y, int z)
     {
-        foreach (var m in mounts) if (m.x == x && m.y == y) return m;
+        foreach (var m in mounts) if (m.x == x && m.y == y && m.z == z) return m;
         return null;
     }
 
     /// The mount's size class, from its anchor tile's component (S when the anchor is gone).
-    public WeaponSizeClass MountSizeOf(ShipMount m) { var p = m != null ? At(m.x, m.y) : null; return SizeClassOfId(p?.id); }
+    public WeaponSizeClass MountSizeOf(ShipMount m) { var p = m != null ? At(m.x, m.y, m.z) : null; return SizeClassOfId(p?.id); }
 
     /// A component's mount size class: spinal blocks are Spinal; ids ending "_m" / "_l" / "_h" are the §6.1
     /// size variants; everything else (every block today) is Small.
@@ -248,7 +268,7 @@ public partial class ShipDesign
     void PruneMounts()
     {
         if (mounts == null) { mounts = new List<ShipMount>(); return; }
-        if (mounts.Count > 0) mounts.RemoveAll(m => m == null || At(m.x, m.y) == null);
+        if (mounts.Count > 0) mounts.RemoveAll(m => m == null || At(m.x, m.y, m.z) == null);
         if (attachments == null) attachments = new List<ShipAttachment>();
     }
 
@@ -263,12 +283,14 @@ public partial class ShipDesign
         {
             if (p.shape == ShapeSquare) continue;
             sb.Append(first ? "|C" : ";").Append(p.x).Append(',').Append(p.y).Append(',').Append(p.shape);
+            if (p.z != 0) sb.Append(',').Append(p.z);   // 2026-12-14 lattice layer, only off layer 0
             first = false;
         }
         for (int i = 0; i < mounts.Count; i++)
         {
             var m = mounts[i];
             sb.Append(i == 0 ? "|M" : ";").Append(m.x).Append(',').Append(m.y).Append(',').Append(m.rot);
+            if (m.z != 0) sb.Append(',').Append(m.z);   // 2026-12-14 lattice layer, only off layer 0
         }
         for (int i = 0; i < attachments.Count; i++)
         {
@@ -310,7 +332,9 @@ public partial class ShipDesign
                     var t = item.Split(',');
                     if (t.Length < 3 || !int.TryParse(t[0], out int x) || !int.TryParse(t[1], out int y) || !int.TryParse(t[2], out int s)) continue;
                     if (s <= ShapeSquare || s > ShapeMax) continue;
-                    var p = At(x, y);
+                    int cz = 0;   // 2026-12-14: optional 4th field = layer
+                    if (t.Length >= 4 && !int.TryParse(t[3], out cz)) continue;
+                    var p = At(x, y, cz);
                     if (p != null) p.shape = (byte)s;
                 }
                 return;
@@ -321,7 +345,11 @@ public partial class ShipDesign
                     var t = item.Split(',');   // extra trailing fields (a later version) are ignored
                     if (t.Length < 3 || !int.TryParse(t[0], out int x) || !int.TryParse(t[1], out int y) || !int.TryParse(t[2], out int r)) continue;
                     if (!InCanvas(x, y) || r < 0 || r > 3) continue;
-                    mounts.Add(new ShipMount { x = x, y = y, rot = r });
+                    // 2026-12-14: an optional 4th field = layer (a non-number there is a later version's field: layer 0).
+                    int mz = 0;
+                    if (t.Length >= 4 && !int.TryParse(t[3], out mz)) mz = 0;
+                    if (!InLayers(mz)) continue;
+                    mounts.Add(new ShipMount { x = x, y = y, rot = r, z = mz });
                 }
                 return;
             case 'X':
@@ -364,7 +392,7 @@ public partial class ShipDesign
         // always snapshot equal (UnitManager.Outdated) even after a hand-edited save.
         foreach (var p in parts) if (p.shape > ShapeMax) p.shape = ShapeSquare;
         if (dto.canvas < 1) return;   // the old fixed grid never had mounts or attachments
-        if (dto.mounts != null) foreach (var m in dto.mounts) if (m != null && InCanvas(m.x, m.y) && m.rot >= 0 && m.rot <= 3) mounts.Add(m.Copy());
+        if (dto.mounts != null) foreach (var m in dto.mounts) if (m != null && InLattice(m.x, m.y, m.z) && m.rot >= 0 && m.rot <= 3) mounts.Add(m.Copy());
         if (dto.attachments != null) foreach (var a in dto.attachments)
             if (a != null && !string.IsNullOrEmpty(a.id) && InCanvas(a.x, a.y) && a.side >= 0 && a.side <= 3) attachments.Add(a.Copy());
     }

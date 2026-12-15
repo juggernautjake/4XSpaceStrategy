@@ -1378,6 +1378,46 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   numbers; optional `Resources/ship-styles.json` overrides). The v3 hull reads `step`, `finish` and `greebleDensity`
   from it. The older field-shape fields (profile, steps, blur, jag, wobble, bias, bulk, falloff,
   keelRatio, rim, heightScale, flat) are kept for JSON compatibility but are no longer used. `ProceduralShips` is now only a shim.
+- **Designer 3D lattice build view** (2026-12-14, P2; `UI/ShipDesignerWindow.Lattice.cs`, partial; plan
+  dev-requests/planning/2026-12-14-designer-3d-plan.md §4). The default middle view: cubes per cell (unlit, one cached
+  material per face colour, inner faces skipped; red = must-face-space system that doesn't, amber = cut off, hovered
+  system lit, off-slice dimmed, cells between slice and camera a transparent ghost) rendered by a disabled camera on its
+  own stage (`L3StageOrigin`) into a RenderTexture (View 3D technique). Slice bar (bottom-left of the grid area): Plan/3D
+  swap, axis Z (layers, default) / X (frame, fixed x) / Y (profile, fixed y), -/+ step (PageUp/PageDown), View (reset
+  camera). Pointer → `L3PointerCell` (ViewportPointToRay onto the slice mid-plane) → the window's lattice edit core.
+  Middle-drag / WASD orbit (yaw + clamped pitch, no roll), wheel zoom, Shift+wheel turns an arc, R / Shift+R turn a
+  directional piece (`ShipDesign.RotatePiece`), Shift+PageUp/Down nudges the design a layer. Mesh rebuilt only when
+  `l3Dirty` (set by `RefreshGrid`); cursor cubes placed per frame. `CloseLattice` on destroy. **Window edit core is 3D**
+  (`ShipDesignerWindow.cs`): `hover` / `strokeFrom` / `strokeLast` are `Vector3Int` lattice cells; `PressCell`,
+  `PointerOver`, `StrokeTo(Vector3Int)` (walks x, y, then z), `ApplyStroke`, `MirrorPaint`, `TurnFacingAt`,
+  `CursorColour`, `PaintVerdict(Vector3Int)`; the Plan board (`CellDown/Enter/Scroll`) feeds them (x, y, `layerZ`) and
+  draws only the active layer (`RefreshGrid` filters `p.z == layerZ`, `OutsideMap(layerZ)`, `blockArt.Refresh(working,
+  layerZ)`, wedges for primaries on the layer). `ShiftDesign(dx,dy,dz)`; Recenter also centres the layers on 0; `Load` /
+  `NewDesignFor` → `LatticeOnLoad` (layer 0).
+- **Designer mirror planes** (2026-12-14, P3): `mirrorX` (fore-aft, red, sum `mirrorAxisX2`), `mirror` (port-starboard,
+  green — the old gold line and the tool row's Mirror button, sum `mirrorAxis2`), `mirrorZ` (dorsal-ventral, blue,
+  `mirrorAxisZ2`); even sum = through cell centres, odd = between cells. `ToggleMirrorAxis(bit)` (1 X, 2 Y, 4 Z; slice-bar
+  "Mirror X Y Z"), `RecomputeAxis(bits)` (through the ship's middle), `Reflect(cell, mask)`, `MirrorCopies(cell)` (every
+  distinct reflection, up to 7), `mirrorGroups[mask]` (each copy's system), strokes fold to their starting side of each
+  plane (`SideOn`). `ShiftDesign` moves the planes with the ship. Plan board: red X line + green Y line, up to 3 copy
+  cursors on the active layer. 3D: translucent plane quads + 4 corner tabs each (`L3PlaceMirrors`); a left press on a
+  tab (`L3HitTab`, 14 UI px) drags the plane along its normal in half-cell steps (`L3TabDrag`, measured against one
+  cell's on-screen length); a cursor cube per copy.
+- **Designer 3D aids** (2026-12-14, P4; `UI/ShipDesignerWindow.Blueprint.cs`, partial, driven by `L4Tick` from
+  `TickLattice`). Blueprint Box: white double-line orthographic outlines of the placed cells on all six inner faces of
+  the lattice box (plan top/bottom, profile port/starboard, section bow/stern) + the box frame, rebuilt only when
+  `CellSignature()` (positions + ids) changes. Lattice toggle (slice bar "Lattice"): slice grid alpha fades to a whisper
+  after 1.5 s idle; while placing, green dots on every valid brush point of the slice (`L4RefreshValid` → `l3Valid`,
+  via `PaintVerdict`, recomputed only when cells / slice / brush change). Snap (Off / Weak 1 / Strong 2 cells,
+  PlayerPrefs `ShipDesigner.Snap`): `L4Snap` pulls hover / left-press to the nearest valid point. Forward arrow (gold,
+  ahead of the bow; ships only; the tool row toggle). Firing arcs: flat vertex-coloured fans (Sprites/Default) at the
+  mount's layer, hovered system or all with "Arcs".
+- **Designer sections** (2026-12-14, P5; `UI/ShipDesignerWindow.Sections.cs`, partial). `BuildList()` →
+  `BuildSections()`: the bottom-left list (now 40 % of the column) is three tinted sections — MILITARY (red), CIVILIAN
+  (blue, `ShipDesignLibrary.CivilianPayload` hulls), STATIONS (green, `!IsShipHull`; none ship yet) — each with a big
+  "+ New Design" and the saved designs of every unlocked hull in it (`DesignButton`). Flow: "+ New Design" →
+  hull choice (`pickingSection`; skipped for a one-hull section) → `StartDesignFor` (`NewDesignFor` + "place parts on
+  the lattice, then Save"). The old single "+ New Design" / `NewDesign()` are gone.
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
@@ -2894,6 +2934,25 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   the last two, so it never outdates ships. Accessors: `ShapeAt`, `FinishGrid()` / `FinishAt` (0 = civ default),
   `MountAt`, `UsesV3Layout`, `LayoutVersion`, `CopyV3Into`. `Normalize` prunes mounts whose anchor is gone. No stats,
   art or UI read any of it yet (P1–P6). Offline mirror + round-trip test: `node tools/layout-format-check.mjs [defaults*.json]`.
+- **3D lattice designer, P1 data model (2026-12-14)** — plan: dev-requests/planning/2026-12-14-designer-3d-plan.md.
+  `ShipDesignPart.z` (layer, + = dorsal; `ShipDesign.LayerMin..LayerMax` = −6..+6, `LayerCount` 13, `InLayers`,
+  `InLattice`, `CellKey(x,y,z)` = old 2D key on layer 0) and `rot` (byte: bits 0-1 yaw, 2-3 pitch, 90° steps;
+  `IsDirectional(c, part)` = drives + shaped armour/frame; `Normalize` zeroes it on cubes; `RotatePiece`, `RotYaw`,
+  `RotPitch`, `MakeRot`; no stat reads rot yet). Every old design = layer 0 (JsonUtility default) — no conversion.
+  Rules: open space flooded PER LAYER (`OutsideMap(z)`, `Outside(x,y,z)`; `OutsideMap()` = layer 0); `Exterior(x,y,z)` =
+  side face on open space in its layer, OR — only when `IsLayered` (tiles on 2+ layers) — top/bottom face on an empty
+  cell open in its own layer / off the lattice (a flat design keeps the old implied deck plating, so its stats are
+  identical); `Pieces` / `Normalize` / `Paint` touch = 6-neighbour (`Dirs6`); `OnBow(x,y,z)` per row AND layer;
+  `AutoFacing(x,y,z)` from the side faces (arcs stay horizontal). 3-arg/z overloads: `At`, `CanPlace`, `Paint`, `Remove`,
+  `MovePrimary`, `SystemAt`, `Exposed`, `InteriorWith`, `PrimaryOk`, `RotateFacing`, `Shift/CanShift(dx,dy,dz)` (skin maps
+  only move in x/y); the 2-arg forms mean layer 0 (generators, legacy). `LayerBounds`, `PlanView()` (flat → itself;
+  layered → per-column topmost tile on layer 0, normalized), `LayerSlice(z)`. Layout entry `id@x,y[,z]#g*/f[^r]` (`,z`
+  and `^r` only when non-zero → flat snapshots byte-identical, no outdated flood); C `x,y,s[,z]`, M `x,y,r[,z]`
+  (`ShipMount.z`); `LayoutVersion` 4 = `UsesLattice`. Consumers: `ShipLayout.Analyse` 6-neighbour feed / fire control /
+  fabrication, mass moments with z, thrust offset √(dy²+dz²), coverage rays per row per layer; `ShipDamage` 3D keys (6
+  faces when layered); `ShipBlueprint.From` meshes `PlanView()` (interim: no deck heights from layers yet);
+  `ShipBlockArt.Board.Refresh(d, z)` draws one layer; `ShipyardWindow` signature adds z/rot. Arcs / combat / standard
+  and race generators unchanged (flat). Mirror test: `node tools/layout-format-check.mjs` (lattice cases §8b).
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =
