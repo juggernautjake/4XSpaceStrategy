@@ -138,22 +138,52 @@ public static class ShipPieceKit
                 pal = ShipBlockPalette.Of(c != null ? ShipBlockStyle.For(c) : ShipBlockStyle.For(p.id ?? "")),
             };
             if (facings.TryGetValue(p.group, out int fdeg)) pc.facing = fdeg;
-            for (int dd = 0; dd < 6; dd++)
-            {
-                var v = LDir[dd];
-                int nx = p.x + v.x, ny = p.y + v.y, nz = p.z + v.z;
-                if (at.TryGetValue(ShipDesign.CellKey(nx, ny, nz), out var n))
-                {
-                    pc.occ |= (byte)(1 << dd);
-                    if (IsSolid(ShipPieces.ArchOf(n.id), n.shape)) pc.solid |= (byte)(1 << dd);
-                }
-                else if (dd <= Down || d.Outside(nx, ny, nz)) pc.open |= (byte)(1 << dd);
-            }
-            pc.mount = (byte)MountOf(pc);
+            Neighbours(d, at, ref pc);
             cells[i] = pc;
         }
         return cells;
     }
+
+    /// The neighbour / open masks and the mount of a cell, from the design's cells (`at`, by CellKey).
+    static void Neighbours(ShipDesign d, Dictionary<int, ShipDesignPart> at, ref PieceCell pc)
+    {
+        pc.occ = pc.solid = pc.open = 0;
+        for (int dd = 0; dd < 6; dd++)
+        {
+            var v = LDir[dd];
+            int nx = pc.x + v.x, ny = pc.y + v.y, nz = pc.z + v.z;
+            ShipDesignPart n = null;
+            if (at != null) at.TryGetValue(ShipDesign.CellKey(nx, ny, nz), out n);
+            else n = d.At(nx, ny, nz);
+            if (n != null)
+            {
+                pc.occ |= (byte)(1 << dd);
+                if (IsSolid(ShipPieces.ArchOf(n.id), n.shape)) pc.solid |= (byte)(1 << dd);
+            }
+            else if (dd <= Down || d.Outside(nx, ny, nz)) pc.open |= (byte)(1 << dd);
+        }
+        pc.mount = (byte)MountOf(pc);
+    }
+
+    /// A piece that is NOT placed yet (the designer's preview under the cursor), as it would sit at (x, y, z)
+    /// of `d`. `facingDeg` is used only by guns. Main thread.
+    public static PieceCell CellFor(ShipDesign d, int x, int y, int z, string id, byte rot, byte shape, int facingDeg, bool primary)
+    {
+        var c = ShipComponents.Get(id);
+        var pc = new PieceCell
+        {
+            x = x, y = y, z = z, rot = rot, shape = shape, facing = facingDeg, primary = primary,
+            arch = c != null ? ShipPieces.ArchOf(c) : ShipPieces.ArchOf(id),
+            pal = ShipBlockPalette.Of(c != null ? ShipBlockStyle.For(c) : ShipBlockStyle.For(id ?? "")),
+        };
+        if (d != null) Neighbours(d, null, ref pc);
+        else { pc.open = 63; pc.mount = (byte)MountOf(pc); }
+        return pc;
+    }
+
+    /// Clear the "solid neighbour" bit toward direction `dir` (the designer: a neighbour drawn as a see-through
+    /// ghost does not hide this cell's face).
+    public static PieceCell Unsolid(PieceCell pc, int dir) { pc.solid &= (byte)~(1 << dir); return pc; }
 
     /// Does this piece fill its whole cube (so the neighbour's face against it is hidden)?
     public static bool IsSolid(PieceArch a, byte shape) => ShipPieces.IsFullCube(shape) && !ShipPieces.IsThinStructure(a);
