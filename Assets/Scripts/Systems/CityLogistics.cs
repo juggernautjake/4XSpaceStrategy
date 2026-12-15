@@ -15,8 +15,9 @@ using UnityEngine;
 // does not get the base; it earns it when it is upgraded to a capitol. A grown settlement holds its own
 // storage plus its district's. The empire's stockpile ceiling
 // (PlayerEconomy.Capacity) is the SUM of every city's — so storage really is somewhere, and the readout
-// can say where. (The stockpile itself is still one empire pool: per-city item ledgers with labour
-// vehicles carrying goods are the next step in the plan, see dev-requests/planning/2026-12-08-*.)
+// can say where. 2026-12-14: the stockpile itself is now per city too — CityStock holds each city's own
+// metal / energy / water / food, and CityFreight's vehicles carry goods between them (transport plan,
+// dev-requests/planning/2026-12-14-transport-plan.md).
 //
 // ROADS. Two cities are CONNECTED when an unbroken chain of Road tiles (4-neighbour) runs between cells
 // touching their footprints, or their footprints touch. A network is a connected component of cities.
@@ -297,10 +298,12 @@ public static class CityLogistics
         var sb = new System.Text.StringBuilder();
         foreach (var c in st.cities)
         {
-            float share = StockShare(c.Storage);
             sb.Append($"<b>{c.Name}</b>{(c.isCapital ? " (capital)" : "")}: storage {c.ownStorage:0}");
-            sb.Append($" <color=#9FB4C8>(holds ~{PlayerEconomy.Get(ResourceType.Metal) * share:0} metal, " +
-                      $"~{PlayerEconomy.Get(ResourceType.Energy) * share:0} energy)</color>");
+            // 2026-12-14: what this city REALLY holds (CityStock), no longer a share of one pool.
+            sb.Append($" <color=#9FB4C8>(holds {CityStock.CityAmount(b, c, ResourceType.Metal):0} metal, " +
+                      $"{CityStock.CityAmount(b, c, ResourceType.Energy):0} energy, " +
+                      $"{CityStock.CityAmount(b, c, ResourceType.Water):0} water, " +
+                      $"{CityStock.CityAmount(b, c, ResourceType.Food):0} food)</color>");
             if (c.specialisation != null) sb.Append($" · {c.specialisation}");
             sb.Append($" · network {c.network + 1}\n");
         }

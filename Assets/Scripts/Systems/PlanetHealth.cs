@@ -191,7 +191,7 @@ public static class PlanetHealth
                 lift = Mathf.Min(lift, Material(b));
                 if (lift <= 0f) continue;
                 For(b).materialMined += lift;
-                PlayerEconomy.Add(ResourceType.Metal, lift * MetalPerMaterial);
+                PlayerEconomy.AddFrom(b, p, ResourceType.Metal, lift * MetalPerMaterial);   // 2026-12-14: into its own city
             }
         }
     }

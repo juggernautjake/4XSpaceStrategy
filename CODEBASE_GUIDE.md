@@ -1590,8 +1590,8 @@ cursor window adds "each 2x2: price". `GhostKey` includes the toggle, the area b
 
 **Planet stats strip (2026-12-09)** — bottom-middle, between the tabs and the modifier badges, on every tab
 of an owned world: METAL / ENERGY / WATER / FOOD / RESEARCH with made (+green), used (-red), net per day and
-stored/capacity (`WorldEconomy.Of` + `WorldEconomy.Stored` = this world's share of the pooled stock,
-`CityLogistics.StockShare(WorldStorage)`); hover = full breakdown. 3 Hz (`RefreshEconStrip`). The HUD's
+stored/capacity (`WorldEconomy.Of` + `WorldEconomy.Stored` = since 2026-12-14 the sum of this world's cities'
+own stock, `CityStock.WorldTotal`); hover = full breakdown. 3 Hz (`RefreshEconStrip`). The HUD's
 resource readout is empire-wide: pooled stock / summed storage, plus the net rate = `WorldEconomy.Empire()`
 (every owned world's books added, 1 s memo); the HUD hover lists the empire books.
 
@@ -3045,6 +3045,19 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   5k, district storage on top), road networks (union-find over Road cells), no road storage sharing (a world
   pools its cities; the share % is for trade partners, `ReachableShare`), specialisation bonus, road build speed (`Industry.SpeedMult`).
   `PlayerEconomy.Capacity` = Σ `WorldStorage` (≥ `unsettledStorage`).
+- **CityStock** (2026-12-14, transport plan `dev-requests/planning/2026-12-14-transport-plan.md`) — PER-CITY
+  STOCKPILES. A `Ledger` per city keyed (world, city building origin x,y) + one empire `Reserve` (pre-capitol stock,
+  an old save's pool, a lost world's stock). `PlayerEconomy` is a facade: `Get` = Σ ledgers (`Total`), so the HUD and
+  `CanAfford` are unchanged. Income: `PlayerEconomy.AddFrom(b, p, t, amt)` (surface output, Deep Core Mine) → the
+  building's district city (`LedgerFor`), capped at that city's `Storage`, spilling into same-road-network cities with
+  room (`Deposit`); `Add(t, amt, body, cell?)` located income/charges (PowerGrid surplus, Industry metal, FoodStock,
+  terraforming); unlocated `Add` / `Refund` land at the capital (`CapitalLedger`: home birthright world's seat).
+  Spending: `SpendAt(m, e, kind, body, cell?, draws)` draws in `DrawOrder` (that world's cities nearest the cell, capital
+  city, capital world, other worlds, reserve last) and records `Draw`s; plain `Spend` = no site. `RefundAt` is
+  uncapped. `Maintain` (≤ once a frame, from `IncomeLedger`/`LedgerFor`/`DrawOrder`): ledgers of vanished cities move
+  to the nearest city on the world, of unowned worlds to the reserve; the reserve is split by city storage (capital
+  takes the remainder). `SetStock` raises at the capital / cuts capital-first / zero clears all. Readouts:
+  `WorldTotal`, `CityAmount`; `WorldEconomy.Stored` and `CityLogistics.Readout` show real per-city stock.
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).

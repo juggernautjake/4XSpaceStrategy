@@ -974,7 +974,7 @@ public static class PowerGrid
                 net.servedOf.Clear();
                 // Surplus tops the capacitors up first and only then leaves the world.
                 float left = Charge(net, made - need);
-                if (left > 0f) PlayerEconomy.Add(ResourceType.Energy, left);
+                if (left > 0f) PlayerEconomy.Add(ResourceType.Energy, left, b);   // 2026-12-14: into this world's cities
             }
             else
             {

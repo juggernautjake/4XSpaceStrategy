@@ -105,6 +105,12 @@ public class SaveGame
     // with food now, and its old save had nowhere to have banked any).
     public float ecoFood;
     public int foodStockVersion;
+    // PER-CITY STOCK (2026-12-14, CityStock / CityFreight). stockVersion 0 = an older save: its single pool
+    // (ecoMetal...) is split across the cities on load. From 1 the eco* fields are still written (the sum,
+    // for the load menu and older builds) but the ledgers and in-flight shipments are what is restored.
+    public int stockVersion;
+    public List<CityStockDTO> cityStocks = new List<CityStockDTO>();
+    public List<ShipmentDTO> shipments = new List<ShipmentDTO>();
     public List<UnitDTO> units = new List<UnitDTO>();
 
     // In-progress work: hulls on the stocks and technologies under study, with their progress, order
@@ -637,4 +643,28 @@ public class OrderDTO
     /// ShipOrder.ftl / ftlCharge (2026-12-10). An older save: -1 = the ship picks its own fastest way.
     public int ftl = -1;
     public float ftlCharge;
+}
+
+// One city's stockpile (2026-12-14, CityStock). bodyId -1 = the empire reserve; x, y = the city building's
+// origin cell.
+[System.Serializable]
+public class CityStockDTO
+{
+    public int bodyId = -1;
+    public int x, y;
+    public float metal, energy, water, food;
+}
+
+// One freight shipment on the road (2026-12-14, CityFreight). The route is re-derived on load from the
+// roads standing then; progress is kept as a fraction so a re-derived route of a different length still
+// resumes where the truck was.
+[System.Serializable]
+public class ShipmentDTO
+{
+    public int bodyId;
+    public int fromX, fromY;      // the source city's origin cell
+    public int toX, toY;          // the destination cell (a build site or a city)
+    public int cityX, cityY;      // the city the cargo unloads into if its job is gone
+    public float metal, energy, water, food;
+    public float elapsed, duration;
 }
