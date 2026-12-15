@@ -685,8 +685,19 @@ public class MusicDirector : MonoBehaviour
             stopSeconds = fadeSeconds;
             stopSerial = reqSerial;
         }
+        // STRAIGHT IN (2026-12-14 follow-up). "After genesis, TrackDisplay(CurrentIndex) returned empty right
+        // after the reveal — make sure gameplay music actually starts." This used to leave a 3-6 s silent
+        // Gap before the shuffle's first song, so the game opened on silence just as the player was handed
+        // the galaxy. The first gameplay song now starts at once: the context song fades out under it (the
+        // audio thread's StartBand fades the other band) while the new one plays its intro. Only a
+        // player-paused director waits, in a short gap, since nothing starts on its own while paused.
+        if (!paused)
+        {
+            StartNext(false);
+            return;
+        }
         phase = Phase.Gap;
-        phaseTimer = Random.Range(3f, 6f);
+        phaseTimer = 1f;
         changeSerial++;
     }
 
@@ -987,14 +998,20 @@ public class MusicDirector : MonoBehaviour
         if (!special) { lastMood = s.mood; haveLastMood = true; }
         changeSerial++;
         float segueChance = s.mood == MusicMood.Slow || s.mood == MusicMood.Wonder ? 0.35f : 0.15f;
-        segueArmed = !special && (!fast || chosen) && (s.segueOut || Random.value < segueChance);
+        // Own stream, not UnityEngine.Random (2026-12-14): the genesis context song starts while a galaxy
+        // is being generated, and generation draws from that shared stream on the same frames.
+        segueArmed = !special && (!fast || chosen) && (s.segueOut || MusicRand01() < segueChance);
         reqSong = next;
-        reqSeed = Random.Range(1, int.MaxValue);
+        reqSeed = 1 + (int)(MusicRandU() & 0x7FFFFFFEu);
         reqFast = fast;
         reqSegue = segue;
         reqSerial = reqSerial + 1;   // last: the audio thread acts on the serial
         phase = Phase.Playing;
     }
+
+    uint musicRng = 0x9E3779B9u ^ (uint)System.Environment.TickCount;
+    uint MusicRandU() { musicRng ^= musicRng << 13; musicRng ^= musicRng >> 17; musicRng ^= musicRng << 5; return musicRng; }
+    float MusicRand01() => (MusicRandU() & 0xFFFFFF) / 16777216f;
 
     bool MoodOk(int i)
     {
