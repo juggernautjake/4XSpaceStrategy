@@ -61,11 +61,23 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     // follows. The axis is a ROW SUM (y + mirrorY = mirrorAxis2): even = on a row (that row is its own
     // mirror), odd = between two rows. Fixed when the toggle goes on or a design loads, so it doesn't
     // wander while the ship grows; drawn as a line on the board.
-    bool mirror;
+    //
+    // 2026-12-14 (3D lattice designer P3, outline §9): THREE mirror planes, each on its own toggle —
+    //   X (red)   fore-aft:        x + x' = mirrorAxisX2   (a plane across the ship; "forward-backward")
+    //   Y (green) port-starboard:  y + y' = mirrorAxis2    (the old gold line, now green; `mirror` is its toggle)
+    //   Z (blue)  dorsal-ventral:  z + z' = mirrorAxisZ2
+    // Each sum is even = through cell centres, odd = between cells. Any combination: a brush stroke is copied
+    // to every reflection of the enabled planes (up to 8 cells), and a stroke stays on its starting side of
+    // each plane. The planes are drawn in the 3D view with draggable corner tabs (ShipDesignerWindow.Lattice.cs).
+    bool mirror;                  // Y
+    bool mirrorX, mirrorZ;
     int mirrorAxis2 = ShipDesign.CanvasH - 2;
-    int mirrorGroup;     // the stroke's mirrored system
-    int strokeSide;      // which side of the axis the stroke paints (-1 / +1; 0 = not decided yet)
-    Image axisLine, mirrorCursor;
+    int mirrorAxisX2 = ShipDesign.CanvasW - 2, mirrorAxisZ2;
+    /// The stroke's mirrored systems, per reflection mask (bit 1 = X, 2 = Y, 4 = Z).
+    readonly int[] mirrorGroups = new int[8];
+    int strokeSide, strokeSideX, strokeSideZ;   // which side of each plane the stroke paints (-1 / +1; 0 = not decided yet)
+    Image axisLine, axisLineX;
+    readonly Image[] mirrorCursors = new Image[3];   // the Plan board: copies on the active layer
     // Hover changes are coalesced to one refresh per frame, and the (whole-board) re-colour only runs
     // when the hovered SYSTEM changes: an exit + enter pair per tile used to repaint the board twice.
     bool hoverPending;
@@ -198,8 +210,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         forwardButton = Btn(row2, "Fwd", ToggleForward, 44f);
         UIFactory.Tooltip(forwardButton.gameObject, "Show the forward arrow on the canvas: it points at the bow, the way the ship flies.");
         mirrorButton = Btn(row2, "Mirror", ToggleMirror, 60f);
-        UIFactory.Tooltip(mirrorButton.gameObject, "Symmetry: paint or erase on one side of the ship's long axis (the gold line) and the other side follows. " +
-            "The axis is set through the middle of the ship when you turn this on.");
+        UIFactory.Tooltip(mirrorButton.gameObject, "Symmetry: paint or erase on one side of the ship's long axis (the green Y plane) and the other side follows. " +
+            "The plane is set through the middle of the ship when you turn this on. The slice bar adds the fore-aft (X, red) and dorsal-ventral (Z, blue) planes.");
         var fitButton = Btn(row2, "Fit", FitView, 40f);
         UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
         // 2026-12-14 (outline §9 "Construct Recenter"): move the whole design to the middle of the canvas, so
@@ -483,7 +495,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (!working.CanShift(dx, dy, dz)) return false;
         PushUndo();
         working.Shift(dx, dy, dz);
-        RecomputeAxis();   // the mirror line goes with the ship (and stays hidden if Mirror is off)
+        // The mirror planes go with the ship (even a plane dragged off-centre keeps its place on the hull).
+        mirrorAxisX2 += 2 * dx; mirrorAxis2 += 2 * dy; mirrorAxisZ2 += 2 * dz;
+        PlaceAxis();
         RefreshEdit();
         return true;
     }
@@ -559,21 +573,44 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     }
 
     // ---- mirror ----
-    void ToggleMirror()
+    static readonly Color MirrorColX = new Color(1f, 0.32f, 0.32f), MirrorColY = new Color(0.35f, 0.95f, 0.45f), MirrorColZ = new Color(0.35f, 0.55f, 1f);
+
+    bool AnyMirror => mirror || mirrorX || mirrorZ;
+    /// The enabled planes as reflection bits: 1 = X, 2 = Y, 4 = Z.
+    int MirrorMask => (mirrorX ? 1 : 0) | (mirror ? 2 : 0) | (mirrorZ ? 4 : 0);
+
+    void ToggleMirror() => ToggleMirrorAxis(2);
+
+    /// Turn one plane on / off (bit 1 = X fore-aft, 2 = Y port-starboard, 4 = Z dorsal-ventral). A plane that
+    /// comes on is put through the middle of the ship.
+    void ToggleMirrorAxis(int bit)
     {
-        mirror = !mirror;
-        if (mirror) RecomputeAxis();
+        bool on;
+        if (bit == 1) on = mirrorX = !mirrorX;
+        else if (bit == 4) on = mirrorZ = !mirrorZ;
+        else on = mirror = !mirror;
+        if (on) RecomputeAxis(bit);
         PlaceAxis();
         RefreshTools();
+        L3RefreshBar();
         UpdateCursor();
-        SetStatus(mirror ? "Mirror on: the other side of the gold line follows your brush." : "Mirror off.", true);
+        string which = bit == 1 ? "fore-aft (red, X)" : bit == 4 ? "dorsal-ventral (blue, Z)" : "port-starboard (green, Y)";
+        SetStatus(on ? $"Mirror {which} on: the far side of the plane follows your brush. Drag a plane's corner tab in 3D to move it."
+                     : $"Mirror {which} off.", true);
     }
 
-    /// Put the axis through the middle of the ship (rows y0..y1 → y0 + y1), or the canvas's middle row.
-    void RecomputeAxis()
+    /// Every plane through the middle of the ship (bounds sum), or the lattice's middle when it is empty.
+    void RecomputeAxis() => RecomputeAxis(7);
+
+    void RecomputeAxis(int bits)
     {
-        if (working != null && working.Bounds(out _, out int ay0, out _, out int ay1)) mirrorAxis2 = ay0 + ay1;
-        else mirrorAxis2 = ShipDesign.CanvasH - 2;
+        bool any = working != null && working.Bounds(out int ax0, out int ay0, out int ax1, out int ay1);
+        if (!any) { ax0 = 0; ax1 = ShipDesign.CanvasW - 2; ay0 = 0; ay1 = ShipDesign.CanvasH - 2; }
+        int az0 = 0, az1 = 0;
+        if (any) working.LayerBounds(out az0, out az1);
+        if ((bits & 1) != 0) mirrorAxisX2 = ax0 + ax1;
+        if ((bits & 2) != 0) mirrorAxis2 = ay0 + ay1;
+        if ((bits & 4) != 0) mirrorAxisZ2 = az0 + az1;
         PlaceAxis();
     }
 
@@ -581,16 +618,50 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         if (axisLine == null) return;
         axisLine.enabled = mirror;
+        axisLine.color = new Color(MirrorColY.r, MirrorColY.g, MirrorColY.b, 0.75f);
         var rt = axisLine.rectTransform;
         rt.sizeDelta = new Vector2(cellsW * cellSize, 3f);
         rt.anchoredPosition = new Vector2(0f, -(mirrorAxis2 + 1) * 0.5f * cellSize);
         axisLine.transform.SetAsLastSibling();
+        if (axisLineX != null)
+        {
+            axisLineX.enabled = mirrorX;
+            var xr = axisLineX.rectTransform;
+            xr.sizeDelta = new Vector2(3f, cellsH * cellSize);
+            xr.anchoredPosition = new Vector2((mirrorAxisX2 + 1) * 0.5f * cellSize, 0f);
+            axisLineX.transform.SetAsLastSibling();
+        }
         if (cursor != null) cursor.transform.SetAsLastSibling();
-        if (mirrorCursor != null) mirrorCursor.transform.SetAsLastSibling();
+        foreach (var mc in mirrorCursors) if (mc != null) mc.transform.SetAsLastSibling();
     }
 
-    /// -1 / 0 / +1: above the axis, on it, below it.
-    int SideOf(int y) => 2 * y < mirrorAxis2 ? -1 : 2 * y > mirrorAxis2 ? 1 : 0;
+    /// -1 / 0 / +1: which side of a plane (sum `axis2`) a coordinate is on.
+    static int SideOn(int v, int axis2) => 2 * v < axis2 ? -1 : 2 * v > axis2 ? 1 : 0;
+
+    /// -1 / 0 / +1: above the Y axis, on it, below it.
+    int SideOf(int y) => SideOn(y, mirrorAxis2);
+
+    /// A cell reflected across the planes in `mask` (bit 1 X, 2 Y, 4 Z).
+    Vector3Int Reflect(Vector3Int c, int mask)
+        => new Vector3Int((mask & 1) != 0 ? mirrorAxisX2 - c.x : c.x, (mask & 2) != 0 ? mirrorAxis2 - c.y : c.y, (mask & 4) != 0 ? mirrorAxisZ2 - c.z : c.z);
+
+    /// Every distinct mirror copy of a cell under the enabled planes (not the cell itself), with its mask.
+    List<KeyValuePair<int, Vector3Int>> MirrorCopies(Vector3Int c)
+    {
+        var l = new List<KeyValuePair<int, Vector3Int>>();
+        int on = MirrorMask;
+        if (on == 0) return l;
+        for (int m = 1; m < 8; m++)
+        {
+            if ((m & ~on) != 0) continue;
+            var r = Reflect(c, m);
+            if (r == c || !working.InGrid(r.x, r.y, r.z)) continue;
+            bool dup = false;
+            foreach (var kv in l) if (kv.Value == r) { dup = true; break; }
+            if (!dup) l.Add(new KeyValuePair<int, Vector3Int>(m, r));
+        }
+        return l;
+    }
 
     void RefreshTools()
     {
@@ -677,7 +748,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         ClearHistory();
         needFit = true;
         LatticeOnLoad();   // back to layer 0, slices through the ship
-        if (mirror) RecomputeAxis();
+        if (AnyMirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -692,7 +763,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         ClearHistory();
         needFit = true;
         LatticeOnLoad();
-        if (mirror) RecomputeAxis();
+        if (AnyMirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -814,7 +885,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         undoSkin.RemoveAt(undoSkin.Count - 1);
         // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
         // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
-        if (mirror) RecomputeAxis();
+        if (AnyMirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -829,7 +900,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         redoSkin.RemoveAt(redoSkin.Count - 1);
         // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
         // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
-        if (mirror) RecomputeAxis();
+        if (AnyMirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -1117,12 +1188,21 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         axisLine.raycastTarget = false;
         var art0 = axisLine.rectTransform;
         art0.anchorMin = art0.anchorMax = new Vector2(0, 1); art0.pivot = new Vector2(0, 0.5f);
-        mirrorCursor = UIFactory.Panel(board, "MirrorCursor", Color.clear);
-        mirrorCursor.raycastTarget = false;
-        var mcr = mirrorCursor.rectTransform;
-        mcr.anchorMin = mcr.anchorMax = new Vector2(0, 1); mcr.pivot = new Vector2(0, 1);
-        mcr.sizeDelta = new Vector2(cellSize, cellSize);
-        mirrorCursor.enabled = false;
+        // 2026-12-14: the fore-aft (X) plane's line, red, and a cursor per mirror copy on this layer.
+        axisLineX = UIFactory.Panel(board, "MirrorAxisX", new Color(MirrorColX.r, MirrorColX.g, MirrorColX.b, 0.75f));
+        axisLineX.raycastTarget = false;
+        var axr = axisLineX.rectTransform;
+        axr.anchorMin = axr.anchorMax = new Vector2(0, 1); axr.pivot = new Vector2(0.5f, 1f);
+        for (int mi = 0; mi < mirrorCursors.Length; mi++)
+        {
+            var mc = UIFactory.Panel(board, "MirrorCursor", Color.clear);
+            mc.raycastTarget = false;
+            var mcr = mc.rectTransform;
+            mcr.anchorMin = mcr.anchorMax = new Vector2(0, 1); mcr.pivot = new Vector2(0, 1);
+            mcr.sizeDelta = new Vector2(cellSize, cellSize);
+            mc.enabled = false;
+            mirrorCursors[mi] = mc;
+        }
         PlaceAxis();
 
         forwardArrow.transform.SetAsLastSibling();
@@ -1306,7 +1386,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
             }
         RefreshWedges(hoverGroup);
         if (cursor != null) cursor.transform.SetAsLastSibling();
-        if (mirrorCursor != null) mirrorCursor.transform.SetAsLastSibling();
+        foreach (var mc in mirrorCursors) if (mc != null) mc.transform.SetAsLastSibling();
     }
 
     // ---- firing-arc wedges ----
@@ -1414,7 +1494,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         int x = cell.x, y = cell.y, z = cell.z;
         hover = cell;
         strokeSide = mirror ? SideOf(y) : 0;
-        mirrorGroup = 0;
+        strokeSideX = mirrorX ? SideOn(x, mirrorAxisX2) : 0;
+        strokeSideZ = mirrorZ ? SideOn(z, mirrorAxisZ2) : 0;
+        System.Array.Clear(mirrorGroups, 0, mirrorGroups.Length);
         if (button == PointerEventData.InputButton.Right)
         {
             PushUndo();
@@ -1451,8 +1533,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (at != null && at.id == selectedComponent)
         {
             strokeGroup = at.group; strokeLast = cell;
-            var twin = mirror ? working.At(x, mirrorAxis2 - y, z) : null;
-            if (twin != null && twin.id == selectedComponent) mirrorGroup = twin.group;
+            foreach (var kv in MirrorCopies(cell))
+            {
+                var twin = working.At(kv.Value.x, kv.Value.y, kv.Value.z);
+                if (twin != null && twin.id == selectedComponent) mirrorGroups[kv.Key] = twin.group;
+            }
         }
         else { strokeGroup = 0; strokeLast = NoCell; StrokeTo(cell); }
         RefreshEdit();
@@ -1519,8 +1604,18 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         {
             if (strokeSide == 0) strokeSide = SideOf(y);
             if (strokeSide != 0 && SideOf(y) == -strokeSide) y = mirrorAxis2 - y;
-            if (!working.InGrid(x, y, z)) return;
         }
+        if (mirrorX)
+        {
+            if (strokeSideX == 0) strokeSideX = SideOn(x, mirrorAxisX2);
+            if (strokeSideX != 0 && SideOn(x, mirrorAxisX2) == -strokeSideX) x = mirrorAxisX2 - x;
+        }
+        if (mirrorZ)
+        {
+            if (strokeSideZ == 0) strokeSideZ = SideOn(z, mirrorAxisZ2);
+            if (strokeSideZ != 0 && SideOn(z, mirrorAxisZ2) == -strokeSideZ) z = mirrorAxisZ2 - z;
+        }
+        if (AnyMirror && !working.InGrid(x, y, z)) return;
         if (!IsCell(strokeLast)) { ApplyStroke(new Vector3Int(x, y, z)); return; }
         int sx = strokeLast.x, sy = strokeLast.y, sz = strokeLast.z;
         for (int guard = 0; guard < 400 && (sx != x || sy != y || sz != z); guard++)
@@ -1533,26 +1628,29 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     void ApplyStroke(Vector3Int cell)
     {
         strokeLast = cell;
-        int x = cell.x, y = cell.y, z = cell.z;
-        int my = mirrorAxis2 - y;
-        bool twin = mirror && my != y && working.InGrid(x, my, z);
-        if (stroke == Stroke.Erase) { working.Remove(x, y, z); if (twin) working.Remove(x, my, z); return; }
+        var copies = MirrorCopies(cell);
+        if (stroke == Stroke.Erase)
+        {
+            working.Remove(cell.x, cell.y, cell.z);
+            foreach (var kv in copies) working.Remove(kv.Value.x, kv.Value.y, kv.Value.z);
+            return;
+        }
         if (stroke != Stroke.Paint) return;
-        if (working.Paint(selectedComponent, x, y, z, strokeGroup, out int g, out string why))
+        if (working.Paint(selectedComponent, cell.x, cell.y, cell.z, strokeGroup, out int g, out string why))
         {
             strokeGroup = g;
-            if (twin) MirrorPaint(new Vector3Int(x, my, z));
+            foreach (var kv in copies) MirrorPaint(kv.Value, kv.Key);
         }
         else if (!string.IsNullOrEmpty(why)) SetStatus("Can't place: " + why, false);
     }
 
-    /// The far side of a mirrored stroke: join the stroke's own system where it touches (so a system
-    /// painted across the axis stays ONE system), else grow / start the mirrored one.
-    void MirrorPaint(Vector3Int m)
+    /// One mirror copy of a stroke (reflection `mask`): join the stroke's own system where it touches (so a
+    /// system painted across a plane stays ONE system), else grow / start that copy's own system.
+    void MirrorPaint(Vector3Int m, int mask)
     {
         int mg;
-        if (mirrorGroup <= 0 && strokeGroup > 0 && working.Paint(selectedComponent, m.x, m.y, m.z, strokeGroup, out mg, out _)) { mirrorGroup = mg; return; }
-        if (working.Paint(selectedComponent, m.x, m.y, m.z, mirrorGroup, out mg, out string mwhy)) mirrorGroup = mg;
+        if (mirrorGroups[mask] <= 0 && strokeGroup > 0 && working.Paint(selectedComponent, m.x, m.y, m.z, strokeGroup, out mg, out _)) { mirrorGroups[mask] = mg; return; }
+        if (working.Paint(selectedComponent, m.x, m.y, m.z, mirrorGroups[mask], out mg, out string mwhy)) mirrorGroups[mask] = mg;
         else if (!string.IsNullOrEmpty(mwhy)) SetStatus("Mirror side: " + mwhy, false);
     }
 
@@ -1602,7 +1700,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         // The Plan board's cursor only shows a cell on its own (active) layer.
         bool inGrid = working != null && cells != null && hover.x >= 0 && hover.y >= 0 && hover.x < cellsW && hover.y < cellsH && hover.z == layerZ;
         cursor.enabled = inGrid;
-        if (mirrorCursor != null) mirrorCursor.enabled = false;
+        foreach (var mc in mirrorCursors) if (mc != null) mc.enabled = false;
         if (!inGrid) return;
         var src = cells[hover.x, hover.y].bg.rectTransform;
         cursor.rectTransform.anchoredPosition = src.anchoredPosition;
@@ -1610,17 +1708,19 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         cursor.transform.SetAsLastSibling();
         Color col = CursorColour(hover);
         cursor.color = col;
-        // Mirror: where the brush lands on the far side, a little fainter.
-        if (mirrorCursor != null && mirror && (paintMode || stroke == Stroke.Erase) && stroke != Stroke.MovePrimary)
+        // Mirror: where the brush lands on the far side of each plane, a little fainter (copies on this layer).
+        if (AnyMirror && (paintMode || stroke == Stroke.Erase) && stroke != Stroke.MovePrimary)
         {
-            int my = mirrorAxis2 - hover.y;
-            if (my != hover.y && working.InGrid(hover.x, my))
+            int used = 0;
+            foreach (var kv in MirrorCopies(hover))
             {
-                var mrt = mirrorCursor.rectTransform;
-                mrt.anchoredPosition = cells[hover.x, my].bg.rectTransform.anchoredPosition;
-                mirrorCursor.color = new Color(col.r, col.g, col.b, col.a * 0.7f);
-                mirrorCursor.enabled = true;
-                mirrorCursor.transform.SetAsLastSibling();
+                var r = kv.Value;
+                if (r.z != layerZ || used >= mirrorCursors.Length || mirrorCursors[used] == null) continue;
+                var mc = mirrorCursors[used++];
+                mc.rectTransform.anchoredPosition = cells[r.x, r.y].bg.rectTransform.anchoredPosition;
+                mc.color = new Color(col.r, col.g, col.b, col.a * 0.7f);
+                mc.enabled = true;
+                mc.transform.SetAsLastSibling();
             }
         }
     }

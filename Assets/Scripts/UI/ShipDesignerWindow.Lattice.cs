@@ -54,11 +54,20 @@ public partial class ShipDesignerWindow
     RawImage l3Image;
     TMP_Text l3SliceLabel, l3Help;
     UnityEngine.UI.Button l3ViewButton, l3AxisZ, l3AxisX, l3AxisY;
+    UnityEngine.UI.Button l3MirX, l3MirY, l3MirZ;
 
     Transform l3Stage;
     Camera l3Cam;
     RenderTexture l3Rt;
-    GameObject l3Solid, l3Ghost, l3Grid, l3CursorGo, l3MirrorGo;
+    GameObject l3Solid, l3Ghost, l3Grid, l3CursorGo;
+    readonly List<GameObject> l3MirrorGos = new List<GameObject>();   // a cursor per mirror copy (up to 7)
+    // P3 mirror planes: one quad per axis (X red, Y green, Z blue) and four draggable corner tabs each.
+    readonly GameObject[] l3Planes = new GameObject[3];
+    readonly GameObject[,] l3Tabs = new GameObject[3, 4];
+    readonly Material[] l3PlaneMats = new Material[3], l3TabMats = new Material[3];
+    int l3DragAxis = -1;                 // 0 X, 1 Y, 2 Z while a corner tab is being dragged
+    int l3DragStart2;
+    Vector2 l3DragStartUv, l3DragAxisPx;
     Mesh l3SolidMesh, l3GhostMesh, l3GridMesh;
     Material l3GhostMat, l3GridMat, l3CursorMat, l3MirrorMat;
     readonly Dictionary<int, Material> l3Mats = new Dictionary<int, Material>();
@@ -83,12 +92,13 @@ public partial class ShipDesignerWindow
         L3Keys();
         if (!l3On) return;
         L3EnsureStage();
-        L3Pointer();
+        if (l3DragAxis >= 0) L3TabDrag(); else L3Pointer();
         L3Orbit();
         int side = L3CameraSide();
         if (side != l3CutSide) { l3CutSide = side; l3Dirty = true; }
         if (l3Dirty) { l3Dirty = false; L3Rebuild(); }
         L3PlaceCursors();   // every frame: cheap, and the mesh is only rebuilt when the design / slice changes
+        L3PlaceMirrors();
         L3Render();
     }
 
@@ -123,6 +133,12 @@ public partial class ShipDesignerWindow
         if (l3GridMat != null) { Destroy(l3GridMat); l3GridMat = null; }
         if (l3CursorMat != null) { Destroy(l3CursorMat); l3CursorMat = null; }
         if (l3MirrorMat != null) { Destroy(l3MirrorMat); l3MirrorMat = null; }
+        for (int a = 0; a < 3; a++)
+        {
+            if (l3PlaneMats[a] != null) { Destroy(l3PlaneMats[a]); l3PlaneMats[a] = null; }
+            if (l3TabMats[a] != null) { Destroy(l3TabMats[a]); l3TabMats[a] = null; }
+        }
+        l3MirrorGos.Clear();
     }
 
     // ---- UI -----------------------------------------------------------------------------------------
@@ -170,7 +186,17 @@ public partial class ShipDesignerWindow
         Width(l3SliceLabel.gameObject, 118f);
         Btn(bar.transform, "+", () => L3StepSlice(1), 28f);
         var fit = Btn(bar.transform, "View", L3ResetView, 46f);
-        UIFactory.Tooltip(fit.gameObject, "Back to the three-quarter view of the lattice (double-click does the same).");
+        UIFactory.Tooltip(fit.gameObject, "Back to the three-quarter view of the lattice.");
+        // P3: the three mirror planes (the tool row's "Mirror" is the Y plane too).
+        Spacer(bar.transform, 10f);
+        var ml = UIFactory.Text(bar.transform, "<color=#9FB4C8>Mirror</color>", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Right);
+        Width(ml.gameObject, 46f);
+        l3MirX = Btn(bar.transform, "X", () => ToggleMirrorAxis(1), 30f);
+        UIFactory.Tooltip(l3MirX.gameObject, "Mirror FORE-AFT (red plane across the ship): build the bow and the stern follows. Drag a corner tab of the plane in 3D to move it (half a cell a step: through cell centres or between cells).");
+        l3MirY = Btn(bar.transform, "Y", () => ToggleMirrorAxis(2), 30f);
+        UIFactory.Tooltip(l3MirY.gameObject, "Mirror PORT-STARBOARD (green plane along the keel) — the classic ship symmetry. Same as the tool row's Mirror.");
+        l3MirZ = Btn(bar.transform, "Z", () => ToggleMirrorAxis(4), 30f);
+        UIFactory.Tooltip(l3MirZ.gameObject, "Mirror DORSAL-VENTRAL (blue horizontal plane): build the top and the belly follows.");
         L3RefreshBar();
     }
 
@@ -183,6 +209,9 @@ public partial class ShipDesignerWindow
         if (l3AxisZ != null) l3AxisZ.GetComponent<Image>().color = sliceAxis == SliceAxis.Z || !l3On ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (l3AxisX != null) l3AxisX.GetComponent<Image>().color = sliceAxis == SliceAxis.X && l3On ? UITheme.ButtonActive : UITheme.ButtonBg;
         if (l3AxisY != null) l3AxisY.GetComponent<Image>().color = sliceAxis == SliceAxis.Y && l3On ? UITheme.ButtonActive : UITheme.ButtonBg;
+        if (l3MirX != null) l3MirX.GetComponent<Image>().color = mirrorX ? Shade(MirrorColX, 0.6f) : UITheme.ButtonBg;
+        if (l3MirY != null) l3MirY.GetComponent<Image>().color = mirror ? Shade(MirrorColY, 0.5f) : UITheme.ButtonBg;
+        if (l3MirZ != null) l3MirZ.GetComponent<Image>().color = mirrorZ ? Shade(MirrorColZ, 0.6f) : UITheme.ButtonBg;
         if (l3SliceLabel != null)
         {
             if (!l3On || sliceAxis == SliceAxis.Z) l3SliceLabel.text = $"<color=#9FB4C8>Layer</color> {layerZ:+0;-0;0}";
@@ -190,6 +219,8 @@ public partial class ShipDesignerWindow
             else l3SliceLabel.text = $"<color=#9FB4C8>Profile</color> y {sliceY + 1}";
         }
     }
+
+    static Color Shade(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, 1f);
 
     void L3ToggleView()
     {
@@ -277,6 +308,7 @@ public partial class ShipDesignerWindow
             l3Orbiting = true; l3LastMouse = Input.mousePosition;
             return;
         }
+        if (button == PointerEventData.InputButton.Left && L3HitTab(out int axis)) { L3BeginTabDrag(axis); return; }
         if (!L3PointerCell(out Vector3Int cell)) return;
         l3LastCell = cell;
         PressCell(cell, button);
@@ -422,9 +454,32 @@ public partial class ShipDesignerWindow
         l3CursorGo = SpaceMaterials.Primitive(PrimitiveType.Cube, l3Stage, "Cursor");
         l3CursorGo.GetComponent<Renderer>().sharedMaterial = l3CursorMat;
         l3CursorGo.transform.localScale = Vector3.one * 1.06f;
-        l3MirrorGo = SpaceMaterials.Primitive(PrimitiveType.Cube, l3Stage, "MirrorCursor");
-        l3MirrorGo.GetComponent<Renderer>().sharedMaterial = l3MirrorMat;
-        l3MirrorGo.transform.localScale = Vector3.one * 1.04f;
+        l3MirrorGos.Clear();
+        for (int i = 0; i < 7; i++)
+        {
+            var mg = SpaceMaterials.Primitive(PrimitiveType.Cube, l3Stage, "MirrorCursor");
+            mg.GetComponent<Renderer>().sharedMaterial = l3MirrorMat;
+            mg.transform.localScale = Vector3.one * 1.04f;
+            mg.SetActive(false);
+            l3MirrorGos.Add(mg);
+        }
+        Color[] pc = { MirrorColX, MirrorColY, MirrorColZ };
+        for (int a = 0; a < 3; a++)
+        {
+            l3PlaneMats[a] = L3Transparent(new Color(pc[a].r, pc[a].g, pc[a].b, 0.16f));
+            l3TabMats[a] = L3Transparent(new Color(pc[a].r, pc[a].g, pc[a].b, 0.85f));
+            l3Planes[a] = SpaceMaterials.Primitive(PrimitiveType.Quad, l3Stage, "MirrorPlane");
+            l3Planes[a].GetComponent<Renderer>().sharedMaterial = l3PlaneMats[a];
+            l3Planes[a].SetActive(false);
+            for (int k = 0; k < 4; k++)
+            {
+                var tab = SpaceMaterials.Primitive(PrimitiveType.Cube, l3Stage, "MirrorTab");
+                tab.GetComponent<Renderer>().sharedMaterial = l3TabMats[a];
+                tab.transform.localScale = Vector3.one * 0.9f;
+                tab.SetActive(false);
+                l3Tabs[a, k] = tab;
+            }
+        }
         l3Stage.gameObject.SetActive(false);
         L3ResetView();
     }
@@ -611,21 +666,145 @@ public partial class ShipDesignerWindow
         if (l3CursorGo == null) return;
         bool show = IsCell(hover) && working.InGrid(hover.x, hover.y, hover.z) && OnSlice(hover.x, hover.y, hover.z);
         l3CursorGo.SetActive(show);
-        l3MirrorGo.SetActive(false);
+        foreach (var mg in l3MirrorGos) if (mg != null) mg.SetActive(false);
         if (!show) return;
         l3CursorGo.transform.localPosition = CellCentre(hover.x, hover.y, hover.z);
         var col = CursorColour(hover);
         SpaceMaterials.ApplyColor(l3CursorMat, new Color(col.r, col.g, col.b, Mathf.Max(0.3f, col.a)));
-        if (mirror && (paintMode || stroke == Stroke.Erase) && stroke != Stroke.MovePrimary)
+        if (AnyMirror && (paintMode || stroke == Stroke.Erase) && stroke != Stroke.MovePrimary)
         {
-            int my = mirrorAxis2 - hover.y;
-            if (my != hover.y && working.InGrid(hover.x, my, hover.z))
+            int used = 0;
+            foreach (var kv in MirrorCopies(hover))
             {
-                l3MirrorGo.SetActive(true);
-                l3MirrorGo.transform.localPosition = CellCentre(hover.x, my, hover.z);
-                SpaceMaterials.ApplyColor(l3MirrorMat, new Color(col.r, col.g, col.b, Mathf.Max(0.2f, col.a * 0.7f)));
+                if (used >= l3MirrorGos.Count || l3MirrorGos[used] == null) break;
+                var mg = l3MirrorGos[used++];
+                mg.SetActive(true);
+                mg.transform.localPosition = CellCentre(kv.Value.x, kv.Value.y, kv.Value.z);
+            }
+            if (used > 0) SpaceMaterials.ApplyColor(l3MirrorMat, new Color(col.r, col.g, col.b, Mathf.Max(0.2f, col.a * 0.7f)));
+        }
+    }
+
+    // ---- mirror planes (P3) -------------------------------------------------------------------------
+    bool MirrorOn(int axis) => axis == 0 ? mirrorX : axis == 1 ? mirror : mirrorZ;
+    int MirrorSum(int axis) => axis == 0 ? mirrorAxisX2 : axis == 1 ? mirrorAxis2 : mirrorAxisZ2;
+
+    /// Where a plane sits on the stage, along its own normal: X → stage z, Y → stage x, Z → stage y.
+    static float PlaneOffset(int axis, int sum2)
+        => axis == 0 ? sum2 * 0.5f + 0.5f - L3CX : axis == 1 ? sum2 * 0.5f + 0.5f - L3CY : sum2 * 0.5f;
+
+    /// The four corner-tab positions of a plane (stage space).
+    static Vector3 TabPos(int axis, int sum2, int k)
+    {
+        float o = PlaneOffset(axis, sum2);
+        float a = (k & 1) == 0 ? -1f : 1f, b = (k & 2) == 0 ? -1f : 1f;
+        float zLo = ShipDesign.LayerMin - 0.5f, zHi = ShipDesign.LayerMax + 0.5f;
+        float zMid = (zLo + zHi) * 0.5f, zHalf = (zHi - zLo) * 0.5f;
+        if (axis == 0) return new Vector3(a * L3CY, zMid + b * zHalf, o);
+        if (axis == 1) return new Vector3(o, zMid + b * zHalf, a * L3CX);
+        return new Vector3(a * L3CY, o, b * L3CX);
+    }
+
+    static Vector3 PlaneNormal(int axis) => axis == 0 ? Vector3.forward : axis == 1 ? Vector3.right : Vector3.up;
+
+    /// Place (or hide) the planes and their tabs. Every frame: a handful of transforms.
+    void L3PlaceMirrors()
+    {
+        float span = ShipDesign.LayerCount;
+        for (int a = 0; a < 3; a++)
+        {
+            var plane = l3Planes[a];
+            if (plane == null) continue;
+            bool on = MirrorOn(a);
+            plane.SetActive(on);
+            for (int k = 0; k < 4; k++) if (l3Tabs[a, k] != null) l3Tabs[a, k].SetActive(on);
+            if (!on) continue;
+            int sum = MirrorSum(a);
+            float o = PlaneOffset(a, sum);
+            var t = plane.transform;
+            float zMid = (ShipDesign.LayerMin + ShipDesign.LayerMax) * 0.5f;
+            // A Unity Quad is 1 × 1 in its XY plane.
+            if (a == 0) { t.localPosition = new Vector3(0f, zMid, o); t.localRotation = Quaternion.identity; t.localScale = new Vector3(2f * L3CY, span, 1f); }
+            else if (a == 1) { t.localPosition = new Vector3(o, zMid, 0f); t.localRotation = Quaternion.Euler(0f, 90f, 0f); t.localScale = new Vector3(2f * L3CX, span, 1f); }
+            else { t.localPosition = new Vector3(0f, o, 0f); t.localRotation = Quaternion.Euler(90f, 0f, 0f); t.localScale = new Vector3(2f * L3CY, 2f * L3CX, 1f); }
+            for (int k = 0; k < 4; k++) if (l3Tabs[a, k] != null) l3Tabs[a, k].transform.localPosition = TabPos(a, sum, k);
+        }
+    }
+
+    /// The pointer in the render's viewport space (0..1), and the render's size in UI units.
+    bool L3MouseUv(out Vector2 uv, out Vector2 size)
+    {
+        uv = Vector2.zero; size = Vector2.one;
+        if (l3Image == null) return false;
+        var rt = l3Image.rectTransform;
+        var canvas = rt.GetComponentInParent<Canvas>();
+        Camera uiCam = null;
+        if (canvas != null && canvas.rootCanvas.renderMode != RenderMode.ScreenSpaceOverlay) uiCam = canvas.rootCanvas.worldCamera;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, Input.mousePosition, uiCam, out Vector2 local)) return false;
+        var r = rt.rect;
+        if (r.width < 1f || r.height < 1f) return false;
+        size = new Vector2(r.width, r.height);
+        uv = new Vector2((local.x - r.xMin) / r.width, (local.y - r.yMin) / r.height);
+        return true;
+    }
+
+    /// A stage point in the render's viewport space; false behind the camera.
+    bool L3Uv(Vector3 stageLocal, out Vector2 uv)
+    {
+        var v = l3Cam.WorldToViewportPoint(l3Stage.position + stageLocal);
+        uv = new Vector2(v.x, v.y);
+        return v.z > 0f;
+    }
+
+    /// Is the pointer on a corner tab of an enabled plane (within 14 UI px of its centre)? The nearest wins.
+    bool L3HitTab(out int axis)
+    {
+        axis = -1;
+        if (l3Cam == null || l3Stage == null || !AnyMirror || !L3MouseUv(out Vector2 m, out Vector2 size)) return false;
+        float best = 14f * 14f;
+        for (int a = 0; a < 3; a++)
+        {
+            if (!MirrorOn(a)) continue;
+            for (int k = 0; k < 4; k++)
+            {
+                if (!L3Uv(TabPos(a, MirrorSum(a), k), out Vector2 tuv)) continue;
+                Vector2 d = Vector2.Scale(tuv - m, size);
+                if (d.sqrMagnitude < best) { best = d.sqrMagnitude; axis = a; }
             }
         }
+        return axis >= 0;
+    }
+
+    void L3BeginTabDrag(int axis)
+    {
+        if (!L3MouseUv(out l3DragStartUv, out Vector2 size)) return;
+        // One cell along the plane's normal, as UI pixels on screen: the drag is measured against it.
+        Vector3 p0 = TabPos(axis, MirrorSum(axis), 0);
+        if (!L3Uv(p0, out Vector2 a0) || !L3Uv(p0 + PlaneNormal(axis), out Vector2 a1)) return;
+        l3DragAxisPx = Vector2.Scale(a1 - a0, size);
+        if (l3DragAxisPx.sqrMagnitude < 4f) { SetStatus("Turn the view a little: that plane is edge-on.", false); return; }
+        l3DragAxis = axis;
+        l3DragStart2 = MirrorSum(axis);
+        stroke = Stroke.None;
+    }
+
+    /// Dragging a corner tab moves its plane along its normal in half-cell steps (even sum = through cell
+    /// centres, odd = between cells), kept inside the lattice.
+    void L3TabDrag()
+    {
+        if (!Input.GetMouseButton(0)) { l3DragAxis = -1; return; }
+        if (!L3MouseUv(out Vector2 m, out Vector2 size)) return;
+        Vector2 d = Vector2.Scale(m - l3DragStartUv, size);
+        float cellsMoved = Vector2.Dot(d, l3DragAxisPx) / l3DragAxisPx.sqrMagnitude;
+        int sum = l3DragStart2 + Mathf.RoundToInt(cellsMoved * 2f);
+        int lo = l3DragAxis == 2 ? 2 * ShipDesign.LayerMin : 0;
+        int hi = l3DragAxis == 0 ? 2 * (ShipDesign.CanvasW - 1) : l3DragAxis == 1 ? 2 * (ShipDesign.CanvasH - 1) : 2 * ShipDesign.LayerMax;
+        sum = Mathf.Clamp(sum, lo, hi);
+        if (sum == MirrorSum(l3DragAxis)) return;
+        if (l3DragAxis == 0) mirrorAxisX2 = sum; else if (l3DragAxis == 1) mirrorAxis2 = sum; else mirrorAxisZ2 = sum;
+        PlaceAxis();
+        string where = sum % 2 == 0 ? "through cell centres" : "between cells";
+        SetStatus($"{(l3DragAxis == 0 ? "Fore-aft" : l3DragAxis == 1 ? "Port-starboard" : "Dorsal-ventral")} mirror moved ({where}).", true);
     }
 
     // ---- render -------------------------------------------------------------------------------------

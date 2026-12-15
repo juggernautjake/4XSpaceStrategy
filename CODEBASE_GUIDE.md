@@ -1393,7 +1393,16 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   `CursorColour`, `PaintVerdict(Vector3Int)`; the Plan board (`CellDown/Enter/Scroll`) feeds them (x, y, `layerZ`) and
   draws only the active layer (`RefreshGrid` filters `p.z == layerZ`, `OutsideMap(layerZ)`, `blockArt.Refresh(working,
   layerZ)`, wedges for primaries on the layer). `ShiftDesign(dx,dy,dz)`; Recenter also centres the layers on 0; `Load` /
-  `NewDesignFor` → `LatticeOnLoad` (layer 0). Mirror is still the Y (port/starboard) line, per layer (P3 generalizes).
+  `NewDesignFor` → `LatticeOnLoad` (layer 0).
+- **Designer mirror planes** (2026-12-14, P3): `mirrorX` (fore-aft, red, sum `mirrorAxisX2`), `mirror` (port-starboard,
+  green — the old gold line and the tool row's Mirror button, sum `mirrorAxis2`), `mirrorZ` (dorsal-ventral, blue,
+  `mirrorAxisZ2`); even sum = through cell centres, odd = between cells. `ToggleMirrorAxis(bit)` (1 X, 2 Y, 4 Z; slice-bar
+  "Mirror X Y Z"), `RecomputeAxis(bits)` (through the ship's middle), `Reflect(cell, mask)`, `MirrorCopies(cell)` (every
+  distinct reflection, up to 7), `mirrorGroups[mask]` (each copy's system), strokes fold to their starting side of each
+  plane (`SideOn`). `ShiftDesign` moves the planes with the ship. Plan board: red X line + green Y line, up to 3 copy
+  cursors on the active layer. 3D: translucent plane quads + 4 corner tabs each (`L3PlaceMirrors`); a left press on a
+  tab (`L3HitTab`, 14 UI px) drags the plane along its normal in half-cell steps (`L3TabDrag`, measured against one
+  cell's on-screen length); a cursor cube per copy.
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
