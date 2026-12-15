@@ -124,6 +124,17 @@ public static class ShipPieces
         return new Vector3Int(x, y, fz);
     }
 
+    /// The piece's up in lattice axes (perpendicular to Forward): nose-up pitch tilts it toward the stern.
+    public static Vector3Int Up(int rot)
+    {
+        int yaw = ShipDesign.RotYaw(rot), pitch = ShipDesign.RotPitch(rot);
+        int ux = 0, uz = 0;
+        switch (pitch) { case 0: uz = 1; break; case 1: ux = -1; break; case 2: uz = -1; break; default: ux = 1; break; }
+        int x = ux, y = 0;
+        for (int i = 0; i < yaw; i++) { int nx = -y, ny = x; x = nx; y = ny; }
+        return new Vector3Int(x, y, uz);
+    }
+
     /// A drive's push along the keel: 1 when its forward is the bow (exhaust astern, every drive before the
     /// lattice), 0 for a sideways / vertical / reversed drive. See LateralDrive.
     public static float AxialThrust(int rot) => Forward(rot).x > 0 ? 1f : 0f;
