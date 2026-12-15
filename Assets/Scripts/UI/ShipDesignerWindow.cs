@@ -1720,6 +1720,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (stroke == Stroke.Paint) return true;
         var at = working.At(x, y, z);
         if (at != null && at.id == selectedComponent) return true;
+        // 2026-12-15 class limits: a press here starts a NEW system, which must fit the hull class's caps
+        // (ShipDesignLimits.cs); the hint strip shows this reason at the cursor.
+        if (!working.NewSystemAllowed(selectedComponent, at, out why)) return false;
         if (!working.PrimaryOk(c, x, y, z))
         {
             why = c.spinal ? "a spinal mount needs nothing of the ship ahead of it in its row"
@@ -1873,6 +1876,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         SetStatSection("offence", Trim(of), $"{s.damagePerDay:0}/day · {s.weapons.Count} system{(s.weapons.Count == 1 ? "" : "s")}");
         SetStatSection("mobility", Trim(mb), $"speed {s.speed:0.#} · accel {s.acceleration:0.##}");
         SetStatSection("logistics", Trim(lg), $"upkeep {s.supply:0.##}/day · sensors {s.sensor:0}");
+        FillCostSection(s);     // 2026-12-15 cost breakdown (ShipDesignerWindow.CostLimits.cs)
+        FillLimitsSection();    // 2026-12-15 class limits
         BuildPerformance(s);
         TrimPerformanceHeading();   // 2026-12-14: the Performance section has its own header now
 

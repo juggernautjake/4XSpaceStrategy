@@ -1098,6 +1098,8 @@ public partial class ShipDesign
                 if (pc != null && pc.spinal && p != existing) { why = "one spinal weapon per design"; return false; }
             }
         }
+        // 2026-12-15 class limits (ShipDesignLimits.cs): a cell that can only start a NEW weapon / hangar system.
+        if (ClassLimitBlocks(id, x, y, z, out why)) return false;
         int after = InteriorWith(id, x, y, z);
         if (after > InteriorBudget && after > InteriorUsed)
         { why = $"interior space full ({InteriorUsed} / {InteriorBudget}) — armour and hull frame use none; Fleet Logistics adds more"; return false; }
@@ -1130,6 +1132,8 @@ public partial class ShipDesign
                 if (!touches) { why = "a system's tiles must touch each other"; return false; }
             }
         }
+        // 2026-12-15 class limits: a fresh system must fit the class's system caps (growing one never adds a system).
+        if (group <= 0 && !NewSystemAllowed(id, existing, out why)) return false;
         if (group <= 0 && !PrimaryOk(c, x, y, z))
         {
             why = c.spinal ? "a spinal mount needs nothing of the ship ahead of it in its row"
@@ -1249,6 +1253,7 @@ public partial class ShipDesign
             }
             if (!ShipComponents.AllowedOn(c, h, out string why)) list.Add($"{c.name}: {why}");
         }
+        ClassLimitProblems(list);   // 2026-12-15 class limits: a design over a cap is listed (and blocks), never trimmed
         var s = ShipDesignStats.Of(this);
         if (s.powerUse > s.powerGen + 0.01f) list.Add($"underpowered: needs {s.powerUse:0.#}, makes {s.powerGen:0.#} (weapons and shields run at {s.powerFactor * 100f:0}%)");
         // Control (2026-12-09). No Control Room blocks; over capacity only warns (IsWarning).
