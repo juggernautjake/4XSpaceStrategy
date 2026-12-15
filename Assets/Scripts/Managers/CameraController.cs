@@ -342,7 +342,10 @@ public class CameraController : MonoBehaviour
         // ...and not while TYPING (2026-10-09): naming a world "Westwater" used to fly the camera off it,
         // because every W, A, S and D in the name was also a pan key.
         bool typing = UIFactory.IsTypingInField();
-        bool canPan = !menuOpen && !planetViewOpen && !typing;
+        // ...and not while the SHIP DESIGNER is open (2026-12-14): its View 3D orbits on WASD and its board
+        // nudges the design on the arrow keys, and both used to pan the galaxy behind the window too.
+        bool designerOpen = ShipDesignerWindow.Instance != null && ShipDesignerWindow.Instance.IsOpen;
+        bool canPan = !menuOpen && !planetViewOpen && !typing && !designerOpen;
         if (canPan) HandlePanning();
         else panVel = Vector3.zero;   // a coast must not resume when the menu closes
 

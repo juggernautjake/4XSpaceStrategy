@@ -1,0 +1,52 @@
+==================== MESSAGE 1 of 3 ====================
+
+Hey! A few questions about the play-test and the Perf logs so we can pin down the lag 👇
+
+**1. Where are you pulling from?**
+The latest fixes are on `juggernautjake/4XSpaceStrategy`, branch `main`. Your fork (`Raptok/4XSpaceStrategy`) is way behind: about 538 commits. If you cloned your fork, run:
+`git pull https://github.com/juggernautjake/4XSpaceStrategy.git main`
+Can you check that your latest commit is `a266235` ("Fix recurring 0.5-1.8 s stall")?
+
+**2. Was your second log from that new build?**
+It showed new timers (`Core.TechDiscovery`, `Core.Ensure`), so I think yes. Just confirming.
+
+**3. Can you run a test with the game unpaused?**
+Your second log was at `speed x0` (paused) the whole time. The old freeze only happens while time is running. Please play at speed x1 (normal) for 2–3 minutes, then send the whole console log.
+
+**4. Did you see any `[Perf] spike:` lines?**
+The new build prints a line like `[Perf] spike: Core.RivalFleets took 520 ms in one call` whenever one step takes over 30 ms. If any show up, please send them. They name exactly what's causing a freeze.
+
+
+==================== MESSAGE 2 of 3 ====================
+
+**5. Is the half-second freeze every 10–20 seconds gone?**
+In the first log the game hitched about every 10–20 seconds at normal speed. With the new build at x1, does it still happen? Even a rough "yes / no / less often" helps.
+
+**6. What happened at the very start?**
+The first 10 seconds of your second log had one 3-second frame. I think that's just loading, but: was that right after you clicked New Game / Load, or after you were already in the game?
+
+**7. Anything around the 190 ms hitch?**
+Later, while still paused, there was one ~190 ms hitch and one ~77 ms hitch. Do you remember doing anything then? For example opening the ship designer, zooming into a planet, opening a menu, or switching views.
+
+**8. Where was the camera when FPS dropped?**
+In the first log FPS sometimes fell from ~130 to 70–80. Were you zoomed into a planet surface or city when that happened, or out in space?
+
+
+==================== MESSAGE 3 of 3 ====================
+
+**9. Editor or built game?**
+Are you testing in the Unity editor (pressing Play) or in an exported .exe? The editor is slower and hitches more, so it changes how we read the numbers.
+
+**10. Which Unity version?**
+The project is on **Unity 6000.2.7f2**. Are you on exactly that one?
+
+**11. What hardware are you on?**
+CPU, GPU and RAM, roughly. It helps tell whether the FPS drops come from the graphics card or the game code.
+
+**12. Galaxy settings?**
+What size galaxy and how many AI empires did you start with? The old freeze got worse with more rival planets, so this helps me reproduce it.
+
+**13. Any red errors or yellow warnings in the console?**
+If you see anything other than the `[Perf]` lines, please paste those too, even if the game seemed fine.
+
+Thanks! 🙏
