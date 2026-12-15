@@ -46,6 +46,7 @@ public static class CityFreight
         public string fromName, toName;
         public readonly float[] cargo = new float[CityStock.Kinds];
         public SurfaceBuildJob job;          // null = deliver into toCity
+        public bool surplus;                 // a city's overflow trucked to one with room (unloads capped)
         public float elapsed, duration, loadDays;
         public float roadShare;              // fraction of the route's TILES on road / interstate
         public List<Vector2> path = new List<Vector2>();   // tile centres, x unwrapped (continuous)
@@ -349,7 +350,9 @@ public static class CityFreight
     /// Advance this world's shipments by dt game days (ColonyManager's colony step, before the build queue).
     public static void Tick(CelestialBody b, float dt)
     {
-        if (b == null || dt <= 0f || all.Count == 0) return;
+        if (b == null || dt <= 0f) return;
+        ShipSurplus(b);   // 2026-12-14: full cities truck their overflow to cities with room
+        if (all.Count == 0) return;
         bool changed = false;
         for (int i = all.Count - 1; i >= 0; i--)
         {
@@ -382,8 +385,82 @@ public static class CityFreight
         if (s.toCity.x != CityStock.NoCell) l = CityStock.Find(s.body, s.toCity.x, s.toCity.y);
         if (l == null || CityStock.CityOf(l) == null) l = CityStock.IncomeLedger(s.body, s.to);
         for (int k = 0; k < CityStock.Kinds; k++)
-            if (s.cargo[k] > 0f) CityStock.Deposit(l, (ResourceType)k, s.cargo[k], false);
+            if (s.cargo[k] > 0f) CityStock.Deposit(l, (ResourceType)k, s.cargo[k], s.surplus);
         PlayerEconomy.NotifyChanged();
+    }
+
+    // ---- SURPLUS (2026-12-14) ---------------------------------------------------------------------------
+    // A city whose storage (and road network's) is full keeps new income in its yard as OVERFLOW (CityStock).
+    // Each colony step that overflow is trucked to the nearest city on the world with room for it — topping up
+    // a truck still loading at the dock rather than sending a new one each step — and only what NO city on
+    // the world has room for is thrown away, as income past the old empire ceiling was.
+    const float SurplusMinLoad = 20f;
+
+    public static void ShipSurplus(CelestialBody b)
+    {
+        if (b == null) return;
+        var ledgers = CityStock.All;
+        for (int i = 0; i < ledgers.Count; i++)
+        {
+            var l = ledgers[i];
+            if (l.body != b) continue;
+            float sum = 0f;
+            for (int k = 0; k < CityStock.Kinds; k++) sum += l.overflow[k];
+            if (sum <= 0f) continue;
+            var src = CityStock.CityOf(l);
+            if (src == null) continue;
+
+            for (int k = 0; k < CityStock.Kinds; k++)
+            {
+                float over = l.overflow[k];
+                if (over <= 0f) continue;
+                // The nearest other city with room for this resource.
+                CityLogistics.City best = null; int bestD = int.MaxValue; float bestRoom = 0f;
+                foreach (var c in CityLogistics.CitiesOf(b))
+                {
+                    if (c == src || c.building == null) continue;
+                    float room = c.Storage - CityStock.CityAmount(b, c, (ResourceType)k) - Inbound(b, c, k);
+                    if (room <= 1f) continue;
+                    int d = CityStock.Distance(b, c, l.Cell);
+                    if (d < bestD) { bestD = d; best = c; bestRoom = room; }
+                }
+                if (best == null)
+                {
+                    // Nowhere on this world to put it: lost at the ceiling.
+                    float lose = Mathf.Min(over, l.amt[k]);
+                    l.amt[k] -= lose; l.overflow[k] = 0f;
+                    CityStock.Recount();
+                    continue;
+                }
+                if (over < SurplusMinLoad && sum < SurplusMinLoad) continue;   // wait for a worthwhile load
+                float send = Mathf.Min(over, bestRoom, Mathf.Max(0f, l.amt[k]));
+                if (send <= 0f) continue;
+                l.amt[k] -= send; l.overflow[k] -= send;
+                CityStock.Recount();
+                var toCell = new Vector2Int(best.building.x, best.building.y);
+                Shipment truck = null;
+                foreach (var s in all)
+                    if (s.surplus && s.body == b && s.fromCity == l.Cell && s.toCity == toCell && s.Loading) { truck = s; break; }
+                if (truck != null) { truck.cargo[k] += send; continue; }
+                truck = new Shipment
+                {
+                    body = b, surplus = true, fromCity = l.Cell, to = toCell, toCity = toCell,
+                    fromName = src.Name, toName = best.Name
+                };
+                truck.cargo[k] = send;
+                Launch(b, truck, src.cells, best.cells);
+            }
+        }
+    }
+
+    /// Cargo already on its way to a city (so two yards do not both fill the same room).
+    static float Inbound(CelestialBody b, CityLogistics.City c, int k)
+    {
+        if (c?.building == null) return 0f;
+        float n = 0f;
+        foreach (var s in all)
+            if (s.body == b && s.job == null && s.toCity.x == c.building.x && s.toCity.y == c.building.y) n += s.cargo[k];
+        return n;
     }
 
     /// Shipments on worlds the player no longer owns: their cargo goes to the reserve (CityStock spreads it).

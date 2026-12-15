@@ -23,7 +23,9 @@ Outline §3 / §10: road-connected cities share; vehicles physically travel; sev
   "do I have enough" check keep meaning exactly what they meant.
 - INCOME is located: surface production goes into its district city's ledger (CityLogistics.DistrictOf).
   A full city spills into other cities on the SAME ROAD NETWORK with room (the outline's "road-connected
-  cities share"); past that it is lost, as income past the old empire ceiling was.
+  cities share"); past that it waits in the yard as OVERFLOW and is trucked (a real CityFreight surplus
+  shipment) to the nearest city on the world with room. Only income no city on the world has room for is
+  lost, as income past the old empire ceiling was.
 - UNLOCATED income (comets, anomalies, station effects, salvage, food surplus, Dev grants, refunds with no
   site) lands at the CAPITAL city (the home world's seat) — or the reserve before one stands.
 - SPENDING without a site draws: capital city, rest of the capital world, then every other world, reserve
@@ -79,5 +81,7 @@ Outline §3 / §10: road-connected cities share; vehicles physically travel; sev
 3. Vehicles do not route around buildings yet (the outline's "vehicles cannot pass through buildings");
    water tiles count as rough terrain (barges), so every city on a world can always be reached.
 4. Drinking water, factory metal and other empire-wide upkeep draw capital-first, not per world.
-5. The local "storage point -> site" haul that existed before (MaterialDelivery) is kept for the part of
+5. The network spill of a full city's income is instant (the pool is "merged"); only surplus going to a
+   city OFF the network is trucked. Easy to make every spill a truck later if wanted.
+6. The local "storage point -> site" haul that existed before (MaterialDelivery) is kept for the part of
    a job paid from its own city.

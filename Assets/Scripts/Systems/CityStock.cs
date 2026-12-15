@@ -20,7 +20,9 @@ using UnityEngine;
 // WHERE a spend is drawn from:
 //   INCOME   — a building's output goes into its district's city (CityLogistics.DistrictOf). A full city
 //              spills into the other cities on its ROAD NETWORK that have room ("road-connected cities
-//              share"); past that it is lost, as income past the old empire ceiling was. Income with no
+//              share"); past that it waits in the yard as OVERFLOW and CityFreight trucks it to the
+//              nearest city on the world with room; only when no city on the world has room is it lost,
+//              as income past the old empire ceiling was. Income with no
 //              site (comets, anomalies, salvage, station effects, Dev grants) lands at the CAPITAL.
 //   SPENDING — DrawOrder: the given world's cities nearest the given cell first, then the capital city,
 //              the rest of the capital world, every other world, the reserve last. Off-planet purchases
@@ -42,7 +44,11 @@ public static class CityStock
         public CelestialBody body;            // null = the empire reserve
         public int x = NoCell, y = NoCell;    // the city's origin cell
         public readonly float[] amt;
-        public Ledger() { amt = new float[Kinds]; }
+        /// Income that arrived with the city (and its road network) full, waiting in the yard for a truck to
+        /// a city on this world with room (CityFreight.ShipSurplus). Part of `amt`; not saved (after a load it
+        /// is ordinary stock over the ceiling, which is kept).
+        public readonly float[] overflow;
+        public Ledger() { amt = new float[Kinds]; overflow = new float[Kinds]; }
         public bool IsReserve => body == null;
         public float Get(ResourceType t) => amt[(int)t];
         public Vector2Int Cell => new Vector2Int(x, y);
@@ -270,6 +276,12 @@ public static class CityStock
                     Change(o, k, p); left -= p; put += p;
                     if (left <= 0.0001f) break;
                 }
+            // Still more: it waits in this city's yard for a truck (CityFreight.ShipSurplus) when the world has
+            // another city to send it to; a world with one city simply loses it at the ceiling.
+            if (left > 0.0001f && home != null && CityLogistics.CitiesOf(l.body).Count > 1)
+            {
+                Change(l, k, left); l.overflow[k] += left; put += left;
+            }
         }
         return put;
     }
@@ -328,6 +340,7 @@ public static class CityStock
             if (have <= 0f) continue;
             float take = Mathf.Min(have, left);
             Change(l, k, -take);
+            l.overflow[k] = Mathf.Max(0f, Mathf.Min(l.overflow[k] - take, l.amt[k]));
             Note(record, l, k, take);
             left -= take;
             if (left <= 0.0001f) { left = 0f; break; }
@@ -361,7 +374,7 @@ public static class CityStock
     public static void Zero(ResourceType t)
     {
         int k = (int)t;
-        foreach (var l in all) l.amt[k] = 0f;
+        foreach (var l in all) { l.amt[k] = 0f; l.overflow[k] = 0f; }
         totals[k] = 0f;
     }
 
@@ -371,6 +384,7 @@ public static class CityStock
         for (int k = 0; k < Kinds; k++)
         {
             float v = from.amt[k];
+            from.overflow[k] = 0f;
             if (v == 0f) continue;
             from.amt[k] = 0f;
             to.amt[k] += v;
