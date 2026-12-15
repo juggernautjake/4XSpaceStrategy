@@ -5,6 +5,16 @@ using UnityEngine;
 // (that mismatch was the old "magenta tile" bug: MagmaField was missing from this map).
 public static class TerrainColorMap
 {
+    // ---- HOT AND VOLCANIC WORLDS, RE-PAINTED (2026-12-14) ----
+    // "The Pyrothian homeworld surface was a flat brown band with white noise." Sampled from the screenshot:
+    // the band was LavaRock (0.30,0.20,0.18) and the 'white' was GeyserField (0.72,0.78,0.72) — the
+    // volcanic classifier's catch-all for cooler, unbroken ground, so whole latitudes of it read as snow
+    // on a world at 120 °C. Colours only (no tile type moved, saves unaffected):
+    //   GeyserField  pale grey-green -> sulphur ochre (Io's plains), so the cool belts read as mineral crust;
+    //   LavaRock     a darker basalt, CrackedGround / Badlands / Canyon warmer rusts, AshWaste a lighter
+    //                ash grey and ObsidianFlat glass-black, so the broken ground, the ash and the pooled
+    //                flows separate instead of being three browns;
+    //   SaltFlat     warm cream rather than near-white, so a boiled-off sea never passes for a polar cap.
     public static Color Get(TerrainType type)
     {
         switch (type)
@@ -14,7 +24,7 @@ public static class TerrainColorMap
             case TerrainType.Mountains:     return new Color(0.50f, 0.50f, 0.52f);
             case TerrainType.Forest:        return new Color(0.12f, 0.52f, 0.20f);
             case TerrainType.Ice:           return new Color(0.74f, 0.90f, 1.00f);
-            case TerrainType.MagmaField:    return new Color(1.00f, 0.42f, 0.10f); // <- was missing -> magenta
+            case TerrainType.MagmaField:    return new Color(1.00f, 0.40f, 0.08f); // <- was missing -> magenta
             case TerrainType.Volcano:       return new Color(0.85f, 0.18f, 0.08f);
             case TerrainType.Desert:        return new Color(0.90f, 0.80f, 0.45f);
             case TerrainType.Ocean:         return new Color(0.16f, 0.36f, 0.72f);
@@ -50,17 +60,17 @@ public static class TerrainColorMap
 
             // Hot / dry
             case TerrainType.Dunes:         return new Color(0.86f, 0.74f, 0.42f);
-            case TerrainType.SaltFlat:      return new Color(0.88f, 0.88f, 0.84f);
-            case TerrainType.Canyon:        return new Color(0.66f, 0.40f, 0.26f);
-            case TerrainType.Badlands:      return new Color(0.58f, 0.38f, 0.28f);
+            case TerrainType.SaltFlat:      return new Color(0.86f, 0.82f, 0.74f);
+            case TerrainType.Canyon:        return new Color(0.72f, 0.42f, 0.24f);
+            case TerrainType.Badlands:      return new Color(0.66f, 0.38f, 0.22f);
             case TerrainType.Wasteland:     return new Color(0.56f, 0.50f, 0.40f);
 
             // Volcanic / hostile
-            case TerrainType.AshWaste:      return new Color(0.34f, 0.30f, 0.30f);
-            case TerrainType.ObsidianFlat:  return new Color(0.16f, 0.14f, 0.18f);
-            case TerrainType.LavaRock:      return new Color(0.30f, 0.20f, 0.18f);
-            case TerrainType.GeyserField:   return new Color(0.72f, 0.78f, 0.72f);
-            case TerrainType.CrackedGround: return new Color(0.46f, 0.34f, 0.28f);
+            case TerrainType.AshWaste:      return new Color(0.42f, 0.39f, 0.37f);
+            case TerrainType.ObsidianFlat:  return new Color(0.11f, 0.10f, 0.14f);
+            case TerrainType.LavaRock:      return new Color(0.25f, 0.19f, 0.18f);
+            case TerrainType.GeyserField:   return new Color(0.78f, 0.70f, 0.38f);
+            case TerrainType.CrackedGround: return new Color(0.58f, 0.34f, 0.21f);
 
             // Exotic / mineral
             case TerrainType.CrystalField:  return new Color(0.60f, 0.80f, 0.86f);

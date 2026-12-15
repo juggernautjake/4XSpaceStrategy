@@ -63,11 +63,16 @@ public static class SurfaceTextureRenderer
         int w = body.surface.width, h = body.surface.height;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
-                pixels[y * w + x] = GridColor32(body, body.surface.tiles[x, y]);
+                pixels[y * w + x] = GridColor32(body, body.surface.tiles[x, y], x, y);
     }
 
     /// One cell's colour on the one-texel-per-cell grid render (globe, thumbnails, moon panes).
-    public static Color32 GridColor32(CelestialBody body, TerrainTile tile)
+    /// Without coordinates there is no per-cell variation (kept for callers that have none).
+    public static Color32 GridColor32(CelestialBody body, TerrainTile tile) => GridColor32(body, tile, -1, -1);
+
+    /// ...and with them: the cell's place on the map adds the broad colour variation and, on a gas
+    /// giant, the fine cloud banding (CellMod). FillGrid and the terraform repaint both come through here.
+    public static Color32 GridColor32(CelestialBody body, TerrainTile tile, int x, int y)
     {
         if (tile == null) return new Color32(0, 0, 0, 255);
 
@@ -84,7 +89,11 @@ public static class SurfaceTextureRenderer
         // like the same world — just at different fidelity. Times the ELEVATION shade, so the
         // globe and the thumbnails show the same relief the map does.
         float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
-        c = new Color(c.r * b, c.g * b, c.b * b, 1f);
+        float mr = 1f, mg = 1f, mb = 1f;
+        if (x >= 0 && y >= 0 && body?.surface != null)
+            CellMod(body, tile, x, y, body.surface.width, body.surface.height,
+                    MacroNoise.For(body, body.surface.width, body.surface.height), out mr, out mg, out mb);
+        c = new Color(c.r * b * mr, c.g * b * mg, c.b * b * mb, 1f);
 
         // NO ore tint here — deliberately.
         //
@@ -143,6 +152,7 @@ public static class SurfaceTextureRenderer
         internal int[] cellKey;          // what each cell was painted as: type and elevation-shade band
         internal float sea;              // the sea level the bands were read against
         internal Color32[] cell;         // one cell's texels, reused
+        internal MacroNoise macro;       // the body's broad colour field (2026-12-14)
         internal readonly System.Collections.Generic.List<int> dirty = new System.Collections.Generic.List<int>();
     }
 
@@ -183,11 +193,12 @@ public static class SurfaceTextureRenderer
 
         var px = new Color32[tw * th];
         var cell = new Color32[scale * scale];
+        var macro = MacroNoise.For(body, w, h);
 
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                FillCell(body, body.surface.tiles[x, y], x, y, scale, typeCount, colour, pattern, cell);
+                FillCell(body, body.surface.tiles[x, y], x, y, scale, typeCount, colour, pattern, cell, macro);
                 int ox = x * scale, oy = y * scale;
                 for (int sy = 0; sy < scale; sy++)
                     System.Array.Copy(cell, sy * scale, px, (oy + sy) * tw + ox, scale);
@@ -214,6 +225,7 @@ public static class SurfaceTextureRenderer
             float sea = body.terrainParams.SeaLevelOrNeutral;
             state.w = w; state.h = h; state.scale = scale; state.tw = tw; state.th = th;
             state.typeCount = typeCount; state.pattern = pattern; state.colour = colour; state.cell = cell;
+            state.macro = macro;
             state.sea = sea;
             if (state.cellKey == null || state.cellKey.Length != w * h) state.cellKey = new int[w * h];
             for (int y = 0; y < h; y++)
@@ -227,7 +239,7 @@ public static class SurfaceTextureRenderer
     // One cell of the textured map: N x N texels of its biome's grain, shaded. The ONLY place those
     // texels are computed, so a full build and a terraform repaint cannot disagree.
     static void FillCell(CelestialBody body, TerrainTile tile, int x, int y, int scale, int typeCount,
-                         Color[] colour, float[][] pattern, Color32[] cell)
+                         Color[] colour, float[][] pattern, Color32[] cell, MacroNoise macro)
     {
         if (tile == null)
         {
@@ -245,7 +257,9 @@ public static class SurfaceTextureRenderer
         // same world — and so a field of one biome is not a field of one repeated stamp. Times
         // the elevation shade: brighter every 500 m up, darker every 500 m down.
         float b = Mathf.Lerp(0.86f, 1.12f, tile.shade) * ElevationShade(body, tile.elevation);
-        float cr = c.r * b * 255f, cg = c.g * b * 255f, cb = c.b * b * 255f;
+        int gw = body.surface.width, gh = body.surface.height;
+        CellMod(body, tile, x, y, gw, gh, macro, out float mr, out float mg, out float mb);
+        float cr = c.r * b * mr * 255f, cg = c.g * b * mg * 255f, cb = c.b * b * mb * 255f;
 
         // Slide the pattern by a per-tile amount. The art tiles seamlessly, so any offset is a
         // valid window onto it, and without one every cell of a continent is the same stamp and
@@ -267,6 +281,188 @@ public static class SurfaceTextureRenderer
                     (byte)Mathf.Clamp(cb * m, 0f, 255f),
                     255);
             }
+        }
+
+        // ---- BIOME EDGES, DITHERED (2026-12-14) ----
+        // Two biomes used to meet on a ruler-straight cell edge, which over a whole continent reads as a
+        // stack of rectangles. Where a neighbour is a different biome, the outermost texel row (two at 8+
+        // texels a cell) takes the NEIGHBOUR's colour through an ordered-dither mask: about half the
+        // outer row, a quarter of the next. Pixel-art blending — no new colours, nothing soft — and the
+        // cell still reads as itself from its middle. The tile TYPES are untouched; this is paint.
+        // Not on a gas giant (its bands are already soft), and not below 4 texels a cell.
+        if (scale < 4 || body.type == CelestialBodyType.GasGiant) return;
+        var tiles = body.surface.tiles;
+        int depth = scale >= 8 ? 2 : 1;
+        for (int dir = 0; dir < 4; dir++)
+        {
+            int nx = x, ny = y;
+            if (dir == 0) nx = x == 0 ? gw - 1 : x - 1;          // west (longitude wraps)
+            else if (dir == 1) nx = x + 1 == gw ? 0 : x + 1;     // east
+            else if (dir == 2) { if (y == 0) continue; ny = y - 1; }        // south (the poles border nothing)
+            else { if (y + 1 >= gh) continue; ny = y + 1; }                  // north
+            var nt = tiles[nx, ny];
+            if (nt == null || nt.type == tile.type) continue;
+
+            int ni = (int)nt.type;
+            Color nc = (uint)ni < (uint)typeCount ? colour[ni]
+                                                  : GasGiantPalette.Apply(body, TerrainColorMap.Get(nt.type), nt.type);
+            float nb = Mathf.Lerp(0.86f, 1.12f, nt.shade) * ElevationShade(body, nt.elevation);
+            CellMod(body, nt, nx, ny, gw, gh, macro, out float nr, out float ng, out float nbl);
+            float ncr = nc.r * nb * nr * 255f, ncg = nc.g * nb * ng * 255f, ncb = nc.b * nb * nbl * 255f;
+
+            for (int d = 0; d < depth; d++)
+            {
+                float weight = d == 0 ? 0.5f : 0.25f;
+                for (int i = 0; i < scale; i++)
+                {
+                    int sx, sy;
+                    if (dir == 0)      { sx = d;             sy = i; }
+                    else if (dir == 1) { sx = scale - 1 - d; sy = i; }
+                    else if (dir == 2) { sx = i;             sy = d; }
+                    else               { sx = i;             sy = scale - 1 - d; }
+                    // Absolute texel position into the Bayer matrix, so the mask is continuous across cells.
+                    int ax = x * scale + sx, ay = y * scale + sy;
+                    if (Bayer4[(ax & 3) + ((ay & 3) << 2)] >= weight) continue;
+                    float m = pat != null ? pat[((sy + py0) & mask) * scale + ((sx + px0) & mask)] : 1f;
+                    cell[sy * scale + sx] = new Color32(
+                        (byte)Mathf.Clamp(ncr * m, 0f, 255f),
+                        (byte)Mathf.Clamp(ncg * m, 0f, 255f),
+                        (byte)Mathf.Clamp(ncb * m, 0f, 255f),
+                        255);
+                }
+            }
+        }
+    }
+
+    /// 4x4 ordered-dither thresholds, 0..15/16.
+    static readonly float[] Bayer4 =
+    {
+         0f / 16f,  8f / 16f,  2f / 16f, 10f / 16f,
+        12f / 16f,  4f / 16f, 14f / 16f,  6f / 16f,
+         3f / 16f, 11f / 16f,  1f / 16f,  9f / 16f,
+        15f / 16f,  7f / 16f, 13f / 16f,  5f / 16f,
+    };
+
+    // ============================================================================================
+    // PER-CELL COLOUR VARIATION (2026-12-14)
+    //
+    // A biome was one colour (times a per-tile jitter and the elevation band) from one side of the
+    // world to the other, so a big region of it — the Pyrothian lava plain, a Terran ocean — was a flat
+    // slab. Two things now vary it, both purely as PAINT (tile types and saves untouched) and both
+    // deterministic per world:
+    //
+    //   * Rocky/icy/ocean worlds: a broad, smooth, seamless colour field (MacroNoise — value noise on a
+    //     small lattice that wraps in longitude) moves brightness ±8% and nudges the hue warm/cool, so a
+    //     plain has darker and sun-bleached stretches and an ocean has deeper and paler water.
+    //   * Gas giants: fine sub-bands inside the generator's broad belts, wavered by the cloud deck's own
+    //     turbulence (a giant's `elevation` is its cloud noise), a brighter equatorial zone and darker
+    //     polar hoods — the generator's two-tone bands become a banded, turbulent atmosphere.
+    //
+    // Cheap by construction: the lattice is a few hundred floats built once per body (cached for the
+    // last body asked), and a cell costs two bilinear lookups or two sines.
+    // ============================================================================================
+    static void CellMod(CelestialBody body, TerrainTile tile, int x, int y, int w, int h, MacroNoise macro,
+                        out float mr, out float mg, out float mb)
+    {
+        mr = mg = mb = 1f;
+        if (body == null || tile == null || h <= 0) return;
+
+        if (body.type == CelestialBodyType.GasGiant)
+        {
+            float v = (y + 0.5f) / h;
+            float lat = Mathf.Abs(v - 0.5f) * 2f;                 // 0 equator .. 1 pole
+            float phase = Mathf.Repeat(body.terrainSeed * 0.6180339f, 1f);
+            float freq = 7f + phase * 6f;                         // fine stripes per hemisphere
+            float wob = (tile.elevation - 0.5f) * 0.10f;          // the deck's own turbulence
+            const float Tau = Mathf.PI * 2f;
+            float s1 = Mathf.Sin(((lat + wob) * freq + phase) * Tau);
+            float s2 = Mathf.Sin(((lat + wob * 1.7f) * freq * 2.7f + phase * 3f) * Tau);
+            float bright = 1f + 0.08f * s1 + 0.04f * s2;
+            float l2 = lat * lat;
+            bright *= Mathf.Lerp(1f, 0.70f, l2 * l2);                   // polar hoods
+            bright *= 1f + 0.07f * (1f - Mathf.Clamp01(lat * 5f));     // the bright equatorial zone
+            float hue = 0.05f * s1;
+            mr = bright * (1f + hue); mg = bright; mb = bright * (1f - hue);
+            return;
+        }
+
+        if (macro == null) return;
+        float k = macro.At(x, y) - 0.5f;                          // -0.5 .. 0.5
+        float br = 1f + k * 0.16f;
+        float drift;
+        if (PlanetTerrainGenerator.IsWater(tile.type)) drift = -0.6f;                 // deeper / paler, teal-blue
+        else if (tile.type == TerrainType.Snow || tile.type == TerrainType.Ice
+              || tile.type == TerrainType.Glacier || tile.type == TerrainType.FrozenSea) drift = 0.25f;
+        else drift = 1f;
+        float hu = k * 0.10f * drift;
+        mr = br * (1f + hu); mg = br; mb = br * (1f - hu);
+    }
+
+    /// A body's broad, seamless colour field: two octaves of value noise on lattices that wrap in
+    /// longitude. Built once per body and size; the last one is cached, which is every caller's pattern
+    /// (a texture build or a terraform repaint asks for one body many times in a row). Main thread only.
+    public sealed class MacroNoise
+    {
+        int w, h, seed;
+        CelestialBody owner;
+        int p1, q1, p2, q2;
+        float[] l1, l2;
+
+        static MacroNoise last;
+
+        public static MacroNoise For(CelestialBody body, int w, int h)
+        {
+            int seed = Mathf.RoundToInt(body.terrainSeed * 977f);
+            if (last != null && last.owner == body && last.w == w && last.h == h && last.seed == seed) return last;
+            last = new MacroNoise(body, w, h, seed);
+            return last;
+        }
+
+        MacroNoise(CelestialBody body, int w, int h, int seed)
+        {
+            owner = body; this.w = Mathf.Max(1, w); this.h = Mathf.Max(1, h); this.seed = seed;
+            p1 = Mathf.Max(3, Mathf.RoundToInt(this.w / 28f));   // ~28 cells a blob
+            p2 = p1 * 3;
+            q1 = Mathf.CeilToInt(this.h * p1 / (float)this.w) + 2;
+            q2 = Mathf.CeilToInt(this.h * p2 / (float)this.w) + 2;
+            l1 = Fill(p1, q1, seed);
+            l2 = Fill(p2, q2, seed + 7919);
+        }
+
+        static float[] Fill(int p, int q, int seed)
+        {
+            var a = new float[p * q];
+            for (int j = 0; j < q; j++)
+                for (int i = 0; i < p; i++)
+                {
+                    unchecked
+                    {
+                        uint n = (uint)i * 374761393u + (uint)j * 668265263u + (uint)seed * 2246822519u;
+                        n = (n ^ (n >> 13)) * 1274126177u;
+                        n ^= n >> 16;
+                        a[j * p + i] = (n & 0xFFFFFF) / 16777216f;
+                    }
+                }
+            return a;
+        }
+
+        static float Sample(float[] l, int p, int q, float fx, float fy)
+        {
+            int x0 = (int)fx, y0 = (int)fy;
+            float tx = fx - x0, ty = fy - y0;
+            tx = tx * tx * (3f - 2f * tx); ty = ty * ty * (3f - 2f * ty);
+            int xa = x0 % p, xb = (xa + 1) % p;
+            int ya = Mathf.Min(y0, q - 1), yb = Mathf.Min(y0 + 1, q - 1);
+            float a = l[ya * p + xa], b = l[ya * p + xb], c = l[yb * p + xa], d = l[yb * p + xb];
+            float top = a + (b - a) * tx, bot = c + (d - c) * tx;
+            return top + (bot - top) * ty;
+        }
+
+        /// 0..1 at a cell. x wraps (the map is a cylinder); y does not.
+        public float At(int x, int y)
+        {
+            float u = (x + 0.5f) / w, vy = (y + 0.5f) / w;   // both over WIDTH, so blobs come out round
+            return 0.7f * Sample(l1, p1, q1, u * p1, vy * p1) + 0.3f * Sample(l2, p2, q2, u * p2, vy * p2);
         }
     }
 
@@ -336,11 +532,27 @@ public static class SurfaceTextureRenderer
         if (dirty.Count == 0) return true;
 
         int scale = st.scale, tw = st.tw, th = st.th;
+
+        // A changed cell's NEIGHBOURS dither their edges toward it (FillCell, 2026-12-14), so they are
+        // repainted too. Duplicates only cost a second identical write.
+        if (scale >= 4 && body.type != CelestialBodyType.GasGiant)
+        {
+            int n0 = dirty.Count;
+            for (int k = 0; k < n0; k++)
+            {
+                int i = dirty[k], cx = i % w, cy = i / w;
+                dirty.Add(cy * w + (cx == 0 ? w - 1 : cx - 1));
+                dirty.Add(cy * w + (cx + 1 == w ? 0 : cx + 1));
+                if (cy > 0) dirty.Add((cy - 1) * w + cx);
+                if (cy + 1 < h) dirty.Add((cy + 1) * w + cx);
+            }
+        }
         var level0 = tex.GetPixelData<Color32>(0);
         for (int k = 0; k < dirty.Count; k++)
         {
             int i = dirty[k], x = i % w, y = i / w;
-            FillCell(body, tiles[x, y], x, y, scale, st.typeCount, st.colour, st.pattern, st.cell);
+            FillCell(body, tiles[x, y], x, y, scale, st.typeCount, st.colour, st.pattern, st.cell,
+                     st.macro ?? MacroNoise.For(body, w, h));
             int ox = x * scale, oy = y * scale;
             for (int sy = 0; sy < scale; sy++)
             {
