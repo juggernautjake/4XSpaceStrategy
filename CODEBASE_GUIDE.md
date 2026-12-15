@@ -1412,6 +1412,27 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   PlayerPrefs `ShipDesigner.Snap`): `L4Snap` pulls hover / left-press to the nearest valid point. Forward arrow (gold,
   ahead of the bow; ships only; the tool row toggle). Firing arcs: flat vertex-coloured fans (Sprites/Default) at the
   mount's layer, hovered system or all with "Arcs".
+- **Designer pieces** (2026-12-14, designer pieces pass). `Data/ShipPieces.cs`: `PaletteCategory` (Hull, Wings, Weapons,
+  Defence, Propulsion, Power, Sensors, Bays, Control; `CategoryOf`), `PieceArch` (one visual archetype per component,
+  `ArchOf`), lattice plate shapes 17-20 (Slope, Half, Corner, InnerCorner; v3 codes 1-16 kept) oriented by `rot`,
+  `Forward/Up(rot)`, `MirrorRot/MirrorShape/MirrorFacing`, `AxialThrust` (only a drive pushing astern adds thrust; sideways
+  / vertical = manoeuvring, evasion ×1.5). New structure pieces (`ComponentDef.structure`, kind Armor, `Str(...)`):
+  hull_strut, hull_spine, hull_bulkhead, hull_keel_dread, hull_titan_frame, wing_swept, wing_delta, wing_fin; always
+  directional. `Visual/ShipModelGen/ShipPieceKit.cs`: per-cell piece mesher into a `GenMesh` — body (cube faces not
+  touching a full neighbour, race edge profile + surface detail), shaped plates (cube clipped by planes), fittings per
+  arch (cached per arch/race/lod/primary/palette, stamped by mount face, gun facing or rot); `PieceProfile` per race
+  (Terran chamfer + greebles, Aquarii round/teardrop taper, Pyrothian heavy + vents + spikes, Cryithn faceted
+  crystals, Sylvan curved ribs + upward bend); `Cells(design)` / `CellFor(...)` main thread, `EmitCell/EmitAll` pure.
+  `ShipPieceModel.cs`: the generated model of a LATTICE design (z ≠ 0, any rot, plate shape > 16, or a structure
+  piece; every design with PlayerPrefs `Graphics.DesignedShipPieces`) is built from the same pieces in 3D
+  (`ShipBlueprint.usePieces/pieces`, branch at the top of `ShipModelGen.BuildData`; key suffix ":p" only when forced
+  for all); flat designs keep the hull-shell generator. Designer (`UI/ShipDesignerWindow.Pieces.cs`): build view draws
+  pieces with one colour-table material (`PieceRaceColours` = THE race-colour read, TODO-merge → `RacePalette.For`),
+  geometry cached by layout+slice signature (hover only recolours); see-through preview of the brush piece + mirror
+  copies in mirrored orientation (`L3UpdatePreview`); brush `brushRot` / `brushShape` (R / Shift+R over empty space,
+  shape row for armour), `ApplyBrush(cell, mask)` after each paint / mirror paint; R over a placed piece turns it (guns:
+  facing ±90°) and its mirror twins (`RotatePlacedPiece`); palette tabs + every component (locked greyed with
+  `LockReason`; other races' exclusives hidden outside Dev Mode); `OpenShowcase(species)` / `ShowcaseNextRace()`.
 - **Designer sections** (2026-12-14, P5; `UI/ShipDesignerWindow.Sections.cs`, partial). `BuildList()` →
   `BuildSections()`: the bottom-left list (now 40 % of the column) is three tinted sections — MILITARY (red), CIVILIAN
   (blue, `ShipDesignLibrary.CivilianPayload` hulls), STATIONS (green, `!IsShipHull`; none ship yet) — each with a big

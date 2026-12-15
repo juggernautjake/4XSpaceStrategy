@@ -658,7 +658,7 @@ public static class ShipPieceKit
         {
             Vector3 p = m.v[i];
             if (p.z > 0f && pf.taper > 0f) p.x *= 1f - pf.taper * Mathf.Min(1f, p.z);
-            if (pf.bend > 0f) p.y += pf.bend * p.z * p.z * 0.35f;
+            if (pf.bend > 0f && p.z > 0f) p.y += pf.bend * p.z * p.z * 0.35f;   // grows upward toward the tip
             m.v[i] = p;
         }
     }
