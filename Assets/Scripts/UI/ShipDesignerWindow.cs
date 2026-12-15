@@ -247,19 +247,16 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         Flex(statusText.gameObject);
 
         // ---- left: categories over the hull's designs ----
-        var palBox = Region(content, 0f, 0.21f, 0.34f, 1f, TopBar, 0f);
+        var palBox = Region(content, 0f, 0.21f, 0.40f, 1f, TopBar, 0f);   // 2026-12-14 P5: the list's three sections get more room
         UIFactory.ScrollView(palBox, out paletteHolder);
         var pv = paletteHolder.GetComponent<VerticalLayoutGroup>();
         pv.spacing = 2; pv.padding = new RectOffset(4, 4, 4, 4);
 
-        var listBox = Region(content, 0f, 0.21f, 0f, 0.34f, 4f, 0f);
+        var listBox = Region(content, 0f, 0.21f, 0f, 0.40f, 4f, 0f);
         UIFactory.VerticalLayout(listBox, 2, new RectOffset(2, 2, 2, 2));
-        UIFactory.Label(listBox, "DESIGNS FOR THIS HULL", UITheme.SmallSize, UITheme.Accent, 16);
-        // 2026-12-14 (outline §9): a large, obvious "+ New Design" at the head of the list, in place of the
-        // 56-px "New" in the tool row. Same action: a fresh design for the hull on the bench.
-        var newBtn = UIFactory.Button(listBox, "<b>+ New Design</b>", NewDesign, 34);
-        newBtn.GetComponent<Image>().color = UITheme.ButtonActive;
-        UIFactory.Tooltip(newBtn.gameObject, "Start a new design for this hull (with a fitting random name).");
+        UIFactory.Label(listBox, "DESIGNS", UITheme.SmallSize, UITheme.Accent, 16);
+        // 2026-12-14 P5 (outline §9): the list is three sections (Military / Civilian / Stations), each with its
+        // own big "+ New Design" (ShipDesignerWindow.Sections.cs).
         var listHold = UIFactory.NewUI(listBox, "ListBox");
         UIFactory.AddLayout(listHold, 100).flexibleHeight = 1;
         UIFactory.ScrollView(listHold.transform, out listHolder);
@@ -767,8 +764,6 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         RefreshAll();
     }
 
-    void NewDesign() { if (working != null) NewDesignFor(working.hull); }
-
     /// The race whose civ style the bench design is drawn in: its "Design as" species, else the player's.
     int DesignCiv => working != null && working.species >= 0 && working.species < ShipThumbnails.CivCount ? working.species : ShipThumbnails.PlayerCiv;
 
@@ -954,24 +949,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         sizeLabel.text = h != null ? $"<color=#9FB4C8>Size</color> {working.size}  <size=10><color=#9FB4C8>({h.minSize}–{h.maxSize}) · interior {working.InteriorBudget}</color></size>" : working.size.ToString();
     }
 
-    void BuildList()
-    {
-        for (int i = listHolder.childCount - 1; i >= 0; i--) Destroy(listHolder.GetChild(i).gameObject);
-        foreach (var d in ShipDesignLibrary.ForHull(working.hull))
-        {
-            var dd = d;
-            string mark = dd == source ? "> " : "";
-            // A design from before the 2026-12-09 role gates (a Carrier without Hangar Bays) says what it needs.
-            string need = ShipDesignLibrary.DesignUnlocked(dd, out string needTech) ? ""
-                        : $"  <color=#FFB070>(needs {ShipDesignLibrary.TechName(needTech)})</color>";
-            // A design saved before Control Rooms (2026-12-09) won't build until it has one.
-            if (dd.MissingControlRoom) need += "  <color=#FF8A80>(needs a Control Room)</color>";
-            // Dev Mode "Design as" another race; another race's blocks outside Dev Mode won't build.
-            if (dd.species >= 0) need += $"  <color=#9FB4C8>({ShipComponents.RaceAdjective(dd.species)})</color>";
-            if (ShipComponents.ForeignBlocksProblem(dd, null) != null) need += "  <color=#FF8A80>(another race's blocks)</color>";
-            UIFactory.Button(listHolder, $"{mark}{dd.name}{(dd.isDefault ? "  (default)" : "")}{need}", () => Load(dd), 24);
-        }
-    }
+    void BuildList() => BuildSections();   // 2026-12-14 P5: Military / Civilian / Stations (ShipDesignerWindow.Sections.cs)
 
     /// The hulls and roles still hidden, by the research that brings them: a short line under the design
     /// list ("More hulls unlock with research: Cargo Bays, Hangar Bays …") and the detail on hover.

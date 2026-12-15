@@ -1412,6 +1412,12 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   PlayerPrefs `ShipDesigner.Snap`): `L4Snap` pulls hover / left-press to the nearest valid point. Forward arrow (gold,
   ahead of the bow; ships only; the tool row toggle). Firing arcs: flat vertex-coloured fans (Sprites/Default) at the
   mount's layer, hovered system or all with "Arcs".
+- **Designer sections** (2026-12-14, P5; `UI/ShipDesignerWindow.Sections.cs`, partial). `BuildList()` →
+  `BuildSections()`: the bottom-left list (now 40 % of the column) is three tinted sections — MILITARY (red), CIVILIAN
+  (blue, `ShipDesignLibrary.CivilianPayload` hulls), STATIONS (green, `!IsShipHull`; none ship yet) — each with a big
+  "+ New Design" and the saved designs of every unlocked hull in it (`DesignButton`). Flow: "+ New Design" →
+  hull choice (`pickingSection`; skipped for a one-hull section) → `StartDesignFor` (`NewDesignFor` + "place parts on
+  the lattice, then Save"). The old single "+ New Design" / `NewDesign()` are gone.
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
