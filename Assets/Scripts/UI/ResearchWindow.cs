@@ -2577,7 +2577,10 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
             return;
         }
 
-        UIFactory.WrapText(card.transform, $"Tier {info.tier}  ·  Value {info.baseValue}cr  ·  Research cost {info.researchCost}", UITheme.SmallSize, UITheme.SubText);
+        // The cost is the player's race's (2026-12-14, RaceResources.StudyCost: prized ore families study cheaper).
+        UIFactory.WrapText(card.transform, $"Tier {info.tier}  ·  Value {info.baseValue}cr  ·  Research cost {RaceResources.StudyCost(info.type)}", UITheme.SmallSize, UITheme.SubText);
+        string raceOre = RaceResources.OreTag(info.type);
+        if (raceOre.Length > 0) UIFactory.WrapText(card.transform, raceOre, UITheme.SmallSize, UITheme.SubText);
         UIFactory.WrapText(card.transform, info.description, UITheme.SmallSize, UITheme.Text);
 
         if (researched)
@@ -2595,7 +2598,8 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
                 evaluate = () =>
                 {
                     bool can = ResearchManager.CanResearch(ore);
-                    return (can, can ? $"Research ({info.researchCost} pts)" : $"Need {info.researchCost} pts");
+                    int cost = RaceResources.StudyCost(ore);
+                    return (can, can ? $"Research ({cost} pts)" : $"Need {cost} pts");
                 }
             });
         }

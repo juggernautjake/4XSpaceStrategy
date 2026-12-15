@@ -124,6 +124,7 @@ public class FactionAI : MonoBehaviour
                     float hab = HabFor(b, species);
                     if (hab < 40f) continue;                          // a civilisation starts on a decent world
                     float score = hab + Random.Range(0f, 10f) - (sysUsed ? 40f : 0f);   // spread the homeworlds out
+                    score += ResourceScore(b, kv.Value.speciesIndex, f);                // its own kind of ground (2026-12-14)
                     if (score > bestScore) { bestScore = score; best = b; bestSys = sys; }
                 }
             }
@@ -219,6 +220,9 @@ public class FactionAI : MonoBehaviour
             if (hab < prof.hardiness) continue;   // won't settle a world below its tolerance
             float score = hab + Random.Range(0f, 12f);
             if (SystemHasOwner(b, f)) score += 25f;   // grow next to what it already holds
+            // 2026-12-14 (RaceResources): a world rich in what THIS race values — Pyrothians reach for volcanic,
+            // metal-crusted worlds, Aquarii for seas, Cryithn for ice and crystal, Sylvans for bright living soil.
+            score += ResourceScore(b, prof.speciesIndex, f);
             if (score > bestScore) { bestScore = score; best = b; }
         }
         if (best != null) Settle(best, f, species, false);
@@ -248,6 +252,12 @@ public class FactionAI : MonoBehaviour
         var star = b.hostStar;
         return star != null ? Habitability.Rate(star, species, b) : b.habitability;
     }
+
+    /// Colonisation points for how much a world's ground, ores and features are worth to this race
+    /// (RaceResources.Score x DesignBalance.raceAppraisalAIWeight; about -15..+25). The appraisal reads a
+    /// cached terrain make-up, so asking it of every candidate world costs a scan only the first time.
+    static float ResourceScore(CelestialBody b, int speciesIndex, Faction f)
+        => RaceResources.Score(b, speciesIndex, f) * DesignBalance.Current.raceAppraisalAIWeight;
 
     static bool SystemHasOwner(CelestialBody b, Faction f)
     {

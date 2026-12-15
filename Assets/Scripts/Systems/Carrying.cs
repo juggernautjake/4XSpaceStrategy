@@ -89,7 +89,8 @@ public static class Carrying
         foreach (var p in SurfaceBuildManager.On(b))
             if (p.Type == SurfaceBuildingType.Farm)
                 // x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
-                supply += FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p));
+                // x the race's ground under it (2026-12-14, RaceResources: Sylvan soil, Aquarii shallows).
+                supply += FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p)) * RaceResources.GroundMult(b, p);
 
         // A race whose buildings are plants (the Sylvans): each feeds a few people, its seats more
         // (2026-12-10, SpeciesEconomy.BuildingFood; 0 for races without it).

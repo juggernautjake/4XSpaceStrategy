@@ -147,13 +147,13 @@ public static class ResearchManager
         return ore != OreType.None
             && discovered.Contains(ore)
             && !researched.Contains(ore)
-            && ResearchPoints >= OreDatabase.Get(ore).researchCost;
+            && ResearchPoints >= RaceResources.StudyCost(ore);   // the player's race's price (2026-12-14)
     }
 
     public static bool Research(OreType ore)
     {
         if (!CanResearch(ore)) return false;
-        SpendAny(OreDatabase.Get(ore).researchCost);
+        SpendAny(RaceResources.StudyCost(ore));
         researched.Add(ore);
         OnChanged?.Invoke();
         return true;
@@ -182,7 +182,7 @@ public static class ResearchManager
         discovered.Add(ore);
         if (researched.Contains(ore)) return true;     // already known — the sample is redundant
 
-        int cost = OreDatabase.Get(ore).researchCost;
+        int cost = RaceResources.StudyCost(ore);   // cheaper for the race's prized ores (2026-12-14, RaceResources)
         if (ResearchPoints < cost) return false;       // can't afford it yet; hold the sample
 
         SpendAny(cost);
@@ -196,7 +196,7 @@ public static class ResearchManager
 
     /// Can a facility afford to study this ore right now?
     public static bool CanAffordSample(OreType ore)
-        => ore == OreType.None || researched.Contains(ore) || ResearchPoints >= OreDatabase.Get(ore).researchCost;
+        => ore == OreType.None || researched.Contains(ore) || ResearchPoints >= RaceResources.StudyCost(ore);
 
     public static void AwardExploration()
     {

@@ -131,6 +131,8 @@ Enum `OreType` (None + 14 ores from Ferralite → Xenocryst).
   `SurfaceBuildingInfo.description` cached its blurb across species switches — now keyed on the blurb too.
   `SpeciesEconomy.TraitLine(species)` lists a race's leanings; the codex (SpeciesWindow) shows it plus a "Look:"
   line, a race-coloured edge and band on every card.
+- **Race resources (2026-12-14)** — which ground, ores and worlds each race values, the live ground yield,
+  ore study costs, rival colonisation scoring and the UI tags: see "Race resources" under Systems (RaceResources.cs).
 - **`Data/RacePalette.cs`** (2026-12-14) — THE per-race colour table: `RacePalette.For(species)` →
   `RaceColours { hull, accent, emissive, station, panel, ui, uiDim }` (no allocation; -1 = neutral). Read by
   CivShipStyle's defaults (generated hulls), OrbitalStructureVisuals (station hull + panels per race, rivals by
@@ -2322,6 +2324,71 @@ DesignBalance changes. A profile holds:
 banks `foodStockPerSurplus` (0.25) food per population unit per day (`FoodStock.Tick` in the colony step;
 `WorldEconomy.Books.foodBanked`). Same storage ceiling as the rest; on the HUD bar for every race; saved as
 `SaveGame.ecoFood` (+ `foodStockVersion`).
+
+### Race resources — which ground, ores and worlds each race values  *(Systems/RaceResources.cs — 2026-12-14)*
+Jacob: "how the presence of different resources affects play styles between the races ... some resources would be
+more useful to some races than others; how it affects gameplay and development and how it is represented."
+
+**The model: one table, three layers.** `RaceResource` = Water (wet ground: sea, lake, river, reef, swamp, shore) ·
+Ice (ice, snow, glacier, sea ice, tundra, cryo-vents) · Heat (volcano, magma, lava, obsidian, ash, geysers, cracked
+ground, molten rock) · Soil (plains, forest, grassland, jungle, savanna, steppe, taiga) · Dry (desert, dunes, salt,
+badlands, wasteland) · Rock (mountains, hills, highlands, crater, barren, regolith, canyon) · Metal (metallic crust) ·
+Crystal (crystal fields) · Rare (rare elements: ores and High Quality Minerals worlds only). Each race has a
+multiplier per family (1 = neutral; DesignBalance "Race resources"). RaceWays says how good a race is with a
+MACHINE; this says how good it is with a kind of GROUND, ORE and WORLD — no RaceWays number is repeated.
+1. **Ground (live yield).** `GroundMult(b, p)` = 1 + the footprint-average of (family multiplier − 1) over the
+   building's tiles (tile TYPE, so a building on sea ice stands on ice), capped ±`raceGroundCap` (0.35).
+   Read by `SurfaceOutput.Metal / Water / Research / Energy` (so PowerGrid, the books, the building card) and
+   Carrying's farm food; never growth, housing or storage. Cached per `PlacedBuilding` (ConditionalWeakTable;
+   re-scanned when the building moves / changes / the race changes, or on a new `SurfaceIndex.DataVersion` at most
+   every 2 s). `GroundMultAt(b, cells)` is the placement preview's figure.
+2. **Ores (live research).** `OreKey(ore)`: Pyronium, Uranite = Heat; Cryonite, Helium-3 = Ice; Luminite, Quantite =
+   Crystal; Aurelium, Argenite, Platinode, Neutronium, Xenocryst = Rare; the rest = Metal. `StudyCost(ore)` =
+   researchCost × (1 − (affinity − 1) × `raceOreStudyWeight`), 0.6..1.4, for the PLAYER's race — read by
+   ResearchManager (CanResearch / Research / TryResearchSample / CanAffordSample) and every ore card. Tile seams
+   are switched off (`OreGenerator.Enabled`); when they return a seam under a mine is the natural next reader.
+3. **Worlds (decisions).** `Appraise(b, species, faction)` / `Score(...)` (no allocation) = terrain make-up
+   (one strided ≤2048-tile scan per world, cached until its surface, type, air or biosphere changes) × family
+   multipliers + ½ × ground-index presence (whole-world proxies: modifiers, type, plates, `SolarSurfaceMax`) × the
+   race's RaceWays leaning on the buildings that read that index (`IndexMult`, derived, cached) + High Quality
+   Minerals × Rare. **FactionAI** adds `Score × raceAppraisalAIWeight` (60) to both homeworld seeding and
+   `TryExpand` scoring (about −15..+25 against habitability 0..100 and +25 for a foothold). `Label`: Prized ≥0.15,
+   Good fit ≥0.05, Ordinary, Poor fit, Hostile ground ≤−0.15.
+4. **Research.** `ResourceTech(species)` — TR_RECLAIM, AQ_PELAGIC, PY_VENT, CR_BURROW, SY_ROOTS: once known (player
+   `TechManager`, rivals `FactionResearch.Has`) every POSITIVE multiplier of the race grows by
+   `raceResourceTechGrowth` (0.5: +20% → +30%) for ground, ore study and appraisal. Tech texts say "half as much
+   again".
+
+**Per-race design** (defaults; ground figures are yield on that terrain, before the tech):
+
+| Race | Values more | Values less | Plays like | Settles / builds first | Researches toward | Trades / fights for |
+|---|---|---|---|---|---|---|
+| Terrans | wet ground +10% (river & shore cities, the race that drinks), living soil +5%, rare elements +25% (ores study −25%, HQ Minerals worlds) | — (no ground penalty anywhere) | the generalist; water-anchored cities, a science lead fed by rare elements | temperate worlds with seas and rivers; Desalination / Hydro Pump early (RaceWays water ×1.25) | Water Reclamation (deepens wet ground), Scientific Method | High Quality Minerals worlds, water |
+| Aquarii | wet ground +15%, icy ground +5% (ice is water waiting) | arid −15%, volcanic −10% | builds ON the sea (aquatic), breeds fast, food and hydro economy | ocean worlds, then ice moons with seas beneath; Kelp Beds and Hydro first | Pelagic Colonisation (deepens wet / icy, + Ice / Ocean habitability), Kelp Cultivation, Tidal Harmonics | oceans; metal (mines ×0.85) from others |
+| Pyrothians | volcanic ground +20%, metal crust +20% (fire and metal ores study −20%) | icy −15%, wet −10% | the industrial furnace; metal and heat power, poor on water worlds | volcanic worlds with live plates; Vent Bores, Heart Vents and the Magma Forge on lava fields | Vent Mining (deepens volcanic / metal), Deep Forge Rites, Magma Reactors | volcanic and metal-crust worlds; water and food |
+| Cryithn | icy ground +20%, crystal fields +20%, bare rock +10% (ice ores and crystals study −20%) | volcanic −15% | patient miners and scholars of the cold dark; solar-poor | cold, rocky and icy worlds and moons; mines and Halls of Memory in the ice and rock | Burrow Cities (deepens icy / crystal / rock, + Barren / Moon / Asteroid habitability), Crystal Lenses | crystal-field and ice worlds; power from others (Solar ×0.75) |
+| Sylvans | living soil +15% (and through SylvanWays: Fertile ×1.5, Solar ×1.4 — bright stars) | bare rock −10%, arid −10%, volcanic −15% (fire ores study +15%) | an empire of gardens; food is money, light is power | bright, living worlds with deep soil; Grove Gardens and Leaf Arrays | Root Networks (deepens soil), Canopy Engineering, Chloroplast Lattices, Spore Colonies | Fertile Worlds and bright systems; metal from others |
+
+Development consequences: a race's best worlds are now a different set (rivals spread toward theirs, so the
+galaxy partitions by race: Aquarii to the seas, Cryithn outward to the ice, Pyrothians inward to the furnaces),
+the same world is worth different amounts to different players (the Inspector says so), and within a world the
+tile family under a building matters, so siting reads the terrain as well as the index. Balance stays small: a
+building fully on its race's best ground is +15–20% (+22–30% with the tech), on its worst −10–15%.
+
+**Representation (player's race; colours: race UI colour for the name, 5AD88C better, FF7A6E worse):**
+tile hover ("volcanic ground +20% for Pyrothians", PlanetViewWindow tile readout); index legend card, Survey
+status line and index-button tooltips (`IndexTag(k)`: "Pyrothians: Vent Bore +20% · Combustion Plant +15%" —
+the RaceWays leaning, in the race's own building names); placement preview (`PreviewText`: "ground +12% for
+Pyrothians"); building card (`GroundNote`); Inspector Overview "Resources:" line (`AppraisalLine`, cached 30
+frames: "Prized for Pyrothians  + volcanic ground · + Geothermal ground"); every ore card (ResearchWindow Ore
+Codex, Inspector ores, Planet View survey ores: race cost + `OreTag`); species codex "Resources:" line and the New
+Game species tooltip (`AffinityLine`, `Seeks`).
+
+**Tuning:** DesignBalance `terranWaterGround`, `terranSoilGround`, `terranRareElements`, `aquarii{Water,Ice,Dry,Heat}Ground`,
+`pyro{Heat,Metal,Ice,Water}Ground`, `cryithn{Ice,Crystal,Rock,Heat}Ground`, `sylvan{Soil,Rock,Dry,Heat}Ground`,
+`raceResourceTechGrowth`, `raceGroundCap`, `raceOreStudyWeight`, `raceAppraisalAIWeight`. New fields: an older
+sandbox file simply lacks the keys and keeps these defaults (no balanceVersion bump). Nothing is saved; old saves
+start producing at their race's ground rates on load.
 
 ### InspectorWindow.cs + InspectorBodyTabs / InspectorUnitTabs / InspectorFacilityTabs / InspectorStarTabs
 **One tabbed window for everything you can click on.** `partial class InspectorWindow`.

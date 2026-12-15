@@ -78,6 +78,9 @@ public static class TechContentSpecies
         return t;
     }
 
+    // 2026-12-14 (RaceResources.ResourceTech): TR_RECLAIM, AQ_PELAGIC, PY_VENT, CR_BURROW and SY_ROOTS each also grow
+    // their race's POSITIVE ground figures by DesignBalance.raceResourceTechGrowth (0.5 = "half as much again"). Read
+    // by RaceResources (TechManager / FactionResearch.Has), not by a Fx() field, so nothing new is wired here.
     public static void AddTo(List<Tech> all)
     {
         // ================= TERRANS (0): intelligence, Sol, water-drinkers, the Arcology =================
@@ -87,7 +90,7 @@ public static class TechContentSpecies
             .Civ(species: 0).InPool(ResearchPool.Engineering));
         all.Add(N("TR_RECLAIM", "Water Reclamation", TechBranch.Expansion, 1, 60, new[] { "SO_STORAGE" },
             "Every drop recycled: grey-water loops, vapour condensers and sealed cisterns in every Terran home.",
-            "Terran worlds need 30% less drinking water.")
+            "Terran worlds need 30% less drinking water. Terran ground bonuses (wet ground) and their prized rare elements count half as much again.")
             .Civ(species: 0).InPool(ResearchPool.Society).Fx(waterNeedCut: 0.30f));
         all.Add(N("TR_DOMES", "Pressure Domes", TechBranch.Expansion, 2, 160, new[] { "X1" },
             "Pressurised domes and buried habitats that make an airless rock somewhere a family can live.",
@@ -143,7 +146,7 @@ public static class TechContentSpecies
             .Civ(species: 1).InPool(ResearchPool.Physics));
         all.Add(N("AQ_PELAGIC", "Pelagic Colonisation", TechBranch.Expansion, 2, 220, new[] { "X1" },
             "Floating cities on open ocean and warm-water habitats under the ice: the deep is home, wherever it is.",
-            "+10% habitability ceiling on Ice worlds, +5% on Ocean worlds; terraforming 10% faster.")
+            "+10% habitability ceiling on Ice worlds, +5% on Ocean worlds; terraforming 10% faster. Aquarii ground bonuses (wet and icy ground) count half as much again.")
             .Civ(species: 1).InPool(ResearchPool.Society).Fx(terraSpeed: 0.10f)
             .Affinity((CelestialBodyType.IcePlanet, 0.10f), (CelestialBodyType.OceanPlanet, 0.05f)));
         all.Add(N("AQ_LEVIATHAN", "Leviathan Broods", TechBranch.Weapons, 3, 380, new[] { "EN_HANGAR", "AQ_BROOD" },
@@ -154,7 +157,7 @@ public static class TechContentSpecies
         // ================= PYROTHIANS (2): durability, furnace worlds, Magma Forge, Resonance Spire =================
         all.Add(N("PY_VENT", "Vent Mining", TechBranch.Industry, 1, 70, new[] { "EN_GEOTHERMAL" },
             "Pyrothians walk into the vents other species can only drill: hot ore taken straight from the source.",
-            "Geothermal Plants +20% output; +5% ore and metal yield.")
+            "Geothermal Plants +20% output; +5% ore and metal yield. Pyrothian ground bonuses (volcanic ground, metal crust) count half as much again.")
             .Civ(species: 2).InPool(ResearchPool.Engineering).Boost(SurfaceBuildingType.GeothermalPlant, 1.20f).Fx(oreYield: 0.05f));
         all.Add(N("PY_SLAG", "Slag Plating", TechBranch.Defense, 1, 70, new[] { "EN_ARMOR1" },
             "Furnace slag poured into hull moulds: thick, cheap and heavy, and it was born hotter than any laser.",
@@ -198,7 +201,7 @@ public static class TechContentSpecies
             .Civ(species: 3).InPool(ResearchPool.Physics).WithIcon(null, "Snowflake"));
         all.Add(N("CR_BURROW", "Burrow Cities", TechBranch.Expansion, 2, 170, new[] { "SO_CIVIC1" },
             "Whole cities dug under the surface, out of the wind and the light: any cold rock with a crust will do.",
-            "+10% habitability ceiling on Barren worlds, Moons and Asteroids.")
+            "+10% habitability ceiling on Barren worlds, Moons and Asteroids. Cryithn ground bonuses (icy ground, crystal fields, bare rock) count half as much again.")
             .Civ(species: 3).InPool(ResearchPool.Society)
             .Affinity((CelestialBodyType.BarrenPlanet, 0.10f), (CelestialBodyType.Moon, 0.10f), (CelestialBodyType.Asteroid, 0.10f)));
         all.Add(N("CR_MEMORY", "Ancestral Memory", TechBranch.Logistics, 2, 200, new[] { "SO_INSTITUTE" },
@@ -234,7 +237,7 @@ public static class TechContentSpecies
             .Civ(species: 4).InPool(ResearchPool.Physics).WithIcon(null, "Tree"));
         all.Add(N("SY_ROOTS", "Root Networks", TechBranch.Logistics, 2, 180, new[] { "SO_LOGI1" },
             "Root and fungus webs that join every settlement on a world, carrying water, sugar and news between them.",
-            "+5% of trade partners' stock shared (as a Logistics Networks tech); Mother Trees +20% output.")
+            "+5% of trade partners' stock shared (as a Logistics Networks tech); Mother Trees +20% output. Sylvan ground bonuses (living soil) count half as much again.")
             .Civ(species: 4).InPool(ResearchPool.Society).Fx(shareBonus: 0.05f).Boost(SurfaceBuildingType.PlanetCapitol, 1.20f));   // 2026-12-10: the Mother Tree IS the Sylvan capitol now (SylvanWays)
         all.Add(N("SY_BARK", "Grown Hulls", TechBranch.Defense, 2, 200, new[] { "EN_HULL2", "SY_CANOPY" },
             "Hull plating grown from heartwood around a frame: it heals its own scars between fights, if slowly.",

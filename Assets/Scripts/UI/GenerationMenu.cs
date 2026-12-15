@@ -126,8 +126,10 @@ public class GenerationMenu : MonoBehaviour
             so.effectColor = UITheme.Accent;
             so.effectDistance = new Vector2(1.5f, -1.5f);
             so.enabled = false;
+            // 2026-12-14: + the race's resource leanings (RaceResources) — where it will want to settle.
             UIFactory.Tooltip(b.gameObject, $"<b>{s.name}</b> — {s.signature}\n{s.description}\n" +
-                                            $"<color=#5AD88C>+</color> {s.strengths}\n<color=#FF6B61>-</color> {s.weaknesses}");
+                                            $"<color=#5AD88C>+</color> {s.strengths}\n<color=#FF6B61>-</color> {s.weaknesses}\n" +
+                                            $"<color=#9FB4C8>Resources:</color> {RaceResources.AffinityLine(idx)}");
             speciesButtons[i] = b;
             speciesFrames[i] = so;
         }

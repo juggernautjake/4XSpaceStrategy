@@ -2832,6 +2832,11 @@ public partial class PlanetViewWindow : MonoBehaviour
                                        $"<size=10><color=#9FB4C8>(orbit {region * 100f:F0}% - air {air * 100f:F0}%; ±10 per 1,500 m" +
                                        $"{(body.tidallyLocked ? "; night side dark" : "")})</color></size>");
                         }
+
+                        // The player's race's leaning on this ground (2026-12-14, RaceResources / RaceWays):
+                        // "Pyrothian: Heart Vent +25%".
+                        string raceTag = RaceResources.IndexTag(activeIndex);
+                        if (raceTag.Length > 0) sur.Append($"  <color=#9FB4C8>·</color> <size=10>{raceTag}</size>");
                     }
 
                     if (showPowerOverlay)
@@ -5701,6 +5706,9 @@ public partial class PlanetViewWindow : MonoBehaviour
                 UIFactory.Stretch(lab.rectTransform);
             }
             Note(card, SurfaceIndex.Describe(k));
+            // Which of the player's race's buildings do better or worse on this ground (2026-12-14, RaceResources).
+            string raceTag = RaceResources.IndexTag(k);
+            if (raceTag.Length > 0) Note(card, raceTag);
 
             // ---- PLATES GET SAID OUT LOUD ----
             //
@@ -5926,6 +5934,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             if (!ResearchManager.IsDiscovered(ore)) { Note(card, "Click its deposits on the surface map, or survey this world, to identify it."); continue; }
             Note(card, info.description);
+            string raceOre = RaceResources.OreTag(ore);   // "Pyrothians: prized (volcanic ground +20%) — study -20%"
+            if (raceOre.Length > 0) Note(card, raceOre);
             if (ResearchManager.IsResearched(ore))
             {
                 UIFactory.WrapText(card, $"<color=#8FD0FF>Uses:</color> {info.uses}", UITheme.SmallSize, UITheme.Text);
@@ -5937,8 +5947,9 @@ public partial class PlanetViewWindow : MonoBehaviour
                 live.Button(btn, () =>
                 {
                     bool can = ResearchManager.CanResearch(captured);
-                    return (can, can ? $"Research {info.displayName} ({info.researchCost} pts)"
-                                     : $"Research — need {info.researchCost} pts (have {ResearchManager.ResearchPoints})");
+                    int cost = RaceResources.StudyCost(captured);   // the player's race's price (2026-12-14)
+                    return (can, can ? $"Research {info.displayName} ({cost} pts)"
+                                     : $"Research — need {cost} pts (have {ResearchManager.ResearchPoints})");
                 });
             }
         }
@@ -10443,6 +10454,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             string underHex = ColorUtility.ToHtmlStringRGB(TerrainColorMap.Get(tile.ground));
             sb.Append($" <size=10><color=#9FB4C8>over</color> <color=#{underHex}>{tile.ground}</color></size>");
         }
+
+        // What this ground is worth to the player's race (2026-12-14, RaceResources): "volcanic ground +20% for Pyrothians".
+        string groundTag = RaceResources.TerrainTag(tile.type);
+        if (groundTag.Length > 0) sb.Append($"\n<size=10>{groundTag}</size>");
 
         if (tile.HasOre && ResearchManager.IsDiscovered(tile.ore))
             sb.Append($"\n<color=#8FD0FF>{OreDatabase.Get(tile.ore).displayName}</color> ({tile.oreRichness * 100f:F0}% rich)");
