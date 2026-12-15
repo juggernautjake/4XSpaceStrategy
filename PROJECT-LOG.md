@@ -73,6 +73,10 @@ Each pass ends the same way: compile in Unity → play-test every area it touche
 | 21 | Index 2.0 resource multipliers (Master Outline §7: index numbers for resources when building) | ✅ built, 🔧 compile + play-test | branch `index2-2026-12-14`; see "Index 2.0" below |
 | 22 | "Please make sure that roads and interstates and stuff get built automatically." | ✅ built, 🔧 compile + play-test | branch `auto-roads-2026-12-14`; see "Auto-roads" below |
 | 23 | Flight pathing and patterns from where each ship's thrusters are; realistic but sci-fi battles where a real pilot seems to fly each ship | ✅ built, 🔧 play-test | branch `flight-model-2026-12-14`; see "Flight model" below |
+| 24 | Races better at different things (pilots, durability, cheap numbers) with overall balance | ✅ built, 🔧 play-test | `Data/RaceMilitary.cs`; see "Race military" below |
+| 25 | More fights between races and ship kinds; mixed fleets; how fighters, frigates and cruisers behave | ✅ sims run | `AgentScripts/RaceSim.cs` (local); see "Race military" below |
+| 26 | Keep making the ship editor intuitive and robust; price each part; per-class build limits | ✅ built, 🔧 hand-test | merged `worktree-agent-a15009b78ba1a633c`; see TEST-PLAN "Ship designer: class limits" |
+| 27 | Habitable zones per race and star; planet types by conditions (no ice or ocean worlds by the sun without a special reason) | 🔧 in progress | agent branch; docs/habitable-zones.md |
 
 ### Ship designer: parts browser, info cards, Controls panel (branch `designer-browser-2026-12-14`)
 Jacob: "make the editor for ships more intuitive and easier to use ... things more easily findable and categorized ... read about the different parts easily and understand quickly what they do."
@@ -208,6 +212,18 @@ Setup: the Editor is driven by `AgentScripts/PlayTest.cs` (start a game as any s
 - Flight looks keep radius × rate (and the pattern's peak speed) equal, so evasion is the same for every race; only the shape differs.
 - **Raids:** factions at war, from day 120. A war-band of 50–70% of the ready garrison sails for the player's nearest world. The player gets a Danger notice naming the race and its doctrine. The band goes home when the world changes hands or after 12 quiet days there.
 - **Mirror-bias fix that came with it:** coordinated fire for every ship (`CombatManager.DefaultFocus`). Each ship leans toward what its side is already shooting, so parking geometry no longer decides which side focuses.
+
+### Race military (objectives 24-25, 2026-12-15)
+Jacob: "Maybe a race has really good pilots, but their ships are not as durable ... some have relatively cheap building costs and can produce more ships, but their pilots aren't as good ... there needs to be overall balance."
+- ✅ `Data/RaceMilitary.cs`: one sheet per race (hull, armour, shields, firepower, gunnery cone, evasion cone, speed, veterancy, ship cost, build time), applied once each: Unit.EffectiveHealth / Armor / Speed / AddExperience, Shields.MaxFor, CombatManager.ResolveHit (firepower) and FireOne (cone x shooter gunnery x target evasion), SpeciesCosts.For (CostKind.Ship), UnitManager ship orders (build time), RivalFleets (garrison size / cost, build clock / build time). Species codex shows a Military line.
+  - Terrans **Ace Crews**: sharp gunners, hard to hit, faster veterans; -12% hull, -10% armour, +10% cost.
+  - Aquarii **The Shoal**: -22% cost, -25% build time, +15% speed; thin (-15% hull/armour), -8% firepower, loose aim.
+  - Pyrothians **Living Anvils**: +30% hull, +25% armour; clumsy gunners, easy to hit, -15% speed, +5% cost, +20% build time.
+  - Cryithn **Ancient Gunners**: +5% firepower, sharp gunners, +50% veterancy; -8% hull, -10% speed, +15% cost, +30% build time.
+  - Sylvans **Grown Fleets**: +15% shields; -15% firepower, loose aim, -10% speed, +15% build time.
+- Tuning (equal-budget 8-frigate round robins, every pairing both ways round to cancel side bias, RivalTactics off): pass 1 Sylvans won 8/8 and Cryithn lost 8/8; pass 2 (Cryithn +20% firepower) Cryithn won 8/8 by ~50%; pass 3 still 8/8 by 20-35% (sharp gunnery is worth most to unguided long guns); pass 4 within noise for 3 races, Pyrothians -12 / Cryithn +10 per fight; pass 5 after the last nudge: see journal. Lessons: firepower and cost are strong levers, gunnery is weak except for slug-throwers, hit rates sit at 60-70%.
+- Class sims (Terran v Terran, equal cost): 12 fighters beat 5 frigates in 32 s (frigates try to kite, fighters out-turn them on strafing runs); 2 cruisers beat 5 frigates, 12 fighters, and a 6/2/1 mixed fleet; a 6 fighter / 2 frigate / 1 cruiser mix beat 7 frigates but lost to 17 fighters and to 3 cruisers. **Cruisers are too strong per cost** — open item.
+- Behaviour by class: fighters fly attack runs (strafe ~45-55%, come about ~25-35%, extend ~15%) at 7-8 u/s and engage from 10-20 u; frigates mostly hold "engage" at 4-8 u (a race whose standard frigate is gun-forward and agile, e.g. Pyrothian/Aquarii, flies attack runs instead); cruisers sit and engage at 4-7 u at ~1-3 u/s, and kite when a swarm of fighters comes in. With doctrines on, Pyrothians and Aquarii spread fire across classes; Terran frigates and cruisers focus cruisers first.
 
 ### Flight model (objective 23, branch `flight-model-2026-12-14`)
 - ✅ **Handling from the drives** (`ShipHandling.cs`): each design's thruster tiles are read for where they push from and which way. From that come the main thrust, retro, side-slip, lift and yaw each way, how much the hull crabs when its drives sit off the centre line, and an RCS score. The result is cached per design. Catalogue ships get a middling profile. The speed and turn numbers still come from `ShipPerformance`, so the designer's figures do not change.

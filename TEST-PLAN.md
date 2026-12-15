@@ -212,6 +212,17 @@ For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
 - [ ] [A+M] Visuals are distinct: ship palette and shapes, weapon and engine tints, building art (BuildingArtSpecies), HUD accent, emblem and livery.
 - [ ] [A] Rival AI of this race uses the race's look and plays to its strengths.
 - [ ] [M] Vibe check: the race feels like its description.
+- [ ] [A] Race military (RaceMilitary, 2026-12-15): equal-budget frigate round robin, both ways round (AgentScripts/RaceSim.cs Battle, tactics off): no race wins or loses every pairing; codex card shows the Military line with green strengths and red weaknesses.
+- [ ] [M] Race military in play: an Aquarii shipyard quotes cheaper, faster ships; a Cryithn one dearer, slower; a Pyrothian ship's hull bar is visibly longer than a Terran's of the same class; Aquarii rivals keep larger garrisons.
+
+### Ship designer: class limits and cost breakdown (2026-12-15)
+- [ ] [A] Every race's standard design of every hull has no Problems and no class limit over its cap (AgentScripts/LimitsCheck.cs Run).
+- [ ] [M] Type in the parts search: the list filters per keystroke; Esc / x clears. Hover a row, the card shows; move away mid-typing, the card hides; reopen the window, no stale card.
+- [ ] [M] Pin a card, open ? Controls: the card stays on top.
+- [ ] [M] Corvette: paint separate one-tile gun systems up to the cap; the next shows a RED preview and the "class allows N weapon systems" reason; growing an existing battery still works.
+- [ ] [M] Class limits section: amber at the cap, red over it (and a matching Problem on a loaded over-cap design).
+- [ ] [M] Cost breakdown: hull line + category/part lines whose shares add to ~100%; shaped plates cheaper than cubes; You pay matches the Overview (race ship cost included). Each part card shows its price on this design.
+- [ ] [M] Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z after paint, erase, R, Alt+R, M, bevel, nudge: status line reports each; buttons grey when history is empty.
 
 ## 11. Rivals and AI
 - [ ] [A] Rivals expand, settle, develop (RivalFleets.Develop), research and build garrisons up to their target.

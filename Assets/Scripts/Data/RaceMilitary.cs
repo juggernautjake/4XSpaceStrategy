@@ -25,6 +25,9 @@ using UnityEngine;
 // TUNING NOTE (2026-12-15 sims): hit rates already run 60-70%, so a tighter fire cone buys little, while ship
 // COST counts twice (more hulls, each fighting longer) — the first sheet's dear Cryithn lost all 8 of their
 // round-robin fights and the cheap, heavily-shielded Sylvans won all 8. Cost moves are kept small now.
+// FIREPOWER is the strongest lever of all: +20% made the same Cryithn win all 8 by ~50% (second pass).
+// GUNNERY counts most for races whose guns are unguided slug-throwers (the Cryithn's railgun lines hit ~79% at
+// a x0.75 cone and still won all 8 at +8% firepower, third pass); beams and missiles ignore the cone.
 //
 // BALANCE RULE: at EQUAL SPENDING a race's fleet should be as strong as anyone's. A Lanchester estimate
 // (fleet strength ~ hits landed x damage x toughness / cost^2) prices each sheet near 1; the agent battle
@@ -120,12 +123,12 @@ public sealed class RaceMilitary
         all[TechContentSpecies.Pyrothians] = new RaceMilitary
         {
             title = "Living Anvils", motto = "the toughest hulls in the galaxy, clumsy gunners, slow and costly to forge",
-            hull = 1.3f, armour = 1.25f, gunnery = 1.2f, evasion = 0.85f, speed = 0.85f, cost = 1.15f, buildTime = 1.2f,
+            hull = 1.3f, armour = 1.25f, gunnery = 1.1f, evasion = 0.85f, speed = 0.85f, cost = 1.1f, buildTime = 1.2f,
         };
         all[TechContentSpecies.Cryithn] = new RaceMilitary
         {
             title = "Ancient Gunners", motto = "centuries-old marksmen who hit hard, in fewer, dearer, slow-built ships",
-            firepower = 1.2f, gunnery = 0.75f, speed = 0.9f, veterancy = 1.5f, cost = 1.1f, buildTime = 1.3f,
+            hull = 0.92f, firepower = 1.05f, gunnery = 0.88f, speed = 0.9f, veterancy = 1.5f, cost = 1.15f, buildTime = 1.3f,
         };
         all[TechContentSpecies.Sylvans] = new RaceMilitary
         {
