@@ -755,7 +755,7 @@ public class CombatManager : MonoBehaviour
                 Transform hull = rig != null ? rig.transform : null;
                 Vector3 onHull = rig != null ? rig.HullContact(from) : at;
                 Color shot = RaceVfx.WeaponColour(shooter, w.colour);
-                if (fx != null) fx.Impact(onHull, shot, dealt / Mathf.Max(1f, target.EffectiveHealth), hull, inbound);
+                if (fx != null) fx.Impact(onHull, shot, dealt / Mathf.Max(1f, target.EffectiveHealth), hull, inbound, w);   // 2026-12-14: + w, the hit looks like its weapon family
                 // Scaled by what actually got through the armour, not by what was fired — a round that
                 // barely scratches a dreadnought should not land with the same weight as one that hurts it.
                 // Struck metal in the target race's timbre (CombatAudio; SimpleAudio's boom for explosives).
@@ -802,7 +802,8 @@ public class CombatManager : MonoBehaviour
             bool broke = !station && size >= 1.3f && ShipWrecks.BreakApart(victim, hullRig, size);
             if (fx != null)
             {
-                fx.Death(at, broke ? size * 0.55f : size, station);
+                // 2026-12-14: staged by hull size, with the hull's momentum (ExplosionRenderer.Death; it shrinks a broken hull's blast itself).
+                fx.Death(at, size, station, UnitModelRenderer.VelocityOf(victim), broke);
                 var race = RaceVfx.For(victim);
                 if (race.damageStyle == RaceDamage.Shatter)
                     fx.Shards(at, Vector3.up, race.damageColour, broke ? 12 : 22, size * 0.12f, size * 3f);
