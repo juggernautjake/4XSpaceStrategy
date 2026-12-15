@@ -3072,6 +3072,11 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   `RefundJob` (cancel / failed completion): trucks on the road keep going and unload at the site's city, the rest
   of what was paid is refunded there. `Maintain` (from `CityStock.Maintain`): shipments on unowned worlds → reserve.
   `Readout(b)` lines in `CityLogistics.Readout` and the planet stats hover (`PlanetViewWindow.CityStockLines`).
+- **Save (2026-12-14):** `SaveGame.stockVersion` 1, `cityStocks` (`CityStockDTO`: bodyId (−1 reserve), city x,y, 4
+  amounts; `CityStock.Export/Import`) and `shipments` (`ShipmentDTO`: body, source city, destination, unload city,
+  cargo, elapsed/duration; `CityFreight.Export/Import` re-derives the route and resumes at the same fraction; loaded
+  shipments have no job, so they unload into their city). `eco*` still written as the sums. Older saves: the pool goes
+  to the reserve (`PlayerEconomy.Import`) and `CityStock.Maintain` splits it by city storage, capital gets the remainder.
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).
