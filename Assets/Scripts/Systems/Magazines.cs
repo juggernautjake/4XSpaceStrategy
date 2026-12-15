@@ -90,7 +90,8 @@ public static class Magazines
         var i = u?.Info;
         if (i == null) return 40f;
         // A design: its own guns and hull, x reactor headroom, x reactors left (ShipPerformance; 2026-12-10).
-        return ShipPerformance.CapacitorMax(u, 40f + i.attack * 2.2f + i.health * 0.05f);
+        // 2026-12-14 synergy: x Redundant power (ShipSynergy.CapacitorMult; 1 for most ships).
+        return ShipPerformance.CapacitorMax(u, 40f + i.attack * 2.2f + i.health * 0.05f) * ShipSynergy.CapacitorMult(u);
     }
 
     /// Charge returned per second.
@@ -105,7 +106,8 @@ public static class Magazines
     {
         var i = u?.Info;
         if (i == null) return 1f;
-        return ShipPerformance.MagazineScale(u, Mathf.Clamp(0.5f + i.health / 500f, 0.5f, 4f));   // a design's own hull
+        return ShipPerformance.MagazineScale(u, Mathf.Clamp(0.5f + i.health / 500f, 0.5f, 4f))   // a design's own hull
+             * ShipSynergy.MagazineMult(u);   // 2026-12-14 synergy: Ordnance store (cargo holds beside launchers)
     }
 
     // ============================================================================================

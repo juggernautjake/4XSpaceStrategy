@@ -155,3 +155,24 @@ Setup: the Editor is driven by `AgentScripts/PlayTest.cs` (start a game as any s
 - `designer-pieces-2026-12-14`: full parts catalogue (wings, plates, guns, engines…), real piece meshes, race shape variants, true 3D in-game models.
 - `menu-genesis-2026-12-14`: title screen, galaxy-creation cinematic, planet look and generation, context-aware music.
 - Combat balance and tech effects: Claude, using the battle simulator, after the fx branch lands.
+- `ship-synergy-2026-12-14`: how ship components work together, per race (below). Built and checked with an offline Roslyn compile of every runtime script (0 errors, 0 warnings in the new code); not yet compiled or played in the Unity Editor.
+
+### Ship synergy (branch `ship-synergy-2026-12-14`)
+Jacob: "really work on the mechanics and visuals of how different ship components work together and synergize … think about how this would work from race to race."
+- ✅ **Rule book** `Assets/Scripts/Data/ShipSynergy.cs`. Rules read where blocks are placed: touching, in line, spread out, on the hull surface or buried, against armour, on the keel. Each rule has a name, a one-line description, an exact condition, a small effect and a cap.
+  - **Generic bonuses:** Armour-braced blocks, Targeting cluster, Clear view, Shield lattice *or* Shield focus (coverage vs strength), Balanced drives, Manoeuvring jets, Ordnance store, Flight-deck support, Keel-aligned and Charged spinal, Braced mount. ShipLayout's Reactor feed, Shield tap and Fire control now appear in the same list, with links.
+  - **Warnings:** Reactor exposed, Volatile ordnance, Bridge exposed (these raise the chance of a core strike, up to 20%), Buried sensor, Spinal off the keel.
+  - **Race rules** (scaled ×1.12 per own civ tech, up to ×1.36):
+    - Terran: Standard pattern, Redundant power.
+    - Aquarii: Brood cluster, Living tissue, Shoal darting.
+    - Pyrothian: Forge heart, Heat vents.
+    - Cryithn: Long gun line, Cold reactors, Lens triangulation.
+    - Sylvan: Root network, Heartwood.
+- ✅ **Wired into the real numbers:**
+  - `ShipDesignStats.Of` evaluates the rules once per call and applies them to each gun's damage, fire rate, accuracy and range (so Damage/Day and the built-ship snapshot include them), and to shields, regen, evasion, armour, sensors, self-repair, strike-craft re-grow and turning.
+  - In combat: core strikes (`CombatManager.ResolveHit`, ×1.5 hull damage), braced blocks are knocked out last (`ShipDamage.Pick`), magazines and capacitor (`Magazines`).
+- ✅ **Rivals and catalogue ships:** a catalogue warship flies its race's standard design for its hull (`RaceDesigns.Generate`), generated once per race and class and re-evaluated when research changes. It gets that design's attack and defence (capped at +12% and +10%), core-strike chance, magazine and capacitor. `RivalFleets` builds this when it lays a ship down (perf section `Rival.SynergyWarm`).
+- ✅ **Visuals:**
+  - Designer: a "Synergies" section in Performance (race line, bonuses, race rules, warnings, core-strike chance, a "why" tooltip on every line); the hovered piece's synergies (and "Braced"); glowing links and markers in the 3D build view (green bonus, race glow, red warning).
+  - In game, on generated hulls: race-coloured power conduits from reactor to wired guns and to shield emitters, a shield web, an Aquarii brood line. Built once with the model; they breathe and hide under 40 px.
+- ⚠️ **To verify in Unity:** compile in the Editor; check the build-view links are readable; check conduits sit on the hull for both generators (flat hull-shell and lattice pieces); run the BattleSim matrix with synergy on vs off; check the first-time generation cost of race standard designs (`Rival.SynergyWarm`).

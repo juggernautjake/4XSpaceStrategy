@@ -59,6 +59,7 @@ public static class RivalFleets
     static readonly PerfSection PerfSeat = PerfProbe.Section("Rival.SeatSearch");
     static readonly PerfSection PerfBuild = PerfProbe.Section("Rival.BuildSearch");
     static readonly PerfSection PerfGarrison = PerfProbe.Section("Rival.Garrison");
+    static readonly PerfSection PerfSynergy = PerfProbe.Section("Rival.SynergyWarm");   // 2026-12-14: its own line, so a first-time race layout shows up by name
 
     static void Develop(float dtDays)
     {
@@ -145,6 +146,7 @@ public static class RivalFleets
             var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
             Unit rivalShip;
             using (PerfGarrison.Measure()) rivalShip = um.CreateUnit(type, f, at);
+            using (PerfSynergy.Measure()) ShipSynergy.Warm(rivalShip);   // 2026-12-14 synergy: its race's standard layout, built now (once per race and class), not on the first hit
             // Heard only if you are looking at that yard (SimpleAudio.PlayShipLaunched gates rivals on Audibility).
             { var rivalAudio = SimpleAudio.Instance; if (rivalAudio != null) rivalAudio.PlayShipLaunched(rivalShip); }
             // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
