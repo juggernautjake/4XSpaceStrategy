@@ -101,6 +101,13 @@ public class CombatFlight : MonoBehaviour
     const float ContactHold = 1.6f;       // seconds a contact keeps a pilot "in the fight" after the last sighting
     const float DriftDamp = 0.35f;        // per second: sideways drift the pilot did not ask for bleeds away
     const float YawGain = 2.8f;
+    // 2026-12-15 even-mirror fix: race flying is SHAPE, not capability. A tactics-off mirror (same hulls) ran
+    // 6/6 to whichever side flew the livelier race: PilotStyle's speed x1.15 / x0.8, jink x1.2 / x0.5 and
+    // response 1.4-2.8 were real edges in speed, evasion and band-keeping. In a fight every race now flies at
+    // the hull's own speed, with one control gain and equal evasion; the race shows in manoeuvre choice,
+    // orbit direction, pass offsets, wing discipline, jink shape and engine glow.
+    const float CombatSpeedMult = 1f;
+    const float CombatResponse = 2.2f;
     const float LeadsEvery = 0.5f;
 
     sealed class Pilot
@@ -561,7 +568,7 @@ public class CombatFlight : MonoBehaviour
         // Tactical doctrine only while RivalTactics runs (the agent mirror match switches it off).
         p.doc = RivalTactics.Enabled ? RaceDoctrine.For(u) : null;
         p.style = PilotStyle.For(p.flight);
-        p.env = ShipHandling.EnvelopeOf(u, p.hand, p.style.speed);
+        p.env = ShipHandling.EnvelopeOf(u, p.hand, CombatSpeedMult);
         ReadGuns(p);
         p.kitAt = Time.time;
     }
@@ -632,7 +639,7 @@ public class CombatFlight : MonoBehaviour
     {
         var u = p.u;
         if (Time.time - p.kitAt > 4f) RefreshKit(p);
-        else p.env = ShipHandling.EnvelopeOf(u, p.hand, p.style.speed);   // drive damage changes it
+        else p.env = ShipHandling.EnvelopeOf(u, p.hand, CombatSpeedMult);   // drive damage changes it
 
         // ---- hits since last time (and the faces they landed on fade) ----
         float hp = u.Health;
@@ -675,7 +682,7 @@ public class CombatFlight : MonoBehaviour
             // weak-retro hull 3+ units sideways at full speed — the mirror's shots averaged 16-17 out against an
             // accurate range of 12. Breaks are now rarer, shorter and slower, and a hull already outside its
             // band breaks INWARD (a pilot dodges toward the fight, not out of it).
-            float chance = (0.15f + 0.3f * p.env.rcs) * p.style.jink;
+            float chance = 0.15f + 0.3f * p.env.rcs;   // race-neutral (2026-12-15 even-mirror fix)
             if (Random.value < chance)
             {
                 Vector3 line = p.target != null ? p.tPos - p.pos : BowOf(p.yaw);
@@ -884,7 +891,10 @@ public class CombatFlight : MonoBehaviour
     {
         var e = p.env; var st = p.style;
         Vector3 me = p.pos;
-        p.faceSet = false; p.facePri = 0f; p.goalVel = Vector3.zero; p.speedCap = e.top; p.response = st.response;
+        p.faceSet = false; p.facePri = 0f; p.goalVel = Vector3.zero; p.speedCap = e.top;
+        // 2026-12-15 even-mirror fix: one control gain in a fight for every race; a race's own (a Cryithn's smooth
+        // glide) only off the line — returning, in transit, in formation.
+        p.response = p.returning || p.man == Manoeuvre.Transit || p.man == Manoeuvre.Formation ? st.response : CombatResponse;
 
         bool hasT = p.target != null;
         Vector3 tp = hasT ? p.tPos : p.anchor;
@@ -1080,10 +1090,15 @@ public class CombatFlight : MonoBehaviour
             var fd = p.flight;
             float ra = 2f, rb = 3f, vert = 0f, rMul = 1f, wMul = 1f;
             if (fd != null) { rMul = fd.weaveRadius; wMul = fd.weaveRate; ra = fd.weaveA; rb = fd.weaveB; vert = fd.weaveVertical; }
-            // Peak crossing equal for every shape (radius x rate = 1 in every doctrine; this evens the ratio).
-            float norm = Mathf.Sqrt(13f) / Mathf.Sqrt(ra * ra + rb * rb);
-            float omega = Mathf.Lerp(0.55f, 1.9f, e.agility) * wMul * norm;
-            float r = JinkRadius * Mathf.Lerp(0.25f, 1f, e.agility) * rMul * st.jink * jink * Mathf.Lerp(0.6f, 1.2f, e.rcs);
+            // Peak crossing equal for every shape (radius x rate = 1 in every doctrine). 2026-12-15 even-mirror
+            // fix: normalised on the velocity actually commanded below (lateral ra, along 0.5 rb, vertical
+            // 1.5 vert) — the old sqrt(ra^2 + rb^2) ignored the along and vertical weights, so a bobbing race
+            // crossed faster — and the race's jink style changes the SHAPE only (wider and slower, or tighter
+            // and quicker), never the peak speed the gunnery charges.
+            float norm = 2.5f / Mathf.Sqrt(ra * ra + 0.25f * rb * rb + 2.25f * vert * vert);
+            float shape = Mathf.Clamp(st.jink, 0.4f, 2.5f);
+            float omega = Mathf.Lerp(0.55f, 1.9f, e.agility) * wMul * norm / shape;
+            float r = JinkRadius * Mathf.Lerp(0.25f, 1f, e.agility) * rMul * shape * jink * Mathf.Lerp(0.6f, 1.2f, e.rcs);
             p.jinkPhase += omega * dt;
             float t = p.jinkPhase;
             Vector3 lat = hasT ? perp : StbdOf(p.yaw);
@@ -1473,9 +1488,11 @@ public class CombatFlight : MonoBehaviour
 // ============================================================================================
 public sealed class PilotStyle
 {
-    public float speed = 1f;        // x the combat speed cap
-    public float jink = 1f;         // x jink amplitude and evasive-break chance
-    public float response = 2.2f;   // how hard the pilot corrects (per second): low = smooth glide
+    // 2026-12-15 even-mirror fix: speed is no longer applied in a fight (CombatSpeedMult), jink only shapes the
+    // jink (wider/slower or tighter/quicker at the same peak speed), and response applies off the line only.
+    public float speed = 1f;        // kept for the record of each race's feel; not a combat multiplier
+    public float jink = 1f;         // jink SHAPE: >1 wider and slower, <1 tighter and quicker
+    public float response = 2.2f;   // correction gain off the line (returning, transit, formation): low = smooth glide
     public float passOffset = 1f;   // attack-run pass distance from the target
     public float extend = 1f;       // how far past it before coming about
     public float armour = 0.4f;     // HOLD: weight of fresh armour against guns bearing
