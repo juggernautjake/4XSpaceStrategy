@@ -57,6 +57,7 @@ public partial class ShipDesignerWindow
     readonly System.Collections.Generic.List<Transform> v3Glows = new System.Collections.Generic.List<Transform>();
 
     float v3Yaw = 35f, v3Pitch = 28f, v3Zoom = 1f, v3Radius = 1f;
+    bool v3Glide; float v3YawGoal, v3PitchGoal, v3ZoomGoal;   // a view gliding into place (CameraKeys)
     float v3IdleUntil, v3PollAt, v3DirtyAt = -1f;
     bool v3Dragging;
     Vector3 v3LastMouse;
@@ -79,7 +80,8 @@ public partial class ShipDesignerWindow
     {
         v3Button = Btn(row, "View 3D", ToggleView3D, 72f);
         UIFactory.Tooltip(v3Button.gameObject, "Design | View 3D (V): see the ship this layout builds, in your civilization's style — it updates as you paint. " +
-            "Drag (left, right or middle) or W/A/S/D to orbit, wheel to zoom, double-click to reset. Escape returns to Design.");
+            "Drag (left, right or middle) or W A S D to orbit, Q E or the wheel to zoom, Home or double-click to reset, " +
+            "C (or numpad 7 1 3) for top / bow / side views, G to fly around it freely. Escape returns to Design.");
     }
 
     /// Every frame, first thing in Update (also while the window is closed, so a close tears the view down).
@@ -178,7 +180,7 @@ public partial class ShipDesignerWindow
         UIFactory.Stretch(v3Image.rectTransform);
         var input = imgGo.AddComponent<View3DInput>();
         input.onDown = () => { v3Dragging = true; v3LastMouse = Input.mousePosition; v3IdleUntil = Time.unscaledTime + 3f; };
-        input.onScroll = d => { v3Zoom = Mathf.Clamp(v3Zoom * (d > 0f ? 0.88f : 1.14f), 0.35f, 3f); v3IdleUntil = Time.unscaledTime + 3f; };
+        input.onScroll = d => { if (v3Fly) { V3FlyScroll(d); return; } v3Glide = false; v3Zoom = Mathf.Clamp(v3Zoom * (d > 0f ? 0.88f : 1.14f), 0.35f, 3f); v3IdleUntil = Time.unscaledTime + 3f; };
         input.onDoubleClick = V3ResetView;
 
         v3Message = UIFactory.Text(v3Panel, "", UITheme.BodySize, UITheme.SubText, TextAlignmentOptions.Center);
@@ -194,8 +196,10 @@ public partial class ShipDesignerWindow
         h.childAlignment = TextAnchor.UpperRight;
         v3HpButton = Btn(bar.transform, "Hardpoints: off", () => { v3ShowHardpoints = !v3ShowHardpoints; if (v3Markers != null) v3Markers.SetActive(v3ShowHardpoints); V3RefreshButtons(); }, 120f);
         UIFactory.Tooltip(v3HpButton.gameObject, "Show where the engines (orange) and guns (red) are: plumes and muzzle flashes come from these points in battle.");
-        var reset = Btn(bar.transform, "Reset view", V3ResetView, 90f);
-        UIFactory.Tooltip(reset.gameObject, "Back to the three-quarter view (double-click does the same).");
+        var flyB = Btn(bar.transform, "Fly", ToggleFly, 40f);
+        UIFactory.Tooltip(flyB.gameObject, "Fly mode (G): W A S D fly, E / Q rise / sink, drag looks, Shift fast.");
+        var reset = Btn(bar.transform, "⌂ Home", CameraHome, 70f);
+        UIFactory.Tooltip(reset.gameObject, "Back to the same three-quarter view every time (Home key or double-click). Also leaves fly mode.");
         v3Panel.gameObject.SetActive(false);
     }
 
@@ -208,6 +212,7 @@ public partial class ShipDesignerWindow
     {
         v3Yaw = 35f; v3Pitch = 28f; v3Zoom = 1f;
         v3IdleUntil = 0f;
+        v3Glide = false;
     }
 
     // ---- stage ------------------------------------------------------------------------------------
@@ -376,8 +381,11 @@ public partial class ShipDesignerWindow
     {
         // 2026-12-14: the middle button orbits too (View3DInput now starts a drag on it), so it must also
         // keep the drag alive here; before, a middle press started a drag that ended on the next frame.
+        var ck = ReadCameraKeys(false);   // every frame, so the key easing stays continuous
+        if (V3FlyUpdate(ck)) return;       // G: fly mode (ShipDesignerWindow.FlyCam.cs)
         if (v3Dragging)
         {
+            v3Glide = false;
             if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1) && !Input.GetMouseButton(2)) v3Dragging = false;
             else
             {
@@ -385,7 +393,7 @@ public partial class ShipDesignerWindow
                 Vector3 dm = m - v3LastMouse;
                 v3LastMouse = m;
                 v3Yaw += dm.x * 0.4f;
-                v3Pitch = Mathf.Clamp(v3Pitch - dm.y * 0.3f, -80f, 80f);
+                v3Pitch = Mathf.Clamp(v3Pitch - dm.y * 0.3f, -89.5f, 89.5f);
                 v3IdleUntil = Time.unscaledTime + 3f;
             }
         }
@@ -394,24 +402,42 @@ public partial class ShipDesignerWindow
             // 2026-12-14 (outline §9 "WASD rotate, no roll"): A/D yaw, W/S pitch (same pitch clamp as the drag;
             // the orbit is built from pitch + yaw only, so it can never roll). Only while the designer has the
             // keys (KeysFocus: front window, not typing, no pause menu), and not with Ctrl (Ctrl+S and friends).
-            float yawIn = 0f, pitchIn = 0f;
-            if (KeysFocus() && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+            // 2026-12-14 keyboard camera (CameraKeys.cs): eased W/S tilt and A/D orbit, Q/E zoom, Home / F reset,
+            // C and the numpad for named views. A named view holds still for a while before the auto-turn resumes.
+            float dt = Time.unscaledDeltaTime;
+            if (ck.anyManual) v3Glide = false;
+            if (ck.yaw != 0f || ck.pitch != 0f || ck.zoom != 0f)
             {
-                if (Input.GetKey(KeyCode.A)) yawIn -= 1f;
-                if (Input.GetKey(KeyCode.D)) yawIn += 1f;
-                if (Input.GetKey(KeyCode.W)) pitchIn += 1f;
-                if (Input.GetKey(KeyCode.S)) pitchIn -= 1f;
-            }
-            if (yawIn != 0f || pitchIn != 0f)
-            {
-                float dt = Time.unscaledDeltaTime;
-                v3Yaw += yawIn * 90f * dt;
-                v3Pitch = Mathf.Clamp(v3Pitch + pitchIn * 60f * dt, -80f, 80f);
+                v3Yaw += ck.yaw * dt;
+                v3Pitch = Mathf.Clamp(v3Pitch + ck.pitch * dt, -89.5f, 89.5f);
+                if (ck.zoom != 0f) v3Zoom = Mathf.Clamp(v3Zoom * Mathf.Pow(CamZoomRate, -ck.zoom * dt), 0.35f, 3f);
                 v3IdleUntil = Time.unscaledTime + 3f;
+            }
+            if (ck.reset || ck.frame) { V3GlideTo(35f, 28f, 1f); v3IdleUntil = Time.unscaledTime + 3f; }
+            if (ck.view >= 0)
+            {
+                CamViewAngles(ck.view, out float vy, out float vp, out string vname);
+                V3GlideTo(vy, Mathf.Clamp(vp, -89.5f, 89.5f), v3Zoom);
+                v3IdleUntil = Time.unscaledTime + 8f;
+                SetStatus($"View: {vname}  (C cycles views; Home resets)", true);
+            }
+            if (v3Glide)
+            {
+                float k = 1f - Mathf.Exp(-CamGlide * dt);
+                bool done = GlideAngle(ref v3Yaw, v3YawGoal, k);
+                done &= GlideValue(ref v3Pitch, v3PitchGoal, k, 0.05f);
+                done &= GlideValue(ref v3Zoom, v3ZoomGoal, k, 0.002f);
+                if (done) v3Glide = false;
+                v3IdleUntil = Mathf.Max(v3IdleUntil, Time.unscaledTime + 1f);
             }
             else if (Time.unscaledTime > v3IdleUntil) v3Yaw += Time.unscaledDeltaTime * 10f;   // slow auto-rotate
         }
         if (v3Yaw > 360f) v3Yaw -= 360f; else if (v3Yaw < 0f) v3Yaw += 360f;
+    }
+
+    void V3GlideTo(float yaw, float pitch, float zoom)
+    {
+        v3YawGoal = yaw; v3PitchGoal = pitch; v3ZoomGoal = zoom; v3Glide = true;
     }
 
     void V3Render()
@@ -443,6 +469,7 @@ public partial class ShipDesignerWindow
         ct.rotation = Quaternion.LookRotation(centre - ct.position, Vector3.up);
         v3Cam.aspect = aspect;
         v3Cam.farClipPlane = dist + v3Radius * 4f;
+        V3FlyPlace(ct);   // a flying camera overrides the orbit pose
         v3Cam.nearClipPlane = Mathf.Max(0.02f, dist - v3Radius * 3f);
 
         float d = Mathf.Max(1f, dist * 1.2f);

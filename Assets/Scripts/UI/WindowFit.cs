@@ -13,6 +13,12 @@ public class WindowFit : MonoBehaviour
     // e.g. a game started windowed then maximised, stayed shrunken for the rest of the session).
     Vector2 authored = -Vector2.one, fitted = -Vector2.one;
 
+    /// FULL SCREEN (WindowMaximise, 2026-12-14): fill the whole canvas, edge to edge, and keep filling it when
+    /// the resolution changes. The margin is for windows floating over the game; a full-screen one IS the screen.
+    public bool fillScreen;
+    int filledFrame = -1;
+    public bool FilledThisFrame => filledFrame == Time.frameCount;
+
     void Awake() { rt = GetComponent<RectTransform>(); }
 
     void OnEnable() { Fit(); }
@@ -55,6 +61,18 @@ public class WindowFit : MonoBehaviour
         if (canvasSize.x < 1f || canvasSize.y < 1f) return;
 
         lastCanvas = canvasSize;
+
+        if (fillScreen)
+        {
+            rt.sizeDelta = canvasSize;
+            // Centred whatever the anchors: put the window's centre on the canvas's centre.
+            var wc = new Vector3[4]; rt.GetWorldCorners(wc);
+            var cc = new Vector3[4]; cr.GetWorldCorners(cc);
+            Vector3 shift = (cc[0] + cc[2]) * 0.5f - (wc[0] + wc[2]) * 0.5f;
+            rt.position += shift;
+            filledFrame = Time.frameCount;
+            return;
+        }
 
         // Shrink to fit the screen. Grow back only toward the size the window was built at, and only if
         // the player hasn't resized it since we last fitted it (never fight a manual resize).

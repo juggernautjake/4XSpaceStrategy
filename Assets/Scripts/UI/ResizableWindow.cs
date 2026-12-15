@@ -26,6 +26,9 @@ public class ResizableWindow : MonoBehaviour, IDragHandler, IPointerDownHandler
         // Dragging the grip to the full screen width put the window 14px past the canvas on each side —
         // and WindowFit only re-fits when the CANVAS size changes, which a grip drag is not, so nothing
         // ever pulled it back. That is a UISanity off-canvas report you can produce by hand at any time.
+        // A full-screen window being resized is becoming a normal window again (WindowMaximise): the margin applies.
+        var wf = target.GetComponent<WindowFit>();
+        if (wf != null && wf.fillScreen) { wf.fillScreen = false; }
         float m = WindowFit.Margin * 2f;
         float maxW = Mathf.Max(minSize.x, Screen.width / sf - m);
         float maxH = Mathf.Max(minSize.y, Screen.height / sf - m);

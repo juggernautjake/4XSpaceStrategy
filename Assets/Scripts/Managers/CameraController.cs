@@ -195,6 +195,10 @@ public class CameraController : MonoBehaviour
     /// Pull all the way back so the entire generated galaxy is on screen at once.
     public void ViewWholeGalaxy()
     {
+        // HOME (2026-12-14, Jacob: "a home button to reposition us to the same angle every time"): leave fly
+        // mode, and come back on the same bearing too, not just the same height, so Home is one fixed view.
+        FreeFlyCamera.Land();
+        if (Mathf.Abs(Mathf.DeltaAngle(yaw, 0f)) > 0.01f) ResetRotation();
         ClearFocus();
         float radius = GalaxyRadius();
         if (radius <= 0f) { RebaseZoom(Mathf.Min(maxHeight, 1600f)); return; }
@@ -312,6 +316,8 @@ public class CameraController : MonoBehaviour
     private void Update()
     {
         using var perf = PerfUpdate.Measure();
+        // FLY MODE (FreeFlyCamera, G) owns the camera outright too, exactly as the genesis film does below.
+        if (FreeFlyCamera.Active) return;
         // THE GENESIS SEQUENCE OWNS THE CAMERA WHILE IT RUNS.
         //
         // Exclusive, not cooperative. Two systems easing the same transform toward different targets is
@@ -382,14 +388,16 @@ public class CameraController : MonoBehaviour
         // Home = pull back to the whole galaxy. A one-key way to see the entire map.
         // Not while the Planet View is up: there Home (and F, below) fit the map pane under the cursor,
         // and flying the galaxy camera off behind the window would answer the key twice.
-        if (!menuOpen && !planetViewOpen && Input.GetKeyDown(KeyCode.Home)) ViewWholeGalaxy();
+        // ...and not while the ship designer is open: there Home resets the designer's own 3D camera, and F / Q
+        // frame and zoom it (ShipDesignerWindow.CameraKeys) — the galaxy behind the window must not move too.
+        if (!menuOpen && !planetViewOpen && !designerOpen && Input.GetKeyDown(KeyCode.Home)) ViewWholeGalaxy();
 
         // F / Q = focus the current selection (fly to it and lock on). Selection no longer auto-focuses the
         // camera, so this and the Inspector's "Focus" button are how you deliberately fly to a body/star.
         // A selected planet goes through PlanetUI.Selected; a selected star/facility/etc. through the
         // Inspector's current subject. Suppressed while typing into a text field so renaming a world (or a
         // save name) doesn't yank the camera.
-        if (!menuOpen && !planetViewOpen && !UIFactory.IsTypingInField() && (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.Q)))
+        if (!menuOpen && !planetViewOpen && !designerOpen && !UIFactory.IsTypingInField() && (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.Q)))
         {
             // SHIPS FIRST. Selecting a ship is the most immediate "I mean that one" the game has, and
             // until now F ignored it entirely: it looked at the selected WORLD, and a player who had
@@ -454,8 +462,8 @@ public class CameraController : MonoBehaviour
     private void LateUpdate()
     {
         using var perf = PerfLateUpdate.Measure();
-        // See Update: the sequence owns the camera outright while it runs.
-        if (GenesisCamera.Active) return;
+        // See Update: the sequence owns the camera outright while it runs (and so does fly mode).
+        if (GenesisCamera.Active || FreeFlyCamera.Active) return;
 
         // A followed SHIP's transform is re-resolved every frame — see followUnit. Done before the
         // follow test below so a ship whose token was rebuilt this frame is picked straight back up

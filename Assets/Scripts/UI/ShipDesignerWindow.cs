@@ -180,6 +180,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         var content = UIFactory.Window(parent, "Ship Designer", new Vector2(1320, 780), out root, out _);
         root.GetComponent<RectTransform>().anchoredPosition = Vector2.zero;
+        // 2026-12-14: the designer is a full-screen workspace by default (WindowMaximise): ▢ in the title bar
+        // or a double-click on it toggles back to a 1320x780 window, which the corner grip resizes.
+        WindowMaximise.Add(root, true);
 
         // ---- top bar: the design ----
         var row1 = HRow(content, 0f, 30f);

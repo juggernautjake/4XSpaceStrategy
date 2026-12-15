@@ -45,7 +45,8 @@ public static class GameBootstrap
         Safe("CombatManager", () => CombatManager.Create());             // ships fight whatever hostile comes into weapons range
         Safe("UnitTokenRenderer", () => UnitTokenRenderer.Create());
         Safe("UnitModelRenderer", () => UnitModelRenderer.Create());         // 3D meshes for stations + colony ships (falls back to tokens)
-        Safe("GenesisCamera", () => GenesisCamera.Create());             // the intro films the real world with the real camera
+        Safe("GenesisCamera", () => GenesisCamera.Create());
+        Safe("FreeFlyCamera", () => FreeFlyCamera.Create());             // G: fly anywhere (galaxy, systems, battles)             // the intro films the real world with the real camera
         Safe("GenesisSequence", () => GenesisSequence.Create());           // ...and this is the story it films
         Safe("SpaceBackground", () => SpaceBackground.Create());
         Safe("PostFxController", () => PostFxController.Create());

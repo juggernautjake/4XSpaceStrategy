@@ -63,7 +63,9 @@ public class GameHUD : MonoBehaviour
         BarButton(bar.transform, "Inspect", 68, () => InspectorWindow.Instance?.Toggle());
         BarButton(bar.transform, "Surface", 72, () => PlanetViewWindow.Instance?.Toggle());
         // Pull all the way back to the whole generated map in one click (Home also does it).
-        BarButton(bar.transform, "Galaxy", 64, () => CameraController.Instance?.ViewWholeGalaxy());
+        BarButton(bar.transform, "⌂ Home", 70, () => CameraController.Instance?.ViewWholeGalaxy());
+        // 2026-12-14: fly anywhere, at any angle (G does the same; Home or this bar's Home lands it).
+        BarButton(bar.transform, "Fly", 44, FreeFlyCamera.ToggleFromButton);
         // Camera controls — pan/zoom/spin plus the three named zoom levels. Not Dev-gated: it moves the
         // camera and nothing else, and it is where the rotate control is actually written down.
         BarButton(bar.transform, "View", 56, () => ViewEditorWindow.Instance?.Toggle());

@@ -73,6 +73,10 @@ public partial class ShipDesignerWindow
     readonly Dictionary<int, Material> l3Mats = new Dictionary<int, Material>();
 
     float l3Yaw = 35f, l3Pitch = 38f, l3Dist = 52f;
+    /// Where the orbit centre has been slid to (Shift+WASD, Shift+middle-drag, F), flat in stage space.
+    Vector3 l3Pan;
+    /// A view gliding into place (Home, F, C, numpad): the goals, until it arrives or a key / drag takes over.
+    bool l3Glide; float l3YawGoal, l3PitchGoal, l3DistGoal; Vector3 l3PanGoal;
     bool l3Orbiting, l3PointerIn;
     Vector3 l3LastMouse;
     int l3CutSide;                       // which side of the slice the camera is on (the ghosted side)
@@ -166,7 +170,9 @@ public partial class ShipDesignerWindow
         l3Help = UIFactory.Text(l3Panel, "", UITheme.SmallSize - 1, UITheme.SubText, TextAlignmentOptions.TopLeft);
         l3Help.raycastTarget = false;
         UIFactory.Stretch(l3Help.rectTransform, 8f, 8f, 6f, 40f);
-        l3Help.text = "<color=#9FB4C8>3D build: left-drag paints on the slice, right-drag erases · middle-drag / W A S D orbit · wheel zooms · " +
+        l3Help.text = "<color=#9FB4C8>3D build: left-drag paints on the slice, right-drag erases · " +
+                      "<b>Camera</b>: W S tilt, A D orbit, Q E (or wheel) zoom, Shift+W A S D (or Shift+middle-drag) slide, middle-drag orbits · " +
+                      "F frames the piece under the cursor · Home resets · C cycles top / bow / side (numpad 7 1 3, Ctrl for the far side) · <b>G</b> fly mode · " +
                       "Shift+wheel turns a weapon · R / Shift+R turn the piece under the cursor, else the brush (see-through preview) · " +
                       "PageUp / PageDown step the slice (Shift: move the ship a layer)</color>";
 
@@ -179,6 +185,12 @@ public partial class ShipDesignerWindow
         h.spacing = 4; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = false; h.childForceExpandHeight = true;
         h.childAlignment = TextAnchor.LowerLeft;
         l3ViewButton = Btn(bar.transform, "Plan", L3ToggleView, 54f);
+        // 2026-12-14: one click back to the same whole-ship view every time (the Home key does the same),
+        // and fly mode for getting in among the pieces (G).
+        var home = Btn(bar.transform, "⌂ Home", CameraHome, 64f);
+        UIFactory.Tooltip(home.gameObject, "Back to the whole ship from the same three-quarter angle, every time (Home key). Also leaves fly mode.");
+        var fly = Btn(bar.transform, "Fly", ToggleFly, 40f);
+        UIFactory.Tooltip(fly.gameObject, "Fly mode (G): W A S D fly, E / Q rise / sink, middle-drag looks, Shift fast. You can keep building while flying.");
         UIFactory.Tooltip(l3ViewButton.gameObject, "Swap the 3D build view and the Plan board (the top-down view of the active layer, with the tile art).");
         l3AxisZ = Btn(bar.transform, "Z", () => L3SetAxis(SliceAxis.Z), 30f);
         UIFactory.Tooltip(l3AxisZ.gameObject, "Build in horizontal LAYERS (the default). The Plan board always shows the active layer.");
@@ -272,8 +284,13 @@ public partial class ShipDesignerWindow
     {
         l3Yaw = 35f; l3Pitch = 38f;
         l3Dist = 52f;
+        l3Pan = Vector3.zero; l3Glide = false;
         if (working != null && working.Bounds(out int x0, out int y0, out int x1, out int y1))
+        {
             l3Dist = Mathf.Clamp(Mathf.Max(x1 - x0, y1 - y0) * 2.2f + 14f, 16f, 110f);
+            // Centre on the SHIP, not the lattice: a design built toward one end used to sit off to the side.
+            l3Pan = new Vector3((y0 + y1 + 1) * 0.5f - L3CY, 0f, (x0 + x1 + 1) * 0.5f - L3CX);
+        }
     }
 
     // ---- input --------------------------------------------------------------------------------------
@@ -318,6 +335,8 @@ public partial class ShipDesignerWindow
     {
         bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
         if (shift && L3PointerCell(out Vector3Int cell) && TurnFacingAt(cell, delta)) return;
+        if (l3Fly) { L3FlyScroll(delta); return; }
+        l3Glide = false;
         l3Dist = Mathf.Clamp(l3Dist * (delta > 0f ? 0.88f : 1.14f), 8f, 140f);
     }
 
@@ -337,6 +356,7 @@ public partial class ShipDesignerWindow
 
     void L3Orbit()
     {
+        if (L3FlyUpdate()) return;   // G: fly mode (ShipDesignerWindow.FlyCam.cs) owns the camera this frame
         if (l3Orbiting)
         {
             if (!Input.GetMouseButton(2)) l3Orbiting = false;
@@ -345,23 +365,79 @@ public partial class ShipDesignerWindow
                 Vector3 m = Input.mousePosition;
                 Vector3 dm = m - l3LastMouse;
                 l3LastMouse = m;
-                l3Yaw += dm.x * 0.4f;
-                l3Pitch = Mathf.Clamp(l3Pitch - dm.y * 0.3f, -85f, 85f);
+                l3Glide = false;
+                if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift))
+                {
+                    // Shift + middle-drag slides the view: the lattice follows the hand ("grab and drag").
+                    Quaternion flat = Quaternion.Euler(0f, l3Yaw + 180f, 0f);
+                    l3Pan -= (flat * Vector3.right * dm.x + flat * Vector3.forward * dm.y) * (l3Dist * 0.0022f);
+                    L3ClampPan();
+                }
+                else
+                {
+                    l3Yaw += dm.x * 0.4f;
+                    l3Pitch = Mathf.Clamp(l3Pitch - dm.y * 0.3f, -89.5f, 89.5f);
+                }
             }
         }
-        // W/A/S/D orbit (outline §9: yaw and pitch only, never roll). Not with Ctrl (Ctrl+S and friends).
-        if (KeysFocus() && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+        // KEYBOARD CAMERA (ShipDesignerWindow.CameraKeys.cs): W/S tilt, A/D orbit, Q/E zoom, Shift+WASD slide,
+        // F frame the piece under the cursor, Home reset, C / numpad views. Yaw and pitch only, never roll.
+        var ck = ReadCameraKeys(true);
+        float dt = Time.unscaledDeltaTime;
+        if (ck.anyManual) l3Glide = false;
+        l3Yaw += ck.yaw * dt;
+        l3Pitch = Mathf.Clamp(l3Pitch + ck.pitch * dt, -89.5f, 89.5f);
+        if (ck.zoom != 0f) l3Dist = Mathf.Clamp(l3Dist * Mathf.Pow(CamZoomRate, -ck.zoom * dt), 8f, 140f);
+        if (ck.panRight != 0f || ck.panForward != 0f)
         {
-            float yawIn = 0f, pitchIn = 0f;
-            if (Input.GetKey(KeyCode.A)) yawIn -= 1f;
-            if (Input.GetKey(KeyCode.D)) yawIn += 1f;
-            if (Input.GetKey(KeyCode.W)) pitchIn += 1f;
-            if (Input.GetKey(KeyCode.S)) pitchIn -= 1f;
-            float dt = Time.unscaledDeltaTime;
-            l3Yaw += yawIn * 90f * dt;
-            l3Pitch = Mathf.Clamp(l3Pitch + pitchIn * 60f * dt, -85f, 85f);
+            Quaternion flat = Quaternion.Euler(0f, l3Yaw + 180f, 0f);
+            l3Pan += (flat * Vector3.right * ck.panRight + flat * Vector3.forward * ck.panForward) * (CamPanRate * l3Dist * dt);
+            L3ClampPan();
+        }
+        if (ck.reset || (ck.frame && !IsCell(hover)))
+        {
+            float y = l3Yaw, p = l3Pitch, d = l3Dist; Vector3 pan = l3Pan;
+            L3ResetView();
+            L3GlideTo(l3Yaw, l3Pitch, l3Dist, l3Pan);
+            l3Yaw = y; l3Pitch = p; l3Dist = d; l3Pan = pan;
+            l3Glide = true;
+            SetStatus("View reset: the whole ship.", true);
+        }
+        else if (ck.frame)
+        {
+            var c = new Vector3(hover.y + 0.5f - L3CY, 0f, hover.x + 0.5f - L3CX);
+            L3GlideTo(l3Yaw, l3Pitch, Mathf.Min(l3Dist, 30f), c);
+        }
+        if (ck.view >= 0)
+        {
+            CamViewAngles(ck.view, out float vy, out float vp, out string vname);
+            L3GlideTo(vy, vp, l3Dist, l3Pan);
+            SetStatus($"View: {vname}  (C cycles views; Home resets)", true);
+        }
+        if (l3Glide)
+        {
+            float k = 1f - Mathf.Exp(-CamGlide * dt);
+            bool done = GlideAngle(ref l3Yaw, l3YawGoal, k);
+            done &= GlideValue(ref l3Pitch, l3PitchGoal, k, 0.05f);
+            done &= GlideValue(ref l3Dist, l3DistGoal, k, 0.02f);
+            Vector3 pd = l3PanGoal - l3Pan;
+            if (pd.sqrMagnitude < 1e-4f) l3Pan = l3PanGoal; else { l3Pan += pd * k; done = false; }
+            if (done) l3Glide = false;
         }
         if (l3Yaw > 360f) l3Yaw -= 360f; else if (l3Yaw < 0f) l3Yaw += 360f;
+    }
+
+    void L3GlideTo(float yaw, float pitch, float dist, Vector3 pan)
+    {
+        l3YawGoal = yaw; l3PitchGoal = Mathf.Clamp(pitch, -89.5f, 89.5f); l3DistGoal = Mathf.Clamp(dist, 8f, 140f);
+        l3PanGoal = new Vector3(Mathf.Clamp(pan.x, -L3CY, L3CY), 0f, Mathf.Clamp(pan.z, -L3CX, L3CX));
+        l3Glide = true;
+    }
+
+    /// The orbit centre stays over the lattice: sliding can't lose the ship off into empty space.
+    void L3ClampPan()
+    {
+        l3Pan = new Vector3(Mathf.Clamp(l3Pan.x, -L3CY, L3CY), 0f, Mathf.Clamp(l3Pan.z, -L3CX, L3CX));
     }
 
     /// The lattice cell under the pointer on the active slice's mid-plane (false off the render, off the
@@ -783,7 +859,7 @@ public partial class ShipDesignerWindow
         }
         if (l3Image.texture != l3Rt) l3Image.texture = l3Rt;   // also after EnsureGrid(true) rebuilt the panel
         // Orbit the lattice centre (the outline's "camera focused on the grid centre"), at the active layer's height.
-        Vector3 centre = l3Stage.position + Vector3.up * (sliceAxis == SliceAxis.Z ? layerZ : 0f);
+        Vector3 centre = l3Stage.position + l3Pan + Vector3.up * (sliceAxis == SliceAxis.Z ? layerZ : 0f);
         Quaternion orbit = Quaternion.Euler(l3Pitch, l3Yaw + 180f, 0f);
         var ct = l3Cam.transform;
         ct.position = centre + orbit * (Vector3.back * l3Dist);
@@ -791,6 +867,7 @@ public partial class ShipDesignerWindow
         l3Cam.aspect = (float)w / h;
         l3Cam.nearClipPlane = 0.1f;
         l3Cam.farClipPlane = l3Dist + 120f;
+        L3FlyPlace(ct);   // a flying camera overrides the orbit pose
         l3Cam.targetTexture = l3Rt;
         l3Stage.gameObject.SetActive(true);
         l3Cam.Render();
