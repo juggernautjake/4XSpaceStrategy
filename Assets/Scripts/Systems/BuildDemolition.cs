@@ -275,6 +275,7 @@ public static class BuildDemolition
         if (!CanConfirm(out why)) return false;
 
         var b = Body;
+        AutoRoads.NotePlayerCleared(b, cells);   // 2026-12-14 auto-roads: a road the player bulldozes is never rebuilt
         // Construction sites first: cancelled whole, refunding everything paid. Their cells never overlap
         // a standing building's (a site's ground is reserved), so DemolishCells below cannot see them.
         int removed = 0;

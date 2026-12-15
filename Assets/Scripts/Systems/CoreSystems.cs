@@ -29,6 +29,7 @@ public static class CoreSystems
         OrbitalStructures.Reset();    // placed structures and construction sites (2026-12-10)
         Hyperlanes.Reset();           // charted hyperlanes and lane scans (2026-12-10, FTL)
         TechDiscovery.Reset();        // secret-tech discovery stages and clues (2026-12-10, tech tree v2 A5)
+        AutoRoads.Reset();            // 2026-12-14 auto-roads: per-world toggles, "no road" tiles, plans
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -51,6 +52,7 @@ public static class CoreSystems
             lanesFound = Hyperlanes.ExportFound(),
             laneScans = Hyperlanes.ExportScans(),
             routes = RouteResearch.Export(),
+            autoRoads = AutoRoads.Export(),   // 2026-12-14 auto-roads
         };
         foreach (var v in ResearchManager.ExportPools()) d.researchPools.Add(v);
         foreach (var v in ResearchManager.ExportFocus()) d.researchFocus.Add(v);
@@ -77,6 +79,8 @@ public static class CoreSystems
         Hyperlanes.Import(d != null ? d.lanesFound : null, d != null ? d.laneScans : null);
         // Route research under way and rivals' charted lanes (2026-12-10). Older saves: none.
         RouteResearch.Import(d != null ? d.routes : null);
+        // 2026-12-14 auto-roads: per-world toggles and "no road" tiles. Older saves: none (every world on the default).
+        AutoRoads.Import(d != null ? d.autoRoads : null);
         if (d == null || !d.present)
         {
             // A save from before the core systems: forget the last session's hidden-tech state and choices,
@@ -154,6 +158,8 @@ public class CoreSystemsDTO
     public List<LaneScanDTO> laneScans = new List<LaneScanDTO>();
     /// 2026-12-10 route research (RouteResearch): projects, waiting orders, rivals' lanes. Empty in older saves.
     public RouteResearchDTO routes = new RouteResearchDTO();
+    /// 2026-12-14 auto-roads (AutoRoads): per-world toggles and "no road" tiles. Empty in older saves.
+    public AutoRoadsDTO autoRoads = new AutoRoadsDTO();
 }
 
 // ============================================================================================
@@ -263,6 +269,7 @@ public class CoreSystemsTicker : MonoBehaviour
         using (PResurvey.Measure()) AnomalyResurvey.Tick(dt);
         using (PRepair.Measure()) ShipRepair.Tick(dt);
         using (PFogRings.Measure()) FogOwnerRings.Tick();
+        AutoRoads.Tick(dt);   // 2026-12-14 auto-roads: measures itself (PerfProbe "Core.AutoRoads" / ".Plan")
     }
 
     static readonly PerfSection PEnsure = PerfProbe.Section("Core.Ensure");

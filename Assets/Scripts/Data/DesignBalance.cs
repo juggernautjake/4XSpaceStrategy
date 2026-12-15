@@ -175,6 +175,20 @@ public class DesignBalanceData
     // Transport techs (P4): each Freight Logistics tech's speed and each Containerised Freight's capacity.
     public float freightSpeedPerTech = 0.25f;
     public float freightCapacityPerTech = 0.5f;
+    // Auto-roads (2026-12-14, AutoRoads): every world lays its own roads and interstates through the build
+    // queue. Pace, the reserve it never spends below, and how far it reaches. An older balance file has none
+    // of these keys and keeps the defaults (FromJsonOverwrite).
+    public float autoRoadTilesPerDay = 1.5f;     // tiles queued per world per day
+    public int autoRoadMaxPending = 2;           // auto jobs in one world's queue at once
+    public float autoRoadReserveMetal = 150f;    // never spend the empire below these
+    public float autoRoadReserveEnergy = 80f;
+    public float autoRoadReserveFood = 150f;     // Sylvans pay in food (SpeciesCosts)
+    public float autoRoadReplanDays = 20f;       // re-plan at least this often
+    public int autoRoadSpurMaxLen = 12;          // longest spur (new tiles) to an outlying building
+    public int autoRoadMaxSpurs = 8;             // spurs per world per plan
+    public int autoRoadRivalSpurMin = 4;         // a rival's building this far from its cities gets a spur
+    public int autoRoadTrunks = 3;               // trunk routes upgraded to Interstate per world
+    public float autoRoadTrunkMinFreight = 50f;  // freight (units, decaying) that makes a pair a trunk
 
     // ---- Research pools (outline §6) -------------------------------------------------------------
     public float focusPhysics = 1f / 3f, focusSociety = 1f / 3f, focusEngineering = 1f / 3f;

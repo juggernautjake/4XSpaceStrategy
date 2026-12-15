@@ -66,7 +66,7 @@ public partial class PlanetViewWindow
     Vector2Int areaAnchor, areaCorner;
     readonly List<Vector2Int> areaFillCells = new List<Vector2Int>();
 
-    const int ToolboxSlots = 6;          // bulldozer, power, roads, interstate (2026-12-14), storage, paint brush
+    const int ToolboxSlots = 7;          // bulldozer, power, roads, interstate (2026-12-14), storage, paint brush, auto-roads (2026-12-14, PlanetViewAutoRoads.cs)
     const int BrushSlot = 5;
     const int BrushFlyoutCells = 3;      // size, shape, area fill
     static readonly string[] ShapeNames = { "SQ", "O", "LN" };
@@ -119,6 +119,7 @@ public partial class PlanetViewWindow
             "painted structure and to the Road / Storage brushes.", out areaFillFrame);
         brushOpen = false;
         brushFlyout.gameObject.SetActive(false);
+        BuildAutoRoadsToggle();   // 2026-12-14 auto-roads: slot 6 (PlanetViewAutoRoads.cs)
     }
 
     void ToggleBrushFlyout() => SetBrushOpen(!brushOpen);
@@ -214,6 +215,7 @@ public partial class PlanetViewWindow
         SetShortcutFrame(roadFrame, paintTool == SurfaceBuildingType.Road, new Color(0.95f, 0.85f, 0.55f));
         SetShortcutFrame(highwayFrame, paintTool == SurfaceBuildingType.Interstate, new Color(0.80f, 0.86f, 0.95f));
         SetShortcutFrame(storeFrame, paintTool == SurfaceBuildingType.StorageFacility, new Color(0.75f, 0.85f, 1.00f));
+        TickAutoRoadsView();   // 2026-12-14 auto-roads: the AR button and the planned-route ghost (PlanetViewAutoRoads.cs)
 
         // B toggles Area fill — not with Ctrl (Ctrl+Shift+B is the Designer's Sandbox), not while typing,
         // not while a placement confirm is asking its question.
