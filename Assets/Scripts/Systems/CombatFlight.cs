@@ -95,8 +95,9 @@ public class CombatFlight : MonoBehaviour
     const float JinkRadius = 0.75f;
     // Contact scan (play-test fix): ships near a hostile they can see fly to meet it, in a fight or not.
     const float ScanEvery = 0.5f;
-    const float CellSize = 48f;           // the grid cell; a contact is looked for in the 3x3 cells around
-    const float ContactMax = 46f;         // ...so never further than this
+    const float CellSize = 64f;           // the grid cell; a contact is looked for in the 3x3 cells around
+    const float ContactMax = 46f;         // ...never further than this (a warship looking for a fight)
+    const float StalkMax = 62f;           // ...or this (an ambusher lying dark: it stalks from further out)
     const float ContactHold = 1.6f;       // seconds a contact keeps a pilot "in the fight" after the last sighting
     const float DriftDamp = 0.35f;        // per second: sideways drift the pilot did not ask for bleeds away
     const float YawGain = 2.8f;
@@ -125,7 +126,7 @@ public class CombatFlight : MonoBehaviour
         public float fwd, port, stbd, aft, turret, spinal;
         public readonly float[] bins = new float[Bins];
         public float bestBearing, portBearing = -90f, stbdBearing = 90f, aftBearing = 180f;
-        public float effReach, maxReach, spinalReach;
+        public float effReach, maxReach, spinalReach, accReach;
         public bool armed;
 
         // ---- the fight ----
@@ -242,8 +243,19 @@ public class CombatFlight : MonoBehaviour
     /// old weave ever made it and the mirror match's hit rate fell from ~95% to ~33%.
     public static bool TryEvasionVel(Unit u, out Vector3 vel)
     {
-        if (Flying(u, out var p)) { vel = p.evadeCmd + (p.vel - p.evadeCmd) * 0.2f; return true; }
+        if (Flying(u, out var p)) { vel = p.evadeCmd + (p.vel - p.evadeCmd) * SteadyShare; return true; }
         vel = Vector3.zero;
+        return false;
+    }
+
+    /// The share of a piloted hull's steady motion the dispersion cone is charged for (the rest is led).
+    public const float SteadyShare = 0.2f;
+
+    /// The evasive (jink + break) and steady parts of a piloted hull's velocity (CombatSpace's gunnery log).
+    public static bool TryEvasionParts(Unit u, out Vector3 evasive, out Vector3 steady)
+    {
+        if (Flying(u, out var p)) { evasive = p.evadeCmd; steady = p.vel - p.evadeCmd; return true; }
+        evasive = steady = Vector3.zero;
         return false;
     }
 
@@ -436,7 +448,8 @@ public class CombatFlight : MonoBehaviour
             float reach = cm.ReachOf(u);
             if (reach <= 0f) continue;
             if (Squadrons.HoldingFire(u)) continue;   // told not to start anything
-            Unit c = NearestVisibleHostile(u, pos, Mathf.Min(ContactMax, reach * 1.3f + 4f), reach);
+            float look = RivalTactics.HoldingFire(u) ? StalkMax : Mathf.Min(ContactMax, reach * 1.3f + 4f);
+            Unit c = NearestVisibleHostile(u, pos, look, reach);
             if (c == null) continue;
             pilots.TryGetValue(u, out var p);
             if (p == null || !p.active) { TryActivate(um, u, now); pilots.TryGetValue(u, out p); }
@@ -748,7 +761,7 @@ public class CombatFlight : MonoBehaviour
                 break;
             case Manoeuvre.Standoff:
                 p.range = p.spinal > 0.01f && p.spinalReach > 0f
-                    ? Mathf.Max(3f, p.spinalReach * 0.8f)
+                    ? Mathf.Max(3f, Mathf.Min(p.spinalReach * 0.8f, Mathf.Max(p.accReach, p.spinalReach * 0.5f)))
                     : CombatSpace.StandoffRange(u, p.target, Mathf.Max(frac, 0.75f), false);
                 break;
             case Manoeuvre.Broadside:
@@ -778,7 +791,7 @@ public class CombatFlight : MonoBehaviour
             // Rooted, but not out of reach (play-test fix): it steps out just far enough to bring its guns to bear.
             if (p.target == null) return 4f;
             Vector3 d = p.tPos - p.anchor; d.y = 0f;
-            return Mathf.Clamp(d.magnitude - Mathf.Max(3f, p.effReach * 0.8f), 4f, 30f);
+            return Mathf.Clamp(d.magnitude - Mathf.Max(3f, Mathf.Min(p.effReach * 0.8f, p.accReach > 0f ? p.accReach : p.effReach)), 4f, 30f);
         }
         if (u.status == UnitStatus.Traveling) return 10f;
         if (!p.armed) return 6f;
@@ -905,8 +918,10 @@ public class CombatFlight : MonoBehaviour
                 // rather than a line — inside it the pilot does not chase an exact radius, so a ship already in
                 // reach stays in reach and keeps shooting instead of manoeuvring for a better spot.
                 float vOrbit = Mathf.Min(e.top * (broad ? 0.3f : 0.12f), Mathf.Sqrt(0.8f * inward * r));
-                float rMax = Mathf.Min(r * 1.15f, Mathf.Max(3f, p.effReach * 0.9f));
-                float rMin = Mathf.Min(r * 0.65f, rMax);
+                // (Round 2: a tighter band — r is where the guns hit (CombatSpace.AccurateRange); drifting out to
+                // 1.15 r cost a lot of hits, since the chance falls off steeply with range.)
+                float rMax = Mathf.Min(r * 1.05f, Mathf.Max(3f, p.effReach * 0.9f));
+                float rMin = Mathf.Min(r * 0.7f, rMax);
                 float rHold = Mathf.Clamp(rd, rMin, rMax);
                 if (broad && Follows(p, Manoeuvre.Broadside, 6)) rHold = r;
                 // On the circle at its own bearing (the tangent velocity carries it round — a lead point on top
@@ -961,7 +976,8 @@ public class CombatFlight : MonoBehaviour
             case Manoeuvre.Hold:
                 p.goal = p.anchor; p.goalVel = p.markerVel; p.speedCap = e.top * 0.5f;
                 // Out of its own reach: step toward the enemy just far enough (the tether keeps it near its post).
-                if (hasT && dist > Mathf.Max(3f, p.effReach * 0.85f)) p.goal = tp - dirT * Mathf.Max(3f, p.effReach * 0.8f);
+                float holdAt = Mathf.Max(3f, Mathf.Min(p.effReach * 0.8f, p.accReach > 0f ? p.accReach : p.effReach));
+                if (hasT && dist > holdAt * 1.08f) p.goal = tp - dirT * holdAt;
                 if (hasT) { p.faceYaw = yawT - p.holdFace * 90f; p.faceSet = true; p.facePri = 1f; }
                 jink = 0.35f;
                 break;
@@ -1382,6 +1398,7 @@ public class CombatFlight : MonoBehaviour
             for (int b = 0; b < Bins; b++) p.bins[b] *= inv;
         }
         p.effReach = CombatSpace.EffectiveReach(lo);
+        p.accReach = CombatSpace.AccurateRange(lo);   // round 2: where its guns actually hit
 
         // The best bearings: overall (ties to the guns' mean facing, else the bow), each beam, and astern.
         float meanFacing = (mx * mx + mz * mz) > 1e-6f ? Mathf.Atan2(mx, mz) * Mathf.Rad2Deg : 0f;

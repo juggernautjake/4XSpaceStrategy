@@ -421,6 +421,7 @@ public class CombatManager : MonoBehaviour
         }
 
         CombatTally.Add(u, CombatTally.Shots, 1f);
+        CombatSpace.NoteShot(w, muzzle, tPos, target);   // 2026-12-14 flight model: why rounds miss (agent tests)
         ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.

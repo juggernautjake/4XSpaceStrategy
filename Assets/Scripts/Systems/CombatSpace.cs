@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // ============================================================================================
@@ -121,8 +122,126 @@ public static class CombatSpace
             float outside = theirs * 1.08f;
             if (theirs > 0f && outside <= max * 0.92f) return Mathf.Clamp(outside, eff * 0.6f, max * 0.92f);
             if (theirs <= 0f) return Mathf.Max(3f, max * 0.9f);
-            return Mathf.Max(3f, eff * 0.85f);
+            // Nothing to kite with: fight like anyone else, where the guns hit (round 2).
+            float hitAt = AccurateRange(u);
+            return Mathf.Max(3f, hitAt > 0f ? Mathf.Min(eff * 0.85f, hitAt) : eff * 0.85f);
         }
-        return Mathf.Clamp(eff * Mathf.Max(0.1f, frac), 3f, Mathf.Max(3f, eff * 0.9f));
+        // Round 2 play-test fix: and never further out than its guns actually HIT from (AccurateRange). Held at
+        // 0.7 x effective reach a pulse-laser frigate hit about half its shots, an autocannon a quarter; the
+        // mirror match fell from ~95% hits to 15% and ran out the clock.
+        float acc = AccurateRange(u);
+        float want = eff * Mathf.Max(0.1f, frac);
+        if (acc > 0f) want = Mathf.Min(want, acc);
+        return Mathf.Clamp(want, 3f, Mathf.Max(3f, eff * 0.9f));
+    }
+
+    // ============================================================================================
+    // ACCURACY (2026-12-14 flight model, round 2 play-test fix)
+    //
+    // A round hits when it passes within its weapon's hitRadius of the target's centre (ProjectileRenderer),
+    // and it leaves the muzzle somewhere in a cone (Ballistics.DispersionDegrees: base spread, growing with
+    // range and with the target's crossing speed), uniformly over the cone's area. So against a target at
+    // distance d with cone half-angle s:
+    //     P(hit) = min(1, (atan(hitRadius / d) / s)^2)
+    // That falls off steeply with range: a Pulse Laser hits ~100% at 12, ~70% at 15, ~48% at 17. Before the
+    // flight model fleets fought from wherever they were parked (close), so nobody noticed. A gunner closes
+    // to where the guns hit: AccurateRange is the furthest distance at which the attack-share-weighted
+    // P(hit) of the loadout, against a target crossing at a typical jink (TypicalCross), is still AccurateP.
+    // Guided rounds and beams (no spread) count as sure hits.
+    // ============================================================================================
+    public const float AccurateP = 0.75f;
+    const float TypicalCross = 0.5f;   // u/s: a frigate's jink, roughly
+    static readonly Dictionary<WeaponInfo[], float> accCache = new Dictionary<WeaponInfo[], float>();
+
+    /// The chance one round of this weapon hits a target `d` away crossing at `cross` u/s (0 out of range).
+    public static float HitChance(WeaponInfo w, float d, float cross)
+    {
+        if (w == null || d > w.range) return 0f;
+        if (w.IsGuided || w.spreadDeg <= 0.0001f) return 1f;
+        d = Mathf.Max(0.5f, d);
+        float spread = Ballistics.DispersionDegrees(w, Vector3.zero, new Vector3(0f, 0f, d), new Vector3(cross, 0f, 0f));
+        if (spread <= 0.0001f) return 1f;
+        float hitDeg = Mathf.Atan(w.hitRadius / d) * Mathf.Rad2Deg;
+        float k = hitDeg / spread;
+        return Mathf.Min(1f, k * k);
+    }
+
+    /// See above. 0 for an unarmed ship. Cached per loadout array (CombatManager keeps one per ship).
+    public static float AccurateRange(Unit u) => AccurateRange(CombatManager.LoadoutOf(u, out _));
+
+    public static float AccurateRange(WeaponInfo[] lo)
+    {
+        if (lo == null || lo.Length == 0) return 0f;
+        if (accCache.TryGetValue(lo, out float cached)) return cached;
+        float total = 0f, max = 0f;
+        for (int i = 0; i < lo.Length; i++)
+            if (lo[i] != null && lo[i].attackShare > 0f) { total += lo[i].attackShare; max = Mathf.Max(max, lo[i].range); }
+        float best = 0f;
+        if (total > 0f)
+        {
+            for (float d = 3f; d <= max + 0.01f; d += 0.5f)
+            {
+                float pHit = 0f;
+                for (int i = 0; i < lo.Length; i++)
+                {
+                    var w = lo[i];
+                    if (w == null || w.attackShare <= 0f) continue;
+                    pHit += w.attackShare * HitChance(w, d, TypicalCross);
+                }
+                if (pHit / total >= AccurateP) best = d;
+            }
+            if (best <= 0f) best = 3f;   // nothing is that accurate anywhere: fight close
+        }
+        if (accCache.Count > 4096) accCache.Clear();
+        accCache[lo] = best;
+        return best;
+    }
+
+    // ============================================================================================
+    // GUNNERY LOG (round 2 play-test fix) — why rounds miss, for the agent tests (FlightSim.Gunnery)
+    //
+    // Per shot CombatManager reports the cone it fired into, split by cause: the weapon's base spread, the
+    // RANGE term, the target's JINK (jinks and breaks: CombatFlight.TryEvasionVel's evasive part), and its
+    // other MOTION (the share of its steady course the cone is charged for). From those, the predicted
+    // chance of a hit with and without each term — set against the actual hit rate in CombatTally, the gap
+    // is what the cone does not model (lead error against a manoeuvring hull, seekers losing lock).
+    // ============================================================================================
+    static double logShots, logDist, logBase, logRange, logJink, logMotion, logP, logPNoMotion, logPNoRange;
+
+    public static void ResetGunnery() { logShots = logDist = logBase = logRange = logJink = logMotion = logP = logPNoMotion = logPNoRange = 0; }
+
+    public static void NoteShot(WeaponInfo w, Vector3 from, Vector3 to, Unit target)
+    {
+        if (w == null) return;
+        Vector3 d = to - from;
+        float dist = d.magnitude;
+        if (dist < 0.01f) return;
+        Vector3 los = d / dist;
+        Vector3 jinkV = Vector3.zero, motionV = UnitModelRenderer.VelocityOf(target);
+        if (CombatFlight.TryEvasionParts(target, out Vector3 jink, out Vector3 steady)) { jinkV = jink; motionV = steady * CombatFlight.SteadyShare; }
+        float jinkX = (jinkV - los * Vector3.Dot(jinkV, los)).magnitude * w.spreadCrossFactor;
+        float motionX = (motionV - los * Vector3.Dot(motionV, los)).magnitude * w.spreadCrossFactor;
+        float rangeX = w.spreadDeg * w.spreadRangeFactor * Mathf.Clamp01(dist / Mathf.Max(0.01f, w.range));
+        float baseX = w.spreadDeg;
+        logShots++; logDist += dist; logBase += baseX; logRange += rangeX; logJink += jinkX; logMotion += motionX;
+        logP += P(w, dist, baseX + rangeX + jinkX + motionX);
+        logPNoMotion += P(w, dist, baseX + rangeX);
+        logPNoRange += P(w, dist, baseX + jinkX + motionX);
+    }
+
+    static float P(WeaponInfo w, float dist, float spread)
+    {
+        if (w.IsGuided || spread <= 0.0001f) return 1f;
+        float k = Mathf.Atan(w.hitRadius / Mathf.Max(0.5f, dist)) * Mathf.Rad2Deg / spread;
+        return Mathf.Min(1f, k * k);
+    }
+
+    public static string GunneryReport()
+    {
+        if (logShots <= 0) return "gunnery: no shots logged";
+        double n = logShots;
+        return $"gunnery over {n:0} shots: mean range {logDist / n:0.0}; cone deg base {logBase / n:0.00} + range {logRange / n:0.00} " +
+               $"+ jink {logJink / n:0.00} + motion {logMotion / n:0.00}; predicted hit {logP / n:P0} " +
+               $"(without jink+motion {logPNoMotion / n:P0}, without range term {logPNoRange / n:P0})";
     }
 }
