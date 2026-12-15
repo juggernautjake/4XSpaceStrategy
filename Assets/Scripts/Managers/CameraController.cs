@@ -1066,7 +1066,13 @@ public class CameraController : MonoBehaviour
     // feel the same at every scale, which is what actually lets you reach the whole map by hand.
     private void HandleHeightChange()
     {
-        float scroll = Input.GetAxis("Mouse ScrollWheel");
+        ApplyWheel(Input.GetAxis("Mouse ScrollWheel"));
+    }
+
+    /// One frame's wheel input (split out 2026-12-14 so the agent play-tests can drive the zoom exactly as
+    /// the wheel does).
+    public void ApplyWheel(float scroll)
+    {
         if (scroll == 0) return;
 
         float factor = Mathf.Exp(-scroll * 6f);      // scroll up -> factor < 1 -> closer
@@ -1114,13 +1120,15 @@ public class CameraController : MonoBehaviour
         // hysteresis) hands moon -> planet -> free look. The cursor stays pinned in the body's frame.
         if (gravityBody != null)
         {
+            // SCROLL DIVE (2026-12-14): centre-and-hold on the world under the cursor, then the surface.
+            if (DiveWheel(scroll, ref got)) return;
             got = GravityWheel(scroll > 0f, got);
             if (gravityBody != null)
             {
                 // `got` was clamped against the body ridden BEFORE any planet -> moon hand-over; re-clamp
                 // against the one ridden now so a notch can't ease the camera inside the moon.
                 targetHeight = Mathf.Max(got, ZoomFloor());
-                if (lockBlend >= 1f) SetGravityCursorAnchor();
+                if (lockBlend >= 1f && diveBody != gravityBody) SetGravityCursorAnchor();
                 return;
             }
             // Left local gravity on this notch: `got` is a world height again; free look takes it below.
@@ -1130,7 +1138,8 @@ public class CameraController : MonoBehaviour
             if (TryEnterGravityOnZoom(got, out float gotRel))
             {
                 targetHeight = gotRel;
-                SetGravityCursorAnchor();
+                if (CursorOnBody(gravityBody)) BeginDiveLock(gravityBody);
+                else SetGravityCursorAnchor();
                 return;
             }
             // A loose ship (outside every well) under the cursor still locks, as before.
@@ -1494,6 +1503,7 @@ public class CameraController : MonoBehaviour
     /// fading weight (RideOut) so leaving costs no snap in speed either.
     void ExitLocalGravity(bool easeOut)
     {
+        diveBody = null; diveCentring = false; diveBank = 0f;
         if (gravityBody == null) return;
         Transform t = followTarget;
         var host = gravityBody.parentBody != null ? gravityBody.parentBody : gravityBody;
@@ -1561,6 +1571,130 @@ public class CameraController : MonoBehaviour
         // Zoom toward the cursor in the body's frame: look = cursor point + height x (k_cursor - k_centre),
         // exact at every height of the ease (see SetGravityCursorAnchor).
         if (haveGravAnchor) gravityPan = gravAnchorRel + smoothHeight * gravAnchorK;
+        else if (diveCentring && diveBody == gravityBody)
+        {
+            // The player panning away takes over from the centring at once.
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.D)
+                || Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.LeftArrow) || Input.GetKey(KeyCode.RightArrow))
+            { diveCentring = false; diveBody = null; }
+            else
+            {
+            gravityPan = Vector2.Lerp(gravityPan, Vector2.zero, 1f - Mathf.Exp(-DiveCentreRate * Time.unscaledDeltaTime));
+            if (gravityPan.sqrMagnitude < 1e-6f) { gravityPan = Vector2.zero; diveCentring = false; }
+            }
+        }
+    }
+
+    // ============================================================================================
+    // SCROLL DIVE (2026-12-14, Jacob: "if we continue to scroll in while our cursor is on a planet, it will
+    // centre that planet in the view and kind of lock onto it for a second, and then if we are persistent and
+    // continue to scroll further, it will actually take us down to see the planet surface and all of the
+    // buildings").
+    //
+    //   1. A zoom-in notch with the cursor ON a world (its disc, not just its gravity well) glides the world
+    //      to the centre of the view and holds there: notches in the next DiveHoldSeconds are absorbed, so a
+    //      fast scroll doesn't blow straight past it. The cursor anchor is dropped while locked, so the
+    //      world STAYS centred as the zoom continues.
+    //   2. Further notches zoom in on it as usual, down to the closest framing (ZoomFloor).
+    //   3. At that floor, DiveNotches more notches in a row (same window as the soft zoom resistance) open
+    //      the Planet View on that world: its surface, buildings and details. A hint by the cursor counts
+    //      them down. Scrolling out, panning or a pause resets the count.
+    // ============================================================================================
+    CelestialBody diveBody;
+    bool diveCentring;
+    float diveHoldUntil = -10f;
+    float diveBank, diveBankTime = -10f;
+    float diveHintUntil = -10f; string diveHint;
+    const float DiveHoldSeconds = 0.9f;
+    const float DiveCentreRate = 7f;
+    const float DiveNotches = 3f;
+    const float DiveWindow = 2.5f;     // seconds between notches before the landing count starts over
+
+    /// Is the cursor over `b`'s actual disc (a ray into its sphere)?
+    bool CursorOnBody(CelestialBody b)
+    {
+        if (b == null || b.visualObject == null) return false;
+        if (cam == null) cam = GetComponent<Camera>();
+        if (cam == null) return false;
+        if (UIScroll.PointerOverWindow()) return false;
+        Ray r = cam.ScreenPointToRay(Input.mousePosition);
+        Vector3 c = b.visualObject.transform.position;
+        float rad = WorldRadius(b.visualObject.transform) * 1.08f;
+        Vector3 oc = c - r.origin;
+        float t = Vector3.Dot(oc, r.direction);
+        if (t < 0f) return false;
+        return (oc - r.direction * t).sqrMagnitude <= rad * rad;
+    }
+
+    void BeginDiveLock(CelestialBody b)
+    {
+        diveBody = b;
+        diveCentring = true;
+        haveGravAnchor = false;
+        diveHoldUntil = Time.unscaledTime + DiveHoldSeconds;
+        diveBank = 0f;
+    }
+
+    /// A wheel notch while riding a world. True when the dive used the notch (the caller returns).
+    bool DiveWheel(float scroll, ref float got)
+    {
+        if (gravityBody == null || lockBlend < 1f) return false;
+        if (scroll < 0f) { diveBank = 0f; if (diveBody == gravityBody && got > ZoomFloor() * 4f) diveBody = null; return false; }
+
+        // Holding after the centring: absorb notches for a moment.
+        if (diveBody == gravityBody && Time.unscaledTime < diveHoldUntil)
+        {
+            targetHeight = Mathf.Max(targetHeight, ZoomFloor());
+            return true;
+        }
+        // Not locked yet, and the cursor is on this world: centre and hold.
+        if (diveBody != gravityBody && CursorOnBody(gravityBody))
+        {
+            BeginDiveLock(gravityBody);
+            return true;
+        }
+        if (diveBody != gravityBody) return false;
+
+        // Locked, at the closest framing: persistent notches land on the surface.
+        float floor = ZoomFloor();
+        // The floor tracks the world's on-screen scale and drifts a little frame to frame: 'at the floor' is within 15%.
+        if (targetHeight > floor * 1.15f) return false;   // not at the closest framing yet: zoom on
+        if (Time.unscaledTime - diveBankTime > DiveWindow) diveBank = 0f;
+        diveBankTime = Time.unscaledTime;
+        diveBank += Mathf.Abs(scroll) / WheelNotch;
+        var b = gravityBody;
+        bool canLand = b.surface != null && PlanetViewWindow.Instance != null;
+        if (!canLand)
+        {
+            diveHint = "No surface to land on here";
+            diveHintUntil = Time.unscaledTime + 1.5f;
+            return true;
+        }
+        if (diveBank >= DiveNotches)
+        {
+            diveBank = 0f; diveHintUntil = -10f;
+            PlanetClick.Select(b);
+            PlanetViewWindow.Instance.ShowFor(b);
+            return true;
+        }
+        int left = Mathf.CeilToInt(DiveNotches - diveBank);
+        diveHint = left <= 1 ? "Scroll once more to land on the surface" : $"Keep scrolling to land on the surface ({left})";
+        diveHintUntil = Time.unscaledTime + 1.6f;
+        targetHeight = floor;
+        return true;
+    }
+
+    GUIStyle diveStyle;
+    void OnGUI()
+    {
+        if (Time.unscaledTime > diveHintUntil || string.IsNullOrEmpty(diveHint)) return;
+        if (diveStyle == null) diveStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.MiddleLeft, richText = true };
+        Vector2 m = Input.mousePosition;
+        var rect = new Rect(m.x + 18f, Screen.height - m.y + 10f, 360f, 26f);
+        var old = GUI.color; GUI.color = new Color(0f, 0f, 0f, 0.6f);
+        GUI.DrawTexture(new Rect(rect.x - 6f, rect.y, Mathf.Min(360f, diveStyle.CalcSize(new GUIContent(diveHint)).x + 12f), rect.height), Texture2D.whiteTexture);
+        GUI.color = old;
+        GUI.Label(rect, diveHint, diveStyle);
     }
 
     /// Per LateUpdate in free look: the fading drift after leaving a well (see ExitLocalGravity).

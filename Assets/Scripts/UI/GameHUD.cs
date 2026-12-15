@@ -9,7 +9,7 @@ public class GameHUD : MonoBehaviour
 {
     TMP_Text statusText;
     TMP_Text speedReadout;
-    Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn;
+    Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn, sandboxBtn;
     Slider timeSlider;
     bool suppress;
     // 2026-12-14 (race identity): a 2 px stripe along the bottom of the bar and the status strip's outline in
@@ -81,6 +81,15 @@ public class GameHUD : MonoBehaviour
         // exactly as it was.
         objectsBtn = BarButton(bar.transform, "Objects", 72, () => ObjectVisibilityWindow.Instance?.Toggle());
         objectsBtn.gameObject.SetActive(false);
+        // SANDBOX (2026-12-14, Jacob: "make sure the sandbox is available in dev mode and easy to find for Raptok
+        // while he is building and testing"). It was only on the main menu, behind Ctrl+Shift+B, and inside the
+        // ship designer's dev row. Now an orange button sits right next to the Dev toggle whenever Dev Mode is
+        // on (it appears and disappears like Objects, for the same bar-width reason).
+        sandboxBtn = BarButton(bar.transform, "Sandbox", 72, () => SandboxWindow.Instance?.Toggle());
+        UIFactory.Tooltip(sandboxBtn.gameObject, "Dev Mode sandbox tools: resources, techs, spawning, balance numbers, AI readout (also Ctrl+Shift+B).");
+        // Orange on the button's own image (the colour block only tints it, which darkened it to brown).
+        var sbImg = sandboxBtn.GetComponent<Image>(); if (sbImg != null) sbImg.color = new Color(0.85f, 0.45f, 0.1f);
+        sandboxBtn.gameObject.SetActive(false);
         devBtn = BarButton(bar.transform, "Dev: OFF", 78, () => GameMode.Toggle());
 
         // Flexible gap: the time controls dock to the right edge, and the gap is what gives first when
@@ -226,6 +235,12 @@ public class GameHUD : MonoBehaviour
         // Needs no selection — it lists the whole galaxy — but it does need Dev Mode, because it deletes.
         // Appears and disappears rather than greying; see the note where it is built.
         if (objectsBtn != null && objectsBtn.gameObject.activeSelf != dev) objectsBtn.gameObject.SetActive(dev);
+        if (sandboxBtn != null && sandboxBtn.gameObject.activeSelf != dev)
+        {
+            sandboxBtn.gameObject.SetActive(dev);
+            if (dev && Time.unscaledTime > 5f)
+                NotificationManager.Instance?.Push("Dev Mode on", "The Sandbox button is on the top bar, next to DEV MODE (or press Ctrl+Shift+B).", null, NotifKind.Info);
+        }
         if (devBtn != null)
         {
             var lbl = devBtn.GetComponentInChildren<TMP_Text>();

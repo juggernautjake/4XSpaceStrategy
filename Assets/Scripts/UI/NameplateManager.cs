@@ -337,6 +337,17 @@ public class NameplateManager : MonoBehaviour
     // raycast targets — they never take a click.
 
     Image hoverRing, selectRing;
+
+    // SELECTION GLOW (2026-12-14, Jacob: "the highlight circle should actually outline the planet itself from
+    // any camera angle, almost like the atmosphere is glowing when selected"). The ring above is a flat sprite
+    // sized from the screen projection: from a low or oblique angle, or in fly mode, it sat round the planet
+    // rather than on it. Now a world-space shell just outside the planet (and outside its air, which tops out at
+    // 1.10x) is drawn with the atmosphere's own limb-glow shader (PlanetAtmosphere: brightest where the line of
+    // sight grazes the shell), evenly lit, in the accent colour, so the selected world's limb glows from any
+    // angle. The flat ring remains only for a world too small on screen for a glow to read (a few pixels).
+    GameObject selShell; Material selShellMat;
+    const float SelShellScale = 1.16f;     // shell radius / planet radius
+    const float SelShellMinPx = 10f;       // below this on-screen radius the flat ring is used instead
     CelestialBody ringSelected;
     float selectPopAt = -10f;
     float hoverAlpha;
@@ -377,10 +388,17 @@ public class NameplateManager : MonoBehaviour
             float breathe = 1f + Mathf.Sin(Time.unscaledTime * 3f) * 0.035f;
             var c = UITheme.Accent;
             c.a = Mathf.Lerp(0.35f, 0.9f, pop) * (0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 3f));
+            bool glow = UpdateSelectGlow(selT, pop, breathe);
             selectRing.color = c;
-            if (!PlaceRing(selectRing, selT, grow * breathe, sf)) selT = null;
+            if (glow || !PlaceRing(selectRing, selT, grow * breathe, sf)) selT = glow ? selT : null;
+            if (glow) { if (selectRing.gameObject.activeSelf) selectRing.gameObject.SetActive(false); }
+            else if (selectRing.gameObject.activeSelf != (selT != null)) selectRing.gameObject.SetActive(selT != null);
         }
-        if (selectRing.gameObject.activeSelf != (selT != null)) selectRing.gameObject.SetActive(selT != null);
+        else
+        {
+            if (selectRing.gameObject.activeSelf) selectRing.gameObject.SetActive(false);
+            if (selShell != null && selShell.activeSelf) selShell.SetActive(false);
+        }
 
         // ---- hover ----
         // The map picker's answer (MapPicker) — the exact thing a left click would act on. A CLOSED gravity
@@ -410,6 +428,49 @@ public class NameplateManager : MonoBehaviour
             hovOn = PlaceRing(hoverRing, hov, 1f, sf, hovWellR);
         }
         if (hoverRing.gameObject.activeSelf != hovOn) hoverRing.gameObject.SetActive(hovOn);
+    }
+
+    /// The selection glow shell on `t` (made once, moved between worlds). False when the world is too small on
+    /// screen for a glow to read, or the shader is unavailable: the caller then uses the flat ring.
+    bool UpdateSelectGlow(Transform t, float pop, float breathe)
+    {
+        float r = Mathf.Max(0.05f, t.lossyScale.x * 0.5f);
+        Vector3 c = cam.WorldToScreenPoint(t.position);
+        Vector3 top = cam.WorldToScreenPoint(t.position + cam.transform.up * r);
+        bool big = c.z > 0f && Mathf.Abs(top.y - c.y) >= SelShellMinPx;
+        if (!big)
+        {
+            if (selShell != null && selShell.activeSelf) selShell.SetActive(false);
+            return false;
+        }
+        if (selShellMat == null)
+        {
+            selShellMat = PlanetAppearance.NewRimMaterial(UITheme.Accent, 2.2f, 1.6f, 0.03f);
+            if (selShellMat == null) return false;
+            if (selShellMat.HasProperty("_EdgeSoft")) selShellMat.SetFloat("_EdgeSoft", 0.22f);
+            if (selShellMat.HasProperty("_SunPos")) selShellMat.SetVector("_SunPos", Vector4.zero);   // even all round
+        }
+        if (selShell == null)
+        {
+            selShell = SpaceMaterials.Primitive(PrimitiveType.Sphere, t, "SelectionGlow");
+            selShell.GetComponent<Renderer>().sharedMaterial = selShellMat;
+        }
+        if (selShell.transform.parent != t)
+        {
+            selShell.transform.SetParent(t, false);
+            selShell.layer = t.gameObject.layer;
+        }
+        selShell.transform.localPosition = Vector3.zero;
+        selShell.transform.localRotation = Quaternion.identity;
+        // Pops in from a wider halo when the selection changes, then breathes gently.
+        float grow = Mathf.Lerp(1.25f, 1f, 1f - (1f - pop) * (1f - pop));
+        selShell.transform.localScale = Vector3.one * (SelShellScale * grow * (1f + (breathe - 1f) * 0.5f));
+        var col = UITheme.Accent;
+        col.a = 1f;
+        selShellMat.SetColor("_Color", col);
+        selShellMat.SetFloat("_Intensity", Mathf.Lerp(2.6f, 1.5f, pop) * (0.85f + 0.15f * Mathf.Sin(Time.unscaledTime * 3f)));
+        if (!selShell.activeSelf) selShell.SetActive(true);
+        return true;
     }
 
     /// The world or sun a left click would pick right now, if any — never over a window, and never a
