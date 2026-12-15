@@ -283,9 +283,12 @@ public partial class InspectorWindow
             var cities = Card(p);
             Header(cities, "Cities, storage and roads");
             var ct = UIFactory.WrapText(cities, "", UITheme.SmallSize, UITheme.Text);
+            // 2026-12-14: the soft band's "(+N at reduced output)" became the outside-the-limits curve —
+            // building past the limits is allowed, at OutsideMult's falling output (CapitalRange).
             live.Text(ct, () => CityLogistics.Readout(b) + $"\n<color=#9FB4C8>City limits (power reach) {CapitalRange.SeatRange(b)} tiles" +
-                (DesignBalance.Current.softBand > 0 ? $" (+{DesignBalance.Current.softBand} at reduced output)" : "") +
-                $"; power costs up to +{DesignBalance.Current.transmissionLossMax * CapitalRange.LossScale(b) * 100f:0}% more near the edge.</color>");
+                $"; power costs up to +{DesignBalance.Current.transmissionLossMax * CapitalRange.LossScale(b) * 100f:0}% more near the edge. " +
+                $"Outside them: output {CapitalRange.OutsideMult(1) * 100f:0}% / {CapitalRange.OutsideMult(2) * 100f:0}% / {CapitalRange.OutsideMult(3) * 100f:0}% " +
+                $"at 1 / 2 / 3 tiles{(CapitalRange.ZeroOutputTiles() > 0 ? $", non-functional from {CapitalRange.ZeroOutputTiles()}" : "")}.</color>");
         }
 
         // SURVEY STATUS, both levels — the same line and numbers as the Planet View's Survey card

@@ -321,14 +321,25 @@ public partial class PlanetViewWindow
         BeginUndoStroke();
         string firstWhy = null;
         Vector2Int firstAt = areaAnchor;
-        int queued = 0;
+        int queued = 0, dead = 0;
+        var fillInfo = SurfaceBuildingDatabase.Get(t);
+        var one = new Vector2Int[1];
         foreach (var c in areaFillCells)
         {
             // Standing or already queued: filling over your own road is not an error (as the brush).
             if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
+            // 0% output this far outside the city limits (2026-12-14): a fill never places those — each
+            // needs its own confirmed click (PlanetViewWindow.AskPlace via the one-tile brush's press).
+            one[0] = c;
+            if (CapitalRange.NonFunctionalAt(body, fillInfo, one)) { dead++; continue; }
             var job = SurfaceBuildQueue.EnqueueFixed(body, t, c.x, c.y, 0, out string fillWhy);
             if (job != null) { queued++; RecordUndo(job, false); }
             else if (firstWhy == null) { firstWhy = fillWhy; firstAt = c; }
+        }
+        if (firstWhy == null && dead > 0)
+        {
+            firstWhy = $"{dead} skipped at 0% output, too far outside the city limits — click one on its own to build it anyway";
+            firstAt = areaAnchor;
         }
         if (firstWhy != null) BuildPlacement.Flash(firstAt, queued > 0 ? $"{queued} queued — {firstWhy}" : firstWhy);
         else if (queued > 0) BuildPlacement.FlashGood(firstAt, $"{queued} queued");

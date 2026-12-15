@@ -93,6 +93,12 @@ using UnityEngine;
 //   an off-limits outpost (a Road-side relay, an old save's corner building) — and buildings still pass
 //   power on by contact up to MaxContactHops.
 //
+//   2026-12-14 — building OUTSIDE the city limits is allowed again, at a falling output (CapitalRange.
+//   OutsideMult). Deliberately NOT changed here: no seat or node lights ground past the limits, so such a
+//   building is "outside the power grid" in the sense the placement note means, but contact hops can still
+//   feed it, as they always fed an old save's corner building. Cutting that too would stack the 15%
+//   emergency floor on the range penalty (and switch off old saves' outliers).
+//
 // ---- DERIVED, NOT MAINTAINED; AND MEMOISED ACROSS FRAMES ----
 //
 //   There is no merge code and no split code: one function derives every grid on a world from the

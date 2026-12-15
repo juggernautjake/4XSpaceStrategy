@@ -295,6 +295,17 @@ public class BuildingGridPopup : MonoBehaviour
 
         AppendIndustry(sb, b, sel);
         AppendSynergy(sb, b, sel);
+        // OUTSIDE THE CITY LIMITS (2026-12-14): building there is allowed at a falling output
+        // (CapitalRange.OutsideMult — already inside every figure on this card); say so, and how much.
+        int beyond = CapitalRange.TilesBeyond(b, sel);
+        if (beyond > 0)
+        {
+            float om = CapitalRange.OutputMult(b, sel);
+            string ohex = om <= 0f ? "FF6659" : "FFBF4D";
+            sb.Append($"\n<size=12><color=#{ohex}>Outside the city limits and the power grid, {beyond} tile{(beyond == 1 ? "" : "s")} out: " +
+                      (om <= 0f ? "output 0% — non-functional here." : $"output {om * 100f:0}%.") +
+                      " A linked Power Node whose circle reaches it brings it back inside.</color></size>");
+        }
         AppendPower(sb, b, sel, net);
 
         body.text = sb.ToString();

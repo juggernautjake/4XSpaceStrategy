@@ -140,9 +140,11 @@ public static class SurfaceBuildManager
         }
 
         // CITY LIMITS (2026-12-08; merged with power reach 2026-12-09): growth radiates from the cities, as
-        // far as their power is carried (CapitalRange). Per CELL, like the index rule above,
-        // so the brush refuses the tile under the cursor rather than a whole shape at the end.
-        if (!GameMode.DevMode && !CapitalRange.CellAllowed(b, info, x, y, out why)) return false;
+        // far as their power is carried (CapitalRange). Until 2026-12-14 a cell past the limits was refused
+        // here. Jacob reversed that — "Allow at -20%/tile, and the penalty should increase the further away
+        // you get from what is needed, to the point of non-function" — so the player's gate no longer asks:
+        // the building goes up and CapitalRange.OutputMult charges for the distance. The GAME's own
+        // placements still stay inside (FindSpot, FindDrawnSite: CapitalRange.InsideLimits).
 
         return true;
     }
@@ -1079,7 +1081,8 @@ public static class SurfaceBuildManager
             cx = box.x + box.width / 2; cy = box.y + box.height / 2;
             rMax = Mathf.Max(box.width, box.height) / 2 + 2;
         }
-        float skipBeyond = DesignBalance.Current.softBand + 6f;   // 6: wider than any fixed footprint
+        // 6: wider than any fixed footprint (2026-12-14: was softBand + 6; the soft band is gone).
+        const float skipBeyond = 6f;
 
         for (int r = 0; r < rMax; r++)
             for (int dy = -r; dy <= r; dy++)
@@ -1094,6 +1097,10 @@ public static class SurfaceBuildManager
                     foreach (var c in cells)
                     {
                         if (!CellBuildable(b, info, c.x, c.y, out _) || occupied.Contains(c)) { ok = false; break; }
+                        // INSIDE THE LIMITS ONLY (2026-12-14). The player may now build past them at a penalty,
+                        // so CellBuildable no longer refuses there; the game's own placements (rivals, founding
+                        // facilities, a seat's search) must not build at a penalty, so they ask here per cell.
+                        if (limited && !CapitalRange.InsideLimits(b, info, c.x, c.y)) { ok = false; break; }
                     }
                     if (ok && rule == SpotRule.SiteRules && !GameMode.DevMode && !WaterSupply.SiteOk(b, t, cells, false, out _)) ok = false;
                     if (ok && rule == SpotRule.NearWater && WaterSupply.IsSeat(t) && !WaterSupply.SeatNearWater(b, cells)) ok = false;
@@ -1380,7 +1387,10 @@ public static class SurfaceBuildManager
     static bool Usable(CelestialBody b, SurfaceBuildingInfo info, HashSet<Vector2Int> occupied,
                        HashSet<Vector2Int> pending, Vector2Int c)
         => InBounds(b, c.x, c.y) && !occupied.Contains(c) && !pending.Contains(c)
-           && CellBuildable(b, info, c.x, c.y, out _);
+           && CellBuildable(b, info, c.x, c.y, out _)
+           // A founding plant is the GAME's placement: inside the city limits only (2026-12-14 — the player's
+           // gate allows outside at a penalty now; this keeps the founding search where it always was).
+           && (GameMode.DevMode || CapitalRange.InsideLimits(b, info, c.x, c.y));
 
     static List<Vector2Int> Grow(CelestialBody b, SurfaceBuildingInfo info, HashSet<Vector2Int> occupied,
                                  HashSet<Vector2Int> pending, Vector2Int start, int want)

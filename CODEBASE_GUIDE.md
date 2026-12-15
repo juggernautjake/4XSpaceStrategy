@@ -1609,16 +1609,16 @@ and every index is fully surveyed (no 5 s expiry any more); moon panes likewise 
 2026-12-09 surface visuals:
 - **City limits overlay** (`TickRangeOverlay` / `RefreshRangeOverlay`, layers "RangeOverlay" (wash) and
   "RangeEdge" (outline) under the power grid, both mirrored across the seam — `WrapMirror.range` / `rangeEdge`):
-  up automatically whenever the Build tab is, on a world with a seat (not in Dev Mode). Per TILE, using the build
-  gate's own test (`CapitalRange.ZoneAt != Outside`, i.e. `CellAllowed` for an ordinary building), so it shows
-  exactly where you can build: the wash is one point-filtered texel per tile (light grey inside, fainter over the
-  soft band); the outline is a `RangeOutlineGraphic` (UI/RangeOutlineGraphic.cs, one MaskableGraphic mesh) of
+  up automatically whenever the Build tab is, on a world with a seat (not in Dev Mode). Per TILE from
+  `CapitalRange.Excess`: the wash is one point-filtered texel per tile — light grey inside the limits and, since
+  2026-12-14, the band PAST them shaded by its output penalty (`OutsideMult`: amber `RangePenaltyMild` at 80% →
+  red `RangePenaltySevere` near 0%, clear from where a building would be non-functional); the outline is a `RangeOutlineGraphic` (UI/RangeOutlineGraphic.cs, one MaskableGraphic mesh) of
   stair-step runs along tile edges between in-range and out-of-range tiles (or the map's top/bottom), merged per
   row/column in `RefreshRangeOverlay` / `AddRangeColumnRuns`, drawn inside the in-range tile, `LinePx` (2.5)
   canvas px thick at every zoom (capped at 0.45 tile), corners squared via per-end adjust. East-west neighbours
   wrap (no seam line). `TickRangeEdge` pulses ONLY a `CanvasRenderer` tint (`SetTint`, no mesh rebuild; dark blue
   #1E3A8A, alpha 0.6–1.0 x the fade-in, 1.6 s period); the wrap mirror `ShareFrom`s the same run list and tint.
-  Rebuilt only when `RangeKey` (`CapitalRange.LimitsSignature` + soft band) changes, checked twice a second.
+  Rebuilt only when `RangeKey` (`CapitalRange.LimitsSignature` + the outside-penalty curve) changes, checked twice a second.
   No manual toggle yet.
 - **Selection glow** (`AddSelectionGlow` / `BuildSelectionGlow`, replaced the pulsing ring): a bilinear texture
   over the footprint's box + 1 tile, yellow at the polyomino's edge fading out over `SelGlowReach` (0.8 tile),
@@ -2352,9 +2352,11 @@ and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tu
 ### DesignBalance.cs *(Data — every tunable number)*
 `DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
 `persistentDataPath/design-balance.json`. `balanceVersion` (const `DesignBalance.Version`, 1): a saved sandbox file
-older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap;
-v2 hull/role unlockTech; v3 squadron split). Also control capacity (`controlPerRoom` …) and Ion Cannon (`ion*`) numbers.
-City limits (capital range)/cap/soft band, transmission loss (start, max, cut per tech), town range/upgrade pop, storage, sharing, roads, research focus, fleet
+older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/cap;
+v2 hull/role unlockTech; v3 squadron split; … v7 (2026-12-14) the outside-the-limits penalty fields
+`outsideFirstTilePenalty` 0.20 / `outsidePenaltyGrowth` 0.05 / `outsideZeroTiles` 4; `softBand`/`softOutputMult`/
+`softCostMult` removed). Also control capacity (`controlPerRoom` …) and Ion Cannon (`ion*`) numbers.
+City limits (capital range)/cap/outside-limits penalty, transmission loss (start, max, cut per tech), town range/upgrade pop, storage, sharing, roads, research focus, fleet
 logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
 supportTech, unlockTech, unlockAnyOf, squadron, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
 is unused since the freeform designer), `modelType` = the existing UnitType drawn for it), ship mass numbers
@@ -3028,8 +3030,7 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   **Euclidean circle**: radius = range + half the footprint box, from the box's centre; a cell is inside when its
   centre is (longitude wraps). Ranges: seat and City Center `HardRange` (6 + Power Transmission I–IV + 3 with an
   Administration, clamped to `capitalRangeCap` 10); founded Town `townRange` 3; substations Logistics Hub
-  `extenderRange` 3, grown City 2, grown Town 2 (was build 1 / power 2). Buildable = union of circles (+ `softBand`,
-  0 by default, output `softOutputMult` there only while a soft band exists). The SAME circles are lit by the grid
+  `extenderRange` 3, grown City 2, grown Town 2 (was build 1 / power 2). City limits = union of circles. The SAME circles are lit by the grid
   (PowerGrid). Circles are cached per world against `Signature` (anchor buildings, ranges, map width; `Invalidate`
   via `PowerGrid.Invalidate`), each building's fit (`FitOf`: nearest-tile excess and distance/radius) against the same.
   **Transmission loss** (why the limit exists): extra draw = `transmissionLossMax` (0.5) × smoothstep from
@@ -3038,9 +3039,21 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   pay the full edge loss. `TransmissionLoss(b, p)`, `TransmissionLossAt(b, cells)`; placement hover line via
   `PlanetViewWindow.RangeNote` ("Transmission loss +18% power upkeep here"). Techs SO_CIVIC1..4 are now named
   **Power Transmission I–IV** (ids unchanged; `TechEffects.CivicTechs`, `FactionResearch.CivicPlanning` for rivals).
-  Gate in `SurfaceBuildManager.CellBuildable` (rival AI too, via FindSpot/ForcePlace). Exempt: seat, settlements,
-  City Center/Town founders, roads, power nodes. Old saves: buildings now outside a circle stay and keep their
-  output; nothing new may be built there.
+  **Outside the limits (2026-12-14, reverses the 12-09 refusal + soft band):** the PLAYER may build there; output
+  falls with d = whole tiles past the nearest circle (`TilesBeyond` = ceil `Excess`; a building is judged at its
+  nearest tile, `FitOf`): `OutsideMult(d)` = max(0, 1 − 0.20·d − 0.05·d·(d−1)) → 80/50/10/0% at d 1/2/3/4, and 0
+  from `outsideZeroTiles` regardless (`ZeroOutputTiles`). `OutputMult(b, p)` applies it (SurfaceOutput.Run/Energy);
+  `OutputMultAt`/`NonFunctionalAt`/`OutsideNote` answer for cells. `RangeZone` = Unrestricted/Inside/Outside/
+  NonFunctional. `CellAllowed` is gone — `CellBuildable` no longer refuses on the limits. The GAME stays inside:
+  `FindSpot` (rivals, founding facilities; bounding box from `LimitsBounds` kept) and `FindDrawnSite.Usable`
+  (founding plants) ask `InsideLimits` per cell. Power: past the limits is outside every seat/node circle, so no
+  ground is lit there; PowerGrid is unchanged (contact hops can still feed it; a linked Power Node's circle brings
+  it inside). UI: `PlanetViewWindow.RangeNote` (amber with the %, red "NON-FUNCTIONAL" at 0%), the building card
+  line (`BuildingGridPopup`), the Inspector's Cities card (80/50/10% readout). A 0% placement needs a confirm:
+  fixed classes go through `AskPlace` (`NonFunctionalFixed`), drawn shapes are not built on release and show
+  "Build anyway" (`DrawnShapeNonFunctional`, `placeAnywayBtn`), the one-tile brush asks on the press and skips such
+  tiles mid-drag, the area fill skips them. Exempt: seat, settlements, City Center/Town founders, roads, power
+  nodes. Old saves: buildings outside a circle stay and pay the same curve.
 - **CityLogistics** — cities (seat + settlements), districts (nearest city), per-city storage (a Planet Capitol's base is
   5k, district storage on top), road networks (union-find over Road cells), no road storage sharing (a world
   pools its cities; the share % is for trade partners, `ReachableShare`), specialisation bonus, road build speed (`Industry.SpeedMult`).

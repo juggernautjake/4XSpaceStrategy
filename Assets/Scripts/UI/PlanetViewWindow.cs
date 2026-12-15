@@ -6713,21 +6713,25 @@ public partial class PlanetViewWindow : MonoBehaviour
     //
     // Up whenever the Build tab is (placing, painting or demolishing), on a world with a seat, outside
     // Dev Mode (which ignores the limits). TWO layers, both rebuilt only when the limits change:
-    //   * the WASH ("RangeOverlay"): one point-filtered texel per tile, light grey on every tile where an
-    //     ordinary building may go (CapitalRange.ZoneAt != Outside — the build gate's own test, see
-    //     CapitalRange.CellAllowed), fainter over the soft band;
+    //   * the WASH ("RangeOverlay"): one point-filtered texel per tile, light grey on every tile inside
+    //     the limits (CapitalRange.ZoneAt == Inside). 2026-12-14: building past the limits is allowed at a
+    //     falling output (CapitalRange.OutsideMult), so the band past them is SHADED BY ITS PENALTY —
+    //     amber where a building would still make 80%, deepening to red as it nears 0%, and clear from
+    //     where it would be non-functional (CapitalRange.ZeroOutputTiles) outward. (Was: the soft band, faint grey.)
     //   * the EDGE ("RangeEdge", a RangeOutlineGraphic): a stair-step line along the tile edges wherever
-    //     an in-range tile meets an out-of-range one or the top/bottom of the map, drawn inside the
+    //     an in-range tile (inside the limits — the penalty band is outside it) meets an out-of-range one or the top/bottom of the map, drawn inside the
     //     in-range tile, LinePx canvas pixels thick at every zoom. East-west neighbours wrap, so there is
     //     no line at the seam when both sides are in range. Its PULSE (TickRangeEdge: dark blue #1E3A8A
     //     breathing between 60% and 100% alpha, and a little brighter, every 1.6 s) is a CanvasRenderer
     //     tint — no mesh rebuild — and the wrap mirror shares the runs and copies the tint.
     //
     // Rebuilt only when what it is a function of changes — CapitalRange.LimitsSignature (the seats,
-    // substations and their ranges) and the soft band — checked twice a second.
+    // substations and their ranges) and the outside-penalty curve — checked twice a second.
     // ============================================================================================
     static readonly Color32 RangeInsideFill = new Color32(214, 216, 220, 60);
-    const byte RangeSoftAlpha = 26;
+    // The outside-the-limits penalty band (2026-12-14): amber at the first tile, red near 0% output.
+    static readonly Color32 RangePenaltyMild = new Color32(255, 194, 82, 46);
+    static readonly Color32 RangePenaltySevere = new Color32(255, 80, 64, 72);
     static readonly Color RangeEdgeDim = new Color(0.118f, 0.227f, 0.541f, 1f);      // #1E3A8A
     static readonly Color RangeEdgeBright = new Color(0.20f, 0.36f, 0.78f, 1f);
     const float RangeEdgePulsePeriod = 1.6f;
@@ -6802,7 +6806,11 @@ public partial class PlanetViewWindow : MonoBehaviour
         // Everything the circles are a function of (the seats, substations, their ranges, the map width).
         // Any other building going up leaves it alone, so it does not force a whole-map repaint.
         k = KeyMix(k, CapitalRange.LimitsSignature(body));
-        k = KeyMix(k, DesignBalance.Current.softBand);
+        // The penalty curve shades the band past the limits (2026-12-14; was the soft band's width).
+        var bal = DesignBalance.Current;
+        k = KeyMix(k, Mathf.RoundToInt(bal.outsideFirstTilePenalty * 10000f));
+        k = KeyMix(k, Mathf.RoundToInt(bal.outsidePenaltyGrowth * 10000f));
+        k = KeyMix(k, bal.outsideZeroTiles);
         return k;
     }
 
@@ -6815,17 +6823,23 @@ public partial class PlanetViewWindow : MonoBehaviour
         var inside = rangeIn;
         var washPx = rangeOut;
         var clear = new Color32(0, 0, 0, 0);
-        var fillSoft = new Color32(RangeInsideFill.r, RangeInsideFill.g, RangeInsideFill.b, RangeSoftAlpha);
 
-        // Per TILE, with the build gate's own test (CapitalRange.CellAllowed for an ordinary building is
-        // ZoneAt != Outside), so the wash and the outline are exactly where a building may go.
+        // Per TILE. The outline follows the limits themselves (ZoneAt == Inside); past them each tile is
+        // tinted by what an ordinary building would make there (2026-12-14): one CapitalRange.Excess per
+        // tile, the same distance ZoneAt reads, turned into the penalty with the same curve OutputMult uses.
+        float firstMult = CapitalRange.OutsideMult(1);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
                 int idx = y * w + x;
-                RangeZone zone = CapitalRange.ZoneAt(body, x, y);
-                inside[idx] = zone != RangeZone.Outside;
-                washPx[idx] = zone == RangeZone.Outside ? clear : zone == RangeZone.Soft ? fillSoft : RangeInsideFill;
+                float e = CapitalRange.Excess(body, x, y);
+                inside[idx] = e <= 0f;
+                if (e <= 0f) { washPx[idx] = RangeInsideFill; continue; }
+                float m = CapitalRange.OutsideMult(CapitalRange.TilesBeyond(e));
+                if (m <= 0f) { washPx[idx] = clear; continue; }
+                // 0 at the first tile's output (mild amber) .. 1 as output nears 0 (red).
+                float sev = firstMult > 0.0001f ? Mathf.Clamp01(1f - m / firstMult) : 1f;
+                washPx[idx] = Color32.Lerp(RangePenaltyMild, RangePenaltySevere, sev);
             }
 
         if (rangeTex == null || rangeTex.width != w || rangeTex.height != h)
@@ -7759,6 +7773,30 @@ public partial class PlanetViewWindow : MonoBehaviour
     bool SettlesWorld(SurfaceBuildingType t)
         => (t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body))
         || (t == SurfaceBuildingType.ColonyShipBase && ColonyLanding.AwaitingOn(body));
+
+    // ---- Confirming a non-functional placement (2026-12-14) ----
+    //
+    // Building outside the city limits is allowed now, at a falling output (CapitalRange.OutsideMult:
+    // 80% / 50% / 10% / 0% at 1 / 2 / 3 / 4 tiles past them). Outline §4: "Building allowed most places with
+    // confirmation + warnings for efficiency loss or no power." Every placement outside carries the warning
+    // (RangeNote); one that would make NOTHING (0%) also needs a deliberate click, through the confirm step
+    // each placement path already has: the fixed classes' AskPlace panel, the painted one-tile brush
+    // (it asks on the press, skips such tiles mid-drag), the area fill (skips them), and a drawn shape's
+    // "Build anyway" button (release no longer builds it).
+
+    /// Would this fixed-footprint placement be non-functional (0% output past the limits)?
+    bool NonFunctionalFixed(SurfaceBuildingType t, int x, int y, int rot)
+        => body != null && CapitalRange.NonFunctionalAt(body, SurfaceBuildingDatabase.Get(t), SurfaceBuildingDatabase.Footprint(t, x, y, rot));
+
+    /// Would the painted shape be non-functional? An extension is judged with the building it joins (a
+    /// standing building is measured at its NEAREST tile, so joining one that works still works).
+    bool DrawnShapeNonFunctional()
+    {
+        if (body == null || !BuildPlacement.IsFor(body) || BuildPlacement.Tiles == 0) return false;
+        if (!CapitalRange.NonFunctionalAt(body, BuildPlacement.Info, BuildPlacement.Cells)) return false;
+        var join = BuildPlacement.Expanding;
+        return join == null || CapitalRange.OutputMult(body, join) <= 0f;
+    }
 
     void AskPlace(int x, int y)
     {
@@ -8917,6 +8955,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     // ============================================================================================
     RectTransform placePanel;
     TMP_Text placeText;
+    UnityEngine.UI.Button placeAnywayBtn;   // "Build anyway": a drawn shape at 0% output (2026-12-14)
 
     // ---- The validity check, throttled ----
     //
@@ -8997,7 +9036,13 @@ public partial class PlanetViewWindow : MonoBehaviour
         // The refusal leads with "Can't build:" so it reads as the reason Confirm is greyed, not as one
         // more figure in the list above it.
         if (!ok) sb.Append($"\n<size=10><color=#{ColorUtility.ToHtmlStringRGB(UITheme.Bad)}><b>Can't build:</b> {why}</color></size>");
-        else
+        // Non-functional out here (2026-12-14): say that releasing will not build it, and show the button.
+        bool dead = ok && DrawnShapeNonFunctional();
+        if (placeAnywayBtn != null && placeAnywayBtn.gameObject.activeSelf != dead) placeAnywayBtn.gameObject.SetActive(dead);
+        if (dead)
+            sb.Append($"\n<size=10><color=#{ColorUtility.ToHtmlStringRGB(UITheme.Bad)}><b>0% output here.</b> " +
+                      "Releasing won't build it — press Build anyway to confirm.</color></size>");
+        if (ok)
         {
             // Not a refusal — an off-grid consumer is legal, just poor — so amber, and only once the
             // shape is otherwise buildable.
@@ -9082,6 +9127,10 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         // No Confirm (2026-12-09): releasing the stroke builds. The panel is the live preview while a stroke
         // is drawn, and what stays up under a shape still short of its minimum; Cancel drops it.
+        // The one exception (2026-12-14): a shape that would be non-functional outside the city limits is
+        // NOT built on release; "Build anyway" (shown only then, RefreshPlacePanel) is its confirmation.
+        placeAnywayBtn = UIFactory.Button(row.transform, "Build anyway", DoConfirmPlacement, 20);
+        placeAnywayBtn.gameObject.SetActive(false);
         UIFactory.Button(row.transform, "Cancel", DoCancelPlacement, 20);
 
         placePanel.SetAsLastSibling();   // above the pane's corner controls, also a child of the viewport
@@ -9510,21 +9559,19 @@ public partial class PlanetViewWindow : MonoBehaviour
         return $"<color=#{UnderwaterHex}>{where} \u00b7 {note}</color>";
     }
 
-    /// The placement hover's city-limits words: "Just outside the city limits: output 80%" when any of
-    /// these cells is in the soft band (2026-12-08), and — for anything that draws power — the
+    /// The placement hover's city-limits words: past the limits (2026-12-14, CapitalRange.OutsideNote)
+    /// "Outside the city limits and the power grid (2 tiles out): output 50% ..." in amber, or in red with
+    /// "NON-FUNCTIONAL" at 0% (which also makes the placement ask for a confirmation — see
+    /// ConfirmNonFunctional); was the soft band's note (2026-12-08). And — for anything that draws power — the
     /// transmission loss it would pay here, "Transmission loss +18% power upkeep here" (2026-12-09): the
     /// same multiplier PowerGrid.DrawOf charges once it stands (CapitalRange.TransmissionLossAt).
     string RangeNote(IEnumerable<Vector2Int> cells, SurfaceBuildingInfo info)
     {
         if (body == null || cells == null || info == null) return null;
         string softNote = null;
-        if (!CapitalRange.Exempt(info.type))
-            foreach (var c in cells)
-                if (CapitalRange.ZoneAt(body, c.x, c.y) == RangeZone.Soft)
-                {
-                    softNote = $"<color=#{ColorUtility.ToHtmlStringRGB(UITheme.Warn)}>{CapitalRange.ZoneNote(body, info, c.x, c.y)}</color>";
-                    break;
-                }
+        string outside = CapitalRange.OutsideNote(body, info, cells, out bool dead);
+        if (outside != null)
+            softNote = $"<color=#{ColorUtility.ToHtmlStringRGB(dead ? UITheme.Bad : UITheme.Warn)}>{outside}</color>";
         string lossNote = null;
         if (info.powerDraw > 0f)
         {
@@ -9904,6 +9951,14 @@ public partial class PlanetViewWindow : MonoBehaviour
             SimpleAudio.Instance?.PlayTick();
             return;
         }
+        // 0% OUTPUT THIS FAR OUT (2026-12-14): legal, but the release does not build it. The shape stays on
+        // the map (like one short of its minimum) and the panel under it offers "Build anyway".
+        if (DrawnShapeNonFunctional())
+        {
+            BuildPlacement.Flash(at, "0% output this far outside the city limits — press Build anyway to build it");
+            SimpleAudio.Instance?.PlayTick();
+            return;
+        }
         DoConfirmPlacement();
     }
 
@@ -9942,6 +9997,19 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null)
         {
             if (press) { BuildPlacement.Flash(c, "something is already here"); SimpleAudio.Instance?.PlayTick(); }
+            return;
+        }
+        // 0% output this far outside the city limits (2026-12-14): never painted on by a drag. The press
+        // asks (the fixed confirm panel, AskPlace); a tile crossed mid-drag is skipped, said once a stroke.
+        if (CapitalRange.NonFunctionalAt(body, info, new[] { c }))
+        {
+            if (press) AskPlace(c.x, c.y);
+            else if (!fixedStrokeFlashed)
+            {
+                fixedStrokeFlashed = true;
+                BuildPlacement.Flash(c, "skipped: 0% output this far outside the city limits — click the tile on its own to build it anyway");
+                SimpleAudio.Instance?.PlayTick();
+            }
             return;
         }
         var job = SurfaceBuildQueue.EnqueueFixed(body, info.type, c.x, c.y, 0, out string why);
@@ -10595,8 +10663,11 @@ public partial class PlanetViewWindow : MonoBehaviour
             }
             // NO CONFIRM (2026-12-09): the click places it — queued and paid exactly as Build used to.
             // Only the two placements that SETTLE a world (the founding capitol and the colony landing
-            // hull) still ask, because they are free, one-off and cannot be taken back.
-            if (SettlesWorld(selected.Value)) AskPlace(x, y);
+            // hull) still ask, because they are free, one-off and cannot be taken back — and, since
+            // 2026-12-14, a building that would be NON-FUNCTIONAL this far outside the city limits (0%
+            // output, CapitalRange.OutsideMult): allowed, but paid for, so it asks first. The confirm
+            // panel carries the red RangeNote saying why.
+            if (SettlesWorld(selected.Value) || NonFunctionalFixed(selected.Value, x, y, rotation)) AskPlace(x, y);
             else
             {
                 pendingCell = new Vector2Int(x, y);
