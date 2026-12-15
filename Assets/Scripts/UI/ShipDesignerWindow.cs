@@ -601,7 +601,10 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
 
     void RecomputeAxis(int bits)
     {
-        bool any = working != null && working.Bounds(out int ax0, out int ay0, out int ax1, out int ay1);
+        // Declared first (2026-12-14, first Unity compile: CS0165): `out int` inside `a && b(out ...)` is not
+        // definitely assigned when `a` is false, even though the next line covers that case.
+        int ax0 = 0, ay0 = 0, ax1 = ShipDesign.CanvasW - 2, ay1 = ShipDesign.CanvasH - 2;
+        bool any = working != null && working.Bounds(out ax0, out ay0, out ax1, out ay1);
         if (!any) { ax0 = 0; ax1 = ShipDesign.CanvasW - 2; ay0 = 0; ay1 = ShipDesign.CanvasH - 2; }
         int az0 = 0, az1 = 0;
         if (any) working.LayerBounds(out az0, out az1);
