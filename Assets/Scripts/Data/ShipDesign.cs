@@ -65,8 +65,16 @@ public class ShipDesignPart
     /// Ship Design v3 §2 cell shape (ShipDesign.ShapeSquare … ShapeMax): 0 = full square — every tile before
     /// v3 (JsonUtility fills a missing byte with 0). Carried in the layout's "|C" section (ShipDesignV3.cs).
     public byte shape;
+    // 2026-12-14 (3D lattice designer, dev-requests/planning/2026-12-14-designer-3d-plan.md §2): the LAYER
+    // (+ = dorsal / up), ShipDesign.LayerMin..LayerMax. 0 for every design made before the lattice
+    // (JsonUtility fills a missing int with 0), so every old 2D design IS layer 0 — no conversion step.
+    public int z;
+    /// Orientation of a DIRECTIONAL piece (ShipDesign.IsDirectional: drives, shaped armour / frame) in 90°
+    /// steps: bits 0-1 yaw (quarter turns clockwise seen from above, 0 = toward the bow), bits 2-3 pitch
+    /// (quarter turns nose-up). No roll. Always 0 on a cube (Normalize clears it). Written "^r" in the layout.
+    public byte rot;
 
-    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, id = id, group = group, primary = primary, facing = facing, shape = shape };
+    public ShipDesignPart Copy() => new ShipDesignPart { x = x, y = y, z = z, id = id, group = group, primary = primary, facing = facing, shape = shape, rot = rot };
 }
 
 /// Partial: the v3 layout sections, mounts, attachments, skin and hashes live in ShipDesignV3.cs.
@@ -97,12 +105,30 @@ public partial class ShipDesign
     public static bool InCanvas(int x, int y) => x >= 0 && y >= 0 && x < CanvasW && y < CanvasH;
     public bool InGrid(int x, int y) => InCanvas(x, y);
 
+    // ---- The 3D lattice (2026-12-14, dev-requests/planning/2026-12-14-designer-3d-plan.md) ----
+    // The canvas is now one LAYER of a CanvasW × CanvasH × LayerCount lattice; z = layer, + = dorsal (up).
+    // Every design made before sits on layer 0, so it has room above and below without moving.
+    //
+    // THE RULES IN 3D, built so a ONE-LAYER design behaves exactly as before:
+    //   - open space is flooded PER LAYER from that layer's canvas border (each layer is a deck plan);
+    //   - a tile is EXTERIOR if a side face in its own layer meets open space (the 2D rule), OR — only once the
+    //     design spans two or more layers (IsLayered) — its top / bottom face meets an empty cell that is open
+    //     space in ITS layer (or the lattice's edge). A flat design keeps the old "implied deck plating".
+    //   - pieces and systems join face to face (6 neighbours); a spinal needs nothing ahead in its row AND layer;
+    //   - facings and arcs stay horizontal (bearing from the bow).
+    public const int LayerMin = -6, LayerMax = 6, LayerCount = LayerMax - LayerMin + 1;
+    public static bool InLayers(int z) => z >= LayerMin && z <= LayerMax;
+    public static bool InLattice(int x, int y, int z) => InCanvas(x, y) && InLayers(z);
+    public bool InGrid(int x, int y, int z) => InLattice(x, y, z);
+
+    /// A unique int per lattice cell; layer 0 gives the old 2D key (x * 1000 + y), so 2D callers still match.
+    public static int CellKey(int x, int y, int z) => x * 1000 + y + z * 1000000;
+
     /// Armour (and the hull frame) is the ship's skin: no interior space, but mass.
     public static bool IsArmour(ComponentDef c) => c != null && c.kind == ComponentKind.Armor;
 
     // Open space, cached against the shape (ShapeSig): parts is a public list edited in place, so the
     // cache is checked by content, not by a dirty flag someone could forget to set.
-    bool[] outsideMask;
     long outsideSig = long.MinValue;
 
     long ShapeSig()
@@ -110,69 +136,127 @@ public partial class ShipDesign
         unchecked
         {
             long a = parts.Count * 1000003L, b = 0, s = 0;
-            foreach (var p in parts) { long k = Key(p.x, p.y) + 7; s += k; b ^= k * 2654435761L; a += k * k; }
+            foreach (var p in parts) { long k = Key(p.x, p.y, p.z) + 7; s += k; b ^= k * 2654435761L; a += k * k; }
             return a * 31 + b * 17 + s;
         }
     }
 
-    /// Is this cell open SPACE — empty, and joined to the canvas border through empty cells? A pocket
-    /// enclosed by the hull is empty but not space. Off the canvas is space.
-    public bool Outside(int x, int y)
+    /// Is this cell open SPACE — empty, and joined to its LAYER's canvas border through empty cells of that
+    /// layer? A pocket enclosed by the hull is empty but not space. Off the lattice is space.
+    public bool Outside(int x, int y) => Outside(x, y, 0);
+
+    public bool Outside(int x, int y, int z)
     {
-        if (!InCanvas(x, y)) return true;
-        return OutsideMap()[y * CanvasW + x];
+        if (!InLattice(x, y, z)) return true;
+        return OutsideMap(z)[y * CanvasW + x];
     }
 
-    /// The whole open-space mask (index y * CanvasW + x), rebuilt only when the shape changed. For callers
-    /// that test many cells at once: one shape check instead of one per cell. Read it, don't write it.
-    public bool[] OutsideMap()
+    /// Layer 0's open-space mask (every design before the lattice). See OutsideMap(z).
+    public bool[] OutsideMap() => OutsideMap(0);
+
+    /// One layer's open-space mask (index y * CanvasW + x), rebuilt only when the shape changed. For callers
+    /// that test many cells at once: one shape check instead of one per cell. Read it, don't write it. A layer
+    /// with no tiles is all open (one shared array). Off the lattice: the shared all-open array.
+    public bool[] OutsideMap(int z)
+    {
+        RefreshShapeCache();
+        if (!InLayers(z)) return AllOpen;
+        return outsideLayers[z - LayerMin] ?? AllOpen;
+    }
+
+    static bool[] allOpen;
+    static bool[] AllOpen
+    {
+        get
+        {
+            if (allOpen == null) { allOpen = new bool[CanvasW * CanvasH]; for (int i = 0; i < allOpen.Length; i++) allOpen[i] = true; }
+            return allOpen;
+        }
+    }
+
+    bool[][] outsideLayers;
+    bool layeredCache;
+
+    /// Does the design use two or more layers? Only then do top / bottom faces count as exterior.
+    public bool IsLayered { get { RefreshShapeCache(); return layeredCache; } }
+
+    void RefreshShapeCache()
     {
         long sig = ShapeSig();
-        if (outsideMask == null || sig != outsideSig)
+        if (outsideLayers != null && sig == outsideSig) return;
+        outsideSig = sig;
+        if (outsideLayers == null) outsideLayers = new bool[LayerCount][];
+        int firstZ = int.MinValue; layeredCache = false;
+        var used = new bool[LayerCount];
+        foreach (var p in parts)
         {
-            outsideSig = sig;
-            if (outsideMask == null) outsideMask = new bool[CanvasW * CanvasH];
-            System.Array.Clear(outsideMask, 0, outsideMask.Length);
-            var filled = new bool[CanvasW * CanvasH];
-            foreach (var p in parts) if (InCanvas(p.x, p.y)) filled[p.y * CanvasW + p.x] = true;
-            var open = new Queue<int>();
-            void Seed(int sx, int sy)
-            {
-                int k = sy * CanvasW + sx;
-                if (!filled[k] && !outsideMask[k]) { outsideMask[k] = true; open.Enqueue(k); }
-            }
-            for (int bx = 0; bx < CanvasW; bx++) { Seed(bx, 0); Seed(bx, CanvasH - 1); }
-            for (int by = 0; by < CanvasH; by++) { Seed(0, by); Seed(CanvasW - 1, by); }
-            while (open.Count > 0)
-            {
-                int cur = open.Dequeue();
-                int ix = cur % CanvasW, iy = cur / CanvasW;
-                if (ix > 0) Seed(ix - 1, iy);
-                if (ix < CanvasW - 1) Seed(ix + 1, iy);
-                if (iy > 0) Seed(ix, iy - 1);
-                if (iy < CanvasH - 1) Seed(ix, iy + 1);
-            }
+            if (!InLayers(p.z)) continue;
+            used[p.z - LayerMin] = true;
+            if (firstZ == int.MinValue) firstZ = p.z; else if (p.z != firstZ) layeredCache = true;
         }
-        return outsideMask;
+        for (int li = 0; li < LayerCount; li++)
+        {
+            if (!used[li]) { outsideLayers[li] = null; continue; }
+            var mask = outsideLayers[li];
+            if (mask == null) { mask = new bool[CanvasW * CanvasH]; outsideLayers[li] = mask; }
+            FloodLayer(li + LayerMin, mask);
+        }
+    }
+
+    /// The old 2D flood, on one layer: every empty cell joined to the canvas border through empty cells.
+    void FloodLayer(int z, bool[] mask)
+    {
+        System.Array.Clear(mask, 0, mask.Length);
+        var filled = new bool[CanvasW * CanvasH];
+        foreach (var p in parts) if (p.z == z && InCanvas(p.x, p.y)) filled[p.y * CanvasW + p.x] = true;
+        var open = new Queue<int>();
+        void Seed(int sx, int sy)
+        {
+            int k = sy * CanvasW + sx;
+            if (!filled[k] && !mask[k]) { mask[k] = true; open.Enqueue(k); }
+        }
+        for (int bx = 0; bx < CanvasW; bx++) { Seed(bx, 0); Seed(bx, CanvasH - 1); }
+        for (int by = 0; by < CanvasH; by++) { Seed(0, by); Seed(CanvasW - 1, by); }
+        while (open.Count > 0)
+        {
+            int cur = open.Dequeue();
+            int ix = cur % CanvasW, iy = cur / CanvasW;
+            if (ix > 0) Seed(ix - 1, iy);
+            if (ix < CanvasW - 1) Seed(ix + 1, iy);
+            if (iy > 0) Seed(ix, iy - 1);
+            if (iy < CanvasH - 1) Seed(ix, iy + 1);
+        }
     }
 
     /// Does this tile touch open space on a side? Armour and frame are hull, not space: a gun with
     /// plating over every face does not.
-    public bool Exterior(int x, int y)
+    public bool Exterior(int x, int y) => Exterior(x, y, 0);
+
+    /// The 3D rule (see the lattice notes above): a side face in its own layer on open space; on a LAYERED
+    /// design also a top / bottom face on an empty cell that is open space in its layer (or off the lattice).
+    public bool Exterior(int x, int y, int z)
     {
-        if (!InCanvas(x, y)) return false;
-        var m = OutsideMap();   // one shape check for all four sides
-        return x + 1 >= CanvasW || m[y * CanvasW + x + 1]
+        if (!InLattice(x, y, z)) return false;
+        var m = OutsideMap(z);   // one shape check for all four sides
+        if (x + 1 >= CanvasW || m[y * CanvasW + x + 1]
             || x - 1 < 0 || m[y * CanvasW + x - 1]
             || y + 1 >= CanvasH || m[(y + 1) * CanvasW + x]
-            || y - 1 < 0 || m[(y - 1) * CanvasW + x];
+            || y - 1 < 0 || m[(y - 1) * CanvasW + x]) return true;
+        if (!IsLayered) return false;
+        return VerticalOpen(x, y, z + 1) || VerticalOpen(x, y, z - 1);
     }
 
-    /// The spinal-mount test: nothing of the ship ahead (+x) of this cell in its row.
-    public bool OnBow(int x, int y)
+    /// The cell above / below a tile: open if off the lattice, or empty and open space in its own layer.
+    bool VerticalOpen(int x, int y, int z) => !InLayers(z) || OutsideMap(z)[y * CanvasW + x];
+
+    /// The spinal-mount test: nothing of the ship ahead (+x) of this cell in its row (and, since the lattice,
+    /// its layer).
+    public bool OnBow(int x, int y) => OnBow(x, y, 0);
+
+    public bool OnBow(int x, int y, int z)
     {
-        if (!InCanvas(x, y)) return false;
-        foreach (var p in parts) if (p.y == y && p.x > x) return false;
+        if (!InLattice(x, y, z)) return false;
+        foreach (var p in parts) if (p.y == y && p.z == z && p.x > x) return false;
         return true;
     }
 
@@ -189,30 +273,40 @@ public partial class ShipDesign
         return true;
     }
 
-    /// How many separate pieces the hull is in (tiles join edge to edge; corners don't). `largest` =
-    /// the cells (Key) of the biggest piece. 0 for an empty design.
+    /// The layers in use (false, and both 0, for an empty design).
+    public bool LayerBounds(out int z0, out int z1)
+    {
+        if (parts.Count == 0) { z0 = z1 = 0; return false; }
+        z0 = int.MaxValue; z1 = int.MinValue;
+        foreach (var p in parts) { if (p.z < z0) z0 = p.z; if (p.z > z1) z1 = p.z; }
+        return true;
+    }
+
+    /// How many separate pieces the hull is in (tiles join face to face — edge to edge on a layer, or
+    /// straight above / below; corners don't). `largest` = the cells (CellKey) of the biggest piece. 0 for
+    /// an empty design.
     public int Pieces(out HashSet<int> largest)
     {
         largest = new HashSet<int>();
         var occupied = new HashSet<int>();
-        foreach (var p in parts) occupied.Add(Key(p.x, p.y));
+        foreach (var p in parts) occupied.Add(Key(p.x, p.y, p.z));
         var seen = new HashSet<int>();
         int n = 0;
         foreach (var p in parts)
         {
-            int k0 = Key(p.x, p.y);
+            int k0 = Key(p.x, p.y, p.z);
             if (!seen.Add(k0)) continue;
             n++;
             var piece = new HashSet<int> { k0 };
-            var q = new Queue<Vector2Int>();
-            q.Enqueue(new Vector2Int(p.x, p.y));
+            var q = new Queue<Vector3Int>();
+            q.Enqueue(new Vector3Int(p.x, p.y, p.z));
             while (q.Count > 0)
             {
                 var at = q.Dequeue();
-                foreach (var dir in Dirs)
+                foreach (var dir in Dirs6)
                 {
-                    int nx = at.x + dir.x, ny = at.y + dir.y, k = Key(nx, ny);
-                    if (occupied.Contains(k) && seen.Add(k)) { piece.Add(k); q.Enqueue(new Vector2Int(nx, ny)); }
+                    int nx = at.x + dir.x, ny = at.y + dir.y, nz = at.z + dir.z, k = Key(nx, ny, nz);
+                    if (occupied.Contains(k) && seen.Add(k)) { piece.Add(k); q.Enqueue(new Vector3Int(nx, ny, nz)); }
                 }
             }
             if (piece.Count > largest.Count) largest = piece;
@@ -251,9 +345,13 @@ public partial class ShipDesign
     /// (space on two adjacent sides = diagonal). Space on two OPPOSITE sides cancels: then the first open
     /// side of ahead / starboard / port / astern. An enclosed tile (a primary that should not be there)
     /// faces ahead. On an old design's filled rectangle this is exactly the old edge rule.
-    public int AutoFacing(int x, int y)
+    public int AutoFacing(int x, int y) => AutoFacing(x, y, 0);
+
+    /// The lattice form: the four SIDE faces in the tile's own layer (arcs are horizontal). A tile exposed only
+    /// above / below faces ahead (the enclosed fallback).
+    public int AutoFacing(int x, int y, int z)
     {
-        bool r = Outside(x + 1, y), l = Outside(x - 1, y), dn = Outside(x, y + 1), up = Outside(x, y - 1);
+        bool r = Outside(x + 1, y, z), l = Outside(x - 1, y, z), dn = Outside(x, y + 1, z), up = Outside(x, y - 1, z);
         int dx = (r ? 1 : 0) - (l ? 1 : 0);
         int dy = (dn ? 1 : 0) - (up ? 1 : 0);
         if (dx == 0 && dy == 0) return r ? 0 : dn ? 90 : up ? 270 : l ? 180 : 0;
@@ -269,14 +367,16 @@ public partial class ShipDesign
         var c = ShipComponents.Get(prim.id);
         if (c != null && c.spinal) return 0;    // a spinal gun IS the keel
         if (prim.facing >= 1 && prim.facing <= 8) return (prim.facing - 1) * 45;
-        return AutoFacing(prim.x, prim.y);
+        return AutoFacing(prim.x, prim.y, prim.z);
     }
 
     /// Turn the weapon / point-defence system at (x, y) by `steps` × 45° (+ = clockwise). False if there
     /// is nothing there that turns (no arc, or a spinal mount).
-    public bool RotateFacing(int x, int y, int steps)
+    public bool RotateFacing(int x, int y, int steps) => RotateFacing(x, y, 0, steps);
+
+    public bool RotateFacing(int x, int y, int z, int steps)
     {
-        var sys = SystemAt(x, y);
+        var sys = SystemAt(x, y, z);
         if (sys.Count == 0) return false;
         var c = ShipComponents.Get(sys[0].id);
         if (!HasArc(c) || c.spinal || steps == 0) return false;
@@ -286,7 +386,7 @@ public partial class ShipDesign
         foreach (var m in sys) m.facing = 0;
         // Turned back to where auto would point it: store AUTO (0), not an explicit facing, so the layout
         // text is what it was and built ships are not flagged outdated for a change that changes nothing.
-        prim.facing = step * 45 == AutoFacing(prim.x, prim.y) ? 0 : step + 1;
+        prim.facing = step * 45 == AutoFacing(prim.x, prim.y, prim.z) ? 0 : step + 1;
         return true;
     }
 
@@ -312,11 +412,13 @@ public partial class ShipDesign
         => width >= 359.9f || Mathf.Abs(Mathf.DeltaAngle(bearing, facing)) <= width * 0.5f + 0.01f;
 
     /// May a system of `c` have its primary tile here?
-    public bool PrimaryOk(ComponentDef c, int x, int y)
+    public bool PrimaryOk(ComponentDef c, int x, int y) => PrimaryOk(c, x, y, 0);
+
+    public bool PrimaryOk(ComponentDef c, int x, int y, int z)
     {
         if (c == null) return true;
-        if (c.spinal) return OnBow(x, y);
-        return !NeedsExterior(c) || Exterior(x, y);
+        if (c.spinal) return OnBow(x, y, z);
+        return !NeedsExterior(c) || Exterior(x, y, z);
     }
 
     /// What a component's primary tile IS, for messages and the tile readout.
@@ -389,16 +491,68 @@ public partial class ShipDesign
     public static string MigrateHull(string hull, string role)
         => hull == "Fighter" && role == "Strike" ? "Bomber" : hull;
 
-    public ShipDesignPart At(int x, int y)
+    /// The tile on layer 0 (every design before the lattice; the standard generators build there).
+    public ShipDesignPart At(int x, int y) => At(x, y, 0);
+
+    public ShipDesignPart At(int x, int y, int z)
     {
-        foreach (var p in parts) if (p.x == x && p.y == y) return p;
+        foreach (var p in parts) if (p.x == x && p.y == y && p.z == z) return p;
         return null;
+    }
+
+    // ---- lattice helpers (2026-12-14) ----
+    /// May this piece carry a rotation (ShipDesignPart.rot)? Drives (main and manoeuvring thrusters) and shaped
+    /// (wedge / corner) armour or frame. Every cube is unrotated.
+    public static bool IsDirectional(ComponentDef c, ShipDesignPart p)
+    {
+        if (c == null) return false;
+        if (c.kind == ComponentKind.Thruster) return true;
+        return IsArmour(c) && p != null && p.shape != 0;
+    }
+
+    /// Plain helpers for the 16 rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3).
+    public static int RotYaw(int rot) => rot & 3;
+    public static int RotPitch(int rot) => (rot >> 2) & 3;
+    public static byte MakeRot(int yaw, int pitch) => (byte)((((yaw % 4) + 4) % 4) | ((((pitch % 4) + 4) % 4) << 2));
+
+    /// A one-layer design as the 2D pipeline expects it (the model generator, thumbnails): the design itself
+    /// when it is flat; else a copy with, per (x, y) column, its TOPMOST tile moved to layer 0 (normalized).
+    /// Interim until the generator meshes real decks (plan §3).
+    public ShipDesign PlanView()
+    {
+        if (!LayerBounds(out int z0, out int z1) || (z0 == 0 && z1 == 0)) return this;
+        var top = new Dictionary<int, ShipDesignPart>();
+        foreach (var p in parts)
+        {
+            int k = Key(p.x, p.y, 0);
+            if (!top.TryGetValue(k, out var had) || p.z > had.z) top[k] = p;
+        }
+        var d = new ShipDesign { name = name, hull = hull, role = role, size = size, species = species, isDefault = isDefault };
+        foreach (var p in parts)
+        {
+            if (top[Key(p.x, p.y, 0)] != p) continue;
+            var c = p.Copy(); c.z = 0; c.rot = 0;
+            d.parts.Add(c);
+        }
+        CopyV3Into(d);
+        foreach (var m in d.mounts) m.z = 0;
+        d.Normalize();
+        return d;
+    }
+
+    /// One layer as a flat design on layer 0 (the Plan board's art). Systems keep their group numbers.
+    public ShipDesign LayerSlice(int z)
+    {
+        var d = new ShipDesign { name = name, hull = hull, role = role, size = size, species = species };
+        foreach (var p in parts)
+            if (p.z == z) { var c = p.Copy(); c.z = 0; d.parts.Add(c); }
+        return d;
     }
 
     public ShipDesign Clone()
     {
         var d = new ShipDesign { name = name, hull = hull, role = role, size = size, isDefault = false, species = species };
-        foreach (var p in parts) d.parts.Add(p.Copy());
+        foreach (var p in parts) d.parts.Add(p.Copy());   // z and rot ride along (Copy)
         CopyV3Into(d);   // mounts, attachments, skin (ShipDesignV3.cs)
         return d;
     }
@@ -421,9 +575,11 @@ public partial class ShipDesign
             var p = parts[i];
             if (i > 0) sb.Append(';');
             sb.Append(p.id).Append('@').Append(p.x).Append(',').Append(p.y);
+            if (p.z != 0) sb.Append(',').Append(p.z);   // 2026-12-14 lattice layer: absent on layer 0, so flat layouts are unchanged
             if (p.group > 0) sb.Append('#').Append(p.group);
             if (p.primary) sb.Append('*');
             if (p.primary && p.facing > 0) sb.Append('/').Append(p.facing);
+            if (p.rot != 0) sb.Append('^').Append(p.rot);   // 2026-12-14 directional piece's rotation, LAST on the entry
         }
         sb.Append('|').Append(FreeformMark);
         if (species >= 0) sb.Append("|S").Append(species);   // Dev Mode "Design as"; absent = owner's species
@@ -447,6 +603,14 @@ public partial class ShipDesign
             {
                 int at = item.IndexOf('@'); if (at <= 0) continue;
                 string rest = item.Substring(at + 1);
+                // 2026-12-14 lattice: "^r" (rotation) is always last, so it is read first.
+                int rot = 0;
+                int caret = rest.IndexOf('^');
+                if (caret >= 0)
+                {
+                    if (!int.TryParse(rest.Substring(caret + 1), out rot) || rot < 0 || rot > 15) rot = 0;
+                    rest = rest.Substring(0, caret);
+                }
                 int facing = 0;
                 int slash = rest.IndexOf('/');
                 if (slash >= 0)
@@ -463,9 +627,11 @@ public partial class ShipDesign
                     if (!int.TryParse(rest.Substring(hash + 1), out group)) group = 0;
                     rest = rest.Substring(0, hash);
                 }
-                var xy = rest.Split(',');
-                if (xy.Length == 2 && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
-                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, group = group, primary = primary, facing = facing });
+                var xy = rest.Split(',');   // "x,y" (layer 0) or "x,y,z" (2026-12-14 lattice)
+                int z = 0;
+                if ((xy.Length == 2 || (xy.Length == 3 && int.TryParse(xy[2], out z) && InLayers(z)))
+                    && int.TryParse(xy[0], out int x) && int.TryParse(xy[1], out int y))
+                    d.parts.Add(new ShipDesignPart { id = item.Substring(0, at), x = x, y = y, z = z, group = group, primary = primary, facing = facing, rot = (byte)rot });
             }
         // Ship Design v3 §11.1: every field after "F" is a TAGGED section (S species, V3, C shapes, M mounts,
         // X attachments), order-free; unknown tags are skipped (ShipDesignV3.cs ReadLayoutSection).
@@ -517,7 +683,7 @@ public partial class ShipDesign
     /// systems that may have split.
     public void Trim()
     {
-        parts.RemoveAll(p => !InGrid(p.x, p.y) || ShipComponents.Get(p.id) == null);
+        parts.RemoveAll(p => !InGrid(p.x, p.y, p.z) || ShipComponents.Get(p.id) == null);
         Normalize();
     }
 
@@ -528,14 +694,18 @@ public partial class ShipDesign
     // says so instead of clipping the ship). Facings are relative to the bow, so they need no change.
     // A skin map entry whose cell has no tile (stale paint) is dropped if it would fall off the canvas —
     // it describes nothing, and refusing on it would leave a design that can never be moved.
-    public bool Shift(int dx, int dy)
+    public bool Shift(int dx, int dy) => Shift(dx, dy, 0);
+
+    /// 2026-12-14 lattice: dz moves every tile and mount up / down a layer too. The skin's per-cell maps and the
+    /// attachments are plan-view (x, y), so a pure layer move leaves them where they are.
+    public bool Shift(int dx, int dy, int dz)
     {
-        if (dx == 0 && dy == 0) return true;
-        if (!CanShift(dx, dy)) return false;
-        foreach (var p in parts) if (p != null) { p.x += dx; p.y += dy; }
-        foreach (var m in mounts) if (m != null) { m.x += dx; m.y += dy; }
+        if (dx == 0 && dy == 0 && dz == 0) return true;
+        if (!CanShift(dx, dy, dz)) return false;
+        foreach (var p in parts) if (p != null) { p.x += dx; p.y += dy; p.z += dz; }
+        foreach (var m in mounts) if (m != null) { m.x += dx; m.y += dy; m.z += dz; }
         foreach (var a in attachments) if (a != null) { a.x += dx; a.y += dy; }
-        if (skin != null)
+        if (skin != null && (dx != 0 || dy != 0))
         {
             skin.finishMap = ShiftCellMap(skin.finishMap, dx, dy);
             skin.paintMap = ShiftCellMap(skin.paintMap, dx, dy);
@@ -544,10 +714,12 @@ public partial class ShipDesign
     }
 
     /// Would Shift(dx, dy) keep every tile, mount anchor and attachment root on the canvas? (No change made.)
-    public bool CanShift(int dx, int dy)
+    public bool CanShift(int dx, int dy) => CanShift(dx, dy, 0);
+
+    public bool CanShift(int dx, int dy, int dz)
     {
-        foreach (var p in parts) if (p != null && !InCanvas(p.x + dx, p.y + dy)) return false;
-        foreach (var m in mounts) if (m != null && !InCanvas(m.x + dx, m.y + dy)) return false;
+        foreach (var p in parts) if (p != null && !InLattice(p.x + dx, p.y + dy, p.z + dz)) return false;
+        foreach (var m in mounts) if (m != null && !InLattice(m.x + dx, m.y + dy, m.z + dz)) return false;
         foreach (var a in attachments) if (a != null && !InCanvas(a.x + dx, a.y + dy)) return false;
         return true;
     }
@@ -580,6 +752,7 @@ public partial class ShipDesign
 
     // ---- Systems ----
     static int Key(int x, int y) => x * 1000 + y;
+    static int Key(int x, int y, int z) => CellKey(x, y, z);
 
     /// The next unused system number.
     public int NextGroup()
@@ -628,9 +801,9 @@ public partial class ShipDesign
         if (sys == null || sys.Count == 0) return false;
         var c = ShipComponents.Get(sys[0].id);
         if (c == null) return false;
-        if (c.spinal) { foreach (var p in sys) if (OnBow(p.x, p.y)) return true; return false; }
+        if (c.spinal) { foreach (var p in sys) if (OnBow(p.x, p.y, p.z)) return true; return false; }
         if (!NeedsExterior(c)) return true;
-        foreach (var p in sys) if (Exterior(p.x, p.y)) return true;
+        foreach (var p in sys) if (Exterior(p.x, p.y, p.z)) return true;
         return false;
     }
 
@@ -649,9 +822,15 @@ public partial class ShipDesign
     {
         // Two tiles on one cell can only come from a hand-edited file: the later one wins.
         var cell = new Dictionary<int, ShipDesignPart>();
-        foreach (var p in parts) cell[Key(p.x, p.y)] = p;
-        if (cell.Count != parts.Count) parts.RemoveAll(p => cell[Key(p.x, p.y)] != p);
-        ShipDesignPart Get(int x, int y) => cell.TryGetValue(Key(x, y), out var hit) ? hit : null;
+        foreach (var p in parts) cell[Key(p.x, p.y, p.z)] = p;
+        if (cell.Count != parts.Count) parts.RemoveAll(p => cell[Key(p.x, p.y, p.z)] != p);
+        ShipDesignPart Get(int x, int y, int z) => cell.TryGetValue(Key(x, y, z), out var hit) ? hit : null;
+        // 2026-12-14 lattice: only a directional piece keeps a rotation (cubes are never rotated).
+        foreach (var p in parts)
+        {
+            if (p.rot > 15) p.rot = 0;
+            if (p.rot != 0 && !IsDirectional(ShipComponents.Get(p.id), p)) p.rot = 0;
+        }
 
         int next = NextGroup();
         // 2. ungrouped runs
@@ -664,9 +843,9 @@ public partial class ShipDesign
             while (q.Count > 0)
             {
                 var cur = q.Dequeue();
-                foreach (var d in Dirs)
+                foreach (var d in Dirs6)
                 {
-                    var n = Get(cur.x + d.x, cur.y + d.y);
+                    var n = Get(cur.x + d.x, cur.y + d.y, cur.z + d.z);
                     if (n != null && n.group <= 0 && n.id == p.id) { n.group = g; q.Enqueue(n); }
                 }
             }
@@ -682,9 +861,9 @@ public partial class ShipDesign
             while (q.Count > 0)
             {
                 var cur = q.Dequeue(); run.Add(cur);
-                foreach (var d in Dirs)
+                foreach (var d in Dirs6)
                 {
-                    var n = Get(cur.x + d.x, cur.y + d.y);
+                    var n = Get(cur.x + d.x, cur.y + d.y, cur.z + d.z);
                     if (n != null && n.group == p.group && n.id == p.id && seen.Add(n)) q.Enqueue(n);
                 }
             }
@@ -708,10 +887,10 @@ public partial class ShipDesign
             if (!m.primary) { m.facing = 0; continue; }   // a facing lives on the primary only
             if (cur == null) cur = m; else { m.primary = false; m.facing = 0; }
         }
-        if (cur != null && PrimaryOk(c, cur.x, cur.y)) return;
+        if (cur != null && PrimaryOk(c, cur.x, cur.y, cur.z)) return;
         var best = BestPrimary(sys, c);
         // Keep the player's primary when no tile would be any better; else move it.
-        if (cur != null && !PrimaryOk(c, best.x, best.y)) return;
+        if (cur != null && !PrimaryOk(c, best.x, best.y, best.z)) return;
         int keepFacing = 0;
         if (cur != null) { keepFacing = cur.facing; cur.primary = false; cur.facing = 0; }
         best.primary = true;
@@ -722,14 +901,14 @@ public partial class ShipDesign
     /// toward the bow as possible, drives toward the stern — else the tile nearest the system's middle.
     ShipDesignPart BestPrimary(List<ShipDesignPart> sys, ComponentDef c)
     {
-        float cx = 0f, cy = 0f;
-        foreach (var m in sys) { cx += m.x; cy += m.y; }
-        cx /= sys.Count; cy /= sys.Count;
+        float cx = 0f, cy = 0f, cz = 0f;
+        foreach (var m in sys) { cx += m.x; cy += m.y; cz += m.z; }
+        cx /= sys.Count; cy /= sys.Count; cz /= sys.Count;
         ShipDesignPart best = null; float bestScore = float.MaxValue;
         foreach (var m in sys)
         {
-            float score = Mathf.Abs(m.x - cx) + Mathf.Abs(m.y - cy);
-            if (!PrimaryOk(c, m.x, m.y)) score += 10000f;
+            float score = Mathf.Abs(m.x - cx) + Mathf.Abs(m.y - cy) + Mathf.Abs(m.z - cz);   // z term 0 on a flat design
+            if (!PrimaryOk(c, m.x, m.y, m.z)) score += 10000f;
             if (c != null && c.IsWeapon) score -= m.x * 10f;
             else if (c != null && c.kind == ComponentKind.Thruster) score += m.x * 10f;
             if (best == null || score < bestScore) { best = m; bestScore = score; }
@@ -808,7 +987,7 @@ public partial class ShipDesign
     }
 
     /// Interior tiles in use: every non-armour tile. Armour and the hull frame use none.
-    public int InteriorUsed => InteriorWith(null, -1, -1);
+    public int InteriorUsed => InteriorWith(null, -1, -1, 0);
 
     /// Armour-class tiles (plates and frame), for readouts.
     public int ArmourTiles
@@ -816,13 +995,15 @@ public partial class ShipDesign
         get { int n = 0; foreach (var p in parts) if (IsArmour(ShipComponents.Get(p.id))) n++; return n; }
     }
 
-    /// Interior used if `id` were placed at (x, y) (null = as the design stands).
-    public int InteriorWith(string id, int x, int y)
+    /// Interior used if `id` were placed at (x, y) on layer 0 (null = as the design stands).
+    public int InteriorWith(string id, int x, int y) => InteriorWith(id, x, y, 0);
+
+    public int InteriorWith(string id, int x, int y, int z)
     {
         int n = 0;
         foreach (var p in parts)
         {
-            if (id != null && p.x == x && p.y == y) continue;   // the cell being replaced
+            if (id != null && p.x == x && p.y == y && p.z == z) continue;   // the cell being replaced
             var c = ShipComponents.Get(p.id);
             if (c != null && !IsArmour(c)) n++;
         }
@@ -845,28 +1026,30 @@ public partial class ShipDesign
     }
 
     // ---- Placement ----
-    public bool CanPlace(string id, int x, int y, out string why)
+    public bool CanPlace(string id, int x, int y, out string why) => CanPlace(id, x, y, 0, out why);
+
+    public bool CanPlace(string id, int x, int y, int z, out string why)
     {
         why = null;
         var c = ShipComponents.Get(id);
         var h = Hull;
         if (c == null || h == null) { why = "unknown component"; return false; }
-        if (!InGrid(x, y)) { why = "off the design canvas"; return false; }
+        if (!InGrid(x, y, z)) { why = InCanvas(x, y) ? "past the top or bottom layer of the design lattice" : "off the design canvas"; return false; }
         if (!ShipComponents.Unlocked(c)) { why = $"not researched"; return false; }
         if (!ShipComponents.AllowedOn(c, h, out why)) return false;
         // The DESIGN's size, not the hull's nominal one: a size-5 destroyer is too small for a spinal mount.
         if (c.spinal && size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
-        var existing = At(x, y);
+        var existing = At(x, y, z);
         if (c.spinal)
         {
-            if (!OnBow(x, y)) { why = "a spinal mount needs nothing of the ship ahead of it in its row (it fires along the keel)"; return false; }
+            if (!OnBow(x, y, z)) { why = "a spinal mount needs nothing of the ship ahead of it in its row (it fires along the keel)"; return false; }
             foreach (var p in parts)
             {
                 var pc = ShipComponents.Get(p.id);
                 if (pc != null && pc.spinal && p != existing) { why = "one spinal weapon per design"; return false; }
             }
         }
-        int after = InteriorWith(id, x, y);
+        int after = InteriorWith(id, x, y, z);
         if (after > InteriorBudget && after > InteriorUsed)
         { why = $"interior space full ({InteriorUsed} / {InteriorBudget}) — armour and hull frame use none; Fleet Logistics adds more"; return false; }
         return true;
@@ -877,11 +1060,15 @@ public partial class ShipDesign
     /// touch the tile. Painting over another system's tile takes it from that system. `usedGroup` is the
     /// system the tile ended up in, for the next tile of the same stroke.
     public bool Paint(string id, int x, int y, int group, out int usedGroup, out string why)
+        => Paint(id, x, y, 0, group, out usedGroup, out why);
+
+    /// The lattice form (2026-12-14): a system grows face to face, on its layer or straight up / down.
+    public bool Paint(string id, int x, int y, int z, int group, out int usedGroup, out string why)
     {
         usedGroup = group;
-        var existing = At(x, y);
+        var existing = At(x, y, z);
         if (group > 0 && existing != null && existing.group == group && existing.id == id) { why = null; return true; }
-        if (!CanPlace(id, x, y, out why)) return false;
+        if (!CanPlace(id, x, y, z, out why)) return false;
         var c = ShipComponents.Get(id);
         if (group > 0)
         {
@@ -890,11 +1077,11 @@ public partial class ShipDesign
             else
             {
                 if (c.spinal) { why = "a spinal mount is a single tile"; return false; }
-                bool touches = members.Exists(m => Mathf.Abs(m.x - x) + Mathf.Abs(m.y - y) == 1);
+                bool touches = members.Exists(m => Mathf.Abs(m.x - x) + Mathf.Abs(m.y - y) + Mathf.Abs(m.z - z) == 1);
                 if (!touches) { why = "a system's tiles must touch each other"; return false; }
             }
         }
-        if (group <= 0 && !PrimaryOk(c, x, y))
+        if (group <= 0 && !PrimaryOk(c, x, y, z))
         {
             why = c.spinal ? "a spinal mount needs nothing of the ship ahead of it in its row"
                            : $"a {c.name}'s {MountName(c)} must touch open space: start it on the outside of the hull (not behind armour)";
@@ -903,27 +1090,41 @@ public partial class ShipDesign
         bool fresh = group <= 0;
         if (existing != null) parts.Remove(existing);
         if (fresh) group = NextGroup();
-        parts.Add(new ShipDesignPart { x = x, y = y, id = id, group = group, primary = fresh });
+        parts.Add(new ShipDesignPart { x = x, y = y, z = z, id = id, group = group, primary = fresh });
         usedGroup = group;
         Normalize();   // the replaced tile may have split its old system or been its primary
         return true;
     }
 
-    public void Remove(int x, int y)
+    public void Remove(int x, int y) => Remove(x, y, 0);
+
+    public void Remove(int x, int y, int z)
     {
-        if (parts.RemoveAll(p => p.x == x && p.y == y) > 0) Normalize();
+        if (parts.RemoveAll(p => p.x == x && p.y == y && p.z == z) > 0) Normalize();
+    }
+
+    /// Turn a directional piece 90° (yaw about the vertical, or pitch nose-up). False for a cube or an empty cell.
+    public bool RotatePiece(int x, int y, int z, bool pitch)
+    {
+        var p = At(x, y, z);
+        if (p == null || !IsDirectional(ShipComponents.Get(p.id), p)) return false;
+        p.rot = pitch ? MakeRot(RotYaw(p.rot), RotPitch(p.rot) + 1) : MakeRot(RotYaw(p.rot) + 1, RotPitch(p.rot));
+        return true;
     }
 
     /// Move a system's primary to another of its own tiles (the designer's drag), if that tile meets the
     /// component's facing rule.
     public bool MovePrimary(int fromX, int fromY, int toX, int toY, out string why)
+        => MovePrimary(fromX, fromY, 0, toX, toY, 0, out why);
+
+    public bool MovePrimary(int fromX, int fromY, int fromZ, int toX, int toY, int toZ, out string why)
     {
         why = null;
-        var from = At(fromX, fromY); var to = At(toX, toY);
+        var from = At(fromX, fromY, fromZ); var to = At(toX, toY, toZ);
         if (from == null || to == null || from.group != to.group) { why = "drop it on another tile of the same system"; return false; }
         if (from == to) return false;
         var c = ShipComponents.Get(to.id);
-        if (!PrimaryOk(c, toX, toY))
+        if (!PrimaryOk(c, toX, toY, toZ))
         { why = c != null && c.spinal ? "a spinal muzzle stays on the bow" : $"the {MountName(c)} must touch open space: pick a tile on the outside of the hull"; return false; }
         // The facing rides with the turret: a battery the player turned stays turned; an auto one now
         // faces out of its new edge.
@@ -934,16 +1135,22 @@ public partial class ShipDesign
     }
 
     /// The system at this cell, or an empty list.
-    public List<ShipDesignPart> SystemAt(int x, int y)
+    public List<ShipDesignPart> SystemAt(int x, int y) => SystemAt(x, y, 0);
+
+    public List<ShipDesignPart> SystemAt(int x, int y, int z)
     {
-        var p = At(x, y);
+        var p = At(x, y, z);
         return p != null ? PartsOf(p.group) : new List<ShipDesignPart>();
     }
 
     /// Does the system at this cell meet its facing rule?
     public bool Exposed(int x, int y) => SystemExposed(SystemAt(x, y));
+    public bool Exposed(int x, int y, int z) => SystemExposed(SystemAt(x, y, z));
 
     static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
+    /// Face neighbours in the lattice: the four on the layer, then above and below (2026-12-14).
+    static readonly Vector3Int[] Dirs6 = { new Vector3Int(1, 0, 0), new Vector3Int(-1, 0, 0), new Vector3Int(0, 1, 0), new Vector3Int(0, -1, 0),
+                                           new Vector3Int(0, 0, 1), new Vector3Int(0, 0, -1) };
 
     /// The weapon systems (the old "clusters", now one per painted system).
     public List<List<ShipDesignPart>> Clusters()
@@ -976,17 +1183,17 @@ public partial class ShipDesign
             var c = ShipComponents.Get(sys[0].id);
             if (c == null) continue;
             var prim = PrimaryOf(sys);
-            string at = $"{prim.x + 1},{prim.y + 1}";
+            string at = prim.z != 0 ? $"{prim.x + 1},{prim.y + 1} (layer {prim.z:+0;-0})" : $"{prim.x + 1},{prim.y + 1}";
             if (c.spinal)
             {
-                if (!OnBow(prim.x, prim.y)) list.Add($"{c.name} needs nothing of the ship ahead of it in its row");
+                if (!OnBow(prim.x, prim.y, prim.z)) list.Add($"{c.name} needs nothing of the ship ahead of it in its row");
                 if (sys.Count > 1) list.Add($"{c.name} is a single tile");
                 if (size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
             }
             else if (NeedsExterior(c))
             {
                 if (!SystemExposed(sys)) list.Add($"{c.name} at {at} has no tile touching open space (armour over its face doesn't count)");
-                else if (!PrimaryOk(c, prim.x, prim.y)) list.Add($"{c.name} at {at}: its {MountName(c)} must touch open space (drag it there)");
+                else if (!PrimaryOk(c, prim.x, prim.y, prim.z)) list.Add($"{c.name} at {at}: its {MountName(c)} must touch open space (drag it there)");
             }
             if (!ShipComponents.AllowedOn(c, h, out string why)) list.Add($"{c.name}: {why}");
         }
@@ -2216,7 +2423,7 @@ public static class ShipDesignLibrary
         {
             var pc = ShipComponents.Get(p.id);
             if (pc == null || !ShipDesign.IsArmour(pc)) continue;
-            int score = (p.id == ShipDesign.FrameId ? 0 : 2) + (d.Exterior(p.x, p.y) ? 1 : 0);
+            int score = (p.id == ShipDesign.FrameId ? 0 : 2) + (d.Exterior(p.x, p.y, p.z) ? 1 : 0);
             if (score < bestScore) { bestScore = score; pick = p; }
         }
         if (pick == null) return false;
@@ -2286,8 +2493,8 @@ public static class ShipDesignLibrary
             // one of the same id, so drive tiles added one at a time grow one block (a Warp Coil core).
             bool touches = false;
             foreach (var q in d.parts)
-                if (q.id == id && System.Math.Abs(q.x - p.x) + System.Math.Abs(q.y - p.y) == 1) { touches = true; break; }
-            int score = (p.id == ShipDesign.FrameId ? 0 : 4) + (d.Exterior(p.x, p.y) ? 2 : 0) + (touches ? 0 : 1);
+                if (q.id == id && System.Math.Abs(q.x - p.x) + System.Math.Abs(q.y - p.y) + System.Math.Abs(q.z - p.z) == 1) { touches = true; break; }
+            int score = (p.id == ShipDesign.FrameId ? 0 : 4) + (d.Exterior(p.x, p.y, p.z) ? 2 : 0) + (touches ? 0 : 1);
             if (score < bestScore) { bestScore = score; pick = p; }
         }
         if (pick == null) return false;

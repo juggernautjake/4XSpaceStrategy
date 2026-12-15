@@ -13,6 +13,10 @@
 import fs from 'node:fs';
 
 const CANVAS_W = 40, CANVAS_H = 28, SHAPE_MAX = 16, FINISH_MAX = 5;
+// 2026-12-14 3D lattice designer: layers LAYER_MIN..LAYER_MAX (ShipDesign.LayerMin/LayerMax); part entries
+// "id@x,y[,z]#g*/f[^r]" (z only when not 0, ^r = rotation 1..15 only when not 0); C / M take an optional 4th field z.
+const LAYER_MIN = -6, LAYER_MAX = 6;
+const inLayers = z => z >= LAYER_MIN && z <= LAYER_MAX;
 const inCanvas = (x, y) => x >= 0 && y >= 0 && x < CANVAS_W && y < CANVAS_H;
 const int = s => (/^-?\d+$/.test(s) ? parseInt(s, 10) : null);   // C# int.TryParse (plain digits)
 
@@ -27,6 +31,9 @@ export function parseLayout(text) {
     for (const item of f[3].split(';')) {
       const at = item.indexOf('@'); if (at <= 0) continue;
       let rest = item.slice(at + 1);
+      let rot = 0;
+      const caret = rest.indexOf('^');
+      if (caret >= 0) { rot = int(rest.slice(caret + 1)); if (rot === null || rot < 0 || rot > 15) rot = 0; rest = rest.slice(0, caret); }
       let facing = 0;
       const slash = rest.indexOf('/');
       if (slash >= 0) { facing = int(rest.slice(slash + 1)); if (facing === null || facing < 0 || facing > 8) facing = 0; rest = rest.slice(0, slash); }
@@ -35,10 +42,11 @@ export function parseLayout(text) {
       const hash = rest.indexOf('#');
       if (hash >= 0) { group = int(rest.slice(hash + 1)) ?? 0; rest = rest.slice(0, hash); }
       const xy = rest.split(',');
-      if (xy.length === 2 && int(xy[0]) !== null && int(xy[1]) !== null)
-        d.parts.push({ id: item.slice(0, at), x: int(xy[0]), y: int(xy[1]), group, primary, facing, shape: 0 });
+      const z = xy.length === 3 ? int(xy[2]) : 0;
+      if ((xy.length === 2 || (xy.length === 3 && z !== null && inLayers(z))) && int(xy[0]) !== null && int(xy[1]) !== null)
+        d.parts.push({ id: item.slice(0, at), x: int(xy[0]), y: int(xy[1]), z, group, primary, facing, shape: 0, rot });
     }
-  const at = (x, y) => d.parts.find(p => p.x === x && p.y === y) || null;
+  const at = (x, y, z = 0) => d.parts.find(p => p.x === x && p.y === y && (p.z | 0) === z) || null;
   for (let i = 5; i < f.length; i++) {
     const sec = f[i]; if (!sec) continue;
     const body = sec.slice(1);
@@ -49,7 +57,8 @@ export function parseLayout(text) {
         for (const item of body.split(';')) {
           const t = item.split(','); if (t.length < 3) continue;
           const [x, y, s] = t.map(int); if (x === null || y === null || s === null || s <= 0 || s > SHAPE_MAX) continue;
-          const p = at(x, y); if (p) p.shape = s;
+          const cz = t.length >= 4 ? int(t[3]) : 0; if (cz === null) continue;
+          const p = at(x, y, cz); if (p) p.shape = s;
         }
         break;
       case 'M':
@@ -57,7 +66,8 @@ export function parseLayout(text) {
         for (const item of body.split(';')) {
           const t = item.split(','); if (t.length < 3) continue;
           const [x, y, r] = t.map(int); if (x === null || y === null || r === null || !inCanvas(x, y) || r < 0 || r > 3) continue;
-          d.mounts.push({ x, y, rot: r });
+          const mz = t.length >= 4 ? (int(t[3]) ?? 0) : 0; if (!inLayers(mz)) continue;
+          d.mounts.push(mz ? { x, y, rot: r, z: mz } : { x, y, rot: r });
         }
         break;
       case 'X':
@@ -74,29 +84,33 @@ export function parseLayout(text) {
       default: break;   // 'V' and unknown tags
     }
   }
-  d.mounts = d.mounts.filter(m => at(m.x, m.y));   // Normalize → PruneMounts
+  d.mounts = d.mounts.filter(m => at(m.x, m.y, m.z | 0));   // Normalize → PruneMounts
   return d;
 }
 
 // ---- writer (LayoutSnapshot + AppendV3Sections) ----
 const safe = s => (s ? s.replace(/[|;,@]/g, '_') : '');
 export const usesV3 = d => d.mounts.length > 0 || d.attachments.length > 0 || d.parts.some(p => p.shape);
+export const usesLattice = d => d.parts.some(p => p.z || p.rot) || d.mounts.some(m => m.z);
+const layoutVersion = d => (usesLattice(d) ? 4 : usesV3(d) ? 3 : 0);
 export function writeLayout(d) {
   let s = `${d.hull}|${d.role ?? ''}|${d.size}|`;
   s += d.parts.map(p => {
     let t = `${p.id}@${p.x},${p.y}`;
+    if (p.z) t += `,${p.z}`;
     if (p.group > 0) t += `#${p.group}`;
     if (p.primary) t += '*';
     if (p.primary && p.facing > 0) t += `/${p.facing}`;
+    if (p.rot) t += `^${p.rot}`;
     return t;
   }).join(';');
   s += '|F';
   if (d.species >= 0) s += `|S${d.species}`;
   if (usesV3(d)) {
     s += '|V3';
-    const sh = d.parts.filter(p => p.shape).map(p => `${p.x},${p.y},${p.shape}`);
+    const sh = d.parts.filter(p => p.shape).map(p => `${p.x},${p.y},${p.shape}${p.z ? ',' + p.z : ''}`);
     if (sh.length) s += '|C' + sh.join(';');
-    if (d.mounts.length) s += '|M' + d.mounts.map(m => `${m.x},${m.y},${m.rot}`).join(';');
+    if (d.mounts.length) s += '|M' + d.mounts.map(m => `${m.x},${m.y},${m.rot}${m.z ? ',' + m.z : ''}`).join(';');
     if (d.attachments.length) s += '|X' + d.attachments.map(a =>
       `${safe(a.id)}@${a.x},${a.y},${a.side},${a.size},${safe(a.design)},${a.dihedral},${a.sweep},${a.z},${a.region},${a.mirrored ? 1 : 0}`).join(';');
   }
@@ -136,19 +150,19 @@ function finishGrid(d) {
 // ---- DTO (ShipDesignLibrary.ToDTO / FromDTO, v3 fields) ----
 function toDTO(d) {
   return { name: d.name ?? '', hull: d.hull, role: d.role, size: d.size, isDefault: false, canvas: 1, speciesPlus1: d.species >= 0 ? d.species + 1 : 0,
-    parts: d.parts.map(p => ({ x: p.x, y: p.y, id: p.id, group: p.group, primary: p.primary, facing: p.facing, shape: p.shape })), layoutVersion: usesV3(d) ? 3 : 0, mounts: d.mounts.map(m => ({ ...m })),
+    parts: d.parts.map(p => ({ x: p.x, y: p.y, id: p.id, group: p.group, primary: p.primary, facing: p.facing, shape: p.shape, z: p.z | 0, rot: p.rot | 0 })), layoutVersion: layoutVersion(d), mounts: d.mounts.map(m => ({ ...m })),
     attachments: d.attachments.map(a => ({ ...a })), skin: d.skin ? JSON.stringify(d.skin) : '' };
 }
 function fromDTO(o) {   // JsonUtility semantics: a missing field keeps its initializer
   const dto = { canvas: 0, speciesPlus1: 0, parts: [], layoutVersion: 0, mounts: [], attachments: [], skin: '', ...o };
   const d = { name: dto.name, hull: dto.hull, role: dto.role, size: dto.size, species: dto.speciesPlus1 >= 1 && dto.speciesPlus1 <= 5 ? dto.speciesPlus1 - 1 : -1,
-    parts: dto.parts.map(p => { const q = { group: 0, primary: false, facing: 0, shape: 0, ...p }; if (q.shape > SHAPE_MAX) q.shape = 0; return q; }), mounts: [], attachments: [], freeform: dto.canvas >= 1,
+    parts: dto.parts.map(p => { const q = { group: 0, primary: false, facing: 0, shape: 0, z: 0, rot: 0, ...p }; if (q.shape > SHAPE_MAX) q.shape = 0; return q; }), mounts: [], attachments: [], freeform: dto.canvas >= 1,
     skin: dto.skin ? JSON.parse(dto.skin) : null };
   if (dto.canvas >= 1) {
     d.mounts = dto.mounts.filter(m => inCanvas(m.x, m.y) && m.rot >= 0 && m.rot <= 3).map(m => ({ ...m }));
     d.attachments = dto.attachments.filter(a => a.id && inCanvas(a.x, a.y) && a.side >= 0 && a.side <= 3).map(a => ({ ...a }));
   }
-  d.mounts = d.mounts.filter(m => d.parts.some(p => p.x === m.x && p.y === m.y));
+  d.mounts = d.mounts.filter(m => d.parts.some(p => p.x === m.x && p.y === m.y && (p.z | 0) === (m.z | 0)));
   return d;
 }
 
@@ -245,7 +259,30 @@ for (const [n, s] of Object.entries({ ...OLD, ...NEW })) {
   const j1 = JSON.stringify(toDTO(d));
   const d2 = fromDTO(JSON.parse(j1));
   check(`DTO round-trip ${n}`, JSON.stringify(toDTO(d2)) === j1 && writeLayout(d2) === s);
-  check(`DTO layoutVersion ${n}`, JSON.parse(j1).layoutVersion === (usesV3(d) ? 3 : 0));
+  check(`DTO layoutVersion ${n}`, JSON.parse(j1).layoutVersion === layoutVersion(d));
+}
+// 8b. 2026-12-14 3D lattice: z / rot entries round-trip; flat designs keep their bytes; an old DTO is layer 0.
+{
+  const LAT = {
+    'layered':        'Cruiser|Line|5|hull_frame@18,12#1*;hull_frame@18,12,1#1;laser@19,12,1#2*/1;thr_chem@14,12#3*^1;arm_composite@15,12,-1#4*|F',
+    'layered + v3':   'Cruiser|Line|5|hull_frame@18,12#1*;arm_composite@19,12,2#2*|F|V3|C19,12,3,2|M18,12,0',
+    'mount on layer': 'Cruiser|Line|5|laser_m@20,12,1#1*;laser_m@21,12,1#1|F|V3|M20,12,1,1',
+  };
+  for (const [n, s] of Object.entries(LAT)) {
+    const d = roundTrip(`lattice ${n}`, s);
+    check(`lattice ${n} uses lattice`, d && usesLattice(d));
+    const j = JSON.stringify(toDTO(d));
+    check(`lattice DTO ${n}`, writeLayout(fromDTO(JSON.parse(j))) === s && JSON.parse(j).layoutVersion === 4);
+  }
+  const d = parseLayout(LAT['layered']);
+  check('lattice z read', d.parts[1].z === 1 && d.parts[4].z === -1 && d.parts[3].rot === 1 && d.parts[0].z === 0);
+  check('out-of-lattice layer dropped', parseLayout('Cruiser|Line|5|hull_frame@18,12,9#1*|F').parts.length === 0);
+  check('bad rot ignored', parseLayout('Cruiser|Line|5|thr_chem@14,12#3*^99|F').parts[0].rot === 0);
+  check('shape on another layer misses layer 0', parseLayout('Cruiser|Line|5|hull_frame@18,12#1*|F|V3|C18,12,3,1').parts[0].shape === 0);
+  // Flatten (every z = 0, rot = 0): exactly the flat layout text.
+  const flat = parseLayout(OLD['facings']);
+  check('flat layout has no lattice data', !usesLattice(flat) && writeLayout(flat) === OLD['facings']);
+  // An old build reading a lattice string: the 3-coordinate entries don't parse there (documented loss, old builds only).
 }
 {
   const old = { name: 'Old', hull: 'Corvette', role: 'Raider', size: 2, isDefault: false, canvas: 1, speciesPlus1: 0,

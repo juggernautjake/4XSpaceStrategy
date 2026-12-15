@@ -2879,6 +2879,25 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   the last two, so it never outdates ships. Accessors: `ShapeAt`, `FinishGrid()` / `FinishAt` (0 = civ default),
   `MountAt`, `UsesV3Layout`, `LayoutVersion`, `CopyV3Into`. `Normalize` prunes mounts whose anchor is gone. No stats,
   art or UI read any of it yet (P1–P6). Offline mirror + round-trip test: `node tools/layout-format-check.mjs [defaults*.json]`.
+- **3D lattice designer, P1 data model (2026-12-14)** — plan: dev-requests/planning/2026-12-14-designer-3d-plan.md.
+  `ShipDesignPart.z` (layer, + = dorsal; `ShipDesign.LayerMin..LayerMax` = −6..+6, `LayerCount` 13, `InLayers`,
+  `InLattice`, `CellKey(x,y,z)` = old 2D key on layer 0) and `rot` (byte: bits 0-1 yaw, 2-3 pitch, 90° steps;
+  `IsDirectional(c, part)` = drives + shaped armour/frame; `Normalize` zeroes it on cubes; `RotatePiece`, `RotYaw`,
+  `RotPitch`, `MakeRot`; no stat reads rot yet). Every old design = layer 0 (JsonUtility default) — no conversion.
+  Rules: open space flooded PER LAYER (`OutsideMap(z)`, `Outside(x,y,z)`; `OutsideMap()` = layer 0); `Exterior(x,y,z)` =
+  side face on open space in its layer, OR — only when `IsLayered` (tiles on 2+ layers) — top/bottom face on an empty
+  cell open in its own layer / off the lattice (a flat design keeps the old implied deck plating, so its stats are
+  identical); `Pieces` / `Normalize` / `Paint` touch = 6-neighbour (`Dirs6`); `OnBow(x,y,z)` per row AND layer;
+  `AutoFacing(x,y,z)` from the side faces (arcs stay horizontal). 3-arg/z overloads: `At`, `CanPlace`, `Paint`, `Remove`,
+  `MovePrimary`, `SystemAt`, `Exposed`, `InteriorWith`, `PrimaryOk`, `RotateFacing`, `Shift/CanShift(dx,dy,dz)` (skin maps
+  only move in x/y); the 2-arg forms mean layer 0 (generators, legacy). `LayerBounds`, `PlanView()` (flat → itself;
+  layered → per-column topmost tile on layer 0, normalized), `LayerSlice(z)`. Layout entry `id@x,y[,z]#g*/f[^r]` (`,z`
+  and `^r` only when non-zero → flat snapshots byte-identical, no outdated flood); C `x,y,s[,z]`, M `x,y,r[,z]`
+  (`ShipMount.z`); `LayoutVersion` 4 = `UsesLattice`. Consumers: `ShipLayout.Analyse` 6-neighbour feed / fire control /
+  fabrication, mass moments with z, thrust offset √(dy²+dz²), coverage rays per row per layer; `ShipDamage` 3D keys (6
+  faces when layered); `ShipBlueprint.From` meshes `PlanView()` (interim: no deck heights from layers yet);
+  `ShipBlockArt.Board.Refresh(d, z)` draws one layer; `ShipyardWindow` signature adds z/rot. Arcs / combat / standard
+  and race generators unchanged (flat). Mirror test: `node tools/layout-format-check.mjs` (lattice cases §8b).
 - `ShipDesignLibrary` — saved designs; `EnsureDefaults` (sandbox defaults file, else `Generate`: a solid ~2.5:1 hull of
   area ≤ the interior budget, centred — drives on the stern column, the starting weapon down the bow column and back
   along the top/bottom rims (≤ 40% of budget), fission reactors to feed it inside, a sensor on size 4+, leftover rim =

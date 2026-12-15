@@ -120,15 +120,18 @@ public static class ShipLayout
         public readonly float[] cover = new float[4];
     }
 
-    static int K(int x, int y) => x * 1000 + y;
-    static readonly int[] DX = { 1, -1, 0, 0 }, DY = { 0, 0, 1, -1 };
+    // 2026-12-14 (3D lattice designer): cells are keyed and joined in 3D — six face neighbours, the last two
+    // straight above / below. On a one-layer design (every z = 0) every number below is what it was.
+    static int K(ShipDesignPart p) => ShipDesign.CellKey(p.x, p.y, p.z);
+    static int K(ShipDesignPart p, int i) => ShipDesign.CellKey(p.x + DX[i], p.y + DY[i], p.z + DZ[i]);
+    static readonly int[] DX = { 1, -1, 0, 0, 0, 0 }, DY = { 0, 0, 1, -1, 0, 0 }, DZ = { 0, 0, 0, 0, 1, -1 };
 
     public static Facts Analyse(ShipDesign d, List<List<ShipDesignPart>> systems)
     {
         var f = new Facts();
         if (d == null || d.parts.Count == 0) return f;
         var at = new Dictionary<int, ShipDesignPart>(d.parts.Count);
-        foreach (var p in d.parts) at[K(p.x, p.y)] = p;
+        foreach (var p in d.parts) at[K(p)] = p;
 
         // ---- fire control: tiles within FireControlReach of a sensor tile, through the hull ----
         var dist = new Dictionary<int, int>();
@@ -136,16 +139,16 @@ public static class ShipLayout
         foreach (var p in d.parts)
         {
             var c = ShipComponents.Get(p.id);
-            if (c != null && c.kind == ComponentKind.Sensor && c.sensor > 0f) { dist[K(p.x, p.y)] = 0; q.Enqueue(p); f.hasSensor = true; }
+            if (c != null && c.kind == ComponentKind.Sensor && c.sensor > 0f) { dist[K(p)] = 0; q.Enqueue(p); f.hasSensor = true; }
         }
         while (q.Count > 0)
         {
             var p = q.Dequeue();
-            int dd = dist[K(p.x, p.y)];
+            int dd = dist[K(p)];
             if (dd >= FireControlReach) continue;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < DX.Length; i++)
             {
-                int k = K(p.x + DX[i], p.y + DY[i]);
+                int k = K(p, i);
                 if (at.TryGetValue(k, out var n) && !dist.ContainsKey(k)) { dist[k] = dd + 1; q.Enqueue(n); }
             }
         }
@@ -159,10 +162,10 @@ public static class ShipLayout
             int feed = 0, fab = 0; bool fc = false;
             foreach (var p in sys)
             {
-                if (dist.ContainsKey(K(p.x, p.y))) fc = true;
-                for (int i = 0; i < 4; i++)
+                if (dist.ContainsKey(K(p))) fc = true;
+                for (int i = 0; i < DX.Length; i++)
                 {
-                    if (!at.TryGetValue(K(p.x + DX[i], p.y + DY[i]), out var n) || n.group == p.group) continue;
+                    if (!at.TryGetValue(K(p, i), out var n) || n.group == p.group) continue;
                     var nc = ShipComponents.Get(n.id);
                     if (nc == null) continue;
                     if (nc.kind == ComponentKind.Power) feed++;
@@ -184,55 +187,58 @@ public static class ShipLayout
         // ---- mass distribution: the hull's structure spread over its tiles, plus each tile's own mass ----
         int size = Mathf.Max(1, d.size), A = d.parts.Count;
         float structure = size * DesignBalance.Current.hullMassPerSize / A;
-        float M = 0f, cx = 0f, cy = 0f;
+        float M = 0f, cx = 0f, cy = 0f, cz = 0f;
         foreach (var p in d.parts)
         {
             float m = ShipDesign.TileMass(ShipComponents.Get(p.id)) + structure;
-            M += m; cx += m * (p.x + 0.5f); cy += m * (p.y + 0.5f);
+            M += m; cx += m * (p.x + 0.5f); cy += m * (p.y + 0.5f); cz += m * p.z;
         }
-        cx /= Mathf.Max(0.001f, M); cy /= Mathf.Max(0.001f, M);
+        cx /= Mathf.Max(0.001f, M); cy /= Mathf.Max(0.001f, M); cz /= Mathf.Max(0.001f, M);
         float I = 0f;
         foreach (var p in d.parts)
         {
             float m = ShipDesign.TileMass(ShipComponents.Get(p.id)) + structure;
-            float ex = p.x + 0.5f - cx, ey = p.y + 0.5f - cy;
-            I += m * (ex * ex + ey * ey);
+            float ex = p.x + 0.5f - cx, ey = p.y + 0.5f - cy, ez = p.z - cz;   // ez = 0 on a flat design
+            I += m * (ex * ex + ey * ey + ez * ez);
         }
         float iRef = M * A * 0.2417f;   // a solid 2.5:1 slab of the same tiles: M (w² + h²) / 12
         f.handling = I > 1e-4f ? Mathf.Clamp(Mathf.Sqrt(iRef / I), 0.8f, 1.2f) : 1.2f;
 
         // ---- thrust line: the drives' thrust-weighted centre across the keel vs the centre of mass ----
-        float ty = 0f, tw = 0f;
+        float ty = 0f, tz = 0f, tw = 0f;
         foreach (var sys in systems)
         {
             var c = ShipComponents.Get(sys[0].id);
             if (c == null || c.kind != ComponentKind.Thruster || c.thrust <= 0f || !d.SystemExposed(sys)) continue;
-            foreach (var p in sys) { ty += c.thrust * (p.y + 0.5f); tw += c.thrust; }
+            foreach (var p in sys) { ty += c.thrust * (p.y + 0.5f); tz += c.thrust * p.z; tw += c.thrust; }
         }
         if (tw > 0f)
         {
-            f.thrustOffset = Mathf.Abs(ty / tw - cy);
+            // Off the centre of mass across the keel AND (lattice) above / below it: Sqrt(dy² + 0) on a flat design.
+            float oy = ty / tw - cy, oz = tz / tw - cz;
+            f.thrustOffset = Mathf.Sqrt(oy * oy + oz * oz);
             f.thrustAlign = 1f - Mathf.Min(AlignCap, AlignPerTile * Mathf.Max(0f, f.thrustOffset - 0.5f));
         }
 
         // ---- armour coverage per face ----
         d.Bounds(out int x0, out int y0, out int x1, out int y1);
+        d.LayerBounds(out int z0, out int z1);   // one layer (z0 = z1 = 0) on a flat design: the old 2D rays
         int rays, covered;
-        // bow (+x): each row, the first tile from the right
+        // bow (+x): each row of each layer, the first tile from the right
         rays = covered = 0;
-        for (int y = y0; y <= y1; y++) for (int x = x1; x >= x0; x--) if (at.TryGetValue(K(x, y), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
+        for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x1; x >= x0; x--) if (at.TryGetValue(ShipDesign.CellKey(x, y, z), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
         f.cover[0] = rays > 0 ? (float)covered / rays : 0f;
         // starboard (+y, down): each column, the first tile from the bottom
         rays = covered = 0;
-        for (int x = x0; x <= x1; x++) for (int y = y1; y >= y0; y--) if (at.TryGetValue(K(x, y), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
+        for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) for (int y = y1; y >= y0; y--) if (at.TryGetValue(ShipDesign.CellKey(x, y, z), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
         f.cover[1] = rays > 0 ? (float)covered / rays : 0f;
         // stern (-x)
         rays = covered = 0;
-        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (at.TryGetValue(K(x, y), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
+        for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (at.TryGetValue(ShipDesign.CellKey(x, y, z), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
         f.cover[2] = rays > 0 ? (float)covered / rays : 0f;
         // port (-y)
         rays = covered = 0;
-        for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) if (at.TryGetValue(K(x, y), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
+        for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) if (at.TryGetValue(ShipDesign.CellKey(x, y, z), out var p)) { rays++; if (IsPlate(p)) covered++; break; }
         f.cover[3] = rays > 0 ? (float)covered / rays : 0f;
         return f;
     }

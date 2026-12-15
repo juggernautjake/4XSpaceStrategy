@@ -54,6 +54,10 @@ public sealed class ShipBlueprint
     /// Main thread only (reads ShipDesign / ShipComponents). Null for an empty design.
     public static ShipBlueprint From(ShipDesign d, int civ, string layoutKey)
     {
+        // 2026-12-14 (3D lattice designer): a LAYERED design is meshed from its plan projection (per column the
+        // topmost tile, ShipDesign.PlanView) until the generator builds real decks; a flat design is passed
+        // through untouched (PlanView returns the design itself), so its model and cache key are unchanged.
+        if (d != null) d = d.PlanView();
         if (d == null || !d.Bounds(out int x0, out int y0, out int x1, out int y1)) return null;
         var bp = new ShipBlueprint { hull = d.hull ?? "", civ = civ };
         int w = x1 - x0 + 1, h = y1 - y0 + 1;
