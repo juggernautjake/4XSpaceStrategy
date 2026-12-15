@@ -799,6 +799,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         working.skin = ShipSkin.FromJson(undoSkin[undoSkin.Count - 1]);
         undo.RemoveAt(undo.Count - 1);
         undoSkin.RemoveAt(undoSkin.Count - 1);
+        // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
+        // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
+        if (mirror) RecomputeAxis();
         RefreshAll();
     }
 
@@ -811,6 +814,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         working.skin = ShipSkin.FromJson(redoSkin[redoSkin.Count - 1]);
         redo.RemoveAt(redo.Count - 1);
         redoSkin.RemoveAt(redoSkin.Count - 1);
+        // 2026-12-14 review: ShiftDesign moves the mirror axis with the ship, so stepping back over a nudge or
+        // Recenter must bring it back too, or mirrored painting lands a row off the restored ship.
+        if (mirror) RecomputeAxis();
         RefreshAll();
     }
 
