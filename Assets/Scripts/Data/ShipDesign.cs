@@ -45,7 +45,8 @@ using UnityEngine;
 //     system rather than per contiguous blob, so an old layout keeps its numbers (see Normalize).
 //     Everything else is per tile: a 4-tile reactor makes four reactors' power.
 //   - A SPINAL weapon is a one-tile system with nothing of the ship ahead of it in its row (OnBow), one
-//     per design; its damage grows with the hull's size. Hulls under size 6 cannot mount one.
+//     per design; its damage grows with the hull's size. Designs under size 8 cannot mount one (2026-12-14
+//     Master Outline sizes: DesignBalance.SpinalMinSize; it was 6 on the old hull table).
 //   - INTERIOR (InteriorWith): every non-armour TILE is one, armour none. Counting systems instead would
 //     have made one 20-tile gun cost a single tile.
 // ============================================================================================
@@ -85,6 +86,10 @@ public partial class ShipDesign
 
     public HullBalance Hull => DesignBalance.Hull(hull);
     public RoleBalance Role => DesignBalance.Role(role);
+    /// 2026-12-14: the size on the formulas every hull shares (mass, base sensor, spinal damage, FTL drive need,
+    /// build time and power): size x the hull's sizeWeight (DesignBalance.WeightedSize). Equal to size except
+    /// on the hulls the Master Outline grew, where it is the old-table size (a standard Titan 60 -> 30).
+    public float WeightedSize => DesignBalance.WeightedSize(Hull, size);
 
     // ---- The canvas (freeform, 2026-12-09) ----
     /// The open design canvas, in tiles: room for the largest hull's interior and its armour in any
@@ -475,6 +480,22 @@ public partial class ShipDesign
         return d;
     }
 
+    /// 2026-12-14 Master Outline hull sizes: a built ship's layout from a save written before them (save format
+    /// < 5, GameStateSerializer.Apply) with its size moved onto the new scale (DesignBalance.UpgradeDesignSize),
+    /// exactly as its library design is (ShipDesignLibrary.FromDTO), so the two still compare equal. Read with
+    /// the OLD size first, so a fixed-grid layout is converted on the grid it was drawn on (ConvertLegacy), then
+    /// written back in today's format. Unchanged (same string) for every hull whose size did not change.
+    public static string UpgradeLayoutHullScale(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        var d = FromLayout(text, "");
+        if (d == null) return text;
+        int now = DesignBalance.UpgradeDesignSize(d.hull, d.size);
+        if (now == d.size) return text;
+        d.size = now;
+        return d.LayoutSnapshot();
+    }
+
     // ---- Old saves: the fixed rectangle (before the freeform canvas, 2026-12-09) ----
     /// The old grid for a size: 6 + 3 cells per size point, about 1.6 : 1.
     public static void LegacyGridFor(int size, out int w, out int h)
@@ -854,8 +875,9 @@ public partial class ShipDesign
         if (!InGrid(x, y)) { why = "off the design canvas"; return false; }
         if (!ShipComponents.Unlocked(c)) { why = $"not researched"; return false; }
         if (!ShipComponents.AllowedOn(c, h, out why)) return false;
-        // The DESIGN's size, not the hull's nominal one: a size-5 destroyer is too small for a spinal mount.
-        if (c.spinal && size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
+        // The DESIGN's size, not the hull's nominal one: a size-7 destroyer is too small for a spinal mount.
+        // (2026-12-14: DesignBalance.SpinalMinSize, 8 on the Master Outline sizes; was 6.)
+        if (c.spinal && size < DesignBalance.SpinalMinSize) { why = $"a spinal mount needs a hull of size {DesignBalance.SpinalMinSize} or more"; return false; }
         var existing = At(x, y);
         if (c.spinal)
         {
@@ -981,7 +1003,7 @@ public partial class ShipDesign
             {
                 if (!OnBow(prim.x, prim.y)) list.Add($"{c.name} needs nothing of the ship ahead of it in its row");
                 if (sys.Count > 1) list.Add($"{c.name} is a single tile");
-                if (size < 6) list.Add($"{c.name} needs a hull of size 6 or more");
+                if (size < DesignBalance.SpinalMinSize) list.Add($"{c.name} needs a hull of size {DesignBalance.SpinalMinSize} or more");
             }
             else if (NeedsExterior(c))
             {
@@ -1139,11 +1161,14 @@ public partial class ShipDesignStats
         var h = d.Hull; if (h == null) return s;
         var r = d.Role ?? new RoleBalance();
         int size = Mathf.Max(1, d.size);
+        // 2026-12-14 Master Outline sizes: HP, armour and price use the hull's own per-size rates (scaled for the
+        // grown hulls in DesignBalance.Defaults); the shared formulas below use the weighted size.
+        float wsize = DesignBalance.WeightedSize(h, size);
 
-        s.metal = h.metalPerSize * size; s.energy = h.energyPerSize * size;
+        s.metal = Mathf.RoundToInt(h.metalPerSize * size); s.energy = Mathf.RoundToInt(h.energyPerSize * size);
         s.hp = h.baseHp + h.hpPerSize * size; s.armor = h.armorPerSize * size;
-        s.sensor = 25f + 2f * size;
-        s.mass = size * DesignBalance.Current.hullMassPerSize;
+        s.sensor = 25f + 2f * wsize;
+        s.mass = wsize * DesignBalance.Current.hullMassPerSize;
         float thrust = 0f, evasionAdd = 0f, armorWeight = 0f, vsK = 0f, vsE = 0f, vsX = 0f;
         s.platingMult = TechHooks.PlatingMult(owner);
         s.reactorMult = TechHooks.ReactorMult(owner);
@@ -1247,7 +1272,7 @@ public partial class ShipDesignStats
             float clusterDmg = Mathf.Min(0.5f, 0.10f * (n - 1));
             float clusterAcc = Mathf.Min(0.15f, 0.03f * (n - 1));
             float dmg = c.damage * (1f + clusterDmg) * (1f + r.damage) * FamilyTechMult(c.family, owner);
-            if (c.spinal) dmg *= 0.5f + size / 12f;   // big hulls, big spinal mounts
+            if (c.spinal) dmg *= 0.5f + wsize / 12f;   // big hulls, big spinal mounts (2026-12-14: weighted size)
             float rate = c.fireRate * (1f + r.fireRate) * s.powerFactor * controlMult;
             float acc = Mathf.Min(0.98f, c.accuracy * (1f + clusterAcc) * (1f + r.accuracy)
                 + (c.family == WeaponFamily.Energy ? s.energyAccuracy : 0f)) * controlMult;   // Crystal Lens Array
@@ -1379,6 +1404,10 @@ public class ShipDesignDTO
     public int canvas;
     /// ShipDesign.species + 1 (0 = the owner's species — every save from before the field).
     public int speciesPlus1;
+    /// 2026-12-14: 1 = `size` is on the Master Outline hull table (Destroyer 8 .. Titan 60). 0 (every design
+    /// saved before, where the field is missing) = the old table (Destroyer 6 .. Titan 30): FromDTO moves the
+    /// size onto the new scale (DesignBalance.UpgradeDesignSize), so an old design is not "size must be …".
+    public int hullScale;
     public List<ShipDesignPart> parts = new List<ShipDesignPart>();
     // ---- Ship Design v3 §11.2 (ShipDesignV3.cs). Every field defaults for an older save: JsonUtility leaves a
     // missing field at its initializer. Part shapes ride ShipDesignPart.shape. ----
@@ -1885,7 +1914,7 @@ public static class ShipDesignLibrary
             while (engEnd < L && kind[engEnd] == SE) engEnd++;
 
             // ---- what it carries
-            bool big = h.size >= 10;
+            bool big = h.size >= DesignBalance.BigHullSize;   // 2026-12-14: cruiser and up (was 10)
             weapon = EmpireStart.Weapon == StartingWeapon.Energy ? "laser"
                    : EmpireStart.Weapon == StartingWeapon.Ballistic ? "autocannon" : "missile";
             var weaponDef = ShipComponents.Get(weapon);
@@ -1900,7 +1929,8 @@ public static class ShipDesignLibrary
             torpId = st == StMissile && Have("torpedo") ? "torpedo" : null;
             hangarId = st == StCarrier && h.hangarAllowed && Have("hangar") ? "hangar" : null;
             spinalId = null;
-            if ((st == StArty || st == StLine && h.size >= 24) && h.size >= 6)
+            // 2026-12-14 Master Outline sizes: line ships of Dreadnought size and up (was 24); any hull that may mount one (was 6)
+            if ((st == StArty || st == StLine && h.size >= DesignBalance.CapitalHullSize) && h.size >= DesignBalance.SpinalMinSize)
             {
                 if (weaponDef.family == WeaponFamily.Energy && Have("spinal_lance")) spinalId = "spinal_lance";
                 else if (weaponDef.family == WeaponFamily.Kinetic && Have("spinal_rail")) spinalId = "spinal_rail";
@@ -1915,7 +1945,7 @@ public static class ShipDesignLibrary
                 {
                     float per = drive.ftlDrive * FtlRules.RatingMult(FtlRules.PlayerLevel());
                     ftlId = drive.id;
-                    ftlNeed = Mathf.Max(1, Mathf.CeilToInt(FtlRules.DriveNeeded(h.size) / Mathf.Max(0.1f, per) - 0.001f));
+                    ftlNeed = Mathf.Max(1, Mathf.CeilToInt(FtlRules.DriveNeeded(DesignBalance.WeightedSize(h, h.size)) / Mathf.Max(0.1f, per) - 0.001f));
                 }
             }
 
@@ -1927,10 +1957,11 @@ public static class ShipDesignLibrary
             int wantGuns = Mathf.Max(2, Rnd(budget * gunShare));
             wantPd = Rnd(budget * pdShare); if (wantPd % 2 == 1) wantPd++;
             wantHangar = hangarId != null ? Mathf.Max(2, Rnd(budget * 0.25)) : 0;
-            wantShield = shieldId == null ? 0 : st == StBulwark || st == StEscort ? (big ? 4 : 2) : big ? 2 : h.size >= 6 ? 1 : 0;
-            wantSensor = sensorId == null ? 0 : h.size >= 16 || st == StRaider && h.size >= 4 ? 2 : h.size >= 4 || st == StRaider ? 1 : 0;
+            // 2026-12-14 Master Outline sizes: destroyer+ (was 6), battleship+ (was 16), dreadnought+ (was 24); 4 unchanged
+            wantShield = shieldId == null ? 0 : st == StBulwark || st == StEscort ? (big ? 4 : 2) : big ? 2 : h.size >= DesignBalance.SpinalMinSize ? 1 : 0;
+            wantSensor = sensorId == null ? 0 : h.size >= DesignBalance.HeavyHullSize || st == StRaider && h.size >= 4 ? 2 : h.size >= 4 || st == StRaider ? 1 : 0;
             sideDepth = big ? 2 : 1;
-            chunk = h.size >= 24 ? 8 : big ? 6 : 4;
+            chunk = h.size >= DesignBalance.CapitalHullSize ? 8 : big ? 6 : 4;
             sideRun = Mathf.Max(2, chunk / sideDepth);
 
             for (int g = wantGuns; g >= 1; g--)
@@ -1954,7 +1985,7 @@ public static class ShipDesignLibrary
         {
             cellId = new string[L, NJ];
             cellTag = new int[L, NJ];
-            bool big = hull.size >= 10;
+            bool big = hull.size >= DesignBalance.BigHullSize;   // 2026-12-14: cruiser and up (was 10)
             // 1. drives: every stern-facing cell of the engine block, two deep along the keel on big hulls
             for (int x = 0; x < Mathf.Max(1, engEnd); x++)
                 for (int y = 0; y <= hw[x]; y++)
@@ -2437,7 +2468,7 @@ public static class ShipDesignLibrary
     // ---- save / load ----
     public static ShipDesignDTO ToDTO(ShipDesign d)
     {
-        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1, speciesPlus1 = d.species >= 0 ? d.species + 1 : 0 };
+        var dto = new ShipDesignDTO { name = d.name, hull = d.hull, role = d.role, size = d.size, isDefault = d.isDefault, canvas = 1, speciesPlus1 = d.species >= 0 ? d.species + 1 : 0, hullScale = 1 };
         foreach (var p in d.parts) dto.parts.Add(p.Copy());
         d.WriteV3(dto);   // layoutVersion, mounts, attachments, skin (ShipDesignV3.cs)
         return dto;
@@ -2453,6 +2484,10 @@ public static class ShipDesignLibrary
         // An old fixed-grid design moves onto the canvas first (the same step FromLayout takes, so a built
         // ship's layout and its library design still compare equal).
         if (dto.canvas < 1) d.ConvertLegacy();
+        // 2026-12-14 Master Outline hull sizes: a design saved on the old table gets its size on the new one
+        // (after ConvertLegacy, which needs the size it was drawn at). Built ships' layouts in an older save get
+        // the same step (ShipDesign.UpgradeLayoutHullScale), so they still match.
+        if (dto.hullScale < 1) d.size = DesignBalance.UpgradeDesignSize(d.hull, d.size);
         d.Trim();   // and Normalize: a pre-systems library design gets its systems here
         return d;
     }

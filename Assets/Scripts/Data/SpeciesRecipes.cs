@@ -296,7 +296,7 @@ public static class RaceDesigns
             for (int x = 0; x < L; x++) S.kind[x] = B.kind[Src(x)];
             int eng = 0; while (eng < L && S.kind[eng] == SE) eng++;
             int prow = L; for (int x = 0; x < L; x++) if (S.kind[x] == SP) { prow = x; break; }
-            bool big = size >= 10;
+            bool big = size >= DesignBalance.BigHullSize;   // 2026-12-14 Master Outline sizes: cruiser and up (was 10)
             switch (sp)
             {
                 case 0:
@@ -472,7 +472,7 @@ public static class RaceDesigns
         {
             hull = h; role = role0; roleB = rb; sp = sp0; owner = owner0;
             st = StyleOf(role);
-            big = h.size >= 10;
+            big = h.size >= DesignBalance.BigHullSize;   // 2026-12-14: cruiser and up (was 10)
             civil = st == StCivil;
             needsControl = ShipDesign.HullNeedsControl(h);
             weapon = StartWeapon();
@@ -500,7 +500,8 @@ public static class RaceDesigns
             hangarId = st == StCarrier && h.hangarAllowed ? (sp == 1 && Have("hangar_aq_brood") ? "hangar_aq_brood" : Have("hangar") ? "hangar" : null) : null;
             cicId = sp == 0 && h.flagship && Have("command_tr_cic") ? "command_tr_cic" : null;
             spinalId = null;
-            if ((st == StArty || st == StLine && h.size >= 24) && h.size >= 6)
+            // 2026-12-14 Master Outline sizes: line ships of Dreadnought size and up (was 24); any hull that may mount one (was 6)
+            if ((st == StArty || st == StLine && h.size >= DesignBalance.CapitalHullSize) && h.size >= DesignBalance.SpinalMinSize)
             {
                 if (fam == WeaponFamily.Energy && Have("spinal_lance")) spinalId = "spinal_lance";
                 else if (fam == WeaponFamily.Kinetic && Have("spinal_rail")) spinalId = "spinal_rail";
@@ -517,7 +518,7 @@ public static class RaceDesigns
                     int lvl = ShipComponents.IsPlayer(owner) ? FtlRules.PlayerLevel() : FtlRules.LevelOf(owner);
                     float per = drive.ftlDrive * FtlRules.RatingMult(lvl);
                     ftlId = drive.id;
-                    ftlNeed = Mathf.Max(1, Mathf.CeilToInt(FtlRules.DriveNeeded(h.size) / Mathf.Max(0.1f, per) - 0.001f));
+                    ftlNeed = Mathf.Max(1, Mathf.CeilToInt(FtlRules.DriveNeeded(DesignBalance.WeightedSize(h, h.size)) / Mathf.Max(0.1f, per) - 0.001f));
                 }
             }
             // civilian payload (ShipDesignLibrary.CivilianPayload / CivilianExtra); a Scout's sensors are the race's
@@ -535,10 +536,11 @@ public static class RaceDesigns
             wantGuns = civil ? 0 : Mathf.Max(2, Rnd(budget * gunShare));
             wantPd = Rnd(budget * pdShare); if (wantPd % 2 == 1) wantPd++;
             wantHangar = hangarId != null ? Mathf.Max(2, Rnd(budget * 0.25)) : 0;
-            wantShield = shieldId == null ? 0 : st == StBulwark || st == StEscort ? (big ? 4 : 2) : big ? 2 : h.size >= 6 ? 1 : 0;
-            wantSensor = civil || sensorId == null ? 0 : h.size >= 16 || st == StRaider && h.size >= 4 ? 2 : h.size >= 4 || st == StRaider ? 1 : 0;
+            // 2026-12-14 Master Outline sizes: destroyer+ (was 6), battleship+ (was 16); 4 unchanged
+            wantShield = shieldId == null ? 0 : st == StBulwark || st == StEscort ? (big ? 4 : 2) : big ? 2 : h.size >= DesignBalance.SpinalMinSize ? 1 : 0;
+            wantSensor = civil || sensorId == null ? 0 : h.size >= DesignBalance.HeavyHullSize || st == StRaider && h.size >= 4 ? 2 : h.size >= 4 || st == StRaider ? 1 : 0;
             sideDepth = big ? 2 : 1;
-            chunk = h.size >= 24 ? 8 : big ? 6 : 4;
+            chunk = h.size >= DesignBalance.CapitalHullSize ? 8 : big ? 6 : 4;   // 2026-12-14: dreadnought+ (was 24)
         }
 
         /// The player's starting weapon; a rival's best researched one in its race's order of preference.

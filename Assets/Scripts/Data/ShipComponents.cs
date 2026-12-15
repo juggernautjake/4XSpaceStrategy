@@ -245,7 +245,8 @@ public static class ShipComponents
         if (c == null || h == null) { why = "unknown"; return false; }
         if (c.hangarOnly && !h.hangarAllowed) { why = "hangar bays fit capital and carrier hulls only"; return false; }
         if (c.flagshipOnly && !h.flagship) { why = "fleet-command components fit flagship hulls only"; return false; }
-        if (c.spinal && h.size < 6) { why = "a spinal mount needs a hull of size 6 or more"; return false; }
+        // 2026-12-14 Master Outline sizes: Destroyer (8) and up, as 6 was on the old table (DesignBalance.SpinalMinSize).
+        if (c.spinal && h.size < DesignBalance.SpinalMinSize) { why = $"a spinal mount needs a hull of size {DesignBalance.SpinalMinSize} or more"; return false; }
         if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (squadrons cross between stars at sublight, or by gates and beacons)"; return false; }
         return true;
     }
@@ -422,7 +423,8 @@ public static class ShipComponents
         film.shield = 45f; film.shieldRegen = 5f; film.mark = 2; film.species = 1;
         // ---- FTL drives (2026-12-10, Systems/FtlRules.cs) ----
         // One drive per drive method, offered once the method is researched, on every hull but the squadrons.
-        // Rating 1 per tile; a hull needs max(1, ceil(size x ftlDrivePerSize)) for full efficiency (FtlRules).
+        // Rating 1 per tile; a hull needs max(1, ceil(size x ftlDrivePerSize)) for full efficiency (FtlRules;
+        // 2026-12-14: the design's weighted size, ShipDesign.WeightedSize).
         var hyper = C(FtlRules.HyperDriveId, "Hyper Drive", ComponentKind.Special, "PH_FTL_LANE", 26, 18, 2f,
             "Travels charted hyperlanes between nearby stars (rating 1 per tile).");
         hyper.ftlDrive = 1f; hyper.ftlMethod = FtlMethod.Hyperlane; hyper.supply = 0.1f;

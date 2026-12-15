@@ -41,12 +41,24 @@ public class HullBalance
     // 2026-12-09 rebalance: tuned so a generated default design lands near the catalogue ship its hull
     // replaces (cost, hull, attack) — see ShipDesignStats.ToUnit. A flat base keeps the smallest hulls
     // from being paper.
+    // 2026-12-14 Master Outline hull sizes: the hulls that grew (Destroyer .. Titan) carry these four per-size
+    // rates scaled by sizeWeight, so a ship's HP, armour and hull price stay where they were (DesignBalance.Defaults).
     public float baseHp = 60f;
     public float hpPerSize = 70f;
     public float armorPerSize = 2.5f;
     public float baseSpeed = 6f;    // map units per day before thrusters
     public float baseEvasion = 0.10f;
-    public int metalPerSize = 15, energyPerSize = 7;
+    // 2026-12-14: float (was int) so a grown hull's scaled price per size point (Titan 7.5) is exact. A balance
+    // file written with whole numbers reads the same.
+    public float metalPerSize = 15, energyPerSize = 7;
+    // 2026-12-14 Master Outline hull sizes (Destroyer 6 -> 8, Cruiser 10 -> 18, Battleship 16 -> 30, Dreadnought
+    // 24 -> 42, Titan 30 -> 60): how much ONE size point of this hull counts in the formulas every hull shares —
+    // hull mass (so speed and evasion), the base sensor, spinal mount damage, the FTL drive rating needed, build
+    // time and build power, and "vs smaller / larger" size. 1 = one point. A grown hull carries old size / new
+    // size (Titan 0.5), so the bigger number did not make it stronger, faster to need drives or slower to build.
+    // DesignBalance.WeightedSize applies it. A balance file from before reads 1 here; UpgradeOldFile v7 writes the
+    // defaults back.
+    public float sizeWeight = 1f;
     public int baseComponents = 3;  // UNUSED since the freeform designer (2026-12-09): kept so old balance files still read. See interior.
     // Interior space (2026-12-09, freeform designer): the tiles of non-armour components a design of this
     // hull may hold. A fixed budget per hull CLASS — the size slider no longer changes it. Armour and the
@@ -89,6 +101,9 @@ public class DesignBalanceData
     //   3 (2026-12-09): Fighter / Bomber squadron split — hull squadron + unlockAnyOf, Fighter name, Strike role's hull.
     //   4 (2026-12-10): Science / Construction interior 20 / 24 -> 10; new Scout hull + Explorer role (RestoreMissing).
     //   5 (2026-12-10): FTL progression — every hull's ftlLevel / ftlDrive from the defaults.
+    //   6 (2026-12-10): FTL methods — ftlDrivePerSize and the per-level reach / speed lists from the defaults.
+    //   7 (2026-12-14): Master Outline hull sizes — Destroyer .. Titan get the new size, range, sizeWeight and
+    //                   per-size HP / armour / price from the defaults.
     public int balanceVersion = DesignBalance.Version;
 
     // ---- City limits / power reach (outline §2; build range and power grid merged 2026-12-09) ---------
@@ -334,8 +349,55 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 6;
+    public const int Version = 7;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
+
+    // ---- Master Outline hull sizes (2026-12-14) ---------------------------------------------------------
+    // Jacob switched the hull table to the Master Outline (dev-requests/planning/MASTER-OUTLINE.md §9):
+    // Fighter / Bomber 1, Corvette 2, Missile / Torpedo Boat 4, Gunship 4, Destroyer 8, Cruiser 18,
+    // Battleship 30, Dreadnought 42, Titan 60. Strength was kept where it was: the grown hulls' per-size rates
+    // and HullBalance.sizeWeight are scaled by old / new, so the standard ships of each hull have the HP, armour,
+    // price, mass, build time and drive need they had. These are the sizes BEFORE the switch, for the
+    // per-size scaling (Defaults) and for moving a saved design onto the new scale (UpgradeDesignSize).
+    public static readonly Dictionary<string, int> PreOutlineSize = new Dictionary<string, int>
+    {
+        { "Destroyer", 6 }, { "Cruiser", 10 }, { "Battleship", 16 }, { "Dreadnought", 24 }, { "Titan", 30 },
+    };
+
+    // Size gates on the new scale, each placed so exactly the hulls (and designs) that passed the old one pass:
+    /// A spinal mount needs a design of at least this size: a Destroyer at its standard size and up (was 6 of
+    /// the Destroyer's old 5–8; the new 8 of 7–11 is the same point on it).
+    public const int SpinalMinSize = 8;
+    /// The standard-design generators' "big hull" (two-deep drives, more shields and point defence): Cruiser
+    /// and up (was size 10).
+    public const int BigHullSize = 18;
+    /// ... a second sensor suite: Battleship and up (was 16).
+    public const int HeavyHullSize = 30;
+    /// ... the biggest armour chunks, and spinal mounts on line ships: Dreadnought and up (was 24).
+    public const int CapitalHullSize = 42;
+
+    /// A size on the shared formulas' scale (HullBalance.sizeWeight): `size` points of this hull, each
+    /// counting sizeWeight. Equal to size for every hull that did not grow on 2026-12-14.
+    public static float WeightedSize(HullBalance h, float size)
+    {
+        float w = h != null && h.sizeWeight > 0f ? h.sizeWeight : 1f;
+        return Mathf.Max(1f, size) * w;
+    }
+
+    /// A design size saved before the Master Outline sizes (2026-12-14), on the new scale: in proportion to
+    /// the hull's standard size (a size-11 Cruiser of the old 8–12 becomes 20 of 14–22), inside its range.
+    /// Hulls whose size did not change keep theirs. Used for saved designs (ShipDesignLibrary.FromDTO) and
+    /// built ships' layouts in an older save (ShipDesign.UpgradeLayoutHullScale), the same way for both, so a
+    /// ship and its design still compare equal.
+    public static int UpgradeDesignSize(string hullId, int size)
+    {
+        if (string.IsNullOrEmpty(hullId) || !PreOutlineSize.TryGetValue(hullId, out int was) || was <= 0) return size;
+        var h = Hull(hullId);
+        int now = h != null ? h.size : was;
+        int s = Mathf.Max(1, Mathf.RoundToInt(Mathf.Max(1, size) * now / (float)was));
+        if (h != null && h.minSize <= h.maxSize) s = Mathf.Clamp(s, h.minSize, h.maxSize);
+        return s;
+    }
 
     static DesignBalanceData current;
     public static event Action OnChanged;
@@ -506,6 +568,29 @@ public static class DesignBalance
             d.ftlJumpRange = new List<float>(def.ftlJumpRange);
             d.ftlSpeedMult = new List<float>(def.ftlSpeedMult);
         }
+        if (from < 7)
+        {
+            // 2026-12-14 Master Outline hull sizes: a file saved before pins the old hull table (Destroyer 6,
+            // Cruiser 10, Battleship 16, Dreadnought 24, Titan 30) and the unscaled per-size rates, and reads
+            // sizeWeight as 1 — every capital ship would be about twice as strong. Those hulls' size, range,
+            // sizeWeight and per-size HP / armour / price come back from the defaults; the other hulls are
+            // untouched (their sizes did not change).
+            foreach (var hb7 in d.hulls)
+            {
+                if (hb7 == null || !PreOutlineSize.ContainsKey(hb7.id ?? "")) continue;
+                foreach (var db7 in def.hulls)
+                    if (db7.id == hb7.id)
+                    {
+                        hb7.size = db7.size; hb7.minSize = db7.minSize; hb7.maxSize = db7.maxSize;
+                        hb7.sizeWeight = db7.sizeWeight;
+                        hb7.hpPerSize = db7.hpPerSize; hb7.armorPerSize = db7.armorPerSize;
+                        hb7.metalPerSize = db7.metalPerSize; hb7.energyPerSize = db7.energyPerSize;
+                        break;
+                    }
+            }
+            Debug.Log("[DesignBalance] saved sandbox balance predates the 2026-12-14 Master Outline hull sizes; " +
+                      "Destroyer to Titan sizes and per-size rates reset to the new defaults (save balance again to keep them).");
+        }
         d.balanceVersion = Version;
     }
 
@@ -551,7 +636,12 @@ public static class DesignBalance
     }
 
     // ---------------------------------------------------------------------------------------------
-    // The defaults: the outline's hull table, sizes and roles, word for word where it gave numbers.
+    // The defaults: the hull table, sizes and roles. 2026-12-14: hull sizes are the Master Outline's
+    // (dev-requests/planning/MASTER-OUTLINE.md §9) word for word — Fighter / Bomber 1, Corvette 2,
+    // Missile / Torpedo Boat 4, Gunship 4, Destroyer 8, Cruiser 18, Battleship 30, Dreadnought 42, Titan 60.
+    // The min–max ranges are the old ones carried over in proportion (UpgradeDesignSize maps every old
+    // design size inside them). The hulls the Master Outline does not size (Scout, Science, Construction,
+    // Cargo) keep the 2026-12-08 core-systems outline's numbers. Roles are that outline's, word for word.
     // ---------------------------------------------------------------------------------------------
     public static DesignBalanceData Defaults()
     {
@@ -597,16 +687,30 @@ public static class DesignBalance
             evasion: 0.18f, speed: 8f, components: 4, model: "FighterII", unlock: "EN_HULL2"));
         d.hulls.Add(H("Gunship", "Gunship", 4, 3, 5, flagship: false, support: true,
             evasion: 0.16f, speed: 8f, components: 4, model: "FighterIII", unlock: "EN_HULL2"));
-        d.hulls.Add(H("Destroyer", "Destroyer", 6, 5, 8, flagship: false, support: true,
+        // 2026-12-14 Master Outline sizes (were Destroyer 6 (5–8), Cruiser 10 (8–12), Battleship 16 (13–19),
+        // Dreadnought 24 (20–28), Titan 30 (26–36)); each range is the old one x new / old, rounded.
+        d.hulls.Add(H("Destroyer", "Destroyer", 8, 7, 11, flagship: false, support: true,
             evasion: 0.12f, speed: 7f, components: 5, model: "Frigate", unlock: "EN_HULL3"));
-        d.hulls.Add(H("Cruiser", "Cruiser", 10, 8, 12, flagship: true, support: false,
+        d.hulls.Add(H("Cruiser", "Cruiser", 18, 14, 22, flagship: true, support: false,
             evasion: 0.08f, speed: 6f, components: 7, model: "Cruiser", unlock: "EN_HULL4", supportTech: "EN_FLEET2"));
-        d.hulls.Add(H("Battleship", "Battleship", 16, 13, 19, flagship: true, support: false,
+        d.hulls.Add(H("Battleship", "Battleship", 30, 24, 36, flagship: true, support: false,
             evasion: 0.05f, speed: 5f, components: 9, model: "Carrier", unlock: "EN_HULL5", supportTech: "EN_FLEET3"));
-        d.hulls.Add(H("Dreadnought", "Dreadnought", 24, 20, 28, flagship: true, support: false,
+        d.hulls.Add(H("Dreadnought", "Dreadnought", 42, 35, 49, flagship: true, support: false,
             evasion: 0.03f, speed: 4f, components: 12, model: "Dreadnought", unlock: "EN_HULL6"));
-        d.hulls.Add(H("Titan", "Titan", 30, 26, 36, flagship: true, support: false,
+        d.hulls.Add(H("Titan", "Titan", 60, 52, 72, flagship: true, support: false,
             evasion: 0.02f, speed: 3.5f, components: 15, model: "Dreadnought", unlock: "EN_HULL7"));
+        // 2026-12-14: the grown hulls count each size point for old / new of one (sizeWeight), and their
+        // per-size HP, armour and price shrink the same way, so a standard Titan (60) has the HP, armour,
+        // price, mass, sensors, build time and drive need of the old standard Titan (30): 60 + 35 x 60 =
+        // 60 + 70 x 30 = 2160 HP. Within a range each point is worth what an old point was x old / new.
+        foreach (var h in d.hulls)
+            if (PreOutlineSize.TryGetValue(h.id, out int was) && h.size > 0)
+            {
+                float w = was / (float)h.size;
+                h.sizeWeight = w;
+                h.hpPerSize *= w; h.armorPerSize *= w;
+                h.metalPerSize *= w; h.energyPerSize *= w;
+            }
         foreach (var h in d.hulls) h.hangarAllowed = h.id == "Cruiser" || h.id == "Battleship" || h.id == "Dreadnought" || h.id == "Titan";
         foreach (var h in d.hulls) h.interior = DefaultInterior(h.id, h.size);
         // 2026-12-10 FTL progression: who jumps from which level, and who needs a drive part (FtlRules).

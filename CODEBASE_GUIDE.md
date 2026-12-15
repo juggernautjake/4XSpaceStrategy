@@ -2353,7 +2353,7 @@ and was not built, is `2026-12-08-core-systems-plan.md` beside it. Everything tu
 `DesignBalance.Current` = compiled `Defaults()` → `Resources/design-balance.json` (FromJsonOverwrite) → the sandbox's
 `persistentDataPath/design-balance.json`. `balanceVersion` (const `DesignBalance.Version`, 1): a saved sandbox file
 older than it gets the changed defaults put back on load (`UpgradeOldFile` — v1 resets capital range/soft band/cap;
-v2 hull/role unlockTech; v3 squadron split). Also control capacity (`controlPerRoom` …) and Ion Cannon (`ion*`) numbers.
+v2 hull/role unlockTech; v3 squadron split; … v7 (2026-12-14) Master Outline hull sizes). Also control capacity (`controlPerRoom` …) and Ion Cannon (`ion*`) numbers.
 City limits (capital range)/cap/soft band, transmission loss (start, max, cut per tech), town range/upgrade pop, storage, sharing, roads, research focus, fleet
 logistics, planet HP, sensors, debris, and the **hull table** (`HullBalance`: size, min/max size, flagship, support,
 supportTech, unlockTech, unlockAnyOf, squadron, base stats, `interior` (0 = built-in table; `InteriorOf(h)` / `DefaultInterior`; `baseComponents`
@@ -2361,6 +2361,18 @@ is unused since the freeform designer), `modelType` = the existing UnitType draw
 (`hullMassPerSize`, `componentTileMass`, `armourTileMass`, `frameTileMass`) and **role
 table** (`RoleBalance`: modest bonuses per role). Ids are strings, never ordinals. `Hull(id)`, `Role(id)`, `RolesFor(hull)`,
 `SaveUser`, `ResetUser`, `NotifyChanged`.
+**Hull sizes (2026-12-14, Master Outline §9)**: Fighter / Bomber 1, Scout 1 (1–2), Corvette 2, Science 2, Construction /
+Cargo 3, Missile Boat / Gunship 4 (3–5), Destroyer 8 (7–11), Cruiser 18 (14–22), Battleship 30 (24–36), Dreadnought 42
+(35–49), Titan 60 (52–72) — were Destroyer 6 (5–8), Cruiser 10 (8–12), Battleship 16 (13–19), Dreadnought 24 (20–28),
+Titan 30 (26–36) (`PreOutlineSize`). Strength kept: the grown hulls' `hpPerSize` / `armorPerSize` / `metalPerSize` /
+`energyPerSize` (floats now) are × old/new, and `HullBalance.sizeWeight` = old/new (1 elsewhere) feeds
+`WeightedSize(h, size)` / `ShipDesign.WeightedSize` — used by every shared size formula (hull mass, base sensor
+25 + 2×, spinal damage 0.5 + /12, `FtlRules.DriveNeeded`, `UnitManager.DesignPower` / `DesignBuildDays`,
+`ShipPerformance.SizeOf` and mass spread, generated-model fallback size). Size gates on the new scale (same hulls pass):
+`SpinalMinSize` 8 (was 6), `BigHullSize` 18 (10), `HeavyHullSize` 30 (16), `CapitalHullSize` 42 (24); yard level
+≤4 / ≤18 (was ≤10) / more; `RefAccel` 0.7 at 50+ (was 28+). Old designs: `ShipDesignDTO.hullScale` 0 →
+`FromDTO` moves the size with `UpgradeDesignSize` (× new/old, clamped to the range); built ships' / orders' layouts
+in a save older than format 5 get the same (`GameStateSerializer.UpgradeHullScale` → `ShipDesign.UpgradeLayoutHullScale`).
 
 ### Research pools *(ResearchManager, Tech, TechContent, ResearchWindow, GameHUD)*
 - `enum ResearchPool { Physics, Society, Engineering }`. `ResearchManager` banks three pools; **`ResearchPoints` is now
@@ -2605,7 +2617,8 @@ Window 780x700 (fits the 1920x1080-reference canvas at any 16:9 size). Scroll co
   - **Legacy** `ftl_drive` / `ftl_drive_compact` (`legacy = true`, `ftlMethod` Sublight) still load and count for every drive method (`ShipDesignStats.ftlLegacy`). They are hidden from the palette (ShipDesignerWindow filter). Standard designs convert them (`ShipDesignLibrary.FitFtlDrive` / `HasLegacyDrive`).
   - `ShipDesignStats`: `ftlHyper/ftlJump/ftlWarp/ftlLegacy`, `warpCore` (largest connected Warp Coil system).
 - **Efficiency** (`FtlRules.DesignEfficiency`):
-  - A design needs rating `DriveNeeded(size)` = max(1, ceil(size × `ftlDrivePerSize` 0.25)).
+  - A design needs rating `DriveNeeded(size)` = max(1, ceil(size × `ftlDrivePerSize` 0.25)); size = the design's
+    weighted size (`ShipDesign.WeightedSize`, 2026-12-14), so a standard Titan 60 needs what the old Titan 30 did.
   - eff = clamp01(rating × RatingMult(level) / need).
   - Below `ftlMinEfficiency` 0.5 the method is unusable. Otherwise charge is ÷ eff, jump reach × eff, and lane/warp speed × eff.
   - Catalogue ships (except Fighter / Fighter II/III / Bomber), and grandfathered ships (`Unit.ftlGrandfathered`), have built-in drives at eff 1 for every owned drive method. Probes and stations have none.
@@ -2779,7 +2792,7 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   at rest, scaled time = per game day; runtime only; `TrySimHeading` seeds a freshly built model), before
   any ammo is spent; `PickTarget` prefers targets a mount can bear on; `WantsHeading` turns an idle open-space hull
   (`UnitModelRenderer`, `arcTurnDegPerDay`). Future: real ship AI/manoeuvre for arcs (docked/travelling ships don't turn).
-- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, **mass** (size ×
+- `ShipDesignStats.Of(design)` — power, sensors, HP, armour (+ resistances), shields + regen, **mass** (weighted size ×
   `hullMassPerSize` + every tile's `TileMass`, armour heaviest), **thrust** (drives with an exterior tile, × power) and
   **acceleration** = thrust / mass; speed = base × (1 + √acceleration) and evasion use mass (a bare hull reads exactly
   as the old size-only formula), per-weapon-SYSTEM damage/accuracy/tracking/fire rate/per-day
@@ -2821,11 +2834,11 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   `ShipDesignLibrary.ShapedLayout` (nested class): a per-hull/role silhouette `Plan` (sections E engine / N neck / M mid / S sponson /
   P prow, length + half-widths + keel gap; Titan cleft twin-nacelle stern, Dreadnought hammerhead bow, Carrier flight-deck
   sponsons, Bulwark broad belt, Raider dart), mirrored about the keel; drives on every stern-facing tile (2 deep on the keel, size
-  10+), FTL block on the keel ahead of them (`FtlRules.PrimaryDriveMethod`, full rating at `PlayerLevel`), spinal on the bow tip
-  (artillery roles / size 24+ line, if researched), batteries by role order (keel tip or artillery gun deck, sponson broadsides 2
+  18+ (`BigHullSize`; 10+ before the 2026-12-14 hull sizes)), FTL block on the keel ahead of them (`FtlRules.PrimaryDriveMethod`, full rating at `PlayerLevel`), spinal on the bow tip
+  (artillery roles / size 42+ line (`CapitalHullSize`), if researched), batteries by role order (keel tip or artillery gun deck, sponson broadsides 2
   deep, prow flanks, shoulders, flanks; port/starboard separate systems), PD / shields / torpedoes / hangars only if researched,
   sensors at the prow root, Control Rooms (systems / `controlPerRoom`) as a keel block set back from the middle, fission reactors
-  (half as packs inboard of broadsides on size 10+, rest the core), armour on exposed faces (Bulwark 2 deep), frame inside. Guns
+  (half as packs inboard of broadsides on size 18+, rest the core), armour on exposed faces (Bulwark 2 deep), frame inside. Guns
   ~40% of the interior (role shares less); retried with one gun fewer until it fits budget + control; then `Problems()` (no
   blocking ones) and the FTL rating must pass, else the old block (`GenerateSlab`, also the squadrons'). `Regenerate` keeps the
   design's role. `ConvertArmourTile` prefers a tile touching the same id (drives added later grow one block). Old campaigns keep
@@ -2998,7 +3011,7 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   outermost tile is plate). Folded into Of: thrust x thrust line (-6%/tile past 0.5, cap -30%); energy guns touching
   a reactor +3% fire rate per contact (cap 9%), kinetic +2% damage (cap 6%); fire control +0.12 tracking, no sensor
   at all -0.10 (not squadrons); shield touching a reactor +15% regen per contact (cap 30%); construction bay touching a
-  mining bay +25% labour. `FinishPerformance`: agility = sqrt(accel / RefAccel(hull: 2.3 size 1, 1.3, 0.7 size 28+))
+  mining bay +25% labour. `FinishPerformance`: agility = sqrt(accel / RefAccel(hull: 2.3 size 1, 1.3, 0.7 size 50+ = Titan))
   0.6..1.5, handling = sqrt(slab inertia / inertia) 0.8..1.2, turnMult = agility x handling (0.5..1.6), spoolMult =
   1/agility, researchCrew = 16 x survey, miningRate = 0.45 x mining, spareControl.
 - **Run-time readers** (`ShipPerformance`, all neutral for catalogue ships): `ShipPhysics.BaseTurnRate` x TurnMult,

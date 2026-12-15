@@ -568,7 +568,8 @@ public static class ShipModelGen
         var hb = DesignBalance.Hull(hullId);
         float refTiles = hb != null ? Mathf.Max(1, DesignBalance.InteriorOf(hb)) : 40f;
         float scale = Mathf.Clamp(Mathf.Sqrt(Mathf.Max(1, tiles) / refTiles), 0.85f, 1.2f);
-        float baseSize = classEntry != null ? classEntry.size : 0.05f + 0.012f * (hb != null ? hb.size : 4);
+        // 2026-12-14: the hull's weighted size (DesignBalance.WeightedSize), so the Master Outline's bigger numbers don't grow the fallback.
+        float baseSize = classEntry != null ? classEntry.size : 0.05f + 0.012f * (hb != null ? DesignBalance.WeightedSize(hb, hb.size) : 4f);
         return new UnitModelLibrary.Entry
         {
             path = key,

@@ -300,8 +300,14 @@ public class UnitManager : MonoBehaviour
     // the pooled build power must hold it (DesignPower). The price is the designer's, through the same
     // discount every other hull gets.
     // ============================================================================================
-    public static int DesignYardLevel(ShipDesign d) => d.size <= 4 ? 1 : d.size <= 10 ? 2 : 3;
-    public static int DesignPower(ShipDesign d) => Mathf.Clamp(1 + d.size / 5, 1, 8);
+    // 2026-12-14 Master Outline hull sizes (DesignBalance.PreOutlineSize): every hull still needs the yard and
+    // the build power it did. Yard level: size 4 and under 1; up to 18 (was 10) 2 — a Destroyer, or a Cruiser
+    // at its standard size or less, as before; bigger 3. Build power and build time read the design's WEIGHTED
+    // size (ShipDesign.WeightedSize: a standard Titan 60 counts 30), so they are exactly what they were.
+    public static int DesignYardLevel(ShipDesign d) => d.size <= 4 ? 1 : d.size <= 18 ? 2 : 3;
+    public static int DesignPower(ShipDesign d) => Mathf.Clamp(1 + Mathf.FloorToInt(d.WeightedSize / 5f + 0.001f), 1, 8);
+    /// Days to build a design before tech and yard speed-ups: 6 + 3 per (weighted) size point.
+    public static float DesignBuildDays(ShipDesign d) => 6f + 3f * d.WeightedSize;
 
     public static bool DesignModelType(ShipDesign d, out UnitType type)
     {
@@ -459,7 +465,7 @@ public class UnitManager : MonoBehaviour
         {
             id = nextOrderId++,
             type = type,
-            duration = (6f + 3f * d.size) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)),
+            duration = DesignBuildDays(d) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)),
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             yardBodyId = u.location != null ? u.location.id : -1, yardSys1 = SysKey(u.location),
@@ -489,7 +495,7 @@ public class UnitManager : MonoBehaviour
         {
             id = nextOrderId++,
             type = type,
-            duration = (6f + 3f * d.size) * TechEffects.BuildTimeMult / speed,
+            duration = DesignBuildDays(d) * TechEffects.BuildTimeMult / speed,
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             squadron = ReinforceSquadron,

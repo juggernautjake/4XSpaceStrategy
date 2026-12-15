@@ -305,6 +305,21 @@ public static class GameStateSerializer
     static readonly PerfSection PerfRestore = PerfProbe.Section("Load.Apply.Restore");
     static readonly PerfSection PerfBackground = PerfProbe.Section("Load.Apply.Background");
 
+    /// 2026-12-14 Master Outline hull sizes (save format 5): every built ship's and build order's design layout
+    /// in an older save gets its size on the new hull table (ShipDesign.UpgradeLayoutHullScale), the same step
+    /// its library design takes on load (ShipDesignDTO.hullScale), so ships don't all read "out of date" and
+    /// keep the HP, mass and drive need they were built with. Layouts of hulls whose size didn't change are
+    /// left byte for byte.
+    static void UpgradeHullScale(SaveGame game)
+    {
+        if (game.units != null)
+            foreach (var u in game.units)
+                if (u != null && !string.IsNullOrEmpty(u.designLayout)) u.designLayout = ShipDesign.UpgradeLayoutHullScale(u.designLayout);
+        if (game.buildQueue != null)
+            foreach (var o in game.buildQueue)
+                if (o != null && !string.IsNullOrEmpty(o.designLayout)) o.designLayout = ShipDesign.UpgradeLayoutHullScale(o.designLayout);
+    }
+
     public static void Apply(SaveGame game)
     {
         if (game == null) return;
@@ -321,6 +336,8 @@ public static class GameStateSerializer
                              $"{SaveGame.CurrentVersion}. Terrain and plate layouts are not stored in it " +
                              "and will be regenerated, so they may differ from when it was saved. " +
                              "Re-saving will store them.");
+        // 2026-12-14 Master Outline hull sizes: before anything reads a built ship's layout.
+        if (game.formatVersion < 5) UpgradeHullScale(game);
 
         GameConfig.CurrentDifficulty = (Difficulty)Mathf.Clamp(game.difficulty, 0, 2);
         if (!string.IsNullOrEmpty(game.factionName) && FactionManager.Player != null)
