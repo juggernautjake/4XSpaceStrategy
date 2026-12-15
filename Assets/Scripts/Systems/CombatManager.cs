@@ -193,6 +193,7 @@ public class CombatManager : MonoBehaviour
         Ionization.ResetAll();
         ShipDamage.Reset();   // knocked-out blocks, keyed on the same Units
         CombatOrders.ResetAll();
+        CombatFlight.Reset();   // 2026-12-14 flight model: the pilots, keyed on the same Units
         ProjectileRenderer.Instance?.ClearAll();
         ExplosionRenderer.Instance?.ClearAll();
         ShipWrecks.ClearAll();
@@ -276,7 +277,9 @@ public class CombatManager : MonoBehaviour
             // Both ends of the engagement, and BEFORE hold-fire can null the target: a squadron
             // slipping past something it cannot beat is still very much in a fight and should still be
             // flying like it.
-            if (m.target != null) { engagedNext.Add(u); engagedNext.Add(m.target); }
+            // 2026-12-14 flight model: an AMBUSHER lying dark (RivalTactics) is in a fight, but its quarry does not
+            // know yet — marking the quarry engaged gave the trap away (its pilot turned to fight).
+            if (m.target != null) { engagedNext.Add(u); if (!RivalTactics.HoldingFire(u)) engagedNext.Add(m.target); }
 
             // ---- point defence works whether or not this ship has a target of its own ----
             RunPointDefence(u, m, dt);
@@ -405,7 +408,10 @@ public class CombatManager : MonoBehaviour
         Vector3 aim = Ballistics.LeadAimFor(w, muzzle, tPos, tVel, out bool solved, out _);
         if (!solved) { m.salvoLeft[k] = 0; return; }
 
-        float spread = Ballistics.DispersionDegrees(w, muzzle, tPos, tVel);
+        // 2026-12-14 flight model (play-test fix): a piloted target's steady course is LED above; the cone is
+        // charged only for what a gunner cannot predict (its jinks and breaks, and a share of the rest).
+        Vector3 spreadVel = CombatFlight.TryEvasionVel(target, out Vector3 evasive) ? evasive : tVel;
+        float spread = Ballistics.DispersionDegrees(w, muzzle, tPos, spreadVel);
         if (spread > 0.0001f)
         {
             Vector3 dir = aim - muzzle;
@@ -415,6 +421,7 @@ public class CombatManager : MonoBehaviour
         }
 
         CombatTally.Add(u, CombatTally.Shots, 1f);
+        CombatSpace.NoteShot(w, muzzle, tPos, target);   // 2026-12-14 flight model: why rounds miss (agent tests)
         ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.
@@ -482,6 +489,8 @@ public class CombatManager : MonoBehaviour
 
             float d = Vector3.Distance(p, PosOf(o));
             if (d > reach * TechHooks.DetectMult(o)) continue;   // a Phase Cloak is picked out at half range
+            // 2026-12-14 flight model: an ambusher running dark is only picked out close in (RivalTactics.ConcealMult).
+            if (d > reach * RivalTactics.ConcealMult(o)) continue;
 
             // Threat is what it can do to me, tempered by how hard it is to kill. An unarmed hull still
             // scores above zero so a transport alone in space is not ignored forever.
@@ -576,6 +585,14 @@ public class CombatManager : MonoBehaviour
     {
         m.headed = false;
         if (m.arcs == null) return;
+
+        // 2026-12-14 flight model: a ship CombatFlight is flying points where its pilot holds it, drawn or not.
+        if (CombatFlight.TryHeading(u, out Vector3 flownBow, out Vector3 flownStarboard))
+        {
+            m.bow = flownBow; m.starboard = flownStarboard; m.headed = true;
+            m.simBow = flownBow; m.simSet = true;
+            return;
+        }
 
         if (FiringArcs.TryHeading(u, out Vector3 drawnBow, out Vector3 drawnStarboard))
         {
@@ -801,6 +818,8 @@ public class CombatManager : MonoBehaviour
             CombatTally.Add(shooter, CombatTally.Graze, 1f - evadeMult);
             ShipDamage.OnHit(target, from, at);   // blocks knocked out as the hull is hurt (drives, guns, shields)
         }
+        // 2026-12-14 flight model: the face it landed on (HOLD turns fresh armour to the enemy) and a nudge to break.
+        CombatFlight.NoteHit(target, from, dealt + absorbed * 0.5f);
 
         // Keyed on the TARGET, not the shooter (system fog of war): a visible ship hit by one the player
         // cannot see still visibly takes the hit — the round itself was never drawn, so the flash on the
@@ -943,15 +962,20 @@ public class CombatManager : MonoBehaviour
         return m;
     }
 
-    /// Where a ship is, for aiming. Falls back to its body or park position when it has no drawn
-    /// transform — a ship the camera has de-rendered still fights.
-    public static Vector3 PosOf(Unit u)
+    /// Where a ship is, for aiming. 2026-12-14 flight model: one answer for everyone (CombatSpace.PosOf) —
+    /// the pilot's position while CombatFlight flies the ship, else the drawn hull, else a per-ship anchorage
+    /// spot. The old fallback put every undrawn ship docked at a world on the world's centre.
+    public static Vector3 PosOf(Unit u) => CombatSpace.PosOf(u);
+
+    /// 2026-12-14 flight model: a ship's mounts and their arcs (null arcs = all-round), for CombatFlight's
+    /// choice of manoeuvre and CombatSpace's effective reach. Null when combat is not up.
+    public static WeaponInfo[] LoadoutOf(Unit u, out FiringArc[][] arcs)
     {
-        if (u == null) return Vector3.zero;
-        var t = UnitVisuals.TransformOf(u);
-        if (t != null) return t.position;
-        if (u.location != null && u.location.visualObject != null) return u.location.visualObject.transform.position;
-        return u.parkPosition;
+        arcs = null;
+        if (Instance == null || u == null) return null;
+        var m = Instance.MountsFor(u);
+        arcs = m.arcs;
+        return m.loadout;
     }
 
     /// Roughly how big this hull is drawn, so its explosion is proportional to it.

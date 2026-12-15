@@ -185,6 +185,10 @@ public class ShipLights : MonoBehaviour
     bool engineLit;
     float ignition, shutdown, idleFor;
     bool inCombat;
+    // 2026-12-14 flight model: while CombatFlight flies the hull its throttle is the REAL burn (no combat floor —
+    // a gliding Cryithn or an ambusher runs cold), and an attack run's entry lights the afterburner.
+    bool piloted;
+    float boost;
 
     /// The drive's current output, 0..1 (ShipCombatFx: reactor glow, engine hum).
     public float Throttle => throttle;
@@ -609,6 +613,30 @@ public class ShipLights : MonoBehaviour
     /// Told by UnitModelRenderer each frame how hard this hull is working, 0..1.
     public void SetThrottle(float t) => throttleTarget = Mathf.Clamp01(t);
 
+    /// 2026-12-14 flight model: CombatFlight is setting the throttle from the burn itself (UnitModelRenderer).
+    public void SetPiloted(bool on) => piloted = on;
+
+    /// 2026-12-14 flight model: a hot, long plume for a moment (an attack run's entry). 0..1, fades by itself.
+    public void Afterburn(float k) => boost = Mathf.Max(boost, Mathf.Clamp01(k));
+
+    /// 2026-12-14 flight model: a puff from a manoeuvring jet. `pushShip` is the way the jet PUSHES the hull, in
+    /// ship axes (x starboard, y up, z bow) — the jet itself fires the opposite way, from that side of the hull;
+    /// `along` places it from the stern (-1) to the bow (+1). Rides the muzzle-flash pool (no allocation once
+    /// warm), so a puff is a quick white-blue flash with a short streak.
+    public void RcsPuff(Vector3 pushShip, float along, float strength, Color colour)
+    {
+        if (!built || !shown || isStation) return;
+        Vector3 push = right * pushShip.x + up * pushShip.y + bow * pushShip.z;
+        if (push.sqrMagnitude < 1e-8f) return;
+        Vector3 jet = -push.normalized;
+        float skin = Mathf.Abs(Vector3.Dot(jet, right)) * hullWidth * 0.5f
+                   + Mathf.Abs(Vector3.Dot(jet, bow)) * hullLength * 0.5f
+                   + Mathf.Abs(Vector3.Dot(jet, up)) * hullWidth * 0.3f;
+        Vector3 local = hullBounds.center + jet * skin + bow * (Mathf.Clamp(along, -1f, 1f) * hullLength * 0.38f);
+        float k = Mathf.Clamp01(strength);
+        FlashMuzzle(transform.TransformPoint(local), colour * (1.1f + k), transform.TransformDirection(jet), Mathf.Lerp(0.45f, 0.9f, k));
+    }
+
     /// The hull's length in world units right now.
     public float WorldLength => hullLength * Mathf.Abs(transform.lossyScale.x);
 
@@ -783,7 +811,7 @@ public class ShipLights : MonoBehaviour
         float dt = Time.deltaTime;
 
         // In a fight a ship is always manoeuvring (never at station-keeping idle).
-        float wantThrottle = inCombat && !isStation ? Mathf.Max(throttleTarget, 0.3f) : throttleTarget;
+        float wantThrottle = inCombat && !isStation && !piloted ? Mathf.Max(throttleTarget, 0.3f) : throttleTarget;
         // Ignition / shutdown / stopped.
         if (!engineLit && wantThrottle > 0.2f) { engineLit = true; ignition = 1f; shutdown = 0f; }
         else if (engineLit && wantThrottle < 0.1f) { engineLit = false; shutdown = 1f; }
@@ -797,6 +825,8 @@ public class ShipLights : MonoBehaviour
         throttle = Mathf.MoveTowards(throttle, wantThrottle, rate * dt);
         // FLARE: while the drive is still climbing toward what it was asked for, it burns hot and long.
         flare = Mathf.MoveTowards(flare, Mathf.Clamp01(gap * 3f), (gap > 0f ? 6f : 2f) * dt);
+        // The afterburner (2026-12-14 flight model) rides the flare: hot, white and long, fading over ~0.7 s.
+        if (boost > 0f) { flare = Mathf.Max(flare, boost); boost = Mathf.MoveTowards(boost, 0f, dt * 1.5f); }
 
         TickRecoil(dt);
 

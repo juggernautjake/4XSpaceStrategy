@@ -193,6 +193,10 @@ public class UnitTokenRenderer : MonoBehaviour
                 smoothKey = 2;
             }
 
+            // 2026-12-14 flight model: a ship CombatFlight is flying is drawn where its pilot has it (combat
+            // aims there too), not on its anchorage ring.
+            if (CombatFlight.TryPos(u, out Vector3 flown)) { pos = flown + Vector3.up * 1.2f; smoothKey = 3; }
+
             tok.transform.position = tok.Smooth(pos, smoothKey, Time.unscaledDeltaTime);
             tok.transform.rotation = cam.transform.rotation;   // billboard
             tok.SetEmblemAlpha(emblemAlpha);

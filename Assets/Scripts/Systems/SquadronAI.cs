@@ -149,7 +149,7 @@ public class SquadronAI : MonoBehaviour
 
         // Already closing on it? Leave it alone. Re-issuing the order every few seconds resets the
         // burn each time and the squadron crawls.
-        Vector3 target = um.UnitPos(contact);
+        Vector3 target = CombatSpace.PosOf(contact);   // 2026-12-14 flight model: where it really is
         bool closing = false;
         foreach (var u in members)
             if (u.status == UnitStatus.Traveling && Vector3.Distance(u.travelTo, target) < InterceptStandoff * 2f)
@@ -364,7 +364,7 @@ public class SquadronAI : MonoBehaviour
     {
         Vector3 sum = Vector3.zero;
         int n = 0;
-        foreach (var u in members) { if (u == null) continue; sum += um.UnitPos(u); n++; }
+        foreach (var u in members) { if (u == null) continue; sum += CombatSpace.PosOf(u); n++; }   // 2026-12-14: real positions
         return n > 0 ? sum / n : Vector3.zero;
     }
 
@@ -387,7 +387,7 @@ public class SquadronAI : MonoBehaviour
             if (o.hideReason != HideReason.None) continue;
             if (!CombatManager.AreHostile(probe, o)) continue;
 
-            float d = Vector3.Distance(centre, um.UnitPos(o));
+            float d = Vector3.Distance(centre, CombatSpace.PosOf(o));   // 2026-12-14: real positions (CombatSpace)
             if (d > reach * TechHooks.DetectMult(o) || d >= range) continue;   // Phase Cloak: half the reach
             range = d; best = o;
         }

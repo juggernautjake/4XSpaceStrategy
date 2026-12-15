@@ -42,6 +42,7 @@ public static class GameBootstrap
         // it hands them shots rather than drawing anything itself.
         Safe("ProjectileRenderer", () => ProjectileRenderer.Create());        // pooled bolts and beams, with rate-limited homing
         Safe("ExplosionRenderer", () => ExplosionRenderer.Create());         // impacts, intercepts and ships coming apart
+        Safe("CombatFlight", () => CombatFlight.Create());               // 2026-12-14 flight model: a pilot flies each ship in a fight
         Safe("CombatManager", () => CombatManager.Create());             // ships fight whatever hostile comes into weapons range
         Safe("UnitTokenRenderer", () => UnitTokenRenderer.Create());
         Safe("UnitModelRenderer", () => UnitModelRenderer.Create());         // 3D meshes for stations + colony ships (falls back to tokens)

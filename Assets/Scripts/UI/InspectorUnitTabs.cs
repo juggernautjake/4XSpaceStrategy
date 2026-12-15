@@ -41,6 +41,9 @@ public partial class InspectorWindow
         // Dev Mode: where the 3D model came from (UnitModelRenderer.ModelSourceLine — a cached string, no work).
         if (GameMode.DevMode)
             Stat(card, "Dev", () => UnitModelRenderer.ModelSourceLine(u) ?? "Model: (renderer not running)");
+        // 2026-12-14 flight model (Dev Mode): what its pilot is flying, and the handling its drives give it.
+        if (GameMode.DevMode)
+            Stat(card, "Flight", () => (CombatFlight.ManoeuvreOf(u) is string man ? man + " (" + CombatFlight.WhyOf(u) + ")" : "not in a fight") + "\n" + CombatFlight.HandlingLine(u));
         // Ionized by an Ion Cannon (2026-12-09): slower energy weapons and drives, FTL offline (Ionization).
         Stat(card, ResourceIcons.Tag(StatIcon.Ion) + "Systems", () =>
         {
