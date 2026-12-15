@@ -25,8 +25,9 @@ using TMPro;
 // thread. A newer edit supersedes an older build (only the latest result is shown). Empty designs show
 // a hint instead of a model.
 //
-// CONTROLS. Slow auto-rotate (paused for 3 s after you touch it); left- or right-drag orbits, the wheel
-// zooms, double-click resets. "Hardpoints" overlays the nozzles (orange) and gun muzzles (red, with a
+// CONTROLS. Slow auto-rotate (paused for 3 s after you touch it); left-, right- or middle-drag orbits, W/A/S/D
+// orbit too (2026-12-14, outline §9: yaw and pitch only, pitch clamped, never roll), the wheel zooms,
+// double-click resets. "Hardpoints" overlays the nozzles (orange) and gun muzzles (red, with a
 // short line along their facing). Escape returns to Design first (SwallowsEscape), then closes.
 //
 // CLEANUP. The RenderTexture, the stage (camera, lights) and every mesh/material this view made are
@@ -78,7 +79,7 @@ public partial class ShipDesignerWindow
     {
         v3Button = Btn(row, "View 3D", ToggleView3D, 72f);
         UIFactory.Tooltip(v3Button.gameObject, "Design | View 3D (V): see the ship this layout builds, in your civilization's style — it updates as you paint. " +
-            "Drag to orbit, wheel to zoom, double-click to reset. Escape returns to Design.");
+            "Drag (left, right or middle) or W/A/S/D to orbit, wheel to zoom, double-click to reset. Escape returns to Design.");
     }
 
     /// Every frame, first thing in Update (also while the window is closed, so a close tears the view down).
@@ -373,9 +374,11 @@ public partial class ShipDesignerWindow
     // ---- camera -----------------------------------------------------------------------------------
     void V3Controls()
     {
+        // 2026-12-14: the middle button orbits too (View3DInput now starts a drag on it), so it must also
+        // keep the drag alive here; before, a middle press started a drag that ended on the next frame.
         if (v3Dragging)
         {
-            if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1)) v3Dragging = false;
+            if (!Input.GetMouseButton(0) && !Input.GetMouseButton(1) && !Input.GetMouseButton(2)) v3Dragging = false;
             else
             {
                 Vector3 m = Input.mousePosition;
@@ -386,7 +389,28 @@ public partial class ShipDesignerWindow
                 v3IdleUntil = Time.unscaledTime + 3f;
             }
         }
-        else if (Time.unscaledTime > v3IdleUntil) v3Yaw += Time.unscaledDeltaTime * 10f;   // slow auto-rotate
+        else
+        {
+            // 2026-12-14 (outline §9 "WASD rotate, no roll"): A/D yaw, W/S pitch (same pitch clamp as the drag;
+            // the orbit is built from pitch + yaw only, so it can never roll). Only while the designer has the
+            // keys (KeysFocus: front window, not typing, no pause menu), and not with Ctrl (Ctrl+S and friends).
+            float yawIn = 0f, pitchIn = 0f;
+            if (KeysFocus() && !Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl))
+            {
+                if (Input.GetKey(KeyCode.A)) yawIn -= 1f;
+                if (Input.GetKey(KeyCode.D)) yawIn += 1f;
+                if (Input.GetKey(KeyCode.W)) pitchIn += 1f;
+                if (Input.GetKey(KeyCode.S)) pitchIn -= 1f;
+            }
+            if (yawIn != 0f || pitchIn != 0f)
+            {
+                float dt = Time.unscaledDeltaTime;
+                v3Yaw += yawIn * 90f * dt;
+                v3Pitch = Mathf.Clamp(v3Pitch + pitchIn * 60f * dt, -80f, 80f);
+                v3IdleUntil = Time.unscaledTime + 3f;
+            }
+            else if (Time.unscaledTime > v3IdleUntil) v3Yaw += Time.unscaledDeltaTime * 10f;   // slow auto-rotate
+        }
         if (v3Yaw > 360f) v3Yaw -= 360f; else if (v3Yaw < 0f) v3Yaw += 360f;
     }
 
@@ -444,11 +468,17 @@ public partial class ShipDesignerWindow
 }
 
 /// The View 3D render: press (orbit drag), wheel (zoom), double-click (reset).
+/// 2026-12-14: left, right and MIDDLE presses all start the orbit drag (explicitly; any other button is ignored).
 public class View3DInput : MonoBehaviour, IPointerDownHandler, IScrollHandler, IPointerClickHandler
 {
     public System.Action onDown, onDoubleClick;
     public System.Action<float> onScroll;
-    public void OnPointerDown(PointerEventData e) { if (onDown != null) onDown(); }
+    public void OnPointerDown(PointerEventData e)
+    {
+        if (onDown == null) return;
+        if (e.button == PointerEventData.InputButton.Left || e.button == PointerEventData.InputButton.Right
+            || e.button == PointerEventData.InputButton.Middle) onDown();
+    }
     public void OnScroll(PointerEventData e) { if (onScroll != null) onScroll(e.scrollDelta.y); }
     public void OnPointerClick(PointerEventData e) { if (e.clickCount == 2 && onDoubleClick != null) onDoubleClick(); }
 }
