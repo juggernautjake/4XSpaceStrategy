@@ -65,6 +65,15 @@ Each pass ends the same way: compile in Unity → play-test every area it touche
 | 13 | Home menu, galaxy generation, planet generation look cool; music fits | 🔧 | branch `menu-genesis-2026-12-14` (agent) |
 | 14 | Ship designer: lattice, every tech/part/hull/wing/gun/engine represented, race-varied visuals | 🔧 | branch `designer-pieces-2026-12-14` (agent) |
 | 15 | Keep a complete log of objectives and completed work | ✅ | this file |
+| 16 | How resources shape each race's play style; make resources matter differently per race, and show it | ✅ built, 🔧 needs compile + play-test | branch `race-resources-2026-12-14`; design in CODEBASE_GUIDE "Race resources" |
+
+### Race resources (objective 16, branch `race-resources-2026-12-14`)
+- ✅ **Design:** nine resource families (wet, icy, volcanic, living soil, arid, bare rock, metal crust, crystal, rare elements). Each race values some and dislikes others: Terrans wet ground and rare elements; Aquarii wet and icy ground (not arid or volcanic); Pyrothians volcanic ground and metal crust (not ice or wet); Cryithn ice, crystal and bare rock (not volcanic); Sylvans living soil (not rock, arid or volcanic). Full table and play-style notes in CODEBASE_GUIDE "Race resources".
+- ✅ **Economy:** a building's output now depends on the terrain under it for its race (for example +20% for a Pyrothian plant on a lava field, −15% on a glacier; capped at ±35%). Ores in a race's families cost less research to study, and ores outside them cost more. Each race's resource tech (Water Reclamation, Pelagic Colonisation, Vent Mining, Burrow Cities, Root Networks) raises the race's ground bonuses by half.
+- ✅ **AI:** rival races now prefer worlds rich in what they value, when picking both homeworlds and colonies.
+- ✅ **Shown in game:** the tile hover, index legend, index buttons, Survey line, placement preview, building card, Inspector "Resources" line (Prized / Good fit / Ordinary / Poor fit / Hostile ground), ore cards, species codex and the New Game species tooltip.
+- 📋 **To check in Unity:** it compiles; numbers feel right with all 5 races; the Inspector line and tile hover read well at 720p. Rivals should spread toward their own kinds of world.
+- ❓ **Decision for Jacob:** ore seams on tiles are still switched off (`OreGenerator.Enabled = false`). Turning them back on would let a seam of a prized ore boost the mine on top of it.
 
 ### Decisions Jacob made today
 - D6: the designer becomes a true 3D lattice.
