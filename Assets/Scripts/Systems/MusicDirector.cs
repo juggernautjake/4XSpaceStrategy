@@ -73,9 +73,36 @@ using UnityEngine;
 // pause/resume.
 //
 // Dev Mode: Ctrl+Shift+N skips to the next song, Ctrl+Shift+J forces battle intensity on/off.
+//
+// ---- CONTEXTS (2026-12-14) ----------------------------------------------------------------------
+// "The same song played through the start menu, the genesis sequence and gameplay." The music now knows
+// which of three scenes it is scoring (SetContext):
+//   Menu     — the TITLE THEME ("Starfall Overture"), a dedicated song outside the shuffle bag with a
+//              hand-written lead MOTIF (MusicSong.motifA/motifB) that comes back every eight bars. It
+//              crossfades into a fresh take of itself at its outro, so it loops with no silence.
+//   Genesis  — the GENESIS cue, also outside the bag, played as a "cue song" whose layer mix follows the
+//              cinematic's stage (genesisStage: nebula -> ignited -> planets -> small bodies -> reveal)
+//              instead of the section plan, and whose last stage resolves onto the tonic. GenesisCue()
+//              also fires one-shot FX on the audio thread: the ignition hit (bell cluster + sub drop +
+//              noise whoosh), a rising bell per planet, a glitter run for moons/belts, the reveal chord.
+//   Gameplay — the shuffle exactly as before. Entering it from Menu/Genesis fades the cue out and starts
+//              the shuffle after a short gap — or, if the player picked a track by hand this session,
+//              that track. A player-picked track that is playing when Gameplay resumes is left alone.
+// Stinger() plays a short motif over whatever is on (homeworld founded, new system discovered).
+// One-shots reach the audio thread through a single-producer ring (cueKindBuf/cueArgBuf, volatile
+// cueWrite/cueRead) and play on a preallocated FX voice bank (fxBells, fxSub, the whoosh): no allocation.
 // ============================================================================================
 
 public enum MusicMood { Light, Dark, Slow, Groovy, Wonder, Jazz }
+
+/// Which scene the music is scoring (2026-12-14). See CONTEXTS in MusicDirector's header.
+public enum MusicContext { Gameplay, Menu, Genesis }
+
+/// The new-game cinematic's beats, as the music hears them (MusicDirector.GenesisCue).
+public enum GenesisMusicBeat { Nebula, Ignite, PlanetFormed, SmallBodies, Reveal, End }
+
+/// Short motifs played over whatever is on (MusicDirector.Stinger).
+public enum MusicStinger { HomeworldFounded, SystemDiscovered }
 
 /// One song's definition. Pure data — see the ADDING A SONG note in MusicDirector.
 public sealed class MusicSong
@@ -124,6 +151,10 @@ public sealed class MusicSong
     public bool segueOut;         // always try to crossfade into the next song instead of a silence
     public bool battleFriendly;   // eligible when a battle starts during silence
     public string display;        // "Name (Mood)", built once in MusicDirector.Awake
+    // A FIXED lead motif instead of seeded phrases (2026-12-14, the title theme): pairs of
+    // { scale degree, length in sixteenths } filling 32 sixteenths each; a degree <= -100 is a rest.
+    // motifA is the call, motifB the answer (null = repeat A). Played verbatim — no variation, no snapping.
+    public int[] motifA, motifB;
 }
 
 public class MusicDirector : MonoBehaviour
@@ -327,6 +358,65 @@ public class MusicDirector : MonoBehaviour
             drumKit = 2, drumBase = 0.35f, swing8 = 0.6f, jazz = true, reverb = 0.8f, delayMix = 0.25f, lenMin = 170f, lenMax = 280f },
     };
 
+    // ============================================================================================
+    // CONTEXT SONGS (2026-12-14) — never in the shuffle bag, never in the Settings track list. They sit
+    // at the indices just past Songs (TitleIndex, GenesisIndex) so the one reqSong hand-off serves them.
+    // ============================================================================================
+
+    /// The title theme. D Lydian (the raised fourth is the "space" colour), choir pad, glass arp, and a
+    /// flute motif written out note for note so the menu has a tune you can hum:
+    ///   call   A  D' C# A F# | E . . F# A . .      answer  A D' C# D' F#' | E' . . C# D' . .
+    /// Over D - E - Bm - A, two bars each. Light lo-fi brush only from the build on.
+    public static readonly MusicSong TitleTheme = new MusicSong {
+        name = "Starfall Overture", mood = MusicMood.Wonder, display = "Starfall Overture (Title Theme)",
+        desc = "The title theme: D Lydian choir and glass, and a flute motif that always comes back.",
+        root = 50, scale = Lydian, bpm = 86f, prog = new[] { 0, 1, 5, 4 }, altProg = new[] { 5, 4, 1, 0 }, battleProg = new[] { 5, 1, 4, 0 },
+        barsPerChord = 2, ninths = true, padWave = 3, padBright = 1700f, padSweep = 0.35f, padAttack = 1.4f, padRelease = 2f, padLevel = 1f,
+        bassWave = 1, bassPattern = 1, bassLevel = 0.8f, arpWave = 1, arpPattern = 2, arpRate = 2, arpLevel = 0.55f,
+        leadWave = 0, leadLevel = 1.1f, leadDensity = 0.5f, bellLevel = 0.8f, bellDensity = 0.45f, airLevel = 0.35f,
+        drumKit = 1, drumBase = 0.12f, reverb = 0.8f, delayMix = 0.38f, lenMin = 150f, lenMax = 200f,
+        motifA = new[] { 4, 4, 7, 4, 6, 2, 4, 2, 2, 4,   1, 6, 2, 2, 4, 8 },
+        motifB = new[] { 4, 4, 7, 4, 6, 2, 7, 2, 9, 4,   8, 6, 6, 2, 7, 8 } };
+
+    /// The genesis cue. C Lydian; a choir and wind nebula on Am - D, opening onto Am - D - G - C once the
+    /// star ignites, and resolving onto C for the reveal. Its layer mix is driven by genesisStage (CueMix),
+    /// not by its section plan, and it is long enough never to reach an outro on its own.
+    public static readonly MusicSong GenesisSong = new MusicSong {
+        name = "Genesis", mood = MusicMood.Wonder, display = "Genesis (Cue)",
+        desc = "The new-galaxy cue: a nebula of choir and wind, a star igniting, worlds ringing in one by one.",
+        root = 48, scale = Lydian, bpm = 64f, prog = new[] { 5, 1, 4, 0 }, altProg = new[] { 5, 5, 1, 1 }, battleProg = new[] { 5, 1, 4, 0 },
+        barsPerChord = 2, sevenths = true, ninths = true, padWave = 3, padBright = 1000f, padSweep = 0.3f, padAttack = 3f, padRelease = 3f, padLevel = 1f,
+        bassWave = 1, bassPattern = 5, bassLevel = 0.9f, arpWave = 1, arpPattern = 0, arpRate = 2, arpLevel = 0.6f,
+        leadWave = 4, leadLevel = 0f, leadDensity = 0.2f, bellWave = 1, bellLevel = 0.8f, bellDensity = 0.35f, airLevel = 0.7f,
+        drumBase = 0f, reverb = 0.95f, delayMix = 0.45f, lenMin = 900f, lenMax = 900f };
+
+    static readonly MusicSong[] Specials = { TitleTheme, GenesisSong };
+
+    /// Song index of the title theme / the genesis cue (just past the regular Songs).
+    public static int TitleIndex => Songs.Length;
+    public static int GenesisIndex => Songs.Length + 1;
+
+    /// Any song index, regular or context. Both threads; never allocates. Out of range -> Songs[0].
+    static MusicSong SongAt(int i)
+    {
+        if (i >= 0 && i < Songs.Length) return Songs[i];
+        int k = i - Songs.Length;
+        if (k >= 0 && k < Specials.Length) return Specials[k];
+        return Songs[0];
+    }
+
+    static bool IsSpecial(int i) => i >= Songs.Length && i < Songs.Length + Specials.Length;
+
+    // Genesis cue layer mix per stage: pad, bass, arp, lead, bell, air, pad brightness multiplier.
+    static readonly float[,] CueMix =
+    {
+        { 0.75f, 0.45f, 0.00f, 0f, 0.35f, 1.0f, 0.55f },   // 0 nebula: dark choir, wind, a low drone
+        { 1.00f, 1.00f, 0.35f, 0f, 0.70f, 0.8f, 1.30f },   // 1 the star has ignited: the pad opens
+        { 1.00f, 0.90f, 0.60f, 0f, 0.80f, 0.6f, 1.60f },   // 2 planets accreting
+        { 1.00f, 0.90f, 1.00f, 0f, 1.00f, 0.6f, 1.90f },   // 3 moons and belts: shimmering arp
+        { 1.10f, 1.00f, 0.45f, 0f, 0.90f, 0.7f, 2.10f },   // 4 the reveal: resolved, wide open
+    };
+
     /// Bass patterns: 16 sixteenth steps. -1 rest, 0 root, 1 fifth, 2 octave, 3 third.
     /// 5 (drone), 7 (walk) and 8 (ballad) are played by code in Band.BassStep; their rows are unused.
     public static readonly int[][] BassPatterns =
@@ -422,7 +512,7 @@ public class MusicDirector : MonoBehaviour
             var d = Instance;
             if (d == null) return "-";
             if (d.phase != Phase.Playing || d.lastSong < 0) return "(silence between tracks)";
-            var s = Songs[d.lastSong];
+            var s = SongAt(d.lastSong);
             return s.display != null ? s.display : s.name;
         }
     }
@@ -442,6 +532,8 @@ public class MusicDirector : MonoBehaviour
     volatile bool reqFast, reqSegue;
     volatile int reqSerial;
     volatile int stopSerial = -1;
+    volatile float stopSeconds = 3f;   // how long a stopSerial fade takes (2026-12-14: contexts set it)
+    volatile int genesisStage = -1;    // the genesis cue's stage, -1 = none (2026-12-14)
     // ---- audio -> main ----
     volatile int finishedSerial;
     volatile int outroSerial = -1;
@@ -462,6 +554,7 @@ public class MusicDirector : MonoBehaviour
         if (d.phase == Phase.Playing)
         {
             d.segueArmed = false;
+            d.stopSeconds = 3f;
             d.stopSerial = d.reqSerial;
             d.shortGapNext = true;
         }
@@ -475,6 +568,156 @@ public class MusicDirector : MonoBehaviour
     }
 
     public static bool ForcingBattle => Instance != null && Instance.forceBattle;
+
+    // ============================================================================================
+    // CONTEXTS, THE GENESIS CUE AND STINGERS (main thread, 2026-12-14) — see CONTEXTS in the header
+    // ============================================================================================
+    MusicContext context = MusicContext.Gameplay;
+    int playerChoice = -1;       // the last track the player picked by hand this session (-1 none)
+    int resumeChoice = -1;       // ...queued to start when a context hands back to Gameplay
+    int genesisPlanets;          // PlanetFormed cues so far, for the rising pitch
+    float discoverQuietUntil;    // SystemDiscovered rate limit (unscaled time)
+
+    const float DiscoverMinGap = 20f;
+
+    /// The scene the music is scoring now.
+    public static MusicContext Context => Instance != null ? Instance.context : MusicContext.Gameplay;
+
+    /// Score a different scene. Menu and Genesis take over from whatever is playing (they are the
+    /// scene's music); Gameplay fades a context song out and returns to the shuffle after a short gap,
+    /// leaving a track the player chose by hand playing if one is. Same context again: a no-op, except
+    /// that a Menu/Genesis context whose song has stopped starts it again.
+    public static void SetContext(MusicContext c)
+    {
+        var d = Instance;
+        if (d == null) return;
+        d.EnterContext(c);
+    }
+
+    /// A beat of the new-game cinematic. Nebula also enters the Genesis context if it is not already.
+    public static void GenesisCue(GenesisMusicBeat beat)
+    {
+        var d = Instance;
+        if (d == null) return;
+        switch (beat)
+        {
+            case GenesisMusicBeat.Nebula:
+                if (d.context != MusicContext.Genesis) d.EnterContext(MusicContext.Genesis);
+                d.genesisStage = 0;
+                d.genesisPlanets = 0;
+                break;
+            case GenesisMusicBeat.Ignite:
+                if (d.context != MusicContext.Genesis) return;
+                if (d.genesisStage < 1) d.genesisStage = 1;
+                d.PostCue(CueIgnite, 0);
+                break;
+            case GenesisMusicBeat.PlanetFormed:
+                if (d.context != MusicContext.Genesis) return;
+                if (d.genesisStage < 2) d.genesisStage = 2;
+                d.PostCue(CuePlanet, d.genesisPlanets++);
+                break;
+            case GenesisMusicBeat.SmallBodies:
+                if (d.context != MusicContext.Genesis) return;
+                if (d.genesisStage < 3) d.genesisStage = 3;
+                d.PostCue(CueSmall, 0);
+                break;
+            case GenesisMusicBeat.Reveal:
+                if (d.context != MusicContext.Genesis) return;
+                d.genesisStage = 4;
+                d.PostCue(CueReveal, 0);
+                break;
+            case GenesisMusicBeat.End:
+                if (d.context == MusicContext.Genesis) d.EnterContext(MusicContext.Gameplay);
+                break;
+        }
+    }
+
+    /// A short motif over whatever is playing (or over silence). Not on the title screen, not while a
+    /// galaxy is being generated, silent when muted/paused. SystemDiscovered at most once per 20 s.
+    public static void Stinger(MusicStinger s)
+    {
+        var d = Instance;
+        if (d == null || d.context == MusicContext.Menu) return;
+        var gm = GameManager.Instance;
+        if (gm != null && gm.IsGenerating) return;
+        if (s == MusicStinger.SystemDiscovered)
+        {
+            if (Time.unscaledTime < d.discoverQuietUntil) return;
+            d.discoverQuietUntil = Time.unscaledTime + DiscoverMinGap;
+            d.PostCue(CueDiscovered, d.phase == Phase.Playing ? d.lastSong : -1);
+        }
+        else d.PostCue(CueHomeworld, d.phase == Phase.Playing ? d.lastSong : -1);
+    }
+
+    void EnterContext(MusicContext c)
+    {
+        if (c == context)
+        {
+            if (c != MusicContext.Gameplay && !(phase == Phase.Playing && lastSong == ContextSong(c)))
+                StartContextSong(c);
+            return;
+        }
+        var prev = context;
+        context = c;
+        changeSerial++;
+        if (c == MusicContext.Gameplay) LeaveContextSong(prev == MusicContext.Genesis ? 3.5f : 2.5f);
+        else StartContextSong(c);
+    }
+
+    static int ContextSong(MusicContext c) => c == MusicContext.Menu ? TitleIndex : GenesisIndex;
+
+    void StartContextSong(MusicContext c)
+    {
+        if (c == MusicContext.Genesis) { genesisStage = 0; genesisPlanets = 0; }
+        // Not `fast`: the title theme gets its intro and the genesis nebula swells in over ~9 s.
+        StartSong(ContextSong(c), false, false, false);
+    }
+
+    void LeaveContextSong(float fadeSeconds)
+    {
+        genesisStage = -1;
+        resumeChoice = playerChoice;
+        // A track the player chose (on the menu, say) is still playing: keep it.
+        if (phase == Phase.Playing && lastSong >= 0 && !IsSpecial(lastSong)) { resumeChoice = -1; return; }
+        if (phase == Phase.Playing)
+        {
+            segueArmed = false;
+            stopSeconds = fadeSeconds;
+            stopSerial = reqSerial;
+        }
+        phase = Phase.Gap;
+        phaseTimer = Random.Range(3f, 6f);
+        changeSerial++;
+    }
+
+    /// Menu/Genesis: keep the context song going. The title theme crossfades into a fresh take of
+    /// itself when its outro starts; anything that ended (or a player's track that finished) restarts it.
+    void TickContext()
+    {
+        if (paused) return;
+        int want = ContextSong(context);
+        if (phase != Phase.Playing) { StartContextSong(context); return; }
+        if (finishedSerial == reqSerial) { StartContextSong(context); return; }
+        if (lastSong == want && outroSerial == reqSerial)
+            StartSong(want, false, true, false);   // segue into itself: no silence
+    }
+
+    // ---- one-shot cues to the audio thread (single producer: the main thread) ----
+    const int CueIgnite = 1, CuePlanet = 2, CueSmall = 3, CueReveal = 4, CueHomeworld = 10, CueDiscovered = 11;
+    const int CueRing = 32;   // power of two
+    readonly int[] cueKindBuf = new int[CueRing];
+    readonly int[] cueArgBuf = new int[CueRing];
+    volatile int cueWrite, cueRead;
+
+    void PostCue(int kind, int arg)
+    {
+        if (outTarget <= 0f) return;   // muted / paused / fiesta: nothing to hear, nothing to queue
+        int w = cueWrite;
+        if (w - cueRead >= CueRing) return;
+        cueKindBuf[w & (CueRing - 1)] = kind;
+        cueArgBuf[w & (CueRing - 1)] = arg;
+        cueWrite = w + 1;   // last: the volatile write publishes the slot
+    }
 
     // ============================================================================================
     // PLAYER CONTROL (main thread) — the track list, the mini player and the hotkeys
@@ -495,6 +738,9 @@ public class MusicDirector : MonoBehaviour
     /// "Name (Mood)"; a constant string once Awake has run.
     public static string TrackDisplay(int i)
     {
+        // The context songs (2026-12-14) are reported by CurrentIndex too, so the mini player can say
+        // "Now playing: Starfall Overture (Title Theme)". They are not rows in the track list.
+        if (IsSpecial(i)) return Specials[i - Songs.Length].display;
         if (i < 0 || i >= Songs.Length) return "";
         var s = Songs[i];
         return s.display != null ? s.display : s.name;
@@ -542,6 +788,7 @@ public class MusicDirector : MonoBehaviour
         d.paused = false;
         bool battle = d.intensityMain > 0.3f;
         int nx = battle ? d.PickBattleSong() : d.PickFromBag();
+        d.playerChoice = nx;
         d.StartSong(nx, true, false, true, true);
         d.shortGapNext = false;
     }
@@ -560,6 +807,7 @@ public class MusicDirector : MonoBehaviour
     void PlayChosen(int index, bool remember)
     {
         paused = false;
+        playerChoice = index;   // remembered so Gameplay resumes it after a menu or a genesis (2026-12-14)
         ResetBag(index);
         StartSong(index, true, false, remember, true);
         shortGapNext = false;
@@ -651,7 +899,7 @@ public class MusicDirector : MonoBehaviour
 
         // Script reload in Play mode wipes the static tables and the non-serialized DSP state while
         // `ready` survives: rebuild them here on the main thread and restart the current song.
-        if (bands == null || revLines == null)
+        if (bands == null || revLines == null || fxBells == null)
         {
             ready = false;
             Instance = this;
@@ -673,10 +921,14 @@ public class MusicDirector : MonoBehaviour
         var sa = SimpleAudio.Instance;
         if (sa != null && sa.Muted) g = 0f;      // master mute (AudioListener.volume is 0 too; this also saves the CPU)
         if (LoadingFiesta.Active) g = 0f;        // the fiesta brings its own band
-        if (TimeControl.IsPaused) g *= 0.7f;     // a gentle duck while paused
+        // A gentle duck while paused — in GAMEPLAY only: the title screen and the genesis film hold time
+        // at zero by design, and their music is the scene, not a backdrop to a paused game.
+        if (TimeControl.IsPaused && context == MusicContext.Gameplay) g *= 0.7f;
         outTarget = g;
 
         // ---- what plays when ----
+        // Menu / Genesis: the context song, looped; no shuffle, no battle start (2026-12-14).
+        if (context != MusicContext.Gameplay) { TickContext(); return; }
         switch (phase)
         {
             case Phase.Starting:
@@ -710,6 +962,15 @@ public class MusicDirector : MonoBehaviour
 
     void StartNext(bool battle)
     {
+        // Back from a context song: the track the player had picked by hand, if any (2026-12-14).
+        if (!battle && resumeChoice >= 0 && resumeChoice < Songs.Length)
+        {
+            int r = resumeChoice;
+            resumeChoice = -1;
+            StartSong(r, true, false, true, true);
+            return;
+        }
+        resumeChoice = -1;
         int next = battle ? PickBattleSong() : PickFromBag();
         StartSong(next, battle, false);
     }
@@ -718,14 +979,15 @@ public class MusicDirector : MonoBehaviour
     // start that may still segue at its outro, unlike a battle start).
     void StartSong(int next, bool fast, bool segue, bool remember = true, bool chosen = false)
     {
-        var s = Songs[next];
-        if (remember && lastSong >= 0 && lastSong != next) PushHistory(lastSong);
+        var s = SongAt(next);
+        bool special = IsSpecial(next);
+        // Context songs (2026-12-14) never enter the Previous history, the mood rule or the segue logic.
+        if (remember && lastSong >= 0 && !IsSpecial(lastSong) && lastSong != next) PushHistory(lastSong);
         lastSong = next;
-        lastMood = s.mood;
-        haveLastMood = true;
+        if (!special) { lastMood = s.mood; haveLastMood = true; }
         changeSerial++;
         float segueChance = s.mood == MusicMood.Slow || s.mood == MusicMood.Wonder ? 0.35f : 0.15f;
-        segueArmed = (!fast || chosen) && (s.segueOut || Random.value < segueChance);
+        segueArmed = !special && (!fast || chosen) && (s.segueOut || Random.value < segueChance);
         reqSong = next;
         reqSeed = Random.Range(1, int.MaxValue);
         reqFast = fast;
@@ -782,7 +1044,7 @@ public class MusicDirector : MonoBehaviour
     /// notes (the same or a neighbouring key signature), so the overlap never clashes. -1 if none.
     int PickSegue()
     {
-        if (lastSong < 0) return -1;
+        if (lastSong < 0 || lastSong >= keyMask.Length) return -1;
         int km = keyMask[lastSong];
         for (int i = 0; i < bag.Count; i++)
         {
@@ -1079,12 +1341,232 @@ public class MusicDirector : MonoBehaviour
         for (int i = 0; i < 4; i++) revLines[i] = new float[Mathf.Max(16, (int)(lens[i] * k * 1.25f))];
         ap1 = new float[Mathf.Max(8, (int)(347 * k))];
         ap2 = new float[Mathf.Max(8, (int)(113 * k))];
+
+        // The one-shot FX bank (2026-12-14). Allocated here, with everything else the audio thread touches.
+        fxBells = new Voice[FxVoices];
+        fxKind = new int[FxVoices];
+        for (int i = 0; i < FxVoices; i++) fxBells[i] = new Voice();
+        fxSub = new Voice();
+        fxSub.env.Set(0.012f, 2.4f, 0f, 1.2f, sr);
+        fxWhoosh = new Env();
+        fxWhoosh.Set(0.015f, 1.3f, 0f, 0.8f, sr);
+        fxSlotKind = new int[FxSlots];
+        fxSlotDelay = new int[FxSlots];
+        fxSlotMidi = new int[FxSlots];
+        fxSlotVel = new float[FxSlots];
+        for (int i = 0; i < FxSlots; i++) fxSlotKind[i] = -1;
+        fxModDecay = Decay(0.45f, sr);
+        fxSubGlide = Glide(1.3f, sr);
+        fxWhGlide = Glide(0.9f, sr);
+    }
+
+    // ============================================================================================
+    // ONE-SHOT FX (audio thread, 2026-12-14) — the genesis hits and the stingers. A bank of FM bells
+    // (kind 0 glass ping, kind 1 slow swell), a sub that drops in pitch, a band-passed noise whoosh,
+    // and a scheduler of delayed notes so a cue can be an arpeggio or a staggered chord.
+    // ============================================================================================
+    const int FxVoices = 8, FxSlots = 24;
+    Voice[] fxBells;
+    int[] fxKind;
+    int fxNext;
+    Voice fxSub;
+    Env fxWhoosh;
+    float whCut = 800f, whCutTgt = 800f, whF, whLo, whBp, whGain;
+    int[] fxSlotKind, fxSlotDelay, fxSlotMidi;
+    float[] fxSlotVel;
+    int fxPending;
+    float fxModDecay, fxSubGlide, fxWhGlide, fxSubGain;
+    uint fxRng = 0x9E3779B9u;
+
+    float FxRand() { uint x = fxRng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; fxRng = x; return (x >> 8) * (1f / 16777216f); }
+
+    /// A note in this song's scale, `deg` degrees above the tonic folded into the octave from `lo`.
+    static int FxScale(MusicSong s, int lo, int deg)
+    {
+        if (deg < 0) deg = 0;
+        int baseNote = lo + Mod(s.root - lo, 12);
+        return baseNote + 12 * (deg / 7) + s.scale[deg % 7];
+    }
+
+    void FxNote(float delaySec, int midi, float vel, int kind)
+    {
+        for (int i = 0; i < FxSlots; i++)
+        {
+            if (fxSlotKind[i] >= 0) continue;
+            fxSlotKind[i] = kind;
+            fxSlotDelay[i] = (int)(delaySec * sr);
+            fxSlotMidi[i] = midi;
+            fxSlotVel[i] = vel;
+            fxPending++;
+            return;
+        }
+    }
+
+    void FxPlay(int midi, float vel, int kind)
+    {
+        int i = fxNext;
+        fxNext = (fxNext + 1) % FxVoices;
+        var v = fxBells[i];
+        fxKind[i] = kind;
+        if (kind == 1) v.env.Set(0.4f, 5f, 0f, 3f, sr);      // a slow swell, long ring
+        else v.env.Set(0.002f, 2.2f, 0f, 1.4f, sr);          // a struck glass bell
+        v.lp2 = vel;                                          // the voice's velocity
+        v.pan = 0.2f + 0.6f * FxRand();
+        v.Trigger(Hz(midi), 0);
+    }
+
+    void FxSubDrop(float fromHz, float toHz, float gain)
+    {
+        fxSub.Trigger(toHz, 0);
+        fxSub.freq = fromHz;
+        fxSub.glide = fxSubGlide;
+        fxSubGain = gain;
+    }
+
+    void FxCue(int kind, int arg)
+    {
+        var g = GenesisSong;
+        switch (kind)
+        {
+            case CueIgnite:
+            {
+                // The star lights: a bright bell cluster on the tonic, a sub falling away under it and a
+                // burst of filtered noise sweeping down from a hiss to a roar.
+                int b = 60 + Mod(g.root - 60, 12);
+                FxSubDrop(Hz(b - 12), Hz(b - 36), 0.55f);
+                fxWhoosh.On(); whCut = 7000f; whCutTgt = 700f; whGain = 0.9f;
+                FxNote(0.00f, b + 12, 0.85f, 0);
+                FxNote(0.03f, b + 19, 0.75f, 0);
+                FxNote(0.06f, b + 24, 0.8f, 0);
+                FxNote(0.09f, b + 28, 0.65f, 0);
+                FxNote(0.12f, b + 31, 0.6f, 0);
+                FxNote(0.16f, b + 36, 0.55f, 0);
+                FxNote(0.05f, b, 0.6f, 1);
+                break;
+            }
+            case CuePlanet:
+            {
+                // Each world rings one step higher up the scale than the last.
+                int deg = 2 + (arg < 0 ? 0 : arg % 12);
+                int n = FxScale(g, 67, deg);
+                FxNote(0f, n, 0.7f, 0);
+                FxNote(0.09f, n - 12, 0.32f, 0);
+                if ((arg & 1) == 0) FxNote(0.02f, n - 12, 0.25f, 1);
+                break;
+            }
+            case CueSmall:
+                // Moons and belts: a quick glittering run up high.
+                for (int i = 0; i < 7; i++) FxNote(i * 0.055f, FxScale(g, 79, i), 0.28f + 0.03f * i, 0);
+                break;
+            case CueReveal:
+            {
+                // The resolving chord: tonic, fifth, octave, tenth, twelfth and the ninth above, as swells,
+                // with one clear ping on top and the sub held (no drop) underneath.
+                int b = 48 + Mod(g.root - 48, 12);
+                FxSubDrop(Hz(b - 12), Hz(b - 12), 0.4f);
+                FxNote(0.00f, b + 12, 0.7f, 1);
+                FxNote(0.04f, b + 19, 0.6f, 1);
+                FxNote(0.08f, b + 24, 0.6f, 1);
+                FxNote(0.12f, b + 28, 0.55f, 1);
+                FxNote(0.16f, b + 31, 0.5f, 1);
+                FxNote(0.22f, b + 38, 0.45f, 1);
+                FxNote(0.30f, b + 36, 0.6f, 0);
+                break;
+            }
+            case CueHomeworld:
+            {
+                // A warm rising arpeggio in the key of whatever is playing, landing on a held swell.
+                var s = arg >= 0 ? SongAt(arg) : TitleTheme;
+                int[] degs = FxHomeDegrees;
+                for (int i = 0; i < degs.Length; i++) FxNote(i * 0.11f, FxScale(s, 67, degs[i]), 0.5f + 0.06f * i, 0);
+                FxNote(0.5f, FxScale(s, 55, 0), 0.55f, 1);
+                FxNote(0.55f, FxScale(s, 55, 4), 0.45f, 1);
+                break;
+            }
+            case CueDiscovered:
+            {
+                // Three rising glass pings.
+                var s = arg >= 0 ? SongAt(arg) : TitleTheme;
+                FxNote(0f, FxScale(s, 72, 2), 0.42f, 0);
+                FxNote(0.15f, FxScale(s, 72, 4), 0.46f, 0);
+                FxNote(0.30f, FxScale(s, 72, 7), 0.52f, 0);
+                break;
+            }
+        }
+    }
+
+    static readonly int[] FxHomeDegrees = { 0, 2, 4, 7, 9 };
+
+    bool FxBusy()
+    {
+        if (fxPending > 0 || fxSub.env.Active || fxWhoosh.Active) return true;
+        for (int i = 0; i < FxVoices; i++) if (fxBells[i].env.Active) return true;
+        return false;
+    }
+
+    /// Block-rate FX values (the whoosh's filter coefficient) and denormal flushes.
+    void FxBlock()
+    {
+        whF = 2f * Mathf.Sin(Mathf.PI * Mathf.Min(whCut, sr * 0.12f) / sr);
+        whLo = Dn(whLo); whBp = Dn(whBp);
+        for (int i = 0; i < FxVoices; i++) fxBells[i].mod = Dn(fxBells[i].mod);
+    }
+
+    void FxRender(ref float outL, ref float outR, ref float outRev)
+    {
+        // The scheduler: delayed notes count down a sample at a time.
+        if (fxPending > 0)
+        {
+            for (int i = 0; i < FxSlots; i++)
+            {
+                if (fxSlotKind[i] < 0) continue;
+                if (--fxSlotDelay[i] > 0) continue;
+                FxPlay(fxSlotMidi[i], fxSlotVel[i], fxSlotKind[i]);
+                fxSlotKind[i] = -1;
+                fxPending--;
+            }
+        }
+
+        float invSr = 1f / sr;
+        float l = 0f, r = 0f, rv = 0f;
+        for (int i = 0; i < FxVoices; i++)
+        {
+            var v = fxBells[i];
+            if (!v.env.Active) continue;
+            float e = v.Tick();
+            bool swell = fxKind[i] == 1;
+            v.mod *= fxModDecay;
+            v.p1 += v.freq * invSr; if (v.p1 >= 1f) v.p1 -= 1f;
+            v.p2 += v.freq * (swell ? 1.41f : 3.5f) * invSr; if (v.p2 >= 1f) v.p2 -= 1f;
+            float index = swell ? 0.3f * (0.4f + 0.6f * e) : 0.35f * v.mod;
+            float o = Sin01(Wrap(v.p1 + index * Sin01(v.p2))) * e * v.lp2 * (swell ? 0.07f : 0.085f);
+            l += o * (1f - v.pan); r += o * v.pan;
+            rv += o * 0.8f;
+        }
+        if (fxSub.env.Active)
+        {
+            float e = fxSub.Tick();
+            fxSub.p1 += fxSub.freq * invSr; if (fxSub.p1 >= 1f) fxSub.p1 -= 1f;
+            float o = (Sin01(fxSub.p1) + 0.15f * Sin01(Wrap(fxSub.p1 * 2f))) * e * fxSubGain * 0.3f;
+            l += o; r += o; rv += o * 0.1f;
+        }
+        if (fxWhoosh.Active)
+        {
+            float e = fxWhoosh.Next();
+            whCut += (whCutTgt - whCut) * fxWhGlide;
+            float n = FxRand() * 2f - 1f;
+            const float q = 0.35f;
+            whLo += whF * whBp; float hp = n - whLo - q * whBp; whBp += whF * hp;
+            float o = whBp * e * whGain * 0.12f;
+            l += o * 0.55f; r += o * 0.45f; rv += o * 0.6f;
+        }
+        outL += l; outR += r; outRev += rv;
     }
 
     // Audio thread: a new serial arrived. Put the song on an idle band (or the older one).
     void StartBand(int index, int seed, bool fast, bool segue, int serial)
     {
-        if (index < 0 || index >= Songs.Length) index = 0;
+        var song = SongAt(index);   // regular or context song (2026-12-14)
         bool p0 = bands[0].playing, p1 = bands[1].playing;
         int a;
         // Both busy (a skip mid-crossfade): reuse the quieter one, so the cut is least audible.
@@ -1095,9 +1577,9 @@ public class MusicDirector : MonoBehaviour
         var use = bands[a];
         var other = bands[1 - a];
         if (other.playing && !other.stopping) other.Stop(segue ? 12f : 2f);
-        use.Begin(Songs[index], seed, fast, segue, serial);
-        revGTgt = Mathf.Lerp(0.82f, 0.915f, Songs[index].reverb);
-        revWetTgt = Mathf.Lerp(0.25f, 0.6f, Songs[index].reverb);
+        use.Begin(song, seed, fast, segue, serial);
+        revGTgt = Mathf.Lerp(0.82f, 0.915f, song.reverb);
+        revWetTgt = Mathf.Lerp(0.25f, 0.6f, song.reverb);
     }
 
     void OnAudioFilterRead(float[] data, int channels)
@@ -1105,10 +1587,16 @@ public class MusicDirector : MonoBehaviour
         // bands is null after a script reload in Play mode (the bool survives, the DSP state does not);
         // stay silent until Update rebuilds it.
         var bs = bands;
-        if (!ready || channels < 1 || bs == null || bs[0] == null || bs[1] == null || revLines == null) return;
+        if (!ready || channels < 1 || bs == null || bs[0] == null || bs[1] == null || revLines == null || fxBells == null) return;
 
         float target = outTarget;
-        if (target <= 0f && outGain < 0.00001f) { outGain = 0f; return; }   // muted: no work at all
+        if (target <= 0f && outGain < 0.00001f)
+        {
+            // Muted: no work at all — and no backlog of stingers waiting to fire on unmute.
+            outGain = 0f;
+            cueRead = cueWrite;
+            return;
+        }
 
         int rs = reqSerial;
         if (rs != curSerial)
@@ -1117,15 +1605,35 @@ public class MusicDirector : MonoBehaviour
             StartBand(reqSong, reqSeed, reqFast, reqSegue, rs);
         }
         int ss = stopSerial;
+        float stopSecs = stopSeconds;
         for (int b = 0; b < 2; b++)
         {
             var bd = bands[b];
-            if (bd.playing && !bd.stopping && bd.serial <= ss) bd.Stop(3f);
+            if (bd.playing && !bd.stopping && bd.serial <= ss) bd.Stop(stopSecs);
         }
+
+        // The genesis cue's stage, to whichever band is playing it (2026-12-14).
+        int gst = genesisStage;
+        bands[0].cueStage = gst;
+        bands[1].cueStage = gst;
+
+        // One-shot cues and stingers posted by the main thread.
+        {
+            int r = cueRead, w = cueWrite;
+            while (r != w)
+            {
+                int slot = r & (CueRing - 1);
+                FxCue(cueKindBuf[slot], cueArgBuf[slot]);
+                r++;
+            }
+            cueRead = r;
+        }
+        bool fxBusy = FxBusy();
 
         bool anyPlaying = bands[0].playing || bands[1].playing;
         // Idle and the tails have died: nothing to do.
-        if (!anyPlaying && silentSamples > (int)(sr * 10f)) { outGain = target; return; }
+        if (!anyPlaying && !fxBusy && silentSamples > (int)(sr * 10f)) { outGain = target; return; }
+        if (fxBusy) FxBlock();
 
         int frames = data.Length / channels;
         float invSr = 1f / sr;
@@ -1153,6 +1661,7 @@ public class MusicDirector : MonoBehaviour
             float mixL = 0f, mixR = 0f, rev = 0f;
             if (live0) band0.Render(intensity, ref mixL, ref mixR, ref rev);
             if (live1) band1.Render(intensity, ref mixL, ref mixR, ref rev);
+            if (fxBusy) FxRender(ref mixL, ref mixR, ref rev);
 
             // ---- reverb: two allpass diffusers into a 4-line FDN ----
             float x = rev * 0.5f;
@@ -1194,7 +1703,7 @@ public class MusicDirector : MonoBehaviour
             if (bd.finishFlag) { bd.finishFlag = false; if (bd.serial > finishedSerial) finishedSerial = bd.serial; }
         }
 
-        if (anySound || anyPlaying) silentSamples = 0;
+        if (anySound || anyPlaying || fxBusy) silentSamples = 0;
         else silentSamples += frames;
     }
 
@@ -1232,6 +1741,12 @@ public class MusicDirector : MonoBehaviour
         readonly float layerCoef;
         float inten;
         bool battleBar;
+
+        // ---- the genesis cue (2026-12-14): the director's stage, and what this band last applied ----
+        public int cueStage = -1;
+        int cueApplied = -2;
+        float cueBright = 1f, cueBrightT = 1f;
+        bool IsCue => song == GenesisSong;
 
         int tonic, padLo, bassLo, melTonic;
         int chordCode = int.MinValue;
@@ -1412,6 +1927,8 @@ public class MusicDirector : MonoBehaviour
             arpPos = 0; arpDir = 1; arpCount = 0;
             battleBar = false;
             for (int k = 0; k < NumLayers; k++) { lvl[k] = 0f; lvlTgt[k] = 0f; }
+            cueApplied = -2;
+            cueBright = cueBrightT = 1f;
 
             playing = true;
             stopping = false;
@@ -1492,6 +2009,13 @@ public class MusicDirector : MonoBehaviour
 
         void GeneratePhrases()
         {
+            // A written motif (the title theme) is played as written, every time (2026-12-14).
+            if (song.motifA != null)
+            {
+                FillMotif(phraseA, lenA, song.motifA);
+                FillMotif(phraseB, lenB, song.motifB != null ? song.motifB : song.motifA);
+                return;
+            }
             float dens = song.leadDensity;
             int endA = MakePhrase(phraseA, lenA, 0, 16, dens, 2 + RandInt(5));
             MakePhrase(phraseA, lenA, 16, 32, dens * 0.55f, endA);
@@ -1513,6 +2037,20 @@ public class MusicDirector : MonoBehaviour
                 if (phraseB[i] == Rest) continue;
                 lenB[i] = 32 - i;   // the answer lands and holds
                 break;
+            }
+        }
+
+        static void FillMotif(int[] notes, int[] lens, int[] motif)
+        {
+            for (int i = 0; i < 32; i++) { notes[i] = Rest; lens[i] = 0; }
+            int st = 0;
+            for (int k = 0; k + 1 < motif.Length && st < 32; k += 2)
+            {
+                int deg = motif[k], len = motif[k + 1];
+                if (len < 1) len = 1;
+                if (len > 32 - st) len = 32 - st;
+                if (deg > -100) { notes[st] = deg; lens[st] = len; }
+                st += len;
             }
         }
 
@@ -1681,6 +2219,14 @@ public class MusicDirector : MonoBehaviour
 
         int CodeAt(int barSong, int barSec)
         {
+            // The genesis cue: the nebula hovers on altProg, the formed system walks prog, and the reveal
+            // holds the tonic (2026-12-14).
+            if (IsCue)
+            {
+                if (cueApplied >= 4) return 0;
+                int[] cp = cueApplied <= 0 ? song.altProg : song.prog;
+                return cp[(barSong / Mathf.Max(1, song.barsPerChord)) % cp.Length];
+            }
             int[] pr = ProgNow();
             bool alt = pr == song.altProg;
             int bpc = Mathf.Max(1, song.barsPerChord);
@@ -1768,9 +2314,11 @@ public class MusicDirector : MonoBehaviour
                 int deg = ph[pi];
                 if (deg != Rest)
                 {
-                    if (which >= 2 && Rand() < 0.2f) deg += Rand() < 0.5f ? -1 : 1;   // second time round: small variations
+                    bool written = song.motifA != null;   // a written motif: no variation, no snapping
+                    if (!written && which >= 2 && Rand() < 0.2f) deg += Rand() < 0.5f ? -1 : 1;   // second time round: small variations
                     int note;
-                    if (song.chords == null)
+                    if (written) note = MelNote(deg);
+                    else if (song.chords == null)
                     {
                         if ((s & 7) == 0)
                         {
@@ -1958,6 +2506,7 @@ public class MusicDirector : MonoBehaviour
             lvlTgt[5] = Mathf.Max(SecMix[t, 5] * song.drumBase, Smooth(0.15f, 0.6f, I));
             lvlTgt[6] = Smooth(0.25f, 0.7f, I);
             lvlTgt[7] = SecMix[t, 6] * (1f - 0.6f * bt);
+            if (IsCue) ApplyCueLevels();
 
             // Chord.
             int code = CodeAt(barInSong, barInSection);
@@ -2025,17 +2574,41 @@ public class MusicDirector : MonoBehaviour
 
         // ---------------------------------------------------------------------------------------
         // Block-rate parameters, and whether this band still makes any sound.
+        /// The genesis cue's mix for the current stage, over the section plan's (drums/pulse untouched).
+        void ApplyCueLevels()
+        {
+            int st = cueApplied < 0 ? 0 : (cueApplied > 4 ? 4 : cueApplied);
+            lvlTgt[0] = CueMix[st, 0] * song.padLevel;
+            lvlTgt[1] = CueMix[st, 1] * song.bassLevel;
+            lvlTgt[2] = CueMix[st, 2] * song.arpLevel;
+            lvlTgt[3] = CueMix[st, 3] * song.leadLevel;
+            lvlTgt[4] = CueMix[st, 4] * song.bellLevel;
+            lvlTgt[7] = CueMix[st, 5];
+            cueBrightT = CueMix[st, 6];
+        }
+
         public void Block(int frames, float I)
         {
             if (song == null) return;
             float inc = frames * invSr;
+
+            // A new genesis stage lands at once (not on the next bar, which is ~4 s away at 64 bpm); the
+            // reveal also swaps straight onto the tonic chord.
+            if (IsCue && playing && cueStage != cueApplied)
+            {
+                cueApplied = cueStage;
+                ApplyCueLevels();
+                if (cueApplied >= 4 && chordCode != 0) SetChord(0);
+            }
+            if (IsCue) cueBright += (cueBrightT - cueBright) * Mathf.Min(1f, inc * 0.8f);
+            else cueBright = 1f;
             lfoA = Wrap(lfoA + inc * 0.031f);
             lfoB = Wrap(lfoB + inc * 0.11f);
             lfoC = Wrap(lfoC + inc * 0.047f);
             lfoW = Wrap(lfoW + inc * 0.55f);
             float sA = Sin01(lfoA), sC = Sin01(lfoC);
 
-            float padCut = song.padBright * (1f + Mathf.Clamp(song.padSweep, 0f, 0.8f) * sA) * (1f + 1.3f * I);
+            float padCut = song.padBright * cueBright * (1f + Mathf.Clamp(song.padSweep, 0f, 0.8f) * sA) * (1f + 1.3f * I);
             padA = Mathf.Min(0.95f, 6.2831853f * padCut * invSr);
             detune = (0.0022f + 0.0012f * (sC * 0.5f + 0.5f)) * (song.padWave == 3 ? 1.8f : song.padWave == 5 ? 0.4f : 1f);
             breath = 0.88f + 0.12f * Sin01(Wrap(lfoB * 0.5f));

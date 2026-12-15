@@ -234,6 +234,9 @@ public static class SystemPresence
         if (sys.visited) return true;
         if (!HasPresence(sys)) return false;
         sys.visited = true;
+        // The first time the player is here: a three-note ping (2026-12-14). Stinger itself ignores this
+        // while a galaxy is generating and on the title screen, and rate-limits it to once per 20 s.
+        MusicDirector.Stinger(MusicStinger.SystemDiscovered);
         return true;
     }
 
