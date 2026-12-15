@@ -98,6 +98,7 @@ public partial class ShipDesignerWindow
         if (side != l3CutSide) { l3CutSide = side; l3Dirty = true; }
         if (l3Dirty) { l3Dirty = false; L3Rebuild(); }
         L3PlaceCursors();   // every frame: cheap, and the mesh is only rebuilt when the design / slice changes
+        L3UpdatePreview();  // 2026-12-14 designer pieces: the selected piece under the cursor (rebuilt on change only)
         L3PlaceMirrors();
         L4Tick();           // blueprint box, lattice fade + valid dots, arcs, forward arrow
         L3Render();
@@ -126,6 +127,7 @@ public partial class ShipDesignerWindow
         }
         if (l3Stage != null) { Destroy(l3Stage.gameObject); l3Stage = null; l3Cam = null; }
         CloseBlueprint();
+        ClosePieces();
         if (l3SolidMesh != null) { Destroy(l3SolidMesh); l3SolidMesh = null; }
         if (l3GhostMesh != null) { Destroy(l3GhostMesh); l3GhostMesh = null; }
         if (l3GridMesh != null) { Destroy(l3GridMesh); l3GridMesh = null; }
@@ -165,7 +167,8 @@ public partial class ShipDesignerWindow
         l3Help.raycastTarget = false;
         UIFactory.Stretch(l3Help.rectTransform, 8f, 8f, 6f, 40f);
         l3Help.text = "<color=#9FB4C8>3D build: left-drag paints on the slice, right-drag erases · middle-drag / W A S D orbit · wheel zooms · " +
-                      "Shift+wheel turns a weapon · R turns a drive or wedge (Shift+R pitches) · PageUp / PageDown step the slice</color>";
+                      "Shift+wheel turns a weapon · R / Shift+R turn the piece under the cursor, else the brush (see-through preview) · " +
+                      "PageUp / PageDown step the slice (Shift: move the ship a layer)</color>";
 
         // The slice bar, bottom-left of the grid area, over both views.
         var bar = UIFactory.NewUI(gridHolder, "SliceBar");
@@ -289,20 +292,13 @@ public partial class ShipDesignerWindow
             }
             else L3StepSlice(step);
         }
-        if (Input.GetKeyDown(KeyCode.R) && IsCell(hover)) RotatePieceAt(hover, shift);
-    }
-
-    /// R over a directional piece: a 90° turn (Shift: pitch), one undo step.
-    void RotatePieceAt(Vector3Int cell, bool pitch)
-    {
-        var p = working.At(cell.x, cell.y, cell.z);
-        var c = p != null ? ShipComponents.Get(p.id) : null;
-        if (p == null || !ShipDesign.IsDirectional(c, p)) { SetStatus("R turns a directional piece (a drive or a shaped armour wedge); cubes don't turn.", false); return; }
-        PushUndo();
-        working.RotatePiece(cell.x, cell.y, cell.z, pitch);
-        int r = working.At(cell.x, cell.y, cell.z).rot;
-        SetStatus($"{c.name}: yaw {ShipDesign.RotYaw(r) * 90}°, pitch {ShipDesign.RotPitch(r) * 90}°.", true);
-        RefreshEdit();
+        // 2026-12-14 designer pieces: R / Shift+R turn the piece under the cursor (a drive, structure or a shaped
+        // plate: yaw / pitch; a gun: its facing ±90°), its mirror twins with it; over anything else they turn
+        // the BRUSH, so the next piece goes down already turned (the preview shows it).
+        if (Input.GetKeyDown(KeyCode.R))
+        {
+            if (!(IsCell(hover) && RotatePlacedPiece(hover, shift))) RotateBrush(shift);
+        }
     }
 
     void L3Down(PointerEventData.InputButton button)
@@ -550,50 +546,12 @@ public partial class ShipDesignerWindow
         int hoverGroup = hp != null ? hp.group : -1;
         bool split = working.Pieces(out HashSet<int> mainPiece) > 1;
 
-        var verts = new List<Vector3>();
-        var byMat = new Dictionary<int, List<int>>();
-        var matOrder = new List<int>();
+        // 2026-12-14 designer pieces: every visible cell is drawn as its piece (ShipPieceKit) in the design's race
+        // form language with ONE colour-table material (ShipDesignerWindow.Pieces.cs), instead of a cube per cell
+        // with a material per colour. Ghosted cells stay see-through cube faces.
         var ghostVerts = new List<Vector3>();
         var ghostTris = new List<int>();
-        foreach (var p in working.parts)
-        {
-            var c = ShipComponents.Get(p.id);
-            bool ghost = Ghosted(p.x, p.y, p.z);
-            Color baseCol = c != null ? ShipComponentArt.Colour(c) : Color.gray;
-            if (exposed.TryGetValue(p.group, out bool ok) && !ok) baseCol = Color.Lerp(baseCol, new Color(1f, 0.2f, 0.2f), 0.6f);
-            else if (split && !mainPiece.Contains(ShipDesign.CellKey(p.x, p.y, p.z))) baseCol = Color.Lerp(baseCol, new Color(1f, 0.8f, 0.35f), 0.55f);
-            if (p.primary) baseCol *= 1.15f;
-            if (p.group == hoverGroup) baseCol = Color.Lerp(baseCol, Color.white, 0.30f);
-            if (!OnSlice(p.x, p.y, p.z)) baseCol *= 0.55f;
-            Vector3 centre = CellCentre(p.x, p.y, p.z);
-            for (int f = 0; f < 6; f++)
-            {
-                var d = L3Faces[f];
-                if (cells3.TryGetValue(ShipDesign.CellKey(p.x + d.x, p.y + d.y, p.z + d.z), out var n)
-                    && Ghosted(n.x, n.y, n.z) == ghost) continue;   // an inner face (both solid or both ghost)
-                if (ghost) { AddFace(ghostVerts, ghostTris, centre, StageDir(d), 0.5f); continue; }
-                Color fc = baseCol * L3Shade[f];
-                Color32 c32 = new Color(Mathf.Clamp01(fc.r), Mathf.Clamp01(fc.g), Mathf.Clamp01(fc.b), 1f);
-                int key = (c32.r << 16) | (c32.g << 8) | c32.b;
-                if (!byMat.TryGetValue(key, out var tris)) { tris = new List<int>(); byMat[key] = tris; matOrder.Add(key); }
-                AddFace(verts, tris, centre, StageDir(d), 0.5f);
-            }
-        }
-
-        l3SolidMesh.Clear();
-        l3SolidMesh.indexFormat = verts.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;
-        l3SolidMesh.SetVertices(verts);
-        l3SolidMesh.subMeshCount = Mathf.Max(1, matOrder.Count);
-        var mats = new Material[Mathf.Max(1, matOrder.Count)];
-        for (int i = 0; i < matOrder.Count; i++)
-        {
-            l3SolidMesh.SetTriangles(byMat[matOrder[i]], i);
-            int k = matOrder[i];
-            mats[i] = L3Mat(new Color32((byte)((k >> 16) & 255), (byte)((k >> 8) & 255), (byte)(k & 255), 255));
-        }
-        if (matOrder.Count == 0) mats[0] = L3Mat(new Color32(128, 128, 128, 255));
-        l3SolidMesh.RecalculateBounds();
-        l3Solid.GetComponent<MeshRenderer>().sharedMaterials = mats;
+        L3BuildPieces(cells3, exposed, hoverGroup, split, mainPiece, ghostVerts, ghostTris);
 
         l3GhostMesh.Clear();
         l3GhostMesh.indexFormat = ghostVerts.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;

@@ -35,7 +35,9 @@ public static class ShipModelCache
     static readonly Dictionary<string, GeneratedShip> map = new Dictionary<string, GeneratedShip>();
     static long clock;
 
-    public static string KeyFor(string layout, int civ) => "gen:" + ShipGenHash.Fnv64Hex(layout ?? "") + ":" + civ + ":" + ShipModelGen.RulesVersion;
+    // 2026-12-14 designer pieces: ":p" when every design is drawn from its pieces (ShipPieceModel preference), so
+    // toggling it never reuses a model built the other way. Lattice designs always use pieces (same key).
+    public static string KeyFor(string layout, int civ) => "gen:" + ShipGenHash.Fnv64Hex(layout ?? "") + ":" + civ + ":" + ShipModelGen.RulesVersion + (ShipPieceModel.UsePiecesForAll ? ":p" : "");
 
     /// The generated model of this design for this civ (built now, synchronously, if it isn't cached).
     /// Null if the design is empty or generation failed — the caller falls back to the class art.

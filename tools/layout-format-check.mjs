@@ -12,7 +12,7 @@
 // Exit 0 = all pass.
 import fs from 'node:fs';
 
-const CANVAS_W = 40, CANVAS_H = 28, SHAPE_MAX = 16, FINISH_MAX = 5;
+const CANVAS_W = 40, CANVAS_H = 28, SHAPE_MAX = 20, FINISH_MAX = 5;   // 2026-12-14: 17-20 lattice plate shapes (ShipPieces.cs)
 // 2026-12-14 3D lattice designer: layers LAYER_MIN..LAYER_MAX (ShipDesign.LayerMin/LayerMax); part entries
 // "id@x,y[,z]#g*/f[^r]" (z only when not 0, ^r = rotation 1..15 only when not 0); C / M take an optional 4th field z.
 const LAYER_MIN = -6, LAYER_MAX = 6;
@@ -198,6 +198,7 @@ check('too short → null', parseLayout('Corvette|Raider') === null);
 const base = 'Destroyer|Line|4|arm_composite@16,10#1*;arm_composite@17,10#1;laser_m@20,12#2*/1;laser_m@21,12#2;thr_ion@14,12#3*;control_room@17,12#4*|F';
 const NEW = {
   'shapes':           `${base}|V3|C16,10,2;17,10,6`,
+  'lattice shapes':   `${base}|V3|C16,10,17;17,10,20`,   // 2026-12-14 slope + inner corner (ShipPieces.cs)
   'mounts':           `${base}|V3|M20,12,0`,
   'attachments':      `${base}|V3|Xwing_struct@16,10,2,1,swept,8,0,0,0,1;fin_dorsal@14,12,0,2,shark,0,-10,1,3,0`,
   'all + species':    `${base}|S3|V3|C16,10,2|M20,12,1|Xwing_struct@17,10,2,0,delta,-20,30,-1,2,1`,

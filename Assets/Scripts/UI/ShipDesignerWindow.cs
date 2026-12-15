@@ -1006,31 +1006,24 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         for (int i = paletteHolder.childCount - 1; i >= 0; i--) Destroy(paletteHolder.GetChild(i).gameObject);
         var hull = working.Hull;
-        for (int k = 0; k < CatKinds.Length; k++)
-        {
-            var kind = CatKinds[k];
-            var list = new List<ComponentDef>();
-            foreach (var c in ShipComponents.All)
-                if (c.kind == kind && !c.legacy && ShipComponents.Unlocked(c) && ShipComponents.AllowedOn(c, hull, out _)) list.Add(c);   // legacy FTL drives: load, not offered
-            if (list.Count == 0) continue;
-            bool open = !collapsed.Contains(kind);
-            var head = UIFactory.Button(paletteHolder, $"{(open ? "-" : "+")}  {ResourceIcons.CategoryTag(kind)}{CatNames[k]}  <color=#9FB4C8>({list.Count})</color>",
-                () => { if (!collapsed.Add(kind)) collapsed.Remove(kind); BuildPalette(); }, 24);
-            var headText = head.GetComponentInChildren<TMP_Text>();
-            headText.alignment = TextAlignmentOptions.Left; headText.margin = new Vector4(8, 0, 4, 0);
-            headText.fontSize = UITheme.SmallSize; headText.fontStyle = FontStyles.Bold;
-            head.GetComponent<Image>().color = UITheme.HeaderBg;
-            if (!open) continue;
-            foreach (var c in list) PaletteRow(c);
-        }
+        // 2026-12-14 designer pieces: category tabs (All + the nine piece categories), EVERY component listed
+        // (locked ones greyed with the research that unlocks them), and the plate shape picker for armour
+        // (ShipDesignerWindow.Pieces.cs). The old per-ComponentKind grouping (CatKinds) is no longer drawn.
+        BuildPaletteTabs();
+        BuildShapePicker();
+        foreach (var cat in ShipPieces.Categories)
+            if (paletteTab < 0 || paletteTab == (int)cat) BuildPaletteCategory(cat, hull);
     }
 
-    void PaletteRow(ComponentDef c)
+    /// `lockWhy` non-empty (2026-12-14): a greyed row that can't be picked, its reason in the tooltip.
+    void PaletteRow(ComponentDef c, string lockWhy = "")
     {
         var cc = c;
-        bool sel = c.id == selectedComponent;
-        var b = UIFactory.Button(paletteHolder, c.name, () =>
+        bool locked = !string.IsNullOrEmpty(lockWhy);
+        bool sel = c.id == selectedComponent && !locked;
+        var b = UIFactory.Button(paletteHolder, locked ? $"<color=#7A8794>{c.name}</color>" : c.name, () =>
         {
+            if (locked) { SetStatus($"{cc.name}: {lockWhy}.", false); return; }
             selectedComponent = cc.id;
             if (!paintMode) SetMode(true);
             BuildPalette();
@@ -1039,6 +1032,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         // The row wears its system's colour; no hover tint (the tint would multiply it away).
         b.transition = Selectable.Transition.None;
         var col = ShipComponentArt.Colour(c);
+        if (locked) col = Color.Lerp(col, new Color(0.45f, 0.45f, 0.45f), 0.8f);
         float k = sel ? 0.55f : 0.26f;
         var img = b.GetComponent<Image>();
         img.color = new Color(col.r * k, col.g * k, col.b * k, 0.95f);
@@ -1054,10 +1048,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         var icon = UIFactory.NewUI(b.transform, "Icon").AddComponent<RawImage>();
         icon.texture = ShipComponentArt.Primary(c);
         icon.raycastTarget = false;
+        if (locked) icon.color = new Color(0.5f, 0.5f, 0.5f, 0.6f);
         var irt = icon.rectTransform;
         irt.anchorMin = irt.anchorMax = new Vector2(0f, 0.5f); irt.pivot = new Vector2(0f, 0.5f);
         irt.sizeDelta = new Vector2(22f, 22f); irt.anchoredPosition = new Vector2(3f, 0f);
-        UIFactory.Tooltip(b.gameObject, ComponentTip(c));
+        UIFactory.Tooltip(b.gameObject, locked ? $"<color=#FFB070>Locked: {lockWhy}.</color>\n" + ComponentTip(c) : ComponentTip(c));
     }
 
     static string ComponentTip(ComponentDef c)
@@ -1098,6 +1093,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         sb.Append(ShipDesign.IsArmour(c)
             ? $"\nUses NO interior space; mass {ShipDesign.TileMass(c):0.##} per tile (slows the ship)."
             : $"\nOne interior tile per tile; mass {ShipDesign.TileMass(c):0.##} per tile.");
+        sb.Append(PieceTipExtra(c));   // 2026-12-14 designer pieces: category, unlock tech, how it turns
         return sb.ToString();
     }
 
@@ -1620,6 +1616,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (working.Paint(selectedComponent, cell.x, cell.y, cell.z, strokeGroup, out int g, out string why))
         {
             strokeGroup = g;
+            ApplyBrush(cell, 0);   // 2026-12-14 designer pieces: the brush's rot / shape / gun facing
             foreach (var kv in copies) MirrorPaint(kv.Value, kv.Key);
         }
         else if (!string.IsNullOrEmpty(why)) SetStatus("Can't place: " + why, false);
@@ -1630,8 +1627,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     void MirrorPaint(Vector3Int m, int mask)
     {
         int mg;
-        if (mirrorGroups[mask] <= 0 && strokeGroup > 0 && working.Paint(selectedComponent, m.x, m.y, m.z, strokeGroup, out mg, out _)) { mirrorGroups[mask] = mg; return; }
-        if (working.Paint(selectedComponent, m.x, m.y, m.z, mirrorGroups[mask], out mg, out string mwhy)) mirrorGroups[mask] = mg;
+        if (mirrorGroups[mask] <= 0 && strokeGroup > 0 && working.Paint(selectedComponent, m.x, m.y, m.z, strokeGroup, out mg, out _)) { mirrorGroups[mask] = mg; ApplyBrush(m, mask); return; }
+        if (working.Paint(selectedComponent, m.x, m.y, m.z, mirrorGroups[mask], out mg, out string mwhy)) { mirrorGroups[mask] = mg; ApplyBrush(m, mask); }   // mirrored orientation
         else if (!string.IsNullOrEmpty(mwhy)) SetStatus("Mirror side: " + mwhy, false);
     }
 
