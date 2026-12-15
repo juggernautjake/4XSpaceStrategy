@@ -13,8 +13,9 @@ using UnityEngine;
 // Combat itself was never fooled — CombatManager aims at the DRAWN hulls — but only while a hull was drawn;
 // an undrawn docked ship fell back to the world's centre too. One accessor now answers for everybody:
 //
-//   PosOf    the pilot's position while CombatFlight is flying the ship, else the drawn hull, else a
-//            per-ship spot in the world's anchorage (never the world's centre), else the sim position.
+//   PosOf    the pilot's position while CombatFlight is flying the ship, else the drawn hull once the renderer
+//            has placed it, else a per-ship spot in the world's anchorage (never the world's centre), else
+//            the sim position.
 //   VelOf    the matching velocity (the pilot's, or the drawn hull's), which the gunnery leads.
 //
 // And the two ranges every standoff decision needs: MaxReach (the longest gun) and EffectiveReach (the
@@ -29,8 +30,11 @@ public static class CombatSpace
     {
         if (u == null) return Vector3.zero;
         if (CombatFlight.TryPos(u, out Vector3 flown)) return flown;
-        var t = UnitVisuals.TransformOf(u);
-        if (t != null) return t.position;
+        // 2026-12-14 play-test fix: only a hull the renderer has PLACED (its centre, not its root). The first
+        // version took any transform — a model or token made this frame sits on the world's centre for every
+        // docked ship (FlightSim.Positions: gap 0.00), and a token is an icon stacked over its world anyway.
+        var umr = UnitModelRenderer.Instance;
+        if (umr != null && umr.TryPlacedCentre(u, out Vector3 drawn)) return drawn;
         return RestPos(u);
     }
 

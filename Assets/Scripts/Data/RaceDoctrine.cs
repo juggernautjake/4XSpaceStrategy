@@ -109,8 +109,13 @@ public class RaceDoctrine
     // ============================================================================================
 
     /// The stance a faction of this race actually fights with, given what it has researched.
+    /// 2026-12-14 flight model: agent tests only (AgentScripts/FlightSim.Ambush) — every doctrine fights with
+    /// this stance while set. Null in play; nothing in the game sets it.
+    public static RaceStance? ForceStance;
+
     public RaceStance Tactic(Faction f)
     {
+        if (ForceStance.HasValue) return ForceStance.Value;
         switch (stance)
         {
             case RaceStance.Kite:

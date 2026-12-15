@@ -153,7 +153,8 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A] Flight model (2026-12-14), run with `AgentScripts/FlightSim.cs`:
   - `Positions`: two ships docked at one world have different combat positions (`CombatSpace.PosOf`).
   - `Handling`: every design has a profile. Hulls with side or retro thrusters score higher RCS, strafe and brake. Off-centre drives crab.
-  - `Doctrine` for species 0–4, 6 v 6 frigates: damage keeps flowing (no stretch over 15 s without damage). Terran Engage closes to its effective reach.
+  - `AllDoctrines("Frigate",6)` (or `Doctrine` per species 0–4): every fight finishes inside 150 s, with no stretch over 15 s without damage. Terran Engage closes to its effective reach.
+  - `BattleSim.Tally(6)` (mirror, tactics off) finishes in 60–120 s, about 50/50 over repeated runs; shots and hit rate are near the pre-flight-model numbers (~1900 shots, ~95% hits).
   - `Ambush` with Cryithn: they hold fire while the player's fleet flies in, spring inside about 70% of reach (45% when cloaked), then keep firing.
   - The mirror match is still about 50/50 with pilots flying both sides (evasion and crossing speeds changed).
   - Perf: `CombatFlight.Fly` stays under 2 ms in a 20 v 20 fight.

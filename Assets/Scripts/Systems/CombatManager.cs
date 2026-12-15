@@ -408,7 +408,10 @@ public class CombatManager : MonoBehaviour
         Vector3 aim = Ballistics.LeadAimFor(w, muzzle, tPos, tVel, out bool solved, out _);
         if (!solved) { m.salvoLeft[k] = 0; return; }
 
-        float spread = Ballistics.DispersionDegrees(w, muzzle, tPos, tVel);
+        // 2026-12-14 flight model (play-test fix): a piloted target's steady course is LED above; the cone is
+        // charged only for what a gunner cannot predict (its jinks and breaks, and a share of the rest).
+        Vector3 spreadVel = CombatFlight.TryEvasionVel(target, out Vector3 evasive) ? evasive : tVel;
+        float spread = Ballistics.DispersionDegrees(w, muzzle, tPos, spreadVel);
         if (spread > 0.0001f)
         {
             Vector3 dir = aim - muzzle;

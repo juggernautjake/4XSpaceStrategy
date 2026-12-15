@@ -251,12 +251,17 @@ public class RivalTactics : MonoBehaviour
         float want = CombatSpace.StandoffRange(u, contact, doc.rangeFrac, tactic == RaceStance.Kite);
         float tether = doc.PursueRange(f);
         bool contactNearPost = Vector3.Distance(cPos, homePos) <= reach * 1.1f;
+        // 2026-12-14 flight model (play-test fix): a ship CombatFlight is flying, with this contact inside the
+        // room its pilot has to fight in, is positioned by its PILOT (who flies this doctrine's range). Moving
+        // its marker as well made the two layers fight — every re-order set it "travelling" and broke off its
+        // manoeuvre, and the fleets hung 25-35 apart. The ambush and withdraw rules above and below still run.
+        bool pilotFights = CombatFlight.IsFlying(u) && dist <= CombatFlight.FightRadius(u);
 
         switch (tactic)
         {
             case RaceStance.Hold:
                 // Rooted: fight from where it stands; step out only to meet something attacking its post.
-                if (contactNearPost && dist > reach * 0.9f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
+                if (!pilotFights && contactNearPost && dist > reach * 0.9f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
                 break;
 
             case RaceStance.Ambush:
@@ -268,14 +273,15 @@ public class RivalTactics : MonoBehaviour
                 break;
 
             case RaceStance.Engage:
-                if (Mathf.Abs(dist - want) > want * 0.25f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
+                if (!pilotFights && Mathf.Abs(dist - want) > want * 0.25f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
                 break;
 
             case RaceStance.Charge:
-                if (dist > want * 1.1f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
+                if (!pilotFights && dist > want * 1.1f) MoveTo(um, u, post, Toward(cPos, pos, want), homePos, tether);
                 break;
 
             case RaceStance.Kite:
+                if (pilotFights) break;
                 if (dist < want * 0.8f)
                 {
                     // Back off along the line from the contact, bent toward home so a kite is also a lure.
@@ -298,7 +304,7 @@ public class RivalTactics : MonoBehaviour
                 float baseAng = Mathf.Atan2(from.z, from.x);
                 float ang = baseAng + (slot - (count - 1) * 0.5f) * (2f * Mathf.PI / Mathf.Max(3, count)) * 0.9f;
                 Vector3 spot = cPos + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * want;
-                if (Vector3.Distance(pos, spot) > want * 0.3f) MoveTo(um, u, post, spot, homePos, tether);
+                if (!pilotFights && Vector3.Distance(pos, spot) > want * 0.3f) MoveTo(um, u, post, spot, homePos, tether);
                 break;
             }
         }

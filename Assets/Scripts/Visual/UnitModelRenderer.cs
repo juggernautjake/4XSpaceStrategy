@@ -591,6 +591,18 @@ public class UnitModelRenderer : MonoBehaviour
 
     /// The hull's visual CENTRE this frame (root + its pivot offset), which is what the camera and the
     /// status icons track — the root circles an off-centre hull as it turns (UnitMotionSmoother.DrawnCentre).
+    /// 2026-12-14 flight model (play-test fix): the hull's centre ONLY once a branch of TickShip has actually
+    /// placed it (mode >= 0). A model built this frame still sits where it was instantiated — for every ship
+    /// docked at a world, the same point — and CombatSpace.PosOf used to read that as two ships 0 apart.
+    public bool TryPlacedCentre(Unit u, out Vector3 centre)
+    {
+        centre = Vector3.zero;
+        if (u == null || !models.TryGetValue(u, out var m) || m == null || m.go == null || m.mode < 0) return false;
+        var t = m.go.transform;
+        centre = t.position + t.TransformVector(m.pivotLocal);
+        return true;
+    }
+
     public bool TryCentre(Unit u, out Vector3 centre)
     {
         centre = Vector3.zero;

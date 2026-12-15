@@ -90,7 +90,14 @@ public class CombatFlight : MonoBehaviour
     const float RechooseEvery = 3f;       // a manoeuvre is kept at least this long (unless the target changes)
     const float MaxAlt = 1.6f;            // how far above / below its station a hull will climb or dive
     const float FastTravel = 12f;         // u/s: a marker faster than this is a real trip — the renderer flies it
-    const float JinkRadius = 1.1f;
+    // 2026-12-14 play-test fix: the old combat weave's radius (UnitModelRenderer.MaxWeaveRadius), so the
+    // jink's peak crossing speed — what the gunnery's dispersion charges — is what the balance was tuned on.
+    const float JinkRadius = 0.75f;
+    // Contact scan (play-test fix): ships near a hostile they can see fly to meet it, in a fight or not.
+    const float ScanEvery = 0.5f;
+    const float CellSize = 48f;           // the grid cell; a contact is looked for in the 3x3 cells around
+    const float ContactMax = 46f;         // ...so never further than this
+    const float ContactHold = 1.6f;       // seconds a contact keeps a pilot "in the fight" after the last sighting
     const float DriftDamp = 0.35f;        // per second: sideways drift the pilot did not ask for bleeds away
     const float YawGain = 2.8f;
     const float LeadsEvery = 0.5f;
@@ -150,6 +157,12 @@ public class CombatFlight : MonoBehaviour
         public Vector3 goal, goalVel;
         public float faceYaw, facePri, speedCap, response;
         public bool faceSet;
+        // 2026-12-14 play-test fix: the UNPREDICTABLE part of its motion (jinks, breaks), for the gunnery.
+        public Vector3 evadeCmd;
+        // ...a hostile seen near it by the contact scan (null = none), and until when that counts
+        public Unit contact;
+        public float contactUntil;
+        public string why = "";
 
         // ---- what the jets did (drawing) ----
         public float outMain, outRetro, outStbd, outPort, outUp, outDown, outYaw;
@@ -170,6 +183,13 @@ public class CombatFlight : MonoBehaviour
 
     static readonly PerfSection PerfFly = PerfProbe.Section("CombatFlight.Fly");
 
+    // ---- the contact grid (2026-12-14 play-test fix), rebuilt every ScanEvery: pooled, allocation-free warm ----
+    static readonly Dictionary<long, List<Unit>> grid = new Dictionary<long, List<Unit>>();
+    static readonly List<long> gridKeys = new List<long>();
+    static readonly Stack<List<Unit>> cellPool = new Stack<List<Unit>>();
+    static readonly Dictionary<Unit, Vector3> gridPos = new Dictionary<Unit, Vector3>();
+    float scanIn;
+
     public static void Create()
     {
         if (Instance != null) return;
@@ -183,6 +203,7 @@ public class CombatFlight : MonoBehaviour
     {
         pilots.Clear(); all.Clear(); activeCount = 0;
         squadLead.Clear(); targetLead.Clear(); squadCount.Clear(); targetCount.Clear();
+        ClearGrid();
     }
 
     // ============================================================================================
@@ -213,6 +234,26 @@ public class CombatFlight : MonoBehaviour
         vel = Vector3.zero;
         return false;
     }
+
+    /// 2026-12-14 play-test fix — the velocity the gunnery's DISPERSION should charge a shooter for. Leading
+    /// a target (Ballistics.LeadAimFor) uses its whole velocity: a steady course is simply led. What a gunner
+    /// cannot predict is the jink and the evasive break, plus a share of the rest (a course does change).
+    /// The first version charged the whole velocity, so an orbiting frigate became 3x harder to hit than the
+    /// old weave ever made it and the mirror match's hit rate fell from ~95% to ~33%.
+    public static bool TryEvasionVel(Unit u, out Vector3 vel)
+    {
+        if (Flying(u, out var p)) { vel = p.evadeCmd + (p.vel - p.evadeCmd) * 0.2f; return true; }
+        vel = Vector3.zero;
+        return false;
+    }
+
+    /// Why the pilot picked its manoeuvre (agent tests, Dev inspector). Empty when not flying.
+    public static string WhyOf(Unit u) => Flying(u, out var p) ? p.why : "";
+
+    /// 2026-12-14 play-test fix: how far from its station a pilot will take this ship to fight — RivalTactics
+    /// leaves positioning against a contact inside this to the pilot instead of moving the ship's marker
+    /// (the two layers fought: every re-order made the ship "travel" and dropped it out of its manoeuvre).
+    public static float FightRadius(Unit u) => Flying(u, out var p) ? p.tether + p.effReach : 0f;
 
     /// The flat bow and starboard the pilot is holding (CombatManager.UpdateHeading: firing arcs).
     public static bool TryHeading(Unit u, out Vector3 bow, out Vector3 starboard)
@@ -306,12 +347,14 @@ public class CombatFlight : MonoBehaviour
         {
             var u = units[i];
             if (u == null || u.IsDestroyed || !CombatManager.InCombat(u)) continue;
-            pilots.TryGetValue(u, out var p);
-            if (p != null && (p.active || now < p.suppressUntil)) continue;
-            if (!Eligible(u)) continue;
-            if (p == null) { p = new Pilot { u = u }; pilots[u] = p; all.Add(p); }
-            Activate(um, p);
+            TryActivate(um, u, now);
         }
+        // ---- ...and who has a hostile close by (2026-12-14 play-test fix). Before, a pilot only took over once
+        // CombatManager had a gun in range — two fleets docked round a big world, orbiting out of each other's
+        // reach, never fought at all (FlightSim.Ambush: no damage either way for 100 s). Now a warship that
+        // can SEE a hostile within its reach x 1.3 flies to meet it. ----
+        scanIn -= dt;
+        if (scanIn <= 0f) { scanIn = ScanEvery; Scan(um, now); }
 
         // ---- the forgotten (destroyed or removed ships), now and then ----
         sweepIn -= dt;
@@ -339,6 +382,93 @@ public class CombatFlight : MonoBehaviour
             var p = all[i];
             if (p.active) Fly(um, p, dt);
         }
+    }
+
+    void TryActivate(UnitManager um, Unit u, float now)
+    {
+        pilots.TryGetValue(u, out var p);
+        if (p != null && (p.active || now < p.suppressUntil)) return;
+        if (!Eligible(u)) return;
+        if (p == null) { p = new Pilot { u = u }; pilots[u] = p; all.Add(p); }
+        Activate(um, p);
+    }
+
+    // ============================================================================================
+    // THE CONTACT SCAN (2026-12-14 play-test fix) — a coarse grid, rebuilt twice a second
+    // ============================================================================================
+    static long CellKey(int cx, int cz) => ((long)cx << 32) ^ (uint)cz;
+    static int CellOf(float v) => Mathf.FloorToInt(v / CellSize);
+
+    static void ClearGrid()
+    {
+        for (int i = 0; i < gridKeys.Count; i++)
+            if (grid.TryGetValue(gridKeys[i], out var l)) { l.Clear(); cellPool.Push(l); }
+        grid.Clear(); gridKeys.Clear(); gridPos.Clear();
+    }
+
+    void Scan(UnitManager um, float now)
+    {
+        ClearGrid();
+        var units = um.Units;
+        for (int i = 0; i < units.Count; i++)
+        {
+            var u = units[i];
+            if (u == null || u.IsDestroyed || u.hideReason != HideReason.None) continue;
+            if (u.status == UnitStatus.Traveling && u.ftlPhase != FtlTravel.PhaseNone) continue;   // between the stars
+            Vector3 pos = CombatSpace.PosOf(u);
+            gridPos[u] = pos;
+            long key = CellKey(CellOf(pos.x), CellOf(pos.z));
+            if (!grid.TryGetValue(key, out var l))
+            {
+                l = cellPool.Count > 0 ? cellPool.Pop() : new List<Unit>(8);
+                grid[key] = l; gridKeys.Add(key);
+            }
+            l.Add(u);
+        }
+
+        var cm = CombatManager.Instance;
+        if (cm == null) return;
+        for (int i = 0; i < units.Count; i++)
+        {
+            var u = units[i];
+            if (u == null || u.IsDestroyed || u.Info == null || u.Info.isStation) continue;
+            if (!gridPos.TryGetValue(u, out Vector3 pos)) continue;
+            float reach = cm.ReachOf(u);
+            if (reach <= 0f) continue;
+            if (Squadrons.HoldingFire(u)) continue;   // told not to start anything
+            Unit c = NearestVisibleHostile(u, pos, Mathf.Min(ContactMax, reach * 1.3f + 4f), reach);
+            if (c == null) continue;
+            pilots.TryGetValue(u, out var p);
+            if (p == null || !p.active) { TryActivate(um, u, now); pilots.TryGetValue(u, out p); }
+            if (p != null && p.active) { p.contact = c; p.contactUntil = now + ContactHold; }
+        }
+    }
+
+    /// The nearest hostile within `range` that this ship can see: an ambusher running dark only close in
+    /// (RivalTactics.ConcealMult of the looker's reach), a cloak at its detection cut.
+    static Unit NearestVisibleHostile(Unit u, Vector3 pos, float range, float reach)
+    {
+        int cx = CellOf(pos.x), cz = CellOf(pos.z);
+        Unit best = null; float bestSq = range * range;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+            {
+                if (!grid.TryGetValue(CellKey(cx + dx, cz + dz), out var l)) continue;
+                for (int k = 0; k < l.Count; k++)
+                {
+                    var o = l[k];
+                    if (o == u || o.IsDestroyed || !CombatManager.AreHostile(u, o)) continue;
+                    if (!gridPos.TryGetValue(o, out Vector3 op)) continue;
+                    Vector3 d = op - pos; d.y = 0f;
+                    float sq = d.sqrMagnitude;
+                    if (sq >= bestSq) continue;
+                    float mult = TechHooks.DetectMult(o) * RivalTactics.ConcealMult(o);
+                    float cut = mult < 0.999f ? Mathf.Min(range, reach * mult) : range;
+                    if (sq > cut * cut) continue;
+                    best = o; bestSq = sq;
+                }
+            }
+        return best;
     }
 
     static bool ContainsUnit(IReadOnlyList<Unit> units, Unit u)
@@ -393,6 +523,7 @@ public class CombatFlight : MonoBehaviour
         p.target = null; p.man = Manoeuvre.None; p.manAge = 0f; p.run = Run.Approach; p.runT = 0f;
         p.boostT = 0f; p.breakT = 0f; p.breakCool = 0f; p.hitHeat = 0f; p.boosted = false;
         p.lastHp = u.Health; p.decideIn = 0f; p.lead = null; p.wingIdx = 0;
+        p.evadeCmd = Vector3.zero; p.why = "";
         for (int k = 0; k < 4; k++) p.faceDamage[k] = 0f;
         p.jinkPhase = (Mathf.Abs(u.id) % 628) * 0.01f;
         activeCount++;
@@ -414,7 +545,8 @@ public class CombatFlight : MonoBehaviour
         var u = p.u;
         p.hand = ShipHandling.Of(u);
         p.flight = RaceDoctrine.FlightOf(u);
-        p.doc = RaceDoctrine.For(u);
+        // Tactical doctrine only while RivalTactics runs (the agent mirror match switches it off).
+        p.doc = RivalTactics.Enabled ? RaceDoctrine.For(u) : null;
         p.style = PilotStyle.For(p.flight);
         p.env = ShipHandling.EnvelopeOf(u, p.hand, p.style.speed);
         ReadGuns(p);
@@ -447,7 +579,9 @@ public class CombatFlight : MonoBehaviour
         if (traveling != p.wasTraveling) { p.wasTraveling = traveling; p.manAge = RechooseEvery; p.decideIn = 0f; }
 
         // ---- in the fight, lingering, or going home ----
-        if (CombatManager.InCombat(u)) { p.quiet = 0f; p.returning = false; p.returnFor = 0f; }
+        bool fighting = CombatManager.InCombat(u)
+                        || (p.contact != null && !p.contact.IsDestroyed && Time.time < p.contactUntil);
+        if (fighting) { p.quiet = 0f; p.returning = false; p.returnFor = 0f; }
         else
         {
             p.quiet += dt;
@@ -497,6 +631,8 @@ public class CombatFlight : MonoBehaviour
         // ---- the target: what its guns are on, else what is shooting at it ----
         Unit want = CombatManager.TargetOf(u);
         if (want == null || want.IsDestroyed) want = FallbackTarget(um, p);
+        if ((want == null || want.IsDestroyed) && p.contact != null && !p.contact.IsDestroyed && Time.time < p.contactUntil)
+            want = p.contact;   // seen by the contact scan, not yet in any gun's reach: go and meet it
         // Sticky: a pilot does not chase every flicker of the gunnery's retargeting, and never abandons a
         // strafing pass halfway through it.
         bool canSwitch = p.target == null || p.target.IsDestroyed
@@ -544,51 +680,55 @@ public class CombatFlight : MonoBehaviour
     /// ambusher running dark is not given away), within sensor range.
     Unit FallbackTarget(UnitManager um, Pilot p)
     {
-        var u = p.u;
-        var units = um.Units;
-        float best = SquadronAI.SensorRange * 0.65f;
-        best *= best;
-        Unit pick = null;
-        for (int i = 0; i < units.Count; i++)
-        {
-            var o = units[i];
-            if (o == null || o == u || o.IsDestroyed || o.hideReason != HideReason.None) continue;
-            if (!CombatManager.InCombat(o) || !CombatManager.AreHostile(u, o)) continue;
-            Vector3 d = CombatSpace.PosOf(o) - p.pos;
-            float conceal = TechHooks.DetectMult(o) * RivalTactics.ConcealMult(o);
-            float sq = d.sqrMagnitude / Mathf.Max(0.05f, conceal * conceal);
-            if (sq < best) { best = sq; pick = o; }
-        }
-        return pick;
+        // 2026-12-14 play-test fix: from the contact grid (3x3 cells), not a scan of every unit per pilot.
+        float reach = Mathf.Max(8f, p.maxReach);
+        return NearestVisibleHostile(p.u, p.pos, Mathf.Min(ContactMax, reach * 1.3f + 4f), reach);
     }
+
+    // Reasons, as constants (no allocation): what the agent tests and the Dev inspector show.
+    const string WhyTransit = "under way: following its orders", WhyUnarmed = "unarmed: dodging",
+                 WhyHoldOrder = "hold-position order", WhyLurk = "lying in ambush (RivalTactics)",
+                 WhyNoTarget = "no target yet", WhyDocHold = "doctrine: HOLD (rooted)", WhyDocKite = "doctrine: KITE",
+                 WhySpinal = "spinal guns: nose on", WhyRam = "race: ram runs", WhyFwdRun = "forward guns + agile: attack runs",
+                 WhyFwdStand = "forward guns, heavy: standoff", WhySide = "side batteries: broadside",
+                 WhyOutrange = "out-ranges it: kite", WhySwirl = "race: swirling passes", WhyAgile = "very agile: attack runs",
+                 WhyEngage = "turrets / mixed: engage";
 
     Manoeuvre Choose(Pilot p)
     {
         var u = p.u; var st = p.style; var e = p.env;
         bool traveling = u.status == UnitStatus.Traveling;
-        if (traveling && (MarkerSpeed(u) > e.top * 0.9f || (p.anchor - p.pos).sqrMagnitude > 14f * 14f)) return Manoeuvre.Transit;
-        if (!p.armed) return Manoeuvre.Evade;
-        if (CombatOrders.Holding(u)) return Manoeuvre.Hold;
-        if (RivalTactics.HoldingFire(u)) return Manoeuvre.Lurk;
-        if (p.target == null) return p.lead != null && p.lead.active ? Manoeuvre.Formation : Manoeuvre.Evade;
+        if (traveling && (MarkerSpeed(u) > e.top * 0.9f || (p.anchor - p.pos).sqrMagnitude > 14f * 14f)) { p.why = WhyTransit; return Manoeuvre.Transit; }
+        if (!p.armed) { p.why = WhyUnarmed; return Manoeuvre.Evade; }
+        if (CombatOrders.Holding(u)) { p.why = WhyHoldOrder; return Manoeuvre.Hold; }
+        if (RivalTactics.HoldingFire(u)) { p.why = WhyLurk; return Manoeuvre.Lurk; }
+        if (p.target == null) { p.why = WhyNoTarget; return p.lead != null && p.lead.active ? Manoeuvre.Formation : Manoeuvre.Evade; }
 
         // Rivals' stance comes from their doctrine (as its techs allow); the player's ships fly by their guns.
         RaceStance stance = p.doc != null ? p.doc.Tactic(u.owner) : RaceStance.Engage;
-        if (p.doc != null && stance == RaceStance.Hold) return Manoeuvre.Hold;
-        if (p.doc != null && stance == RaceStance.Kite) return Manoeuvre.Kite;
+        if (p.doc != null && stance == RaceStance.Hold) { p.why = WhyDocHold; return Manoeuvre.Hold; }
+        if (p.doc != null && stance == RaceStance.Kite) { p.why = WhyDocKite; return Manoeuvre.Kite; }
 
         float side = Mathf.Max(p.port, p.stbd);
         float theirs = CombatSpace.MaxReach(p.target);
         bool outranges = p.maxReach > 0f && theirs > 0f && p.maxReach >= theirs * 1.25f;
         bool canKite = p.aft + p.turret >= 0.4f || e.rcs >= 0.5f || e.brake >= e.accel * 0.45f;
 
-        if (p.spinal >= 0.4f) return Manoeuvre.Standoff;
-        if (st.ram && e.agility >= 0.2f) return Manoeuvre.AttackRun;
-        if (p.fwd >= 0.45f) return e.agility >= 0.35f ? Manoeuvre.AttackRun : Manoeuvre.Standoff;
-        if (side >= 0.35f || (st.broadside && side >= 0.2f)) return Manoeuvre.Broadside;
-        if (outranges && canKite) return Manoeuvre.Kite;
-        if (st.swirl && e.agility >= 0.3f) return Manoeuvre.AttackRun;
-        if (e.agility >= 0.7f) return Manoeuvre.AttackRun;
+        // 2026-12-14 play-test fix: strafing runs spend half their time with the guns off the target (extend,
+        // come about), and that cost the mirror match most of its damage. Only genuinely nimble hulls fly
+        // them now (fighters, corvettes, a Forge-Host's lighter hulls); a frigate fights on station.
+        if (p.spinal >= 0.4f) { p.why = WhySpinal; return Manoeuvre.Standoff; }
+        if (st.ram && e.agility >= 0.45f) { p.why = WhyRam; return Manoeuvre.AttackRun; }
+        if (p.fwd >= 0.45f)
+        {
+            if (e.agility >= 0.6f) { p.why = WhyFwdRun; return Manoeuvre.AttackRun; }
+            p.why = WhyFwdStand; return Manoeuvre.Standoff;
+        }
+        if (side >= 0.35f || (st.broadside && side >= 0.2f)) { p.why = WhySide; return Manoeuvre.Broadside; }
+        if (outranges && canKite) { p.why = WhyOutrange; return Manoeuvre.Kite; }
+        if (st.swirl && e.agility >= 0.55f) { p.why = WhySwirl; return Manoeuvre.AttackRun; }
+        if (e.agility >= 0.8f) { p.why = WhyAgile; return Manoeuvre.AttackRun; }
+        p.why = WhyEngage;
         return Manoeuvre.Engage;
     }
 
@@ -633,11 +773,24 @@ public class CombatFlight : MonoBehaviour
     {
         var u = p.u;
         if (CombatOrders.Holding(u)) return 3f;
-        if (p.man == Manoeuvre.Hold) return 4f;
+        if (p.man == Manoeuvre.Hold)
+        {
+            // Rooted, but not out of reach (play-test fix): it steps out just far enough to bring its guns to bear.
+            if (p.target == null) return 4f;
+            Vector3 d = p.tPos - p.anchor; d.y = 0f;
+            return Mathf.Clamp(d.magnitude - Mathf.Max(3f, p.effReach * 0.8f), 4f, 30f);
+        }
         if (u.status == UnitStatus.Traveling) return 10f;
         if (!p.armed) return 6f;
-        // Room to reach a foe sitting just outside its guns (the stalled-standoff fix) and to fly a run.
-        return Mathf.Clamp(p.maxReach * 0.85f + 4f, 12f, 40f);
+        // Room to reach a foe sitting just outside its guns (the stalled-standoff fix) and to fly a run — and
+        // (play-test fix) always enough to bring the target inside its effective reach.
+        float t = Mathf.Clamp(p.maxReach * 0.85f + 4f, 12f, 40f);
+        if (p.target != null)
+        {
+            Vector3 d = p.tPos - p.anchor; d.y = 0f;
+            t = Mathf.Max(t, d.magnitude - Mathf.Max(3f, p.effReach * 0.6f) + 2f);
+        }
+        return Mathf.Min(t, 60f);
     }
 
     /// HOLD: which face to turn to the enemy — the one with guns that bear and fresh, thick armour. Hysteresis
@@ -748,10 +901,17 @@ public class CombatFlight : MonoBehaviour
                 float br = bearing * Mathf.Deg2Rad, cb = Mathf.Cos(br);
                 float inward = e.accel * Mathf.Max(0f, cb) + e.brake * Mathf.Max(0f, -cb)
                              + (bearing >= 0f ? e.strafeStbd : e.strafePort) * Mathf.Abs(Mathf.Sin(br));
-                float vOrbit = Mathf.Min(e.top * (broad ? 0.6f : 0.3f), Mathf.Sqrt(0.8f * inward * r));
+                // 2026-12-14 play-test fix: a SLOW drift (the guns need the time on target), and a range BAND
+                // rather than a line — inside it the pilot does not chase an exact radius, so a ship already in
+                // reach stays in reach and keeps shooting instead of manoeuvring for a better spot.
+                float vOrbit = Mathf.Min(e.top * (broad ? 0.3f : 0.12f), Mathf.Sqrt(0.8f * inward * r));
+                float rMax = Mathf.Min(r * 1.15f, Mathf.Max(3f, p.effReach * 0.9f));
+                float rMin = Mathf.Min(r * 0.65f, rMax);
+                float rHold = Mathf.Clamp(rd, rMin, rMax);
+                if (broad && Follows(p, Manoeuvre.Broadside, 6)) rHold = r;
                 // On the circle at its own bearing (the tangent velocity carries it round — a lead point on top
                 // of it doubled the speed), the tangent for +1 being Cross(up, radial): target to starboard.
-                p.goal = tp + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r;
+                p.goal = tp + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * rHold;
                 Vector3 tangent = new Vector3(radial.z, 0f, -radial.x) * sign;
                 p.goalVel = tVel + tangent * vOrbit;
                 p.faceYaw = yawT - bearing; p.faceSet = hasT;
@@ -800,16 +960,30 @@ public class CombatFlight : MonoBehaviour
 
             case Manoeuvre.Hold:
                 p.goal = p.anchor; p.goalVel = p.markerVel; p.speedCap = e.top * 0.5f;
+                // Out of its own reach: step toward the enemy just far enough (the tether keeps it near its post).
+                if (hasT && dist > Mathf.Max(3f, p.effReach * 0.85f)) p.goal = tp - dirT * Mathf.Max(3f, p.effReach * 0.8f);
                 if (hasT) { p.faceYaw = yawT - p.holdFace * 90f; p.faceSet = true; p.facePri = 1f; }
                 jink = 0.35f;
                 break;
 
             case Manoeuvre.Lurk:
-                // Lying in wait: still, dark, guns on the enemy.
-                p.goal = p.lurkAt; p.goalVel = Vector3.zero; p.speedCap = e.top * 0.3f;
+            {
+                // Lying in wait: still, dark, guns on the enemy. 2026-12-14 play-test fix: if the quarry has
+                // settled out of the trap's reach (two fleets docked on opposite sides of a big world), the
+                // ambusher STALKS — a slow, cold creep until the trap can be sprung — instead of both sides
+                // waiting for ever (RivalTactics springs it at AmbushFrac of reach).
+                float trap = Mathf.Max(3f, p.maxReach * (p.doc != null ? p.doc.AmbushFrac(p.u.owner) : 0.7f) * 0.9f);
+                if (hasT && dist > trap)
+                {
+                    p.lurkAt = tp - dirT * trap;
+                    p.speedCap = e.top * 0.3f;
+                }
+                else p.speedCap = e.top * 0.2f;
+                p.goal = p.lurkAt; p.goalVel = Vector3.zero;
                 if (hasT) { p.faceYaw = yawT - p.bestBearing; p.faceSet = true; p.facePri = 0.7f; }
                 jink = 0f;
                 break;
+            }
 
             case Manoeuvre.Evade:
                 p.goal = p.anchor - (hasT ? dirT * 3f : Vector3.zero);
@@ -849,6 +1023,18 @@ public class CombatFlight : MonoBehaviour
                 break;
         }
 
+        // ---- GUNS FIRST (2026-12-14 play-test fix) ----
+        // The first version let the pilot swing the nose toward whatever burn it wanted, and in the mirror
+        // match the guns were in arc a fraction of the time (444 shots in 150 s against ~1900 in 80 s).
+        // Now: with the target inside its reach a pilot on station keeps the guns on it and moves only on
+        // what the jets on that heading can give; out of reach, it turns and burns to close.
+        if (hasT && p.faceSet && man != Manoeuvre.AttackRun && man != Manoeuvre.Transit)
+        {
+            if (dist <= p.maxReach) p.facePri = Mathf.Max(p.facePri, 0.97f);
+            else if (dist > p.maxReach * 1.15f) p.facePri = Mathf.Min(p.facePri, 0.4f);
+        }
+        p.evadeCmd = Vector3.zero;
+
         // ---- level: a fight is flown round the station's plane; climbs and dives come from the jink ----
         p.goal.y = man == Manoeuvre.Formation && p.lead != null ? p.lead.pos.y : p.anchor.y;
 
@@ -867,8 +1053,10 @@ public class CombatFlight : MonoBehaviour
             Vector3 lat = hasT ? perp : StbdOf(p.yaw);
             Vector3 along = hasT ? dirT : BowOf(p.yaw);
             p.goal += (lat * Mathf.Sin(t * ra) + along * (0.5f * Mathf.Sin(t * rb + 1.3f)) + Vector3.up * (vert * Mathf.Sin(t * 1.5f))) * r;
-            p.goalVel += (lat * (ra * Mathf.Cos(t * ra)) + along * (0.5f * rb * Mathf.Cos(t * rb + 1.3f))
+            Vector3 jv = (lat * (ra * Mathf.Cos(t * ra)) + along * (0.5f * rb * Mathf.Cos(t * rb + 1.3f))
                           + Vector3.up * (vert * 1.5f * Mathf.Cos(t * 1.5f))) * (r * omega);
+            p.goalVel += jv;
+            p.evadeCmd += jv;
         }
 
         // ---- an evasive break: a hard sideways burst, guns second ----
@@ -877,6 +1065,7 @@ public class CombatFlight : MonoBehaviour
             p.breakT -= dt;
             p.goal += p.breakDir * 2.5f;
             p.goalVel += p.breakDir * (e.top * 0.9f);
+            p.evadeCmd += p.breakDir * (e.top * 0.9f);
             p.facePri *= 0.5f;
             p.speedCap = Mathf.Max(p.speedCap, e.top);
         }
@@ -955,8 +1144,10 @@ public class CombatFlight : MonoBehaviour
                 // Keep going out past it, curving a little away, until there is room to come round.
                 p.goal = p.pos + p.runDir * 8f + p.runPerp * (p.passSide * 2f);
                 p.goalVel = p.runDir * vRun;
-                float extend = Mathf.Max(off * 3f, reach * 0.7f * st.extend);
-                if (dist > extend || p.runT > 7f)
+                // Out past it, but not out of its own reach (play-test fix: the old 0.7 x reach x extend let a run
+                // spend seconds with nothing able to fire).
+                float extend = Mathf.Min(Mathf.Max(off * 3f, reach * 0.5f * st.extend), reach * 0.75f);
+                if (dist > extend || p.runT > 4f)
                 {
                     p.run = Run.Reverse; p.runT = 0f;
                     if (!st.swirl) p.passSide = -p.passSide;   // a shoal curls the same way every time
@@ -1060,7 +1251,8 @@ public class CombatFlight : MonoBehaviour
             }
             else
             {
-                float wBurn = Mathf.Clamp01((need - 0.15f) * 1.4f) * (1f - 0.65f * Mathf.Clamp01(p.facePri));
+                // (Play-test fix: at facePri 1 the nose stays on the guns' bearing outright.)
+                float wBurn = Mathf.Clamp01((need - 0.15f) * 1.4f) * (1f - Mathf.Clamp01(p.facePri));
                 want = p.faceYaw + Mathf.DeltaAngle(p.faceYaw, burnYaw) * wBurn;
                 want += e.crabDeg * wBurn;
             }

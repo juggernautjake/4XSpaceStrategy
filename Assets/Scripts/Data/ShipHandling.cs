@@ -27,10 +27,10 @@ using UnityEngine;
 //
 // ---- OUTPUTS (ratios to the main drive; CombatFlight turns them into world units) -----------------
 //
-//   retroRatio            retro / main                     brake = accel x (BaseRetro + retroRatio)
-//   strafeStbd / Port     side push / main                 strafe = accel x (BaseStrafe + ratio)
+//   retroRatio            (retro drives / main) + attitude x 1.2       brake = accel x retroRatio
+//   strafeStbd / Port     (side drives / main) + attitude              strafe = accel x ratio
 //   liftUp / Down         vertical push / main
-//   yawStbd / yawPort     RCS yaw torque each way / (main x half the hull's length)
+//   yawStbd / yawPort     yaw torque each way (side drives + attitude + gimbal + differential) / (main x half length)
 //                         turn = ShipPhysics.BaseTurnRate x lerp(0.8, 1.3, yaw score)  — and it can be
 //                         LOPSIDED: a single bow thruster turns one way far better than the other
 //   crabDeg               main drives off the centre line push the nose round; RCS on the right side
@@ -39,8 +39,25 @@ using UnityEngine;
 //   rcs (0..1)            how well it can side-slip: 0 = must turn its nose to change course and must
 //                         flip-and-burn to stop; 1 = strafes and jukes with its guns still on target
 //
-// Every hull has a little cold-gas authority whatever its drives (BaseStrafe / BaseRetro / BaseLift), so
-// nothing is ever completely unable to correct a drift — that is the arcade half of "Newtonian-flavoured".
+// ---- WHAT EVERY HULL HAS ANYWAY (2026-12-14 flight model, play-test fix) ----------------------------
+//
+// The first play-test read ZERO for everything but main thrust on every standard design (Corvette to
+// Titan): the standard layouts carry only aft-facing drives, and there is no "RCS block" in the parts
+// catalogue at all — so a profile built only from sideways drive tiles said nothing. Real hulls steer
+// with three things besides dedicated side drives, and now all three are read from the layout:
+//
+//   ATTITUDE JETS   cold-gas quads every hull carries (not a designer part). Their share of the main burn
+//                   falls with hull size — a corvette's quads shove it about, a titan's barely trim it:
+//                   attitude = lerp(0.24, 0.07, tiles 6..400). Gives every hull retro (x1.2), strafe (x1),
+//                   lift (x0.8) and yaw (x0.8) on top of any real drives.
+//   GIMBAL          a main drive steers by swivelling its nozzle (8°): yaw torque = thrust x sin 8° x how
+//                   far AFT of the centre of mass it sits. A long hull with its drives at the stern turns on
+//                   its engines; a stubby one with drives amidships cannot.
+//   DIFFERENTIAL    drives spread across the beam turn the hull by throttling one side: torque ~ thrust x
+//                   its distance off the centre line (x0.35, the share a pilot can spare from the burn).
+//
+// So the profile is never all zeros, and it differs by design: size, where the drives sit, how wide they
+// are spread, and any real side / retro / dorsal drives a designer adds (rotated drive tiles).
 // Catalogue ships (no layout) get one middle-of-the-road profile.
 //
 // Synergy rules (ShipSynergy, another session's work) may later reward balanced drives; this file stays
@@ -48,13 +65,17 @@ using UnityEngine;
 // ============================================================================================
 public sealed class ShipHandling
 {
-    // ---- the cold-gas floor every hull has, as a share of its main-drive acceleration ----
-    public const float BaseStrafe = 0.06f, BaseRetro = 0.12f, BaseLift = 0.05f;
+    // ---- floors (a damaged or odd hull still corrects a drift), as a share of its main-drive acceleration ----
+    public const float BaseStrafe = 0.04f, BaseRetro = 0.06f, BaseLift = 0.03f;
     /// A side push of this share of the main drive counts as "full" RCS (rcs score 1).
     const float FullStrafe = 0.30f;
-    /// An RCS yaw torque of this share of (main x half length) counts as a full yaw score.
-    const float FullYaw = 0.25f;
+    /// A yaw torque of this share of (main x half length) counts as a full yaw score.
+    const float FullYaw = 0.45f;
     const float MaxCrab = 15f;
+    // 2026-12-14 play-test fix: the attitude jets, gimbal and differential thrust every hull steers with.
+    const float AttitudeSmall = 0.24f, AttitudeBig = 0.07f;
+    const float GimbalSin = 0.139f;        // sin 8°
+    const float DifferentialShare = 0.35f;
 
     // ---- raw sums (component thrust) ----
     public float mainThrust, retroThrust, stbdThrust, portThrust, upThrust, downThrust;
@@ -62,6 +83,8 @@ public sealed class ShipHandling
     public float retroRatio, strafeStbd, strafePort, liftUp, liftDown;
     public float yawStbd, yawPort, pitchAuth;
     public float crabDeg;
+    // ---- where the steering comes from (2026-12-14 play-test fix; ratios as above) ----
+    public float attitude, gimbalYaw, diffYaw;
     // ---- 0..1 scores ----
     public float rcs, yawScore;
     // ---- shape, in tiles ----
@@ -74,8 +97,9 @@ public sealed class ShipHandling
     /// its burn, turns at exactly its ShipPhysics rate (yaw score 0.4 -> x1.0).
     public static readonly ShipHandling Catalogue = new ShipHandling
     {
-        retroRatio = 0.35f, strafeStbd = 0.15f, strafePort = 0.15f, liftUp = 0.10f, liftDown = 0.10f,
-        yawStbd = 0.10f, yawPort = 0.10f, pitchAuth = 0.08f, crabDeg = 0f, rcs = 0.5f, yawScore = 0.4f,
+        retroRatio = 0.20f, strafeStbd = 0.15f, strafePort = 0.15f, liftUp = 0.12f, liftDown = 0.12f,
+        yawStbd = 0.18f, yawPort = 0.18f, pitchAuth = 0.15f, crabDeg = 0f, rcs = 0.5f, yawScore = 0.4f,
+        attitude = 0.15f, gimbalYaw = 0.06f, diffYaw = 0f,
     };
 
     static readonly Dictionary<ShipDesign, ShipHandling> cache = new Dictionary<ShipDesign, ShipHandling>();
@@ -126,7 +150,7 @@ public sealed class ShipHandling
         float halfLen = Mathf.Max(1f, h.length * 0.5f);
 
         // ---- every exposed drive tile, by which way it pushes ----
-        float yawMain = 0f, yawS = 0f, yawP = 0f, pitch = 0f, total = 0f;
+        float yawMain = 0f, yawS = 0f, yawP = 0f, pitch = 0f, total = 0f, gimbal = 0f, spread = 0f;
         foreach (var sys in systems)
         {
             if (sys == null || sys.Count == 0) continue;
@@ -145,6 +169,10 @@ public sealed class ShipHandling
                     // Yaw torque, + = nose to starboard: rx·Fy − ry·Fx. A main drive sitting to starboard of
                     // the centre of mass swings the nose to PORT.
                     yawMain += -ry * t;
+                    // Gimbal lever: how far AFT of the centre of mass the nozzle sits (in half-lengths, capped).
+                    gimbal += t * Mathf.Min(halfLen, Mathf.Max(0f, -rx));
+                    // Differential: how far off the centre line (one side throttles back, the other pushes).
+                    spread += t * Mathf.Min(h.beam * 0.5f, Mathf.Abs(ry));
                 }
                 else if (f.x < 0) h.retroThrust += t;
                 else if (f.y != 0)
@@ -165,14 +193,24 @@ public sealed class ShipHandling
         // A hull with every drive turned sideways still has SOMETHING to compare against, or every ratio
         // would be infinite: a quarter of all its thrust stands in for the main drive it does not have.
         float refMain = Mathf.Max(h.mainThrust, total * 0.25f, 0.01f);
-        h.retroRatio = h.retroThrust / refMain;
-        h.strafeStbd = h.stbdThrust / refMain;
-        h.strafePort = h.portThrust / refMain;
-        h.liftUp = h.upThrust / refMain;
-        h.liftDown = h.downThrust / refMain;
-        h.yawStbd = yawS / (refMain * halfLen);
-        h.yawPort = yawP / (refMain * halfLen);
-        h.pitchAuth = pitch / (refMain * halfLen);
+
+        // ---- the steering every hull has anyway (see the header) ----
+        h.attitude = Mathf.Lerp(AttitudeSmall, AttitudeBig, Mathf.InverseLerp(6f, 400f, a));
+        if (h.mainThrust > 0f)
+        {
+            h.gimbalYaw = gimbal * GimbalSin / (refMain * halfLen);
+            h.diffYaw = spread * DifferentialShare / (refMain * halfLen);
+        }
+
+        h.retroRatio = h.retroThrust / refMain + h.attitude * 1.2f;
+        h.strafeStbd = h.stbdThrust / refMain + h.attitude;
+        h.strafePort = h.portThrust / refMain + h.attitude;
+        h.liftUp = h.upThrust / refMain + h.attitude * 0.8f;
+        h.liftDown = h.downThrust / refMain + h.attitude * 0.8f;
+        float common = h.attitude * 0.8f + h.gimbalYaw + h.diffYaw;
+        h.yawStbd = yawS / (refMain * halfLen) + common;
+        h.yawPort = yawP / (refMain * halfLen) + common;
+        h.pitchAuth = pitch / (refMain * halfLen) + h.attitude * 0.6f + h.gimbalYaw;
 
         h.rcs = Mathf.Clamp01(0.5f * (h.strafeStbd + h.strafePort) / FullStrafe);
         h.yawScore = Mathf.Clamp01(0.5f * (h.yawStbd + h.yawPort) / FullYaw);
@@ -192,7 +230,8 @@ public sealed class ShipHandling
     /// One line for the inspector and the agent tests.
     public string Summary()
         => $"main {mainThrust:0.#} retro x{retroRatio:0.00} strafe P/S x{strafePort:0.00}/{strafeStbd:0.00} " +
-           $"lift x{liftUp:0.00}/{liftDown:0.00} yaw P/S {yawPort:0.00}/{yawStbd:0.00} crab {crabDeg:0}° rcs {rcs:0.00}" +
+           $"lift x{liftUp:0.00}/{liftDown:0.00} yaw P/S {yawPort:0.00}/{yawStbd:0.00} crab {crabDeg:0}° rcs {rcs:0.00} " +
+           $"yawScore {yawScore:0.00} [attitude {attitude:0.00} gimbal {gimbalYaw:0.00} diff {diffYaw:0.00}; {length:0}x{beam:0} tiles]" +
            (fromLayout ? "" : " (catalogue)");
 
     // ============================================================================================
@@ -229,11 +268,13 @@ public sealed class ShipHandling
         e.top = Mathf.Lerp(TopSlow, TopFast, e.agility) * ShipPerformance.SpeedMult(u) * Mathf.Max(0.3f, speedMult);
         float spool = Mathf.Max(0.5f, ShipPhysics.SpoolTime(u) * CombatSpoolShare);
         e.accel = Mathf.Max(0.12f, e.top / spool);
-        e.brake = e.accel * Mathf.Clamp(BaseRetro + h.retroRatio, BaseRetro, 1.1f);
-        e.strafeStbd = e.accel * Mathf.Clamp(BaseStrafe + h.strafeStbd, BaseStrafe, 0.9f);
-        e.strafePort = e.accel * Mathf.Clamp(BaseStrafe + h.strafePort, BaseStrafe, 0.9f);
-        e.liftUp = e.accel * Mathf.Clamp(BaseLift + h.liftUp, BaseLift, 0.8f);
-        e.liftDown = e.accel * Mathf.Clamp(BaseLift + h.liftDown, BaseLift, 0.8f);
+        // (The profile's ratios already include the attitude jets every hull has; the floors only matter for
+        // an odd or shot-up layout.)
+        e.brake = e.accel * Mathf.Clamp(h.retroRatio, BaseRetro, 1.1f);
+        e.strafeStbd = e.accel * Mathf.Clamp(h.strafeStbd, BaseStrafe, 0.9f);
+        e.strafePort = e.accel * Mathf.Clamp(h.strafePort, BaseStrafe, 0.9f);
+        e.liftUp = e.accel * Mathf.Clamp(h.liftUp, BaseLift, 0.8f);
+        e.liftDown = e.accel * Mathf.Clamp(h.liftDown, BaseLift, 0.8f);
         float ys = Mathf.Clamp01(h.yawStbd / FullYaw), yp = Mathf.Clamp01(h.yawPort / FullYaw);
         if (!h.fromLayout) { ys = yp = h.yawScore; }
         e.turnStbd = baseTurn * Mathf.Lerp(0.8f, 1.3f, ys);
