@@ -3,6 +3,13 @@ using UnityEngine;
 
 // Draws the star's Goldilocks (habitable) zone as a green band and, while shown, puts a green ring
 // around every body that sits inside it. Toggled from the star info panel / "Show Habitable Zone".
+//
+// AND THE VIEWING RACE'S OWN BAND (2026-12-15), in the race's colour, for the star(s) actually there.
+// The green band is where liquid water can exist; the race's band is where its people are comfortable
+// (Habitability.GetZone), and for a Pyrothian or a Cryithn the two are nowhere near each other — the
+// furnace band hugs the star, the Cryithn band sits out past the frost line. Showing only the green
+// told a Cryithn player to look in exactly the wrong place. Around an O or B giant, which has no
+// liquid-water zone, the race's band is all that is drawn.
 public class HabitableZoneVisualizer : MonoBehaviour
 {
     StarData star;
@@ -15,7 +22,15 @@ public class HabitableZoneVisualizer : MonoBehaviour
     const int BandRings = 7; // faint concentric rings that read as a filled green band
 
     public bool IsVisible => visible;
-    public bool HasZone => star != null && star.hasHabitableZone;
+    public bool HasZone => star != null && (star.hasHabitableZone || SpeciesBand(out _, out _));
+
+    /// The viewing race's band around this star, if it has one (a black hole gives none).
+    bool SpeciesBand(out float inner, out float outer)
+    {
+        inner = outer = 0f;
+        return star != null && SpeciesManager.Current != null &&
+               Habitability.GetZone(star, SpeciesManager.Current, out inner, out outer);
+    }
 
     /// Draw the CURRENT SPECIES' band instead of the star's liquid-water band (2026-10-09). On only while a
     /// new game's starting world is being chosen — "bring the player to the starting solar system with
@@ -39,9 +54,11 @@ public class HabitableZoneVisualizer : MonoBehaviour
         // A moon shares its planet's distance from the star, so the band alone would ring every moon of
         // an in-zone world. Only one that could actually be settled gets a ring.
         if (b.parentBody != null && b.habitability < Colony.FoundThreshold) return false;
-        if (speciesMode && SpeciesManager.Current != null)
-            return Habitability.InZone(star, SpeciesManager.Current, b.distanceFromStar);
-        return StarDatabase.InZone(star, b.distanceFromStar);
+        // In either band drawn — the green one or the race's own (2026-12-15) — so a ring always sits
+        // inside a band on screen, and a Cryithn sees its cold worlds ringed.
+        bool inSpecies = SpeciesManager.Current != null && Habitability.InZone(star, SpeciesManager.Current, b.distanceFromStar);
+        if (speciesMode) return inSpecies;
+        return inSpecies || (star.hasHabitableZone && StarDatabase.InZone(star, b.distanceFromStar));
     }
 
     public void Build(StarData starData, Transform starT, List<CelestialBody> systemBodies)
@@ -72,28 +89,39 @@ public class HabitableZoneVisualizer : MonoBehaviour
     void Rebuild(bool keepVisible)
     {
         ClearRings();
-        if (star == null || !star.hasHabitableZone) return;
-        // THE STAR'S OWN LIQUID-WATER BAND, not the current species' preference. It used to draw
-        // Habitability.GetZone — shifted and scaled per species — so switching species moved the green
-        // band, and no species' band was the place water is actually liquid. A species' preference is
-        // still reported in the readouts; the ring on the map is a fact about the star.
-        float inner = star.hzInner, outer = star.hzOuter;
-        if (speciesMode && SpeciesManager.Current != null &&
-            Habitability.GetZone(star, SpeciesManager.Current, out float sIn, out float sOut))
-        { inner = sIn; outer = sOut; }
-
-        for (int i = 0; i < BandRings; i++)
+        if (star == null) return;
+        // THE STAR'S OWN LIQUID-WATER BAND in green — a fact about the star, the same for every race. It
+        // used to draw Habitability.GetZone in its place, so switching species moved the green band.
+        bool hasSpecies = SpeciesBand(out float sIn, out float sOut);
+        if (!speciesMode && star.hasHabitableZone)
+            DrawBand(star.hzInner, star.hzOuter, Green, edgesOnly: false);
+        // THE VIEWING RACE'S BAND in its own colour (2026-12-15). While a starting world is chosen it is
+        // the only band, drawn filled (the one question then is "where could MY people live"); in play it
+        // is drawn as two bright edges over the green, so where they overlap both read.
+        if (hasSpecies)
         {
-            float t = BandRings == 1 ? 0.5f : i / (float)(BandRings - 1);
-            float radius = Mathf.Lerp(inner, outer, t);
-            bool edge = (i == 0 || i == BandRings - 1);
-            var lr = MakeRing(radius, edge ? 0.9f : 0.28f, edge ? 0.14f : 0.07f);
-            rings.Add(lr);
+            Color c = SpeciesManager.Current.color;
+            if (c.r + c.g + c.b < 0.3f) c = new Color(1f, 0.82f, 0.3f);   // an unset colour: amber, not black
+            DrawBand(sIn, sOut, c, edgesOnly: !speciesMode && star.hasHabitableZone);
         }
         SetVisible(keepVisible);
     }
 
-    LineRenderer MakeRing(float radius, float alpha, float width)
+    static readonly Color Green = new Color(0.2f, 1f, 0.35f);
+
+    void DrawBand(float inner, float outer, Color color, bool edgesOnly)
+    {
+        for (int i = 0; i < BandRings; i++)
+        {
+            bool edge = (i == 0 || i == BandRings - 1);
+            if (edgesOnly && !edge) continue;
+            float t = BandRings == 1 ? 0.5f : i / (float)(BandRings - 1);
+            float radius = Mathf.Lerp(inner, outer, t);
+            rings.Add(MakeRing(radius, color, edge ? 0.9f : 0.28f, edge ? 0.14f : 0.07f));
+        }
+    }
+
+    LineRenderer MakeRing(float radius, Color color, float alpha, float width)
     {
         var go = new GameObject("HZ_Ring");
         go.transform.SetParent(transform, false);
@@ -105,8 +133,8 @@ public class HabitableZoneVisualizer : MonoBehaviour
         lr.material = new Material(Shader.Find("Sprites/Default"));
         lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         lr.receiveShadows = false;
-        Color green = new Color(0.2f, 1f, 0.35f, alpha);
-        lr.startColor = lr.endColor = green;
+        Color tint = new Color(color.r, color.g, color.b, alpha);
+        lr.startColor = lr.endColor = tint;
         lr.startWidth = lr.endWidth = width;
         // Held at a minimum on-screen width, like the orbit rings, so the band doesn't break up into a
         // gappy hairline when zoomed out.

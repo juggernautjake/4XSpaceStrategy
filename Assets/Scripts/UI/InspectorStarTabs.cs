@@ -614,22 +614,34 @@ public partial class InspectorWindow
             Note(p, "Unknown — this system is unexplored. Its band and the worlds in it are charted once a ship arrives or your sensors reach it.");
             return;
         }
+        // A star with no liquid-water zone (an O or B giant) still has a band for each race (2026-12-15):
+        // its light still falls off with distance. Only a black hole has none for anyone.
+        bool speciesBand = sp != null && Habitability.GetZone(s, sp, out _, out _);
         if (!s.hasHabitableZone)
         {
             UIFactory.WrapText(p, "<color=#FF7A6E>This star has no stable habitable zone.</color>", UITheme.SmallSize, UITheme.Bad);
             Note(p, "Its worlds can still be mined, studied and — with enough engineering — built on. They just won't ever be naturally livable.");
-            return;
+            if (!speciesBand) return;
         }
 
         var card = Card(p);
-        Stat(card, "Star's base band", () => $"{s.hzInner:F1} – {s.hzOuter:F1}");
+        if (s.hasHabitableZone) Stat(card, "Liquid-water band", () => $"{s.hzInner:F1} – {s.hzOuter:F1}");
         Stat(card, $"Band for {sp.name}", () =>
             Habitability.GetZone(s, sp, out float inner, out float outer)
                 ? $"<color=#4DFF6E>{inner:F1} – {outer:F1}</color>"
                 : "none");
-        Note(card, $"{sp.name} shift the band themselves: they prefer {TempWord(sp.idealTemp)} worlds, so their comfortable band sits " +
-                   $"{(sp.idealTemp > 0.55f ? "closer in" : sp.idealTemp < 0.45f ? "further out" : "near the middle")} than the star's raw figures suggest. " +
-                   $"Their tolerance ({sp.tolerance:0.00}×) sets how wide it is.");
+        // Where the band sits, and why (2026-12-15): the species' comfortable temperature (ClimateScale)
+        // decides how far out it lies, the star's brightness how far that is in units.
+        ClimateScale.BandCelsius(sp, out float coldC, out float hotC);
+        Habitability.ZoneRel(sp, out float relIn, out float relOut);
+        string where = relOut <= StarDatabase.HzInnerRel + 0.01f ? "inside the liquid-water band, close to the star"
+                     : relIn >= StarDatabase.HzOuterRel - 0.01f ? "beyond the liquid-water band, far from the star"
+                     : relIn >= 0.85f ? "in the outer part of the liquid-water band"
+                     : relOut <= 1.4f ? "in the inner part of the liquid-water band"
+                     : "across the liquid-water band";
+        Note(card, $"{sp.name} are comfortable on {TempWord(sp.idealTemp)} worlds, {coldC:0} to {hotC:0} °C, so their band sits {where}. " +
+                   $"Their tolerance ({sp.tolerance:0.00}×) sets how wide it is; a brighter star pushes it further out and widens it, " +
+                   "a dimmer one pulls it close and narrows it.");
 
         Header(p, "WHICH WORLDS SIT IN IT");
         var bodies = SystemBodies();
