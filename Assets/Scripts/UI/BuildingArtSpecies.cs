@@ -616,6 +616,72 @@ public static partial class BuildingArt
         return c;
     }
 
+    // ---- The Interstate Highway (2026-12-14, transport plan) ---------------------------------------------
+    // The road's art, wider: a 10-texel band (3..12) instead of 6, darker asphalt (the style's road1) with
+    // road0 shoulders, a solid double centre line in the species' marking colour and dashed lane lines —
+    // so a player can tell the fast road from the ordinary one at a glance. Joins like a road (4-neighbour).
+    static bool InterstateAt(int x, int y, int mask)
+    {
+        bool core = x >= 3 && x <= 12 && y >= 3 && y <= 12;
+        if ((mask & (ML | MR | MU | MD)) == 0)
+            return (x * 2 - 15) * (x * 2 - 15) + (y * 2 - 15) * (y * 2 - 15) <= 180;   // a lone tile: a round interchange
+        if (core) return true;
+        if ((mask & ML) != 0 && x <= 12 && y >= 3 && y <= 12) return true;
+        if ((mask & MR) != 0 && x >= 3 && y >= 3 && y <= 12) return true;
+        if ((mask & MU) != 0 && y <= 12 && x >= 3 && x <= 12) return true;
+        if ((mask & MD) != 0 && y >= 3 && x >= 3 && x <= 12) return true;
+        return false;
+    }
+
+    static Px DrawInterstate(int sp, int mask)
+    {
+        var st = Styles[sp];
+        var c = new Px(16, 16);
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+            {
+                if (!InterstateAt(x, y, mask)) continue;
+                bool edge = false;
+                for (int k = 0; k < 4 && !edge; k++)
+                {
+                    int nx = x + (k == 0 ? -1 : k == 1 ? 1 : 0), ny = y + (k == 2 ? -1 : k == 3 ? 1 : 0);
+                    if (nx < 0 || ny < 0 || nx > 15 || ny > 15) continue;
+                    if (!InterstateAt(nx, ny, mask)) edge = true;
+                }
+                bool shoulder = x == 3 || x == 12 || y == 3 || y == 12;
+                Color32 col = edge ? st.ink : shoulder ? st.road0 : st.road1;
+                if (!edge && !shoulder && (Hash(x, y) % 23 == 0)) col = st.road0;
+                c.Set(x, y, col);
+            }
+        bool horiz = (mask & (ML | MR)) != 0, vert = (mask & (MU | MD)) != 0;
+        for (int i = 0; i < 16; i++)
+        {
+            bool dash = (i & 3) < 2;
+            if (horiz && (((mask & ML) != 0 && i <= 8) || ((mask & MR) != 0 && i >= 7)))
+            {
+                // the solid double centre line, then a dashed lane line in each carriageway
+                foreach (int row in new[] { 7, 8 }) if (Paintable(c, st, i, row)) c.Set(i, row, st.roadMark);
+                if (dash) foreach (int row in new[] { 5, 10 }) if (Paintable(c, st, i, row)) c.Set(i, row, st.road0);
+            }
+            if (vert && (((mask & MU) != 0 && i <= 8) || ((mask & MD) != 0 && i >= 7)))
+            {
+                foreach (int col in new[] { 7, 8 }) if (Paintable(c, st, col, i)) c.Set(col, i, st.roadMark);
+                if (dash) foreach (int col in new[] { 5, 10 }) if (Paintable(c, st, col, i)) c.Set(col, i, st.road0);
+            }
+        }
+        return c;
+    }
+
+    static bool Paintable(Px c, Style st, int x, int y) => c.Get(x, y).a > 0 && !SameRgb(c.Get(x, y), st.ink);
+
+    static Texture2D InterstateTile(int sp, int mask)
+    {
+        mask &= ML | MR | MU | MD;
+        long key = TexKey(SurfaceBuildingType.Interstate, 4, sp, mask, null);
+        if (styledTex.TryGetValue(key, out var tex) && tex != null) return tex;
+        return Finish(key, DrawInterstate(sp, mask), null, "BuildingArt_Interstate_s" + sp + "_m" + mask);
+    }
+
     // ---- Cached finished textures --------------------------------------------------------------------
 
     static readonly Dictionary<long, Texture2D> styledTex = new Dictionary<long, Texture2D>();
@@ -713,7 +779,7 @@ public static partial class BuildingArt
     /// Is this class painted tile by tile (and so merges with its neighbours)?
     public static bool IsPainted(SurfaceBuildingType t)
     {
-        if (t == SurfaceBuildingType.Road || t == SurfaceBuildingType.StorageFacility) return true;
+        if (t == SurfaceBuildingType.Road || t == SurfaceBuildingType.Interstate || t == SurfaceBuildingType.StorageFacility) return true;
         var info = SurfaceBuildingDatabase.Get(t);
         var mode = info != null ? info.drawMode : BuildDrawMode.Free;
         return mode != BuildDrawMode.Fixed && mode != BuildDrawMode.Square && mode != BuildDrawMode.Rectangle;
@@ -724,6 +790,7 @@ public static partial class BuildingArt
     {
         int sp = ClampSpecies(species);
         if (t == SurfaceBuildingType.Road) return RoadTile(sp, ML | MR, null);
+        if (t == SurfaceBuildingType.Interstate) return InterstateTile(sp, ML | MR);   // 2026-12-14
         if (t == SurfaceBuildingType.StorageFacility)
         {
             long key = TexKey(t, 6, sp, 0, livery);
@@ -764,6 +831,7 @@ public static partial class BuildingArt
             if (Has(cells, joins, cell.x, cell.y - 1, mapW)) mask |= MD;
             if (Has(cells, joins, cell.x, cell.y + 1, mapW)) mask |= MU;
             if (t == SurfaceBuildingType.Road) return RoadTile(sp, mask, livery);
+            if (t == SurfaceBuildingType.Interstate) return InterstateTile(sp, mask);   // 2026-12-14
             if (t == SurfaceBuildingType.StorageFacility) return StyledJoined(t, sp, mask, livery);
             if (Has(cells, joins, cell.x - 1, cell.y + 1, mapW)) mask |= MUL;
             if (Has(cells, joins, cell.x + 1, cell.y + 1, mapW)) mask |= MUR;

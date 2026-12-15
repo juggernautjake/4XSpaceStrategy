@@ -3072,6 +3072,14 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   `RefundJob` (cancel / failed completion): trucks on the road keep going and unload at the site's city, the rest
   of what was paid is refunded there. `Maintain` (from `CityStock.Maintain`): shipments on unowned worlds → reserve.
   `Readout(b)` lines in `CityLogistics.Readout` and the planet stats hover (`PlanetViewWindow.CityStockLines`).
+- **Interstate + transport techs (2026-12-14):** `SurfaceBuildingType.Interstate` (appended; toolboxOnly, 1×1 fixed,
+  tech `SO_INTERSTATE` "Interstate Highways"). `CityFreight.IsRoad(t)` (Road or Interstate) replaced the `== Road`
+  checks in CityLogistics networks, MaterialDelivery, PowerGrid, CapitalRange.Exempt, SurfaceTrafficRoutes,
+  BuildingAnimator, SurfaceTraffic convoys; ConstructionFx paves it; SylvanWays "Root Highway". Art:
+  `BuildingArtSpecies.InterstateTile/DrawInterstate` (wider band, double centre line, dashed lanes; joins like a road).
+  Toolbox slot 3 "HW" (`PlanetViewToolbox`, slots now: 2 RD, 3 HW, 4 ST, 5 BR). Techs (`TechContent`, after SO_CARGO):
+  `SO_FREIGHT1` Freight Logistics (`Tech.freightSpeed` → `TechEffects.FreightSpeedTechs` × `freightSpeedPerTech` 0.25),
+  `SO_FREIGHT2` Containerised Freight (`freightCapacity` → × `freightCapacityPerTech` 0.5 load rate), `SO_INTERSTATE`.
 - **Save (2026-12-14):** `SaveGame.stockVersion` 1, `cityStocks` (`CityStockDTO`: bodyId (−1 reserve), city x,y, 4
   amounts; `CityStock.Export/Import`) and `shipments` (`ShipmentDTO`: body, source city, destination, unload city,
   cargo, elapsed/duration; `CityFreight.Export/Import` re-derives the route and resumes at the same fraction; loaded

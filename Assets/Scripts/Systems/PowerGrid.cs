@@ -429,7 +429,7 @@ public static class PowerGrid
             isNode[i] = IsRelay(info.type);
             // Roads neither draw nor carry power (2026-12-13). They stay in `all` and keep their
             // neighbours, because SurfaceSynergy asks this topology who touches whom.
-            isRoad[i] = info.type == SurfaceBuildingType.Road;
+            isRoad[i] = CityFreight.IsRoad(info.type);   // 2026-12-14: interstates are roads too
             // A node LINKED to power (CapitalRange) is live from the start, like a plant: its link is
             // distance, not contact. See the header.
             if (isGen[i] || (isNode[i] && CapitalRange.NodeLinked(b, all[i])))

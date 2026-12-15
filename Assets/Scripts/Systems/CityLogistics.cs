@@ -156,7 +156,7 @@ public static class CityLogistics
         // ---- road networks ----
         var road = new HashSet<Vector2Int>();
         foreach (var p in buildings)
-            if (p != null && p.Type == SurfaceBuildingType.Road)
+            if (p != null && CityFreight.IsRoad(p.Type))   // 2026-12-14: an Interstate joins networks too
                 foreach (var c in SurfaceBuildingDatabase.Footprint(p)) road.Add(c);
 
         var parent = new int[st.cities.Count];

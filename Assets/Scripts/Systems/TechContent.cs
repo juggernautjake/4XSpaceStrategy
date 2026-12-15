@@ -40,7 +40,7 @@ public static class TechContent
     {
         // ================= SOCIETY =================
         all.Add(N("SO_ROADS", "Surface Roads", TechBranch.Logistics, 1, 40, null,
-            "Graded roads between settlements. Materials travel four times faster along them; cities joined by road build faster and reward specialising.",
+            "Graded roads between settlements. Freight between cities runs twice as fast on them as overland; cities joined by road share spare storage, build faster and reward specialising.",
             "Unlocks the Road tool in the surface toolbox.").Start());
         all.Add(N("SO_STORAGE", "Bulk Storage", TechBranch.Logistics, 1, 50, null,
             "Standardised containers and yards. A planetary capitol holds 5,000 of each material before any yards are added.",
@@ -77,6 +77,21 @@ public static class TechContent
         // Renamed 2026-12-10 (was "Cargo Haulers", next to Cargo Bays and Freight Haulage). Id kept.
         all.Add(N("SO_CARGO", "Freight Lines", TechBranch.Logistics, 2, 130, new[] { "SO_LOGI1" },
             "Bulk freighters on fixed schedules between your worlds, so an order placed today is on its way tomorrow.", "Imports between your worlds arrive 25% sooner; prerequisite for trade routes."));
+        // 2026-12-14 TRANSPORT (plan: dev-requests/planning/2026-12-14-transport-plan.md). Freight between a
+        // world's cities is real now (CityFreight): these make it faster, bigger and give it its own road.
+        var freight1 = N("SO_FREIGHT1", "Freight Logistics", TechBranch.Logistics, 1, 80, new[] { "SO_ROADS" },
+            "Dispatchers, depots and standard trucks: a city short of materials gets them from its neighbours sooner.",
+            $"Freight between your cities travels {DesignBalance.Current.freightSpeedPerTech * 100f:0}% faster.");
+        freight1.freightSpeed = 1;
+        all.Add(freight1);
+        var freight2 = N("SO_FREIGHT2", "Containerised Freight", TechBranch.Logistics, 2, 150, new[] { "SO_FREIGHT1", "SO_STORAGE" },
+            "One box for every load: cranes swap whole containers instead of crews unpacking crates.",
+            $"Freight loads and unloads {DesignBalance.Current.freightCapacityPerTech * 100f:0}% more per day (bigger loads per truck).");
+        freight2.freightCapacity = 1;
+        all.Add(freight2);
+        all.Add(N("SO_INTERSTATE", "Interstate Highways", TechBranch.Logistics, 2, 170, new[] { "SO_FREIGHT1", "SO_LOGI1" },
+            "Divided, graded highways between cities, built for heavy freight.",
+            $"Unlocks the Interstate Highway tool in the surface toolbox: freight runs at {DesignBalance.Current.freightInterstateMult * 100f:0}% speed on it (100% on roads, {DesignBalance.Current.freightOffRoadMult * 100f:0}% overland)."));
         all.Add(N("SO_TRADE", "Interstellar Trade Routes", TechBranch.Logistics, 3, 240, new[] { "SO_CARGO", "SO_LOGI2" },
             "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews. Designer: Container Hold (half again a Cargo Bay's haul)."));
         all.Add(N("SO_ADMIN", "Planetary Administration", TechBranch.Logistics, 3, 320, new[] { "SO_CIVIC3", "SO_LOGI2" },

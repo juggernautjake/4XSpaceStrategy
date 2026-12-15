@@ -11,8 +11,9 @@ using TMPro;
 //
 // Above the bulldozer / power buttons (slots 0-1), from the bottom:
 //   2  RD   Road paint tool      — roads come from here, never from the Civil list
-//   3  ST   Storage paint tool   — the 1×1 Storage Facility, painted
-//   4  BR   Paint Brush          — opens a flyout row to its left holding:
+//   3  HW   Interstate Highway   — 2026-12-14: the fast road (tech SO_INTERSTATE); freight runs 150% on it
+//   4  ST   Storage paint tool   — the 1×1 Storage Facility, painted
+//   5  BR   Paint Brush          — opens a flyout row to its left holding:
 //             1x1  brush size           — cycles 1×1 / 2×2 / 3×3
 //             SQ   brush shape          — cycles square / round / line
 //             ▭    Area fill toggle (B) — click-drag brush (default) vs. drag a rectangle; see AREA FILL below
@@ -36,7 +37,7 @@ public partial class PlanetViewWindow
     int brushSize = 1;
     int brushShape;   // 0 square, 1 round, 2 line
     TMP_Text brushSizeLabel, brushShapeLabel;
-    Image roadFrame, storeFrame;
+    Image roadFrame, storeFrame, highwayFrame;
     readonly HashSet<Vector2Int> strokeCells = new HashSet<Vector2Int>();
     bool painting;
     Vector2Int lastBrushAt = new Vector2Int(int.MinValue, int.MinValue);
@@ -65,8 +66,8 @@ public partial class PlanetViewWindow
     Vector2Int areaAnchor, areaCorner;
     readonly List<Vector2Int> areaFillCells = new List<Vector2Int>();
 
-    const int ToolboxSlots = 5;          // bulldozer, power, roads, storage, paint brush
-    const int BrushSlot = 4;
+    const int ToolboxSlots = 6;          // bulldozer, power, roads, interstate (2026-12-14), storage, paint brush
+    const int BrushSlot = 5;
     const int BrushFlyoutCells = 3;      // size, shape, area fill
     static readonly string[] ShapeNames = { "SQ", "O", "LN" };
     static readonly string[] ShapeWords = { "square", "round", "line" };
@@ -83,9 +84,13 @@ public partial class PlanetViewWindow
         shortcutBar.sizeDelta = new Vector2(ShortcutPx, ShortcutPx * ToolboxSlots + ShortcutGap * (ToolboxSlots - 1));
         areaFill = PlayerPrefs.GetInt(AreaFillPref, 0) == 1;
         ToolTextButton(2, "RD", new Color(0.85f, 0.78f, 0.62f), () => TogglePaint(SurfaceBuildingType.Road),
-            "<b>Roads</b>\nPaint roads (drag). Cities joined by road share storage, build faster and trade specialisations. Right-click or Esc to stop.",
+            "<b>Roads</b>\nPaint roads (drag). Freight between cities runs twice as fast on a road as overland; cities joined by road share spare storage, build faster and trade specialisations. Right-click or Esc to stop.",
             out roadFrame);
-        ToolTextButton(3, "ST", new Color(0.75f, 0.80f, 0.85f), () => TogglePaint(SurfaceBuildingType.StorageFacility),
+        // 2026-12-14 (transport plan): the Interstate Highway, its own paint tool beside the road.
+        ToolTextButton(3, "HW", new Color(0.70f, 0.74f, 0.80f), () => TogglePaint(SurfaceBuildingType.Interstate),
+            "<b>Interstate Highways</b>\nPaint highways (drag). Freight runs at 150% speed on them (100% on roads, 50% overland), and they join road networks like a road. Needs Interstate Highways research.",
+            out highwayFrame);
+        ToolTextButton(4, "ST", new Color(0.75f, 0.80f, 0.85f), () => TogglePaint(SurfaceBuildingType.StorageFacility),
             "<b>Storage Facilities</b>\nPaint 1×1 storage yards: +1,000 storage and +1 Labor each.",
             out storeFrame);
         brushLabel = ToolTextButton(BrushSlot, "BR", Color.white, ToggleBrushFlyout,
@@ -207,6 +212,7 @@ public partial class PlanetViewWindow
     {
         if (paintTool.HasValue && (BuildDemolition.IsFor(body) || selected.HasValue)) paintTool = null;
         SetShortcutFrame(roadFrame, paintTool == SurfaceBuildingType.Road, new Color(0.95f, 0.85f, 0.55f));
+        SetShortcutFrame(highwayFrame, paintTool == SurfaceBuildingType.Interstate, new Color(0.80f, 0.86f, 0.95f));
         SetShortcutFrame(storeFrame, paintTool == SurfaceBuildingType.StorageFacility, new Color(0.75f, 0.85f, 1.00f));
 
         // B toggles Area fill — not with Ctrl (Ctrl+Shift+B is the Designer's Sandbox), not while typing,

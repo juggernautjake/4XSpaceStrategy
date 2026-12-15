@@ -106,7 +106,7 @@ public static class CityFreight
 
     /// Road-like tiles: a Road or an Interstate (2026-12-14).
     public static bool IsRoad(SurfaceBuildingType t) => t == SurfaceBuildingType.Road || IsInterstate(t);
-    public static bool IsInterstate(SurfaceBuildingType t) => false;   // P4 adds the Interstate type
+    public static bool IsInterstate(SurfaceBuildingType t) => t == SurfaceBuildingType.Interstate;
 
     static void RoadSets(CelestialBody b, HashSet<Vector2Int> road, HashSet<Vector2Int> fast)
     {

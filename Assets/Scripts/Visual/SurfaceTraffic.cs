@@ -665,7 +665,7 @@ public class SurfaceTraffic : MonoBehaviour
             var job = jobs[j];
             if (job == null || job.cells == null || job.cells.Count == 0) continue;
             // Roads are paved by ConstructionFx's own paver, one job per cell — no convoy for each.
-            if (job.type == SurfaceBuildingType.Road) continue;
+            if (CityFreight.IsRoad(job.type)) continue;
             bool known = false;
             for (int i = 0; i < convoys.Count; i++) if (convoys[i].job == job) { known = true; break; }
             if (!known) { NewConvoy(job); crews++; }

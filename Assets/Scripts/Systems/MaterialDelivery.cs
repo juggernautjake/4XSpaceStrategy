@@ -98,7 +98,7 @@ public static class MaterialDelivery
         {
             if (p == null) continue;
             var cells = SurfaceBuildingDatabase.Footprint(p);
-            if (p.Type == SurfaceBuildingType.Road) { foreach (var c in cells) roads.Add(c); continue; }
+            if (CityFreight.IsRoad(p.Type)) { foreach (var c in cells) roads.Add(c); continue; }
             if (!IsStoragePoint(p.Type)) continue;
             int d = int.MaxValue;
             foreach (var c in cells)
