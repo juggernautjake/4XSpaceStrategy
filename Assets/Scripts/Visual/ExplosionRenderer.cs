@@ -18,6 +18,10 @@ using UnityEngine;
 //                  white -> yellow -> orange -> smoke, debris chunks with ember trails, an expanding
 //                  shockwave ring in the ecliptic, and a pall of smoke. Scaled by the hull. A STATION
 //                  goes up in a longer sequence of secondary blasts before the final one.
+//                  2026-12-14: a SHIP's death is staged by hull size too (a fighter pops; a capital ship
+//                  ruptures, a chain of internal blasts walks through it, then the main blast, a second slow
+//                  ring and a lingering glow, ~2.5-3 s) and everything carries the hull's momentum.
+//                  IMPACTS read by weapon family (beam scorch / kinetic sparks / explosive fireball).
 //   SMOKE / SPARK  the small change: damage trails off a hurt hull, missile exhaust, beam scorch.
 //
 // ---- WHY THIS IS NOT A PARTICLE SYSTEM -------------------------------------------------------
@@ -70,7 +74,13 @@ public class ExplosionRenderer : MonoBehaviour
     const int MaxFlashLights = 6;
 
     // ---- the station sequence: blasts scheduled into the next couple of seconds ----------------------
-    struct Pending { public float at; public Vector3 pos; public float size; public bool final; public bool station; }
+    // 2026-12-14: ships use it too (the staged death: internal blasts, then the main one), and every entry
+    // carries the hull's momentum — `pos` was where it was at `t0`, and it has kept drifting at `vel` since.
+    struct Pending
+    {
+        public float at, t0; public Vector3 pos, vel; public float size; public bool final; public bool station;
+        public float tier;    // 0 = fighter pop .. 1 = capital ship (sizes the main blast's linger)
+    }
     readonly List<Pending> pending = new List<Pending>();
 
     public static void Create()
@@ -113,11 +123,16 @@ public class ExplosionRenderer : MonoBehaviour
     /// A shot landing on a hull that survives it. `severity` is how much of the hull it took (0..1),
     /// which sizes the flash and decides whether it earns a light. `hull` (may be null) is the drawn
     /// hull, so the scorch can ride on it rather than hang in space as the ship moves on.
-    public void Impact(Vector3 at, Color weaponColour, float severity = 0.05f, Transform hull = null, Vector3 inbound = default)
+    ///
+    /// `weapon` (2026-12-14, optional): what landed, so the hit READS as its weapon family — a beam scorches,
+    /// a slug throws sparks, a warhead goes off in a fireball (see ImpactByClass). Null = the generic hit below.
+    public void Impact(Vector3 at, Color weaponColour, float severity = 0.05f, Transform hull = null, Vector3 inbound = default,
+                       WeaponInfo weapon = null)
     {
         if (!FxKit.SystemView) return;
         severity = Mathf.Clamp01(severity);
         float s = Mathf.Lerp(0.22f, 0.7f, Mathf.Sqrt(severity));
+        if (weapon != null && ImpactByClass(weapon.cls, at, weaponColour, severity, s, hull, inbound)) return;
 
         // The flash, in the weapon's colour so the player can read what is hitting them.
         Glow(at, Vector3.zero, 0.16f, s * 0.6f, s * 1.5f, 10f, Hot(weaponColour, 2.2f), weaponColour * 0.4f, 1f);
@@ -148,6 +163,112 @@ public class ExplosionRenderer : MonoBehaviour
 
         // A heavy hit lights the scene for a moment — a real light, independent of where the camera is.
         if (severity > 0.12f) Light(at, Color.Lerp(weaponColour, Color.white, 0.4f), Mathf.Lerp(2f, 6f, severity), s * 8f, 0.25f);
+    }
+
+    // ---- IMPACTS BY WEAPON FAMILY (2026-12-14, "explosion animations") ----------------------------------
+    //
+    // The generic hit above was the same flash-and-sparks whatever landed, so in a mixed fight the player
+    // could not tell a railgun hit from a beam. Three families, read at a glance even at system zoom:
+    //   ENERGY     (beam, pulse)   little spray, a SCORCH: a molten weld-bright mark that rides the hull and
+    //                              cools slowly, plus a thin wisp of vaporised plating. Plasma adds molten drops.
+    //   KINETIC    (rail, autocannon, PD)  no fireball at all: a hard white pinpoint and a dense fan of fast,
+    //                              thin sparks thrown back up the shot line, chips of plating; a railgun slug
+    //                              also punches sparks out of the FAR side, along its line of flight.
+    //   EXPLOSIVE  (missile, torpedo)  a small fireball cooling through the ramp, a blast ring, a smoke puff.
+    // Shield hits never come here (ShieldSplash), so they stay the shield's own colour and shape.
+    // Counts are small and fixed (≤ 16 quads a hit), and everything still goes through the capped pool.
+    bool ImpactByClass(WeaponClass cls, Vector3 at, Color c, float severity, float s, Transform hull, Vector3 inbound)
+    {
+        Vector3 back = inbound.sqrMagnitude > 1e-6f ? -inbound.normalized : Vector3.zero;
+        Vector3 fwd = -back;
+        Color hot = new Color(1f, 0.85f, 0.5f);
+        switch (cls)
+        {
+            case WeaponClass.BeamLaser:
+            case WeaponClass.PulseLaser:
+            case WeaponClass.PlasmaCannon:
+            {
+                bool beam = cls == WeaponClass.BeamLaser, plasma = cls == WeaponClass.PlasmaCannon;
+                // A tight flash in the weapon colour (smaller than a kinetic flash: light does not "bang").
+                Glow(at, Vector3.zero, 0.12f, s * 0.4f, s * (plasma ? 1.4f : 0.9f), 8f, Hot(c, 2f), c * 0.3f, 1f);
+                // The scorch: weld-white going to the weapon colour going to a dull red, riding the hull.
+                var p = Glow(at, Vector3.zero, beam ? 1.3f : plasma ? 1.1f : 0.8f, s * 0.45f, s * 0.3f, 3f,
+                             Color.Lerp(new Color(2.2f, 1.6f, 1.1f), Hot(c, 1.4f), 0.35f), new Color(0.35f, 0.06f, 0.02f), 0.95f);
+                if (p != null && hull != null) { p.follow = hull; p.followLocal = hull.InverseTransformPoint(at); }
+                // Few, slow, orange sparks: metal boiling off, not shattering.
+                int n = beam ? 2 : 3;
+                for (int i = 0; i < n; i++)
+                    Spark(at, (Random.onUnitSphere + back * 0.5f).normalized * Random.Range(1.2f, 3f), hot, Random.Range(0.25f, 0.45f), s * 0.1f);
+                // Vaporised plating.
+                if (live.Count < SoftCap)
+                    Spawn(Look.Smoke, at, back * 0.6f + Random.insideUnitSphere * 0.2f, Random.Range(0.6f, 0.9f), s * 0.2f, s * 0.8f, 2f,
+                          new Color(0.55f, 0.52f, 0.5f), new Color(0.3f, 0.3f, 0.3f), 0.35f, false, 1.5f, 0f, false);
+                // Plasma splashes molten drops that sag away.
+                if (plasma)
+                    for (int i = 0; i < 4 && live.Count < SoftCap; i++)
+                        Glow(at, (Random.onUnitSphere + back).normalized * Random.Range(0.8f, 2.2f), Random.Range(0.5f, 0.8f),
+                             s * 0.12f, s * 0.05f, 1.5f, Hot(c, 1.8f), c * 0.2f, 0.95f);
+                if (severity > 0.12f) Light(at, Color.Lerp(c, Color.white, 0.3f), Mathf.Lerp(1.5f, 4.5f, severity), s * 6f, 0.3f);
+                return true;
+            }
+
+            case WeaponClass.Railgun:
+            case WeaponClass.Autocannon:
+            case WeaponClass.PointDefence:
+            {
+                bool rail = cls == WeaponClass.Railgun;
+                // The hard white pinpoint (a kinetic hit is all impact, no burn).
+                Glow(at, Vector3.zero, 0.07f, s * 0.3f, s * (rail ? 1.1f : 0.6f), 6f, new Color(2.6f, 2.5f, 2.2f), hot, 1f);
+                // The spark fan: many, fast, thin, mostly back up the shot line.
+                int n = (rail ? 9 : 5) + Mathf.RoundToInt(severity * 8f);
+                for (int i = 0; i < n; i++)
+                {
+                    Vector3 d = (Random.onUnitSphere * 0.7f + back).normalized;
+                    Spark(at, d * Random.Range(4f, rail ? 11f : 8f), hot, Random.Range(0.12f, 0.28f), s * 0.08f);
+                }
+                // A railgun slug goes THROUGH: a spray out of the far side along its flight.
+                if (rail && fwd.sqrMagnitude > 0.5f)
+                    for (int i = 0; i < 5; i++)
+                        Spark(at + fwd * s * 0.3f, (fwd + Random.insideUnitSphere * 0.35f).normalized * Random.Range(6f, 12f), Color.white, Random.Range(0.15f, 0.3f), s * 0.07f);
+                // Chips of plating.
+                int bits = (rail ? 4 : 2) + Mathf.RoundToInt(severity * 4f);
+                for (int i = 0; i < bits && live.Count < SoftCap; i++)
+                    Spawn(Look.Chunk, at, (Random.onUnitSphere + back * 0.6f).normalized * Random.Range(1.5f, 4f), Random.Range(0.4f, 0.8f),
+                          s * 0.08f, s * 0.04f, 2f, new Color(0.3f, 0.27f, 0.25f), new Color(0.12f, 0.1f, 0.1f), 1f, false, 2f, 0f, false);
+                // A short, small hot dent (no long scorch: nothing burned).
+                if (hull != null)
+                {
+                    var p = Glow(at, Vector3.zero, 0.3f, s * 0.22f, s * 0.15f, 2.5f, new Color(1.8f, 1.2f, 0.6f), new Color(0.3f, 0.08f, 0f), 0.8f);
+                    if (p != null) { p.follow = hull; p.followLocal = hull.InverseTransformPoint(at); }
+                }
+                if (rail || severity > 0.15f) Light(at, new Color(1f, 0.95f, 0.85f), Mathf.Lerp(2f, 5f, severity), s * 6f, 0.15f);
+                return true;
+            }
+
+            case WeaponClass.Missile:
+            case WeaponClass.Torpedo:
+            {
+                float b = s * (cls == WeaponClass.Torpedo ? 1.6f : 1.1f);
+                // A flash, then a real little fireball cooling through the ramp.
+                Glow(at, Vector3.zero, 0.1f, b * 0.6f, b * 1.6f, 12f, new Color(2.6f, 2.3f, 1.8f), Color.white, 1f);
+                Ramp(at, back * 0.3f, 0.6f, b * 0.3f, b * 1.5f, 8f);
+                // The blast ring, facing the camera (a hull hit is small; the ecliptic ring is for deaths).
+                Spawn(Look.Ring, at, Vector3.zero, 0.3f, b * 0.2f, b * 1.6f, 8f, new Color(1.6f, 1.2f, 0.8f), new Color(0.4f, 0.2f, 0.1f), 0.8f, false, 0f, 0f, false);
+                for (int i = 0; i < 6; i++)
+                    Spark(at, (Random.onUnitSphere + back * 0.5f).normalized * Random.Range(3f, 7f), new Color(1f, 0.7f, 0.3f), Random.Range(0.25f, 0.45f), b * 0.08f);
+                if (live.Count < SoftCap)
+                    Spawn(Look.Smoke, at, back * 0.4f, Random.Range(1f, 1.5f), b * 0.4f, b * 1.4f, 3f,
+                          new Color(0.3f, 0.27f, 0.25f), new Color(0.18f, 0.17f, 0.17f), 0.5f, false, 1.2f, 0f, false);
+                if (hull != null)
+                {
+                    var p = Glow(at, Vector3.zero, 0.7f, b * 0.3f, b * 0.2f, 3f, new Color(1.6f, 0.55f, 0.15f), new Color(0.3f, 0.05f, 0f), 0.9f);
+                    if (p != null) { p.follow = hull; p.followLocal = hull.InverseTransformPoint(at); }
+                }
+                Light(at, new Color(1f, 0.7f, 0.4f), Mathf.Lerp(2.5f, 6f, severity), b * 8f, 0.3f);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// A shot stopped by a shield: a bright splash on the shell. The ripple ring is the bubble's own.
@@ -242,7 +363,17 @@ public class ExplosionRenderer : MonoBehaviour
 
     /// A ship coming apart. `size` is the hull's scale (CombatManager.HullScale, 0.4..5). A station
     /// goes up in a sequence: a run of secondary blasts round the structure, then the big one.
-    public void Death(Vector3 at, float size, bool station = false)
+    ///
+    /// 2026-12-14 — a SHIP's death is staged too, scaled by the hull ("explosion animations"):
+    ///   fighter / corvette   a POP: no build-up — flash, a small fireball, a spark burst, a little ring.
+    ///   frigate .. cruiser   a beat of internal blasts (≤ 0.35 s), then the main blast.
+    ///   capital / titan      a longer chain of internal blasts walking through the hull (≤ 1.4 s, the wreck
+    ///                        is breaking apart under them — ShipWrecks), then the main blast with a second,
+    ///                        slower shockwave and a long lingering glow and smoke: ~2.5–3 s in all.
+    /// `vel` = the hull's drawn velocity (UnitModelRenderer.VelocityOf): debris, sparks, glow and smoke carry
+    /// its momentum, and the delayed blasts go off where the hull WOULD now be. `brokeApart` = ShipWrecks took
+    /// the hull into pieces, so the fireball is smaller (the pieces carry the rest of the show), as before.
+    public void Death(Vector3 at, float size, bool station = false, Vector3 vel = default, bool brokeApart = false)
     {
         size = Mathf.Clamp(size, 0.35f, 6f);
         if (station)
@@ -253,14 +384,90 @@ public class ExplosionRenderer : MonoBehaviour
                 pending.Add(new Pending
                 {
                     at = Time.time + span * (i / (float)n) + Random.Range(0f, 0.12f),
+                    t0 = Time.time,
                     pos = at + Random.insideUnitSphere * size * 0.35f,
                     size = size * Random.Range(0.25f, 0.45f),
                     station = true,
                 });
-            pending.Add(new Pending { at = Time.time + span + 0.15f, pos = at, size = size * 1.25f, final = true, station = true });
+            pending.Add(new Pending { at = Time.time + span + 0.15f, t0 = Time.time, pos = at, size = size * 1.25f, final = true, station = true, tier = 1f });
             return;
         }
-        Detonate(at, size, true);
+        if (!FxKit.SystemView) return;
+
+        // How big a death this is: 0 = a fighter's pop, 1 = a dreadnought or anything bigger.
+        float tier = Mathf.InverseLerp(0.5f, 1.4f, size);
+        float blast = brokeApart ? size * 0.55f : size;
+
+        // The hull ruptures NOW (so the ship never just vanishes): a hot internal flash and a jet of sparks.
+        Glow(at, vel, 0.18f, size * 0.3f, size * 0.9f, 10f + 10f * tier, new Color(2.4f, 1.7f, 0.9f), new Color(0.6f, 0.2f, 0.05f), 1f);
+        for (int k = 0; k < 4; k++)
+            Spark(at, vel + Random.onUnitSphere * Random.Range(3f, 7f), new Color(1f, 0.75f, 0.35f), 0.3f, size * 0.07f);
+
+        if (tier < 0.04f) { DetonateShip(at, blast, vel, tier); return; }   // a fighter (HullScale ≤ 0.5) just pops
+
+        // Internal blasts walking through the hull, then the main one. Each is placed where the hull will
+        // have drifted to by then (Update adds vel × elapsed).
+        float stage = brokeApart ? Mathf.Lerp(0.6f, 1.4f, tier) : Mathf.Lerp(0.12f, 0.35f, tier);
+        int blasts = Mathf.RoundToInt(Mathf.Lerp(1f, brokeApart ? 6f : 3f, tier));
+        for (int i = 0; i < blasts; i++)
+            pending.Add(new Pending
+            {
+                at = Time.time + stage * ((i + 0.5f) / blasts) + Random.Range(-0.04f, 0.04f),
+                t0 = Time.time,
+                pos = at + Random.insideUnitSphere * size * 0.4f,
+                vel = vel,
+                size = size * Random.Range(0.18f, 0.32f),
+            });
+        pending.Add(new Pending { at = Time.time + stage + 0.05f, t0 = Time.time, pos = at, vel = vel, size = blast, final = true, tier = tier });
+    }
+
+    /// The main blast of a SHIP (2026-12-14): Detonate's stages with the hull's momentum, sized by tier,
+    /// plus what makes a big death read from far out — a second slow ring and a lingering glow.
+    void DetonateShip(Vector3 at, float size, Vector3 vel, float tier)
+    {
+        if (!FxKit.SystemView) return;
+        float floor = Mathf.Lerp(1f, 1.6f, tier);   // pixel floors grow with the hull: a capital death reads at system zoom
+        Glow(at, vel * 0.5f, Mathf.Lerp(0.1f, 0.16f, tier), size * 1.2f, size * 2.8f, 40f * floor, new Color(3f, 2.9f, 2.6f), Color.white, 1f);
+        Light(at, new Color(1f, 0.85f, 0.6f), Mathf.Lerp(4f, 9f, size / 6f), size * 9f, Mathf.Lerp(0.4f, 0.9f, tier));
+        Ramp(at, vel * 0.6f, Mathf.Lerp(0.6f, 1.0f, tier), size * 0.5f, size * 3.2f, 22f * floor);
+        Ramp(at, vel * 0.6f, Mathf.Lerp(0.8f, 1.5f, tier), size * 0.2f, size * 4.4f, 18f * floor);
+
+        // Debris and sparks, thrown outward ON TOP of the ship's own velocity (so a ship killed at speed
+        // throws its wreckage forward along its course). Low drag on chunks: space does not brake them.
+        float k = Mathf.InverseLerp(0.35f, 6f, size);
+        int chunks = Mathf.RoundToInt(Mathf.Lerp(3f, 16f, Mathf.Max(k, tier * 0.6f)));
+        for (int i = 0; i < chunks; i++)
+        {
+            Vector3 dir = Random.onUnitSphere;
+            dir.y *= 0.4f;
+            float speed = Random.Range(2.5f, 8f) * Mathf.Lerp(0.8f, 1.6f, k);
+            var p = Spawn(Look.Chunk, at, vel + dir.normalized * speed, Random.Range(0.9f, 1.6f) * Mathf.Lerp(1f, 1.6f, tier),
+                          size * Random.Range(0.08f, 0.16f), size * 0.05f, 2.5f, new Color(0.32f, 0.28f, 0.25f), new Color(0.1f, 0.09f, 0.09f),
+                          1f, false, 0.5f, 0f, false);
+            if (p != null) { p.emberEvery = 0.06f; p.emberT = Random.Range(0f, 0.06f); }
+        }
+        int sparks = Mathf.RoundToInt(Mathf.Lerp(8f, 26f, Mathf.Max(k, tier * 0.6f)));
+        for (int i = 0; i < sparks; i++)
+            Spark(at, vel + Random.onUnitSphere * Random.Range(5f, 12f) * Mathf.Lerp(0.8f, 1.5f, k),
+                  new Color(1f, 0.75f, 0.35f), Random.Range(0.3f, 0.6f), size * 0.08f);
+
+        // Shockwave in the ecliptic; a capital ship's gets a second, slower, wider one a beat behind.
+        Spawn(Look.Ring, at, vel * 0.5f, Mathf.Lerp(0.45f, 0.8f, tier), size * 0.4f, size * 5f, 30f * floor,
+              new Color(1.6f, 1.3f, 1f), new Color(0.4f, 0.25f, 0.15f), 0.9f, false, 0f, 0f, true);
+        if (tier > 0.6f)
+            Spawn(Look.Ring, at, vel * 0.5f, 1.3f, size * 0.8f, size * 8f, 34f * floor,
+                  new Color(1.1f, 0.85f, 0.6f), new Color(0.25f, 0.12f, 0.06f), 0.6f, false, 0f, 0f, true);
+
+        // The LINGERING GLOW: the hot heart of the wreck, dull orange, dying away slowly.
+        Glow(at, vel * 0.7f, Mathf.Lerp(0.6f, 2.4f, tier), size * 1.4f, size * 1.9f, 14f * floor,
+             new Color(1.4f, 0.5f, 0.15f), new Color(0.15f, 0.02f, 0f), 0.75f);
+
+        // The pall, drifting on with what is left of the ship.
+        int puffs = Mathf.RoundToInt(Mathf.Lerp(2f, 6f, tier));
+        for (int i = 0; i < puffs && live.Count < SoftCap; i++)
+            Spawn(Look.Smoke, at + Random.insideUnitSphere * size * 0.3f, vel * 0.7f + Random.insideUnitSphere * 0.3f,
+                  Mathf.Lerp(1.4f, 3.2f, tier) * Random.Range(0.8f, 1.2f), size * 0.55f, size * 1.9f, 2.5f,
+                  new Color(0.22f, 0.2f, 0.2f), new Color(0.13f, 0.12f, 0.12f), 0.5f, false, 0.3f, 0f, false);
     }
 
     /// The death proper: every stage, now.
@@ -301,6 +508,18 @@ public class ExplosionRenderer : MonoBehaviour
         // 5. SMOKE — the pall that hangs where the ship was.
         for (int i = 0; i < 4; i++)
             Smoke(at + Random.insideUnitSphere * size * 0.3f, size * 1.1f, new Color(0.22f, 0.2f, 0.2f), 0.5f, 2.2f);
+    }
+
+    /// One internal blast of a dying ship (2026-12-14): a hot orange pop and a jet of sparks venting out —
+    /// smaller and redder than a Secondary, with the hull's momentum.
+    void InternalBlast(Vector3 at, Vector3 vel, float size)
+    {
+        Glow(at, vel, 0.14f, size * 0.5f, size * 1.6f, 9f, new Color(2.6f, 1.8f, 0.8f), new Color(0.8f, 0.25f, 0.05f), 1f);
+        Ramp(at, vel, 0.45f, size * 0.3f, size * 1.7f, 7f);
+        Vector3 jet = Random.onUnitSphere;
+        for (int k = 0; k < 4; k++)
+            Spark(at, vel + (jet + Random.insideUnitSphere * 0.5f).normalized * Random.Range(3f, 7f), new Color(1f, 0.7f, 0.3f), 0.35f, size * 0.12f);
+        Light(at, new Color(1f, 0.6f, 0.3f), 2.5f, size * 6f, 0.18f);
     }
 
     // ============================================================================================
@@ -402,6 +621,18 @@ public class ExplosionRenderer : MonoBehaviour
             if (Time.time < pending[i].at) continue;
             var e = pending[i];
             pending.RemoveAt(i);
+            if (!e.station)
+            {
+                // A ship's staged death (2026-12-14): where the hull has drifted to since it died.
+                Vector3 now = e.pos + e.vel * Mathf.Max(0f, Time.time - e.t0);
+                if (e.final) DetonateShip(now, e.size, e.vel, e.tier);
+                else
+                {
+                    InternalBlast(now, e.vel, e.size);
+                    var sa = SimpleAudio.Instance; if (sa != null) sa.PlayImpact(now, 40f);
+                }
+                continue;
+            }
             if (e.final)
             {
                 Detonate(e.pos, e.size, true);

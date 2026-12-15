@@ -206,6 +206,10 @@ public class UnitInfoPanel : MonoBehaviour
         hullFill.rectTransform.anchorMax = new Vector2(hf, 1f);
         hullFill.color = Fleets.ConditionColor(hf);
         hullLabel.text = $"{ResourceIcons.Tag(StatIcon.Hull)}Hull {u.Health:F0}/{u.EffectiveHealth}";
+        // 2026-12-14: repairing (ShipRepair) — the ETA rides on the bar; the full line is the status icon's tooltip.
+        float eta = ShipRepair.EtaDays(u);
+        if (eta >= 0f) hullLabel.text += $" <color=#7FE0C0>repairing, {GameCalendar.Duration(eta)}</color>";
+        else if (u.HealthFraction < 0.999f && ShipRepair.Blocked(u)) hullLabel.text += " <color=#FFBF4D>(repairs held)</color>";
 
         bool shielded = u.MaxShield > 0;
         if (shieldHalf != null && shieldHalf.activeSelf != shielded) shieldHalf.SetActive(shielded);

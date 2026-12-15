@@ -194,6 +194,11 @@ public class ShipLights : MonoBehaviour
     [System.NonSerialized] public float DamageRoll;
     /// 0..1: running lights stutter as the hull fails.
     [System.NonSerialized] public float LightFlicker;
+    /// 0..1 (2026-12-14): the drive misfires as the hull fails (under 25%) — plume cores cut out at random.
+    [System.NonSerialized] public float EngineSputter;
+    /// The bow and starboard axes in this transform's local frame (2026-12-14: ShipCombatFx's repair scan sweep).
+    public Vector3 BowLocal => bow;
+    public Vector3 RightLocal => right;
     ShipCombatFx combat;
     public ShipCombatFx Combat => combat;
 
@@ -862,6 +867,8 @@ public class ShipLights : MonoBehaviour
             // A long-idle drive drops to a dim pilot; lighting it pops white; shutting it down sputters.
             float pilot = idleFor > 4f ? 0.12f : 0.25f;
             float sputter = shutdown > 0f && Mathf.PerlinNoise(Time.unscaledTime * 22f, i * 0.7f) < 0.45f ? 0.15f : 1f;
+            // A failing hull's drive misfires (2026-12-14, ShipCombatFx sets EngineSputter under 25%).
+            if (EngineSputter > 0.01f && Mathf.PerlinNoise(Time.unscaledTime * 9f + i * 2.3f, 3.1f) < EngineSputter * 0.55f) { sputter *= 0.2f; bright *= 0.3f; }
             float coreA = Mathf.Clamp01((pilot + bright + ignition * 0.8f) * sputter);
             Color coreCol = Color.Lerp(coreC, Color.white, Mathf.Max(flare * 0.6f, ignition)) * (1.2f + bright * 1.6f + flare * 1.2f + ignition * 2.5f);
             Draw(nz.core, nz.local + aft * r * 0.25f, coreCol, coreA, 0.55f + bright * 0.7f + flare * 0.4f + ignition * 1.1f, camRot, lossy, wpp);

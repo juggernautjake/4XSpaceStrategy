@@ -106,6 +106,14 @@ public partial class InspectorWindow
                 return (f, f <= 0.001f ? ResourceIcons.With(StatIcon.Shield, "Shield DOWN — recharging once out of the fight") : $"{ResourceIcons.Tag(StatIcon.Shield)}Shield {u.Shield:F0} / {u.MaxShield}",
                         Shields.BarColour(f));
             });
+        // Repairs (2026-12-14, ShipRepair): "Repairing at drydock — 15%/day, full in 4 days", "Repairs held — under fire".
+        var repair = UIFactory.WrapText(p, "", UITheme.SmallSize, UITheme.Text);
+        live.Text(repair, () =>
+        {
+            string line = ShipRepair.StatusLine(u);
+            if (line.Length == 0) return "";
+            return ShipRepair.IsRepairing(u) ? $"<color=#7FE0C0>{line}</color>" : $"<color=#FFBF4D>{line}</color>";
+        });
 
         // What it's doing right now, with the matching progress bar.
         Header(p, "CURRENT TASK");
