@@ -112,6 +112,9 @@ public static class CityLogistics
             if (p != null && IsCity(p.Type))
                 st.cities.Add(new City { building = p, cells = SurfaceBuildingDatabase.Footprint(p), isCapital = CapitalRange.IsSeat(p.Type) });
         if (st.cities.Count == 0) return st;
+        // 2026-12-14 auto-roads: the world wraps east-west (freight drives across the seam), so a road running
+        // off the right edge joins one at the left edge; 0 = no surface grid, no wrap.
+        wrapW = b.surface != null ? b.surface.width : 0;
 
         // ---- districts: every building to its nearest city ----
         var catTiles = new Dictionary<City, Dictionary<SurfaceBuildingCategory, int>>();
@@ -214,7 +217,16 @@ public static class CityLogistics
     }
 
     static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
-    static IEnumerable<Vector2Int> Neighbours(Vector2Int c) { foreach (var d in Dirs) yield return c + d; }
+    static int wrapW;   // width of the world being built (Build sets it); main thread only
+    static IEnumerable<Vector2Int> Neighbours(Vector2Int c)
+    {
+        foreach (var d in Dirs)
+        {
+            var n = c + d;
+            if (wrapW > 0) { if (n.x < 0) n.x += wrapW; else if (n.x >= wrapW) n.x -= wrapW; }
+            yield return n;
+        }
+    }
 
     static int Dist(List<Vector2Int> cells, Vector2Int at)
     {
