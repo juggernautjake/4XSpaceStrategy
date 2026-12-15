@@ -12,15 +12,15 @@ Related docs: `MASTER-OUTLINE.md` and the gap audit in `dev-requests/planning/`,
 Each pass ends the same way: compile in Unity → play-test every area it touched → screenshots and perf numbers recorded below → fixes → merge → Raptok build. One pass's findings feed the next. Tick items here as they land.
 
 ### Pass A — Build (2026-12-14, in flight)
-- [ ] Combat FX: explosions by hull size and weapon class, damage looks by health, repair mechanic and visuals
-- [ ] Race identity: per-race mechanics and tech audit, per-race palettes, HUD accents, weapon tints
-- [ ] Designer: full parts catalogue, piece meshes, race shape variants, real rotation, true 3D in-game models
-- [ ] Menu and genesis: title screen, creation cinematic, lit planets in system view, planet palettes, context music
+- [x] Combat FX: explosions by hull size and weapon class, damage looks by health, repair mechanic and visuals
+- [x] Race identity: per-race mechanics and tech audit, per-race palettes, HUD accents, weapon tints
+- [x] Designer: full parts catalogue, piece meshes, race shape variants, real rotation, true 3D in-game models
+- [x] Menu and genesis: title screen, creation cinematic, lit planets in system view, planet palettes, context music
 - [ ] Perf: name the cause of the rare 270–1366 ms `Core.RivalFleets` spike; spread out the first thumbnail render
 - [ ] UI: Research and Designer windows scale to the screen (readable at 720p and 1080p)
 
 ### Pass B — Verify and balance (after Pass A merges)
-- [ ] Unity compile of all four branches merged together; 0 errors
+- [x] Unity compile of all four branches merged together; 0 errors (verifying the last two merges)
 - [ ] Screenshot every area for all 5 races, then compare before and after
 - [ ] Battle matrix with `BattleSim`: mirror matches (should be about 50/50), each combat tech alone (should give a measurable edge), tech tier 1 vs 3, ship class against ship class (counters make sense), designed vs catalogue ships, at each hull size
 - [ ] Make combat techs apply to every ship (standard ships, and already-built ships after research); fix the overwritten evasion; give W2 and D_WAR2 real effects or retire them
@@ -104,12 +104,50 @@ Setup: the Editor is driven by `AgentScripts/PlayTest.cs` (start a game as any s
   - **Fix (uncommitted, under test):** armour now removes a share, `armour / (armour + 16 × penetration)` (`CombatManager.ArmouredDamage`). The design's own evasion is no longer overwritten.
 - 📋 **Complete test list:** written in `TEST-PLAN.md` (19 sections, every system). Each item is tagged [A] automated by Claude, [M] manual, or [A+M].
 
+- ✅ **After the armour fix (fresh game, no techs):**
+  - Fights finish in 25–90 s.
+  - Class matchups make sense:
+    - 3 Cruisers beat 6 Frigates (no losses).
+    - 1 Dreadnought beats 12 Fighters but loses to 3 Cruisers.
+    - 6 FighterIII crush 6 Fighters.
+    - 2 Carriers beat 4 Frigates.
+    - 1 Battle Station beats 5 Frigates.
+    - 6 v 9 Frigates: the bigger side wins clearly.
+  - Techs on the player's side now visibly win the mirror: armour +20% → 4 of 6 survive; kinetic, reactor and laser upgrades stacked → 3 of 6 survive.
+  - Laser I/II alone moved the result only slightly (the enemy finishes at 12 hp instead of 204). That's still a small effect, to revisit in Pass B.
+- ✅ **"The enemy always wins the mirror" was a test artifact.** With the player's ships spawned first the enemy won 3/3; with the enemy's spawned first the player won 3/3. Concord vs Vurl split 2–1. Whoever is spawned second gets a positional edge.
+  - ⚠️ Arrival order shouldn't decide a fight this completely; investigate in Pass B.
+- ✅ **Merged and compiled with 0 errors:** race identity, combat FX, menu and genesis, designer pieces.
+- ✅ **Title screen, New Game wizard, genesis reveal card and title music** verified in game (`Screenshots/v2-*`).
+- ✅ **Close-up ships are detailed race-styled 3D models.** Explosions and debris show (`Screenshots/v3-*`).
+- ✅ **Gravity-well grid** kept faint close in (77fa0b3). It had become a bright cyan cage over every close-up.
+- ✅ **Genesis film now actually shows** (1e721a2). It wasn't faint; it was never drawn on screen at all. The dust, corona and glow meshes were sorted as if 1400 units away, so the sky's own transparent layers painted over them. Verified at 1080p: a pink-white stellar nursery collapses into a disc, then into the system.
+- ✅ **Close-ups are clean** (1e721a2):
+  - The gravity-well grid fades out once the camera is inside the well.
+  - Orbit, owner and habitable-zone rings are capped at about 5 px, instead of ballooning into ribbons.
+- ✅ **Damage looks:** a ship at 15% shows scorched, breached plating with glowing hull damage (Pyrothian, Cryithn and Sylvan checked).
+- ✅ **Repair works on its own:** damaged ships at a claimed world climbed from 15% to 26% over a few in-game days.
+- ✅ **Test harness:** the Game view now renders at a real 1920×1080 (`PlayModeWindow.SetCustomRenderingResolution`). The earlier "1.2× stretched" captures were a 1100×506 Game view scaled to 16:9, not a game bug.
+- 🔧 **Notifications** stacked 5 cards down the centre of the screen. Now a right-side column of up to 3, with repeated kills merged into a ×N card (7e8c235).
+- 🔧 **Silent gap after genesis:** gameplay music now starts straight away (75ed3eb).
+- ⚠️ **Open:**
+  - The repair welding/drone effects weren't caught in a capture yet: ships idle at a claimed world repair slowly, with no visible weld. Check at a drydock.
+  - The Research and Ship Designer windows are a fixed ~1070×480 even at 1080p; text is readable but the 3D lattice view is small. They should scale with the screen.
+
 ### Completed today (commits)
 - a266235 — perf: the CoreSystemsTicker stall fix and per-step perf sections (from 12-13; verified)
 - f1795aa — Outline pass 1 (perf tools, planet view tools, zoom resistance, sandbox, designer basics)
 - 40ee789 — Outline pass 2 (range penalty, hull sizes, 3D lattice, city stock and freight)
 - 7824f09 — designer compile fix from the first real Unity compile
 - cc885a2 — the cached rival capitol-seat search, plus rival perf sections
+- 8ce0fce — armour as a share (`ArmouredDamage`); design evasion no longer overwritten; PROJECT-LOG and TEST-PLAN
+- 85102cd, 1a49110 — race identity: RaceWays economy per race, SY_CHLORO, RacePalette, race stations, HUD accent, species window
+- 589054e, 4cad2bc — combat FX: staged deaths by hull size, hits by weapon family, repair rules (drydock 15%, station 8%, owned world 4%, claimed space 1.5%/day; none in combat; drydock costs metal), repair visuals
+- 3273806 … 469756c, 158e7a1, 7e8c235, 75ed3eb — title screen, wizard, genesis film, planet look and palettes, music contexts, notifications
+- d3db832 … ea61b24 — designer pieces: full palette in 9 categories, 8 new structure and wing pieces, plate shapes, a mesh per piece, race shape language, real rotation, true-3D models
+- 77fa0b3 — gravity-well grid faint close in
+- 1e721a2 — genesis film draw order; grid fades inside the well; ring width ceiling
+- Merges: 4201b15, 58f9311, ea14352, e868f28, 62f512d
 
 ### In flight (parallel worktrees; each merges after Claude compiles and play-tests it)
 - `combat-fx-2026-12-14`: staged ship explosions, damage looks by health, coherent repair with visuals.
