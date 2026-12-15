@@ -483,7 +483,8 @@ public class UnitModelRenderer : MonoBehaviour
 
         // ---- moving between ways of being somewhere — see MOVEMENT LIFE ----
         /// Which branch drew the hull last frame: 0 under way, 1 docked at a world, 2 parked inside a
-        /// world's gravity well, 3 parked in open space. A change is what starts a settle.
+        /// world's gravity well, 3 parked in open space, 4 (ModePiloted) flown by CombatFlight in a fight.
+        /// A change is what starts a settle.
         public int mode = -1;
         /// The hull's offset from where its new mode wants it, eased away over SettleSeconds so it FLIES
         /// into orbit (or onto its parking spot) instead of jumping there.
@@ -624,6 +625,10 @@ public class UnitModelRenderer : MonoBehaviour
     /// momentum model.
     public static Vector3 VelocityOf(Unit u)
     {
+        // 2026-12-14 flight model: a ship CombatFlight is flying moves exactly as its pilot flies it — the jinks
+        // and breaks the old weave stood for are part of that velocity, drawn or not (tokens and undrawn hulls
+        // now report it too, where they used to report zero).
+        if (CombatFlight.TryVel(u, out Vector3 flown)) return flown;
         if (u == null || Instance == null) return Vector3.zero;
         if (!Instance.models.TryGetValue(u, out var m) || m == null) return Vector3.zero;
 
@@ -1640,8 +1645,37 @@ public class UnitModelRenderer : MonoBehaviour
 
     // A ship: sits where the unit is, points along its course, and idles in orbit or with a slow
     // horizontal drift so it reads as alive rather than as a prop (no vertical bob since 2026-12-09).
+    /// The hull is being flown by CombatFlight (see TickPiloted).
+    const int ModePiloted = 4;
+
+    // ============================================================================================
+    // IN A FIGHT, A PILOT FLIES IT (2026-12-14 flight model)
+    //
+    // While CombatFlight has the ship, it owns the hull's centre, attitude (yaw, pitch, bank) and velocity,
+    // and this only draws them — eased a touch so a frame-rate hitch never shows as a twitch. The momentum,
+    // weave and parking branches stand aside. Handing back is the ordinary machinery: the mode change from
+    // ModePiloted starts a Settle seeded with the pilot's velocity (flightVel), so the hull FLIES back into
+    // its orbit slot or parking spot; under way, Steer simply carries on from flightPos / flightVel.
+    // ============================================================================================
+    bool TickPiloted(Unit u, Model m, float dt)
+    {
+        if (!CombatFlight.TryPose(u, out Vector3 pos, out Quaternion rot, out Vector3 vel)) return false;
+        if (m.mode != ModePiloted) { m.settleT = 1f; m.settleOffset = Vector3.zero; m.settleVel = Vector3.zero; }
+        m.mode = ModePiloted;
+        m.flightPos = pos; m.flightVel = vel; m.flightReady = true;
+        m.idleRotSet = false; m.slotFor = null; m.wellAngleSet = false;
+        m.weaveBlend = 0f; m.evadeVel = Vector3.zero;
+        m.bank = 0f;
+        m.go.transform.rotation = Quaternion.Slerp(m.go.transform.rotation, rot * m.entry.modelRotation, Damp(14f, dt));
+        m.go.transform.position = pos - m.go.transform.TransformVector(m.pivotLocal);
+        if (m.lights != null) CombatFlight.DriveLights(u, m.lights, dt);
+        return true;
+    }
+
     void TickShip(UnitManager um, Unit u, Model m, float dt)
     {
+        if (TickPiloted(u, m, dt)) return;
+        if (m.lights != null) m.lights.SetPiloted(false);
         Vector3 pos = um.UnitPos(u);
 
         if (u.status == UnitStatus.Traveling)
@@ -1675,7 +1709,11 @@ public class UnitModelRenderer : MonoBehaviour
             // Leaving orbit or a parking spot: the hull starts where it was drawn (flightPos), but the
             // simulation's marker sets off from the world's CENTRE, so without a nudge the first thing
             // the hull would do is turn in toward the planet. Point it at where it is going instead.
-            if (m.mode > 0)
+            // 2026-12-14 flight model: a hull CombatFlight has just handed over (a real trip ordered mid-fight)
+            // keeps the velocity it has, but its gap to the marker — up to a pilot's tether — eases out over the
+            // burn like any departure, or the leash below would snap it across in one frame.
+            if (m.mode == ModePiloted) UnitMotionSmoother.BeginDeparture(u, m.flightPos - pos);
+            else if (m.mode > 0)
             {
                 Vector3 outward = u.travelTo - m.flightPos;
                 outward.y = 0f;

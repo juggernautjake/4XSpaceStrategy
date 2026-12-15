@@ -47,6 +47,7 @@ public class RivalTactics : MonoBehaviour
         public float nextOrder;           // Time.time when it may be re-ordered
         public bool retreating;
         public int raidId;                // 0 = not raiding
+        public bool sprung;               // 2026-12-14: an ambush that has opened fire stays open on this contact
     }
 
     class Raid
@@ -86,6 +87,18 @@ public class RivalTactics : MonoBehaviour
 
     /// Is this ship holding fire in ambush right now? (CombatManager, before it fires.)
     public static bool HoldingFire(Unit u) => Enabled && u != null && ambushing.Contains(u);
+
+    /// 2026-12-14 flight model: how far off (as a share of a shooter's reach) an ambusher RUNNING DARK can be
+    /// picked out — 1 for everyone else. A hull lying still with its engines cold and its guns silent is found
+    /// only close in, a little inside the range it springs the trap at, so the trap is sprung by the
+    /// ambusher and not discovered by its quarry. Cloaked (HID_STEALTH) ambushers spring closer and hide better.
+    public static float ConcealMult(Unit u)
+    {
+        if (!HoldingFire(u)) return 1f;
+        var doc = RaceDoctrine.For(u);
+        float frac = doc != null ? doc.AmbushFrac(u.owner) : 0.7f;
+        return Mathf.Clamp(frac * 0.8f, 0.3f, 0.6f);
+    }
 
     /// The war-band a ship is part of, for the UI ("raiding Testhome"), or null.
     public static string RaidOf(Unit u)
@@ -172,13 +185,15 @@ public class RivalTactics : MonoBehaviour
     static Unit Contact(UnitManager um, Unit u, RaceDoctrine doc)
     {
         float reach = SquadronAI.SensorRange * doc.SensorMult(u.owner);
-        Vector3 p = um.UnitPos(u);
+        // 2026-12-14 flight model: REAL combat positions. UnitPos put every ship docked at a world on its centre,
+        // so a fleet and the enemy docked beside it measured 0 apart (CombatSpace explains).
+        Vector3 p = CombatSpace.PosOf(u);
         Unit best = null; float bestD = float.MaxValue;
         foreach (var o in um.Units)
         {
             if (o == null || o == u || o.IsDestroyed || o.hideReason != HideReason.None) continue;
             if (!CombatManager.AreHostile(u, o)) continue;
-            float d = Vector3.Distance(p, um.UnitPos(o));
+            float d = Vector3.Distance(p, CombatSpace.PosOf(o));
             if (d > reach * TechHooks.DetectMult(o) || d >= bestD) continue;
             best = o; bestD = d;
         }
@@ -189,7 +204,7 @@ public class RivalTactics : MonoBehaviour
     {
         var f = u.owner;
         var post = PostOf(u);
-        Vector3 pos = um.UnitPos(u);
+        Vector3 pos = CombatSpace.PosOf(u);   // 2026-12-14: the real position, not the sim marker
         Vector3 homePos = post.home != null ? um.WorldPos(post.home) : pos;
         var tactic = doc.Tactic(f);
 
@@ -216,6 +231,7 @@ public class RivalTactics : MonoBehaviour
 
         if (contact == null)
         {
+            post.sprung = false;
             post.quietFor += ThinkInterval;
             if (post.quietFor >= ReturnAfter && post.home != null && u.location != post.home
                 && u.status != UnitStatus.Traveling)
@@ -224,10 +240,15 @@ public class RivalTactics : MonoBehaviour
         }
         post.quietFor = 0f;
 
-        Vector3 cPos = um.UnitPos(contact);
+        Vector3 cPos = CombatSpace.PosOf(contact);
         float dist = Vector3.Distance(pos, cPos);
         float reach = Mathf.Max(4f, CombatManager.Instance != null ? CombatManager.Instance.ReachOf(u) : 20f);
-        float want = Mathf.Max(3f, reach * doc.rangeFrac);
+        // 2026-12-14 flight model — THE STALLED STANDOFF. `want` was rangeFrac x the LONGEST gun, measured from
+        // the sim marker: a Terran fleet held 0.75 x its railgun's reach off a point no enemy was at, and every
+        // shorter gun (most of its firepower) sat silent for 100 s. Now it is a share of the EFFECTIVE reach
+        // (where half the firepower can still fire), never past 90% of it; a kiter sits just outside the
+        // enemy's longest gun if its own can still reach (CombatSpace.StandoffRange).
+        float want = CombatSpace.StandoffRange(u, contact, doc.rangeFrac, tactic == RaceStance.Kite);
         float tether = doc.PursueRange(f);
         bool contactNearPost = Vector3.Distance(cPos, homePos) <= reach * 1.1f;
 
@@ -239,8 +260,11 @@ public class RivalTactics : MonoBehaviour
                 break;
 
             case RaceStance.Ambush:
-                // Lie still and dark until the enemy is committed, or until it is shot at.
-                if (dist > reach * doc.AmbushFrac(f) && !RecentlyHit(u)) ambushing.Add(u);
+                // Lie still and dark until the enemy is committed, or until it is shot at. 2026-12-14: on real
+                // positions (it used to measure 0 to an enemy docked at the same world: never holding), and once
+                // sprung it STAYS sprung on this contact — a trap does not close again because the quarry backed off.
+                if (!post.sprung && (dist <= reach * doc.AmbushFrac(f) || RecentlyHit(u))) post.sprung = true;
+                if (!post.sprung) ambushing.Add(u);
                 break;
 
             case RaceStance.Engage:
@@ -315,7 +339,7 @@ public class RivalTactics : MonoBehaviour
     {
         var um = UnitManager.Instance;
         CelestialBody best = null; float bestScore = float.NegativeInfinity;
-        Vector3 tPos = threat != null && um != null ? um.UnitPos(threat) : Vector3.zero;
+        Vector3 tPos = threat != null && um != null ? CombatSpace.PosOf(threat) : Vector3.zero;
         foreach (var b in SystemContext.AllBodies())
         {
             if (b == null || b.owner != f || !b.settled) continue;

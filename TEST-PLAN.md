@@ -150,6 +150,18 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
   - "Repairing" status and ETA shown.
 - [ ] [A] Combat audio and the music battle layer rise during fights and fall afterwards.
 - [ ] [A] Perf: a 20 v 20 fight keeps frames under 33 ms; a 60-ship fight stays under 100 ms.
+- [ ] [A] Flight model (2026-12-14), run with `AgentScripts/FlightSim.cs`:
+  - `Positions`: two ships docked at one world have different combat positions (`CombatSpace.PosOf`).
+  - `Handling`: every design has a profile. Hulls with side or retro thrusters score higher RCS, strafe and brake. Off-centre drives crab.
+  - `Doctrine` for species 0–4, 6 v 6 frigates: damage keeps flowing (no stretch over 15 s without damage). Terran Engage closes to its effective reach.
+  - `Ambush` with Cryithn: they hold fire while the player's fleet flies in, spring inside about 70% of reach (45% when cloaked), then keep firing.
+  - The mirror match is still about 50/50 with pilots flying both sides (evasion and crossing speeds changed).
+  - Perf: `CombatFlight.Fly` stays under 2 ms in a 20 v 20 fight.
+- [ ] [A+M] Flight feel:
+  - Attack runs (approach with afterburner, pass, extend, flip or loop). Broadside ships circle with the battery on the target.
+  - Spinal ships stay nose-on. Cryithn glide. Pyrothians ram head-on. Aquarii swirl. Terrans fly in line astern. Sylvans turn their armour.
+  - Hulls bank and the nose leads turns. Engine glow follows the burn. RCS puffs show.
+  - Ships fly back to their slot after the fight with no snapping.
 
 ## 9. Ship designer
 - [ ] [A+M] Opens readable at 720p/1080p; Plan, 3D and Blueprint views; snap; lattice dots; mirror planes X/Y/Z.
