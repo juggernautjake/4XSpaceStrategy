@@ -576,11 +576,34 @@ public partial class PlanetViewWindow : MonoBehaviour
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Research)} Research: <color=#4DFF6E>+{k.research * TechEffects.ResearchRateMult:0.00}</color> from labs\n");
         if (k.factories > 0) sb.Append($"{ResourceIcons.Tag(ResourceKind.Industry)} Industry: {k.industry:0.0} from {k.factories} factor{(k.factories == 1 ? "y" : "ies")} · builds at x{k.buildSpeed:0.00}\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Storage)} Storage here: {CityLogistics.WorldStorage(body):0} of the empire's {PlayerEconomy.Capacity(ResourceType.Metal):0}\n");
+        sb.Append(CityStockLines(body));
 
         var e = WorldEconomy.Empire(out int worlds);
         sb.Append($"\n<b>Empire</b> <color=#9FB4C8>({worlds} world{(worlds == 1 ? "" : "s")} added together — the HUD's numbers)</color>\n");
         sb.Append($"{ResourceIcons.Tag(ResourceKind.Metal)} {WorldEconomy.Signed(e.metal - e.metalUpkeep)} · {ResourceIcons.Tag(ResourceKind.Energy)} {WorldEconomy.Signed(e.EnergyNet)} · " +
                   $"{ResourceIcons.Tag(ResourceKind.Water)} {WorldEconomy.Signed(e.water - e.waterUpkeep)} · {ResourceIcons.Tag(ResourceKind.Research)} {WorldEconomy.Signed(e.research * TechEffects.ResearchRateMult)} <color=#9FB4C8>net per day</color>");
+        return sb.ToString();
+    }
+
+    /// Each city's OWN stock on this world and the freight on its roads (2026-12-14, CityStock / CityFreight):
+    /// "Capitol: 1,204 metal · 830 energy · 300 water · 0 food (of 6,000 each) · network 1".
+    static string CityStockLines(CelestialBody b)
+    {
+        var cities = CityLogistics.CitiesOf(b);
+        if (cities.Count == 0) return "";
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<color=#9FB4C8>Held in this world's cities (each city keeps its own stock):</color>\n");
+        foreach (var c in cities)
+        {
+            sb.Append($"   <b>{c.Name}</b>{(c.isCapital ? " (seat)" : "")}: " +
+                      $"{ResourceIcons.Tag(ResourceKind.Metal)} {CityStock.CityAmount(b, c, ResourceType.Metal):0} · " +
+                      $"{ResourceIcons.Tag(ResourceKind.Energy)} {CityStock.CityAmount(b, c, ResourceType.Energy):0} · " +
+                      $"{ResourceIcons.Tag(ResourceKind.Water)} {CityStock.CityAmount(b, c, ResourceType.Water):0} · " +
+                      $"{ResourceIcons.Tag(ResourceKind.Food)} {CityStock.CityAmount(b, c, ResourceType.Food):0}" +
+                      $" <color=#9FB4C8>(holds {c.Storage:0} each · road network {c.network + 1})</color>\n");
+        }
+        string freight = CityFreight.Readout(b);
+        if (!string.IsNullOrEmpty(freight)) sb.Append("<color=#9FB4C8>Freight on the road:</color>\n").Append(freight);
         return sb.ToString();
     }
 

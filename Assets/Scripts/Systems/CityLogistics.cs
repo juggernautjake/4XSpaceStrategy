@@ -307,7 +307,11 @@ public static class CityLogistics
             if (c.specialisation != null) sb.Append($" · {c.specialisation}");
             sb.Append($" · network {c.network + 1}\n");
         }
-        sb.Append("<color=#9FB4C8>Every city on this world draws on all of its storage. Roads haul materials four times faster" +
+        // 2026-12-14: freight between this world's cities (CityFreight).
+        string freight = CityFreight.Readout(b);
+        if (!string.IsNullOrEmpty(freight)) sb.Append("<b>Freight on the road</b>\n").Append(freight);
+        sb.Append("<color=#9FB4C8>Each city keeps its own stock; a build pulls what its city lacks from the others, by truck " +
+                  "(100% speed on roads, 50% overland, 150% on interstates)" +
                   (st.anyConnected ? $"; road-connected cities here build {DesignBalance.Current.roadBuildSpeed * 100f:0}% faster." : "; join cities with roads from the toolbox to build faster and earn specialisation bonuses.") + "</color>");
         return sb.ToString();
     }

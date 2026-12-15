@@ -17,6 +17,9 @@ public static class PlayerEconomy
 
     public static float Get(ResourceType t) => CityStock.Total(t);
 
+    /// Raise OnChanged after CityStock / CityFreight moved stock directly (a shipment unloading).
+    public static void NotifyChanged() => OnChanged?.Invoke();
+
     // How much of each resource the empire can hold at once. Storage Facilities (and a world's capitol)
     // raise this; income above the ceiling is thrown away. That's what makes warehousing a real
     // decision rather than decoration — you cannot bank for a mega-station without somewhere to put it.
@@ -133,6 +136,7 @@ public static class PlayerEconomy
         // 2026-12-14: the opening stock waits in the empire reserve until the capitol is founded, then
         // CityStock.Maintain moves it there.
         CityStock.Clear();
+        CityFreight.Clear();   // the old game's trucks
         var stock = new Dictionary<ResourceType, float>();
 
         float metal = 220, energy = 160, water = 120;
@@ -203,6 +207,7 @@ public static class PlayerEconomy
     public static void Import(float metal, float energy, float water, float food)
     {
         CityStock.Clear();
+        CityFreight.Clear();
         var r = CityStock.Reserve;
         if (metal != 0f) r.amt[(int)ResourceType.Metal] = metal;
         if (energy != 0f) r.amt[(int)ResourceType.Energy] = energy;

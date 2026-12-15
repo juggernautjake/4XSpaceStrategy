@@ -485,6 +485,9 @@ public class ColonyManager : MonoBehaviour
         // game builds nothing and a game at 5x builds five times as fast, matching every other timed
         // thing here. Ticked after output, so a building that completes this step starts producing on
         // the next one rather than retroactively.
+        // 2026-12-14: freight between this world's cities moves first, so a job whose last truck arrives
+        // this step is delivered on this step (CityFreight / MaterialDelivery).
+        CityFreight.Tick(b, dt);
         SurfaceBuildQueue.Tick(b, dt);
         for (int i = 0; i < 3; i++) researchSplitScratch[i] = 0f;
         float researchRate = TechEffects.ResearchRateMult * dt;

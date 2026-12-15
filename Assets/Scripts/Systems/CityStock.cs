@@ -413,6 +413,8 @@ public static class CityStock
             moved = true;
         }
 
+        // Trucks on a world that is no longer ours unload into the reserve (CityFreight).
+        CityFreight.Maintain();
         if (reserve != null && HasAny(reserve)) { DistributeReserve(); moved = true; }
         if (moved) Recount();
     }

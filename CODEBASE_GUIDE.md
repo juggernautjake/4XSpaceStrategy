@@ -3058,6 +3058,20 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   to the nearest city on the world, of unowned worlds to the reserve; the reserve is split by city storage (capital
   takes the remainder). `SetStock` raises at the capital / cuts capital-first / zero clears all. Readouts:
   `WorldTotal`, `CityAmount`; `WorldEconomy.Stored` and `CityLogistics.Readout` show real per-city stock.
+- **CityFreight** (2026-12-14) — real shipments between a world's cities. `SurfaceBuildQueue.Enqueue/EnqueueFixed`
+  pay with `PlayerEconomy.SpendAt(..., b, site, draws)`; `Dispatch(b, job, draws)`: the site's own city = on hand,
+  each OTHER city on the world = a `Shipment` (cargo per resource, source city cell, site, unload city), other worlds
+  = `job.importShare` (MaterialDelivery adds `importDays` × share, Cargo Haulers −25%). Route: Dijkstra over the grid
+  (8-neighbour, x wraps; one full search per source city per frame, `Search` / `Tree`), per tile
+  `freightRoadSpeed` (6/day) × `freightOffRoadMult` 0.5 off-road / 1 road / `freightInterstateMult` 1.5 interstate
+  (orthogonal step, both tiles), ÷ nothing else; ×`TechEffects.FreightSpeedMult`; + loading
+  `cargo / (freightLoadRate × FreightCapacityMult)` days; capped `freightMaxDays`. Routed at departure (cut roads
+  affect new shipments). `Tick(b, dt)` from `ColonyManager.TickColony` before the queue; arrival with its job still
+  queued = consumed, else unloads (uncapped) into its destination city. `MaterialDelivery`: `job.localLeft` = local
+  haul countdown, `deliveryLeft = max(localLeft, PendingDays(job))`, so the build waits for the last truck.
+  `RefundJob` (cancel / failed completion): trucks on the road keep going and unload at the site's city, the rest
+  of what was paid is refunded there. `Maintain` (from `CityStock.Maintain`): shipments on unowned worlds → reserve.
+  `Readout(b)` lines in `CityLogistics.Readout` and the planet stats hover (`PlanetViewWindow.CityStockLines`).
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).

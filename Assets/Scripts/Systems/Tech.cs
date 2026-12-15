@@ -166,6 +166,11 @@ public static class TechEffects
     public static float SensorRangeMult => 1f + SensorTechs * DesignBalance.Current.sensorRangePerTech;
     public static int SensorTier = 0;             // highest Sensors tech researched (0 = none)
     public static int FleetLogisticsLevel = 0;
+    // 2026-12-14 freight (CityFreight): counted transport techs, x DesignBalance per-tech values when read.
+    public static int FreightSpeedTechs = 0;      // Freight Logistics
+    public static int FreightCapacityTechs = 0;   // Containerised Freight
+    public static float FreightSpeedMult => 1f + FreightSpeedTechs * DesignBalance.Current.freightSpeedPerTech;
+    public static float FreightCapacityMult => 1f + FreightCapacityTechs * DesignBalance.Current.freightCapacityPerTech;
 
     // ---- Tech tree v2 hooks (2026-12-10, phase A1; READ since A3, one place each): PopGrowthMult ->
     // Population.BirthRate; WaterNeedCut -> WaterSupply.Demand; SatisfactionBonus -> Satisfaction.Breakdown;
@@ -225,6 +230,7 @@ public static class TechEffects
         TerraformCeilingBonus = 0f; TerraformSpeedMult = 1f; OreYieldMult = 1f; SurveySpeedMult = 1f;
         ShipyardPowerBonus = 0; ResearchCapacityBonus = 0;
         CivicTechs = 0; ShareTechs = 0; SensorTechs = 0; SensorTier = 0; FleetLogisticsLevel = 0;
+        FreightSpeedTechs = 0; FreightCapacityTechs = 0;
         PopGrowthMult = 1f; WaterNeedCut = 0f; SatisfactionBonus = 0f; FtlChargeCut = 0f; QuakeDamageCut = 0f;
         RuinSchematicChance = 0f;
         // Sized once (enum lengths never shrink: both enums are append-only), then refilled in place.
