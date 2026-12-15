@@ -56,7 +56,7 @@ public class HullBalance
     // hull mass (so speed and evasion), the base sensor, spinal mount damage, the FTL drive rating needed, build
     // time and build power, and "vs smaller / larger" size. 1 = one point. A grown hull carries old size / new
     // size (Titan 0.5), so the bigger number did not make it stronger, faster to need drives or slower to build.
-    // DesignBalance.WeightedSize applies it. A balance file from before reads 1 here; UpgradeOldFile v7 writes the
+    // DesignBalance.WeightedSize applies it. A balance file from before reads 1 here; UpgradeOldFile v8 writes the
     // defaults back.
     public float sizeWeight = 1f;
     public int baseComponents = 3;  // UNUSED since the freeform designer (2026-12-09): kept so old balance files still read. See interior.
@@ -605,16 +605,16 @@ public static class DesignBalance
             // sizeWeight as 1 — every capital ship would be about twice as strong. Those hulls' size, range,
             // sizeWeight and per-size HP / armour / price come back from the defaults; the other hulls are
             // untouched (their sizes did not change).
-            foreach (var hb7 in d.hulls)
+            foreach (var hb8 in d.hulls)
             {
-                if (hb7 == null || !PreOutlineSize.ContainsKey(hb7.id ?? "")) continue;
-                foreach (var db7 in def.hulls)
-                    if (db7.id == hb7.id)
+                if (hb8 == null || !PreOutlineSize.ContainsKey(hb8.id ?? "")) continue;
+                foreach (var db8 in def.hulls)
+                    if (db8.id == hb8.id)
                     {
-                        hb7.size = db7.size; hb7.minSize = db7.minSize; hb7.maxSize = db7.maxSize;
-                        hb7.sizeWeight = db7.sizeWeight;
-                        hb7.hpPerSize = db7.hpPerSize; hb7.armorPerSize = db7.armorPerSize;
-                        hb7.metalPerSize = db7.metalPerSize; hb7.energyPerSize = db7.energyPerSize;
+                        hb8.size = db8.size; hb8.minSize = db8.minSize; hb8.maxSize = db8.maxSize;
+                        hb8.sizeWeight = db8.sizeWeight;
+                        hb8.hpPerSize = db8.hpPerSize; hb8.armorPerSize = db8.armorPerSize;
+                        hb8.metalPerSize = db8.metalPerSize; hb8.energyPerSize = db8.energyPerSize;
                         break;
                     }
             }

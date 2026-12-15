@@ -15,7 +15,7 @@ using UnityEngine;
 //   * HANDLING. A compact hull turns more easily than a long thin one: sqrt(the moment of inertia of a
 //     2.5:1 slab with the same tiles / this hull's), 0.8..1.2.
 //   * AGILITY. sqrt(acceleration / the hull's reference), 0.6..1.5 (reference: 2.3 for size-1 craft, 1.3
-//     for warships, 0.7 for size 28+). Turn rate x agility x handling; spool-up time / agility.
+//     for warships, 0.7 for size 50+, the Titan — was 28+ before the 2026-12-14 Master Outline sizes). Turn rate x agility x handling; spool-up time / agility.
 //   * REACTOR FEED. A weapon system touching a reactor (another system's tile, edge to edge): energy guns
 //     +3% fire rate per contact (cap +9%), kinetic guns +2% damage per contact (cap +6%).
 //   * SHIELD TAP. A shield system touching a reactor: +15% regen per contact (cap +30%), per tile share.
