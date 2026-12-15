@@ -234,7 +234,7 @@ public class GenerationMenu : MonoBehaviour
         var sbrt = start.GetComponent<RectTransform>();
         sbrt.anchorMin = sbrt.anchorMax = new Vector2(1f, 0.5f); sbrt.pivot = new Vector2(1f, 0.5f);
         sbrt.sizeDelta = new Vector2(300f, 46f); sbrt.anchoredPosition = new Vector2(-8f, 0f);
-        start.GetComponent<LayoutElement>().ignoreLayout = true;
+        UIFactory.Ensure<LayoutElement>(start.gameObject).ignoreLayout = true;
 
         root.SetActive(false);
     }
