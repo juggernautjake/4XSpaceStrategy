@@ -26,18 +26,35 @@ using UnityEngine;
 // from a seed of the film's own (never UnityEngine.Random — generation is drawing from that stream on
 // the same frames, and one extra draw would change the galaxy).
 //
-// HOW IT DRAWS. Two meshes of camera-facing quads rebuilt in place each frame (no allocation after
+// HOW IT DRAWS. Meshes of camera-facing quads rebuilt in place each frame (no allocation after
 // Begin): one for the dust at ordinary brightness, one for the glows with an HDR colour so they cross
 // bloom's threshold. FX/Additive, ZWrite off, so the dust is hidden behind a world and never hides one.
 // Nothing here is saved, owned by the galaxy, or seen by any other system; the sequence destroys it.
+//
+// READABLE AT 720p (2026-12-14, second pass). The first cut was sized only in world units and lit at
+// "tasteful" alphas, and in the captured film (v2-genesis-01..08) almost none of it showed: a faint wash
+// round a flat white star, then — once the camera pulled back to frame the whole system — grains a few
+// pixels wide at a fifth of full brightness, i.e. nothing. So now:
+//   * every size has a SCREEN floor as well as its world size. `u` is the world size of one pixel of a
+//     720-line screen at the system's distance, recomputed each frame from the camera, so a grain is
+//     never smaller than a few pixels and a clump never smaller than a coin, however far out the shot is;
+//   * the alphas are roughly tripled and the dust material sits just over the bloom threshold;
+//   * the nebula is 30 puffs laid along two spiral arms (it reads as a cloud winding in, not a haze);
+//   * in the disc phase the same puffs become a glowing disc haze across the system, so the disc is a
+//     shape and not only a scatter of points;
+//   * the star has a CORONA: a limb-brightened halo texture of its own plus slow streamer rays, sized
+//     to the star as it grows and floored on screen once the camera is out (GenesisSequence also holds
+//     the forming star's emission down, so it is coloured, not clipped white, with the halo round it).
 // ============================================================================================
 public class GenesisFx : MonoBehaviour
 {
     // ---- Budget ----------------------------------------------------------------------------------
-    const int CloudCount = 12;    // big soft nebula puffs (phase 1 only)
+    const int CloudCount = 30;    // nebula puffs (phase 1), then the disc's haze (phase 3)
     const int DustCount = 900;    // the matter itself
     const int RingCount = 96;     // the ignition shock ring
-    const int MaxGlows = 64;      // flash, flare, planet clumps, glints
+    const int MaxGlows = 80;      // flash, flare, beacon, corona rays, planet clumps, glints
+    const int RayCount = 8;       // the corona's streamers
+    const float CoronaScale = 2.4f;   // corona quad half-size / star radius (the texture's limb sits at 1/2.4)
     const int DustQuads = CloudCount + DustCount + RingCount;
 
     const float DiscSpreadSeconds = 2.4f;   // ignition ring -> full protoplanetary disc
@@ -63,10 +80,12 @@ public class GenesisFx : MonoBehaviour
     };
 
     // ---- Rendering --------------------------------------------------------------------------------
-    Mesh dustMesh, glowMesh;
-    Material dustMat, glowMat;
-    Vector3[] dustV, glowV;
-    Color32[] dustC, glowC;
+    Mesh dustMesh, glowMesh, coronaMesh;
+    Material dustMat, glowMat, coronaMat;
+    Vector3[] dustV, glowV, coronaV;
+    Color32[] dustC, glowC, coronaC;
+    static Texture2D coronaTex;
+    float[] rayAng, rayPhase;
 
     // ---- Per-particle constants (rolled once in Begin) --------------------------------------------
     float[] pU, pH, pH2, pSize, pTw, pMix;
@@ -185,7 +204,7 @@ public class GenesisFx : MonoBehaviour
         smallsAt = clock;
         glints.Clear(); glintPhase.Clear();
         if (smalls == null) return;
-        int room = MaxGlows - 2 - Mathf.Min(worlds.Count, 32);
+        int room = MaxGlows - (3 + RayCount) - Mathf.Min(worlds.Count, 32);   // flash, flare, beacon, rays, clumps
         int stride = Mathf.Max(1, Mathf.CeilToInt(smalls.Count / (float)Mathf.Max(1, room)));
         for (int i = 0; i < smalls.Count && glints.Count < room; i += stride)
         {
@@ -236,25 +255,40 @@ public class GenesisFx : MonoBehaviour
 
         cloudAng = new float[CloudCount]; cloudR = new float[CloudCount];
         cloudS = new float[CloudCount]; cloudMix = new float[CloudCount];
+        // Two arms of puffs winding in toward the star: angle follows radius, so the cloud reads as a
+        // spiral collapsing rather than a round fog.
+        float armTwist = Mathf.Lerp(2.2f, 3.4f, Next01());
         for (int i = 0; i < CloudCount; i++)
         {
-            cloudAng[i] = Next01() * 6.283f;
-            cloudR[i] = Mathf.Lerp(0.15f, 0.75f, Next01());
-            cloudS[i] = Mathf.Lerp(0.45f, 0.95f, Next01());
+            cloudR[i] = Mathf.Lerp(0.12f, 0.95f, Next01());
+            cloudAng[i] = (i & 1) * Mathf.PI + cloudR[i] * armTwist * spinSign + (Next01() - 0.5f) * 0.7f;
+            cloudS[i] = Mathf.Lerp(0.22f, 0.5f, Next01());
             cloudMix[i] = Next01();
+        }
+        rayAng = new float[RayCount]; rayPhase = new float[RayCount];
+        for (int i = 0; i < RayCount; i++)
+        {
+            rayAng[i] = (i + (Next01() - 0.5f) * 0.6f) * (6.2831853f / RayCount);
+            rayPhase[i] = Next01() * 6.283f;
         }
 
         var shader = FxKit.AdditiveShader();
         var tex = SpaceMaterials.SoftDot();
         dustMat = new Material(shader) { name = "GenesisDust", mainTexture = tex };
-        dustMat.SetColor(FxKit.ColorId, new Color(1.35f, 1.35f, 1.35f, 1f));
+        // Just over bloom's threshold (1.05) at full alpha, so the dense parts glow a little.
+        dustMat.SetColor(FxKit.ColorId, new Color(2.0f, 2.0f, 2.0f, 1f));
         glowMat = new Material(shader) { name = "GenesisGlow", mainTexture = tex };
         // HDR: above PostFxController's bloom threshold, so the flash and the clumps actually glow.
         glowMat.SetColor(FxKit.ColorId, new Color(4.2f, 4.2f, 4.2f, 1f));
 
+        coronaMat = new Material(shader) { name = "GenesisCorona", mainTexture = CoronaTexture() };
+        coronaMat.SetColor(FxKit.ColorId, new Color(2.4f, 2.4f, 2.4f, 1f));
+
         dustMesh = MakeMesh("GenesisDustMesh", DustQuads, out dustV, out dustC);
         glowMesh = MakeMesh("GenesisGlowMesh", MaxGlows, out glowV, out glowC);
+        coronaMesh = MakeMesh("GenesisCoronaMesh", 1, out coronaV, out coronaC);
         MakeRenderer("Dust", dustMesh, dustMat);
+        MakeRenderer("Corona", coronaMesh, coronaMat);
         MakeRenderer("Glow", glowMesh, glowMat);
     }
 
@@ -310,32 +344,56 @@ public class GenesisFx : MonoBehaviour
         if (cam == null) return;
         Vector3 right = cam.transform.right, up = cam.transform.up;
 
+        // `u`: the world size of one pixel of a 720-line screen at the system's distance. Every size
+        // below has a floor in these units, so nothing shrinks to invisibility when the shot widens.
+        float dist = Mathf.Max(0.01f, Vector3.Dot(center - cam.transform.position, cam.transform.forward));
+        float u = cam.orthographic ? cam.orthographicSize * 2f / 720f
+                                   : 2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / 720f;
+
         float fade = fadeAt < 0f ? 1f : 1f - Mathf.Clamp01((clock - fadeAt) / FadeSeconds);
         float tIgn = ignitedAt >= 0f ? clock - ignitedAt : -1f;
-
-        int q = 0;
-
-        // ---- 1. Nebula puffs ---------------------------------------------------------------------
-        {
-            float k = starK;
-            // Fade with the collapse, and gone a beat after ignition.
-            float a = Mathf.Lerp(0.16f, 0.05f, k) * (tIgn < 0f ? 1f : Mathf.Clamp01(1f - tIgn / 1.2f));
-            if (hasSystem) a = 0f;
-            for (int i = 0; i < CloudCount; i++, q++)
-            {
-                cloudAng[i] += dt * spinSign * (0.05f + 0.25f * k);
-                float r = rNeb * cloudR[i] * (1f - 0.75f * k);
-                Vector3 p = center + new Vector3(Mathf.Cos(cloudAng[i]) * r, r * 0.25f * Mathf.Sin(cloudAng[i] * 0.7f), Mathf.Sin(cloudAng[i]) * r);
-                Color c = Color.Lerp(PalOuter[palette], PalAccent[palette], cloudMix[i]);
-                Put(dustV, dustC, q, p, rNeb * cloudS[i] * (1f - 0.55f * k), c, a * fade, right, up);
-            }
-        }
-
-        // ---- 2. Dust -----------------------------------------------------------------------------
         float spread = hasSystem ? EaseOut(Mathf.Clamp01((clock - systemAt) / DiscSpreadSeconds)) : 0f;
         float looseFade = smallsAt < 0f ? 1f : 1f - Mathf.Clamp01((clock - smallsAt) / 2.2f);
         Color outer = PalOuter[palette], inner = Color.Lerp(PalInner[palette], starColor, 0.35f), accent = PalAccent[palette];
 
+        int q = 0;
+
+        // ---- 1. Nebula puffs, then the disc's haze ---------------------------------------------------
+        {
+            float k = starK;
+            // The collapse: bright and wide, winding in and dimming as the star takes the matter; gone a
+            // beat after ignition.
+            float aNeb = Mathf.Lerp(0.38f, 0.16f, k) * (tIgn < 0f ? 1f : Mathf.Clamp01(1f - tIgn / 1.2f)) * (1f - spread);
+            // The disc: the same puffs re-laid across the system, turning with it, clearing with the dust.
+            float aDisc = 0.20f * spread * (0.35f + 0.65f * looseFade);
+            for (int i = 0; i < CloudCount; i++, q++)
+            {
+                float omega = hasSystem
+                    ? Mathf.Clamp(0.25f / Mathf.Max(0.15f, cloudR[i]), 0.2f, 1.4f)
+                    : 0.06f + 0.4f * k * (1.1f - cloudR[i]);
+                cloudAng[i] += dt * spinSign * omega;
+                Vector3 p; float size, a; Color c;
+                if (!hasSystem)
+                {
+                    float r = rNeb * cloudR[i] * (1f - 0.75f * k);
+                    p = center + new Vector3(Mathf.Cos(cloudAng[i]) * r, r * 0.18f * Mathf.Sin(cloudAng[i] * 0.7f), Mathf.Sin(cloudAng[i]) * r);
+                    size = Mathf.Max(rNeb * cloudS[i] * (1f - 0.55f * k), 60f * u);
+                    c = Color.Lerp(Color.Lerp(outer, accent, cloudMix[i] * 0.6f), inner, k * (1f - cloudR[i]));
+                    a = aNeb;
+                }
+                else
+                {
+                    float r = sysIn + cloudR[i] * (sysR - sysIn);
+                    p = center + new Vector3(Mathf.Cos(cloudAng[i]) * r, 0f, Mathf.Sin(cloudAng[i]) * r);
+                    size = Mathf.Max(sysR * (0.16f + 0.2f * cloudS[i]), 50f * u);
+                    c = Color.Lerp(inner, Color.Lerp(outer, accent, cloudMix[i] * 0.5f), Mathf.Sqrt(cloudR[i]));
+                    a = aDisc;
+                }
+                Put(dustV, dustC, q, p, size, c, a * fade, right, up);
+            }
+        }
+
+        // ---- 2. Dust -----------------------------------------------------------------------------
         for (int i = 0; i < DustCount; i++, q++)
         {
             float r, y, alpha, size;
@@ -346,15 +404,15 @@ public class GenesisFx : MonoBehaviour
             {
                 r = RadiusPhaseA(i);
                 float k = starK;
-                y = pH[i] * r * Mathf.Lerp(0.55f, 0.07f, k);
+                y = pH[i] * r * Mathf.Lerp(0.45f, 0.07f, k);
                 float omega = (0.22f + 1.5f * k * (1.1f - pU[i])) * spinSign;
                 pAng[i] += omega * dt;
                 p = center + new Vector3(Mathf.Cos(pAng[i]) * r, y, Mathf.Sin(pAng[i]) * r);
                 float hot = k * (1f - pU[i]);
                 col = Color.Lerp(Color.Lerp(outer, accent, pMix[i] * 0.5f), inner, hot);
-                alpha = 0.10f + 0.30f * k + 0.25f * hot;
-                if (tIgn >= 0f) alpha += 0.5f * Mathf.Exp(-tIgn * 2.5f);   // lit by the flash
-                size = Mathf.Lerp(rNeb * 0.045f, rStar * 0.35f, k) * pSize[i];
+                alpha = 0.40f + 0.30f * k + 0.30f * hot;
+                if (tIgn >= 0f) alpha += 0.6f * Mathf.Exp(-tIgn * 2.5f);   // lit by the flash
+                size = Mathf.Max(Mathf.Lerp(rNeb * 0.04f, rStar * 0.3f, k), 4f * u) * pSize[i];
             }
             else
             {
@@ -370,21 +428,21 @@ public class GenesisFx : MonoBehaviour
                 p = center + new Vector3(Mathf.Cos(pAng[i]) * r, y, Mathf.Sin(pAng[i]) * r);
                 float rf = Mathf.Clamp01((r - sysIn) / Mathf.Max(0.001f, sysR - sysIn));
                 col = Color.Lerp(inner, Color.Lerp(outer, accent, pMix[i] * 0.6f), Mathf.Sqrt(rf));
-                alpha = Mathf.Lerp(0.42f, 0.20f, rf);
-                size = Mathf.Lerp(sysR * 0.016f, sysR * 0.030f, rf) * pSize[i];
+                alpha = Mathf.Lerp(0.95f, 0.6f, rf) * (lane >= 0 ? 1f : 0.75f);
+                size = Mathf.Max(Mathf.Lerp(sysR * 0.016f, sysR * 0.03f, rf), 5f * u) * pSize[i];
 
                 if (lane >= 0 && lane < worlds.Count && worlds[lane].started && worlds[lane].t != null)
                 {
                     // ACCRETION: the lane drains into its world, swirling in as it goes.
                     var w = worlds[lane];
                     float a = Mathf.Clamp01((clock - w.startAt) / (w.grow * 0.85f));
-                    float swirlR = w.radius * 3.2f * (1f - a);
+                    float swirlR = Mathf.Max(w.radius * 3.2f, 30f * u) * (1f - a);
                     float sa = pAng[i] * 3f + a * 9f * spinSign;
                     Vector3 wp = w.t.position + new Vector3(Mathf.Cos(sa) * swirlR, 0f, Mathf.Sin(sa) * swirlR);
                     float e = a * a * (3f - 2f * a);
                     p = Vector3.Lerp(p, wp, e);
-                    alpha = Mathf.Lerp(alpha, 0.9f, e) * (1f - SmoothStep(0.72f, 1f, a));
-                    size *= 1f - 0.65f * e;
+                    alpha = Mathf.Lerp(alpha, 1f, e) * (1f - SmoothStep(0.72f, 1f, a));
+                    size *= 1f - 0.5f * e;
                     col = Color.Lerp(col, new Color(1f, 0.78f, 0.5f), e);
                 }
                 else if (lane < 0)
@@ -403,17 +461,33 @@ public class GenesisFx : MonoBehaviour
         {
             bool on = tIgn >= 0f && tIgn < 2.4f;
             float ringR = on ? rStar * 1.3f + rNeb * 1.15f * (1f - Mathf.Exp(-tIgn * 1.5f)) : 0f;
-            float a = on ? 0.75f * Sq(1f - tIgn / 2.4f) : 0f;
+            float a = on ? 0.95f * Sq(1f - tIgn / 2.4f) : 0f;
             Color rc = Color.Lerp(Color.white, starColor, 0.45f);
+            float rs = Mathf.Max(rNeb * 0.06f, 9f * u);
             for (int i = 0; i < RingCount; i++, q++)
             {
                 float ang = i * (6.2831853f / RingCount) + tIgn * 0.3f * spinSign;
                 Vector3 p = center + new Vector3(Mathf.Cos(ang) * ringR, 0f, Mathf.Sin(ang) * ringR);
-                Put(dustV, dustC, q, p, rNeb * 0.05f, rc, a * fade, right, up);
+                Put(dustV, dustC, q, p, rs, rc, a * fade, right, up);
             }
         }
 
-        // ---- 4. Glows: the flash, the flare, the clumps, the glints ------------------------------
+        // ---- 4. The corona ----------------------------------------------------------------------
+        // The star's radius on screen right now: the forming star grows on the curve GenesisSequence
+        // uses (ApplyStar); the real one is full size. Floored on screen, so the tiny star of the wide
+        // shot still wears a halo.
+        float k2 = ignitedAt >= 0f ? 1f : starK;
+        float rc0 = rStar * Mathf.Lerp(0.04f, 1f, 1f - (1f - k2) * (1f - k2));
+        float rcS = Mathf.Max(rc0, 7f * u);
+        float coronaA = (ignitedAt >= 0f ? 1f : 0.3f + 0.7f * k2 * k2) * fade;
+        Color coronaCol = Color.Lerp(starColor, Color.white, 0.25f);
+        // Drawn on a plane just in front of the star, not through its centre: through the centre, the
+        // sphere's near half would hide the limb glow from the depth test.
+        Vector3 coronaAt = center - cam.transform.forward * (rc0 * 1.05f);
+        PutRot(coronaV, coronaC, 0, coronaAt, rcS * CoronaScale, rcS * CoronaScale, clock * 0.05f * spinSign,
+               coronaCol, coronaA, right, up);
+
+        // ---- 5. Glows: flash, flare, beacon, rays, clumps, glints --------------------------------
         int g = 0;
         {
             // The flash covers the swap from the forming star to the real one.
@@ -421,9 +495,24 @@ public class GenesisFx : MonoBehaviour
             float fs = tIgn >= 0f ? rStar * (2.4f + 16f * (1f - Mathf.Exp(-tIgn * 6f))) : 0f;
             Put(glowV, glowC, g++, center, fs, Color.Lerp(Color.white, starColor, 0.25f), fa * fade, right, up);
 
-            // A slower corona flare under it; before ignition, a dim protostar glow that brightens.
-            float pa = tIgn >= 0f ? 0.55f * Mathf.Exp(-tIgn * 0.7f) : 0.12f * starK * starK;
+            // A slower corona flare under it; before ignition, a protostar glow that brightens.
+            float pa = tIgn >= 0f ? 0.6f * Mathf.Exp(-tIgn * 0.7f) : 0.08f + 0.3f * starK * starK;
             Put(glowV, glowC, g++, center, rStar * (tIgn >= 0f ? 6f : 3f + 2f * starK), Color.Lerp(inner, starColor, 0.5f), pa * fade, right, up);
+
+            // Once the shot is wide: a beacon, so the star is the brightest thing in the disc.
+            Put(glowV, glowC, g++, center, Mathf.Max(rStar * 2.2f, 26f * u), Color.Lerp(starColor, Color.white, 0.4f),
+                0.55f * spread * fade, right, up);
+
+            // Streamers: slow, breathing rays out of the limb.
+            float rayA = 0.10f * coronaA;
+            for (int i = 0; i < RayCount; i++)
+            {
+                float ang = rayAng[i] + clock * 0.04f * spinSign;
+                float len = rcS * (1.3f + 0.8f * Mathf.Sin(clock * 0.7f + rayPhase[i]));
+                Vector3 ax = right * Mathf.Cos(ang) + up * Mathf.Sin(ang);
+                Vector3 p = coronaAt + ax * (rcS * 0.85f + len * 0.45f);
+                PutRot(glowV, glowC, g++, p, len * 0.6f, rcS * 0.14f, ang, coronaCol, rayA, right, up);
+            }
         }
         for (int i = 0; i < worlds.Count && g < MaxGlows; i++)
         {
@@ -435,18 +524,19 @@ public class GenesisFx : MonoBehaviour
                 float k = (clock - w.startAt) / w.grow;
                 // Up fast, hold while the world grows inside it, then gone as the world stands lit.
                 a = Mathf.Clamp01(k / 0.18f) * (1f - SmoothStep(0.55f, 1.3f, k));
-                s = w.radius * (1.7f + 7f * (1f - Mathf.Clamp01(k)));
+                float open = 1f - Mathf.Clamp01(k);
+                s = Mathf.Max(w.radius * (1.7f + 7f * open), u * (12f + 34f * open));
                 p = w.t.position;
             }
-            Put(glowV, glowC, g++, p, s, new Color(1f, 0.74f, 0.46f), a * 0.85f * fade, right, up);
+            Put(glowV, glowC, g++, p, s, new Color(1f, 0.74f, 0.46f), a * fade, right, up);
         }
         for (int i = 0; i < glints.Count && g < MaxGlows; i++)
         {
             var t = glints[i];
             float k = smallsAt >= 0f ? (clock - smallsAt) / 2.0f - glintPhase[i] * 0.5f : -1f;
             float a = k > 0f && k < 1f ? Mathf.Sin(k * Mathf.PI) : 0f;
-            float s = t != null ? Mathf.Max(t.lossyScale.x * 2.5f, sysR * 0.012f) : 0f;
-            Put(glowV, glowC, g++, t != null ? t.position : center, s, accent, a * 0.7f * fade, right, up);
+            float s = t != null ? Mathf.Max(Mathf.Max(t.lossyScale.x * 2.5f, sysR * 0.012f), 8f * u) : 0f;
+            Put(glowV, glowC, g++, t != null ? t.position : center, s, accent, a * 0.85f * fade, right, up);
         }
         for (; g < MaxGlows; g++) Put(glowV, glowC, g, center, 0f, Color.clear, 0f, right, up);
 
@@ -454,6 +544,8 @@ public class GenesisFx : MonoBehaviour
         dustMesh.SetColors(dustC);
         glowMesh.SetVertices(glowV);
         glowMesh.SetColors(glowC);
+        coronaMesh.SetVertices(coronaV);
+        coronaMesh.SetColors(coronaC);
     }
 
     /// The nebula-phase radius of grain i at the current star progress: a wide cloud collapsing onto a
@@ -488,6 +580,61 @@ public class GenesisFx : MonoBehaviour
         c[b] = c[b + 1] = c[b + 2] = c[b + 3] = cc;
     }
 
+    /// A quad turned by `ang` in the screen plane, `halfA` along that direction and `halfB` across it.
+    static void PutRot(Vector3[] v, Color32[] c, int quad, Vector3 p, float halfA, float halfB, float ang,
+                       Color col, float alpha, Vector3 right, Vector3 up)
+    {
+        int b = quad * 4;
+        if (alpha <= 0.002f || halfA <= 0f || halfB <= 0f)
+        {
+            v[b] = v[b + 1] = v[b + 2] = v[b + 3] = p;
+            c[b] = c[b + 1] = c[b + 2] = c[b + 3] = default;
+            return;
+        }
+        float cs = Mathf.Cos(ang), sn = Mathf.Sin(ang);
+        Vector3 ax = (right * cs + up * sn) * halfA, ay = (up * cs - right * sn) * halfB;
+        v[b] = p - ax - ay; v[b + 1] = p + ax - ay; v[b + 2] = p + ax + ay; v[b + 3] = p - ax + ay;
+        var cc = new Color32((byte)(Mathf.Clamp01(col.r) * 255f), (byte)(Mathf.Clamp01(col.g) * 255f),
+                             (byte)(Mathf.Clamp01(col.b) * 255f), (byte)(Mathf.Clamp01(alpha) * 255f));
+        c[b] = c[b + 1] = c[b + 2] = c[b + 3] = cc;
+    }
+
+    /// The corona: transparent over the middle of the disc, brightening into the limb (at 1/CoronaScale of
+    /// the half-size), then a hot inner halo and a long soft skirt, gently lumpy round the rim so its
+    /// slow turn is visible. Built once, shared by every film.
+    static Texture2D CoronaTexture()
+    {
+        if (coronaTex != null) return coronaTex;
+        const int N = 128;
+        coronaTex = new Texture2D(N, N, TextureFormat.RGBA32, false) { name = "GenesisCorona", wrapMode = TextureWrapMode.Clamp };
+        var px = new Color32[N * N];
+        float rl = 1f / CoronaScale;
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                float dx = (x + 0.5f) / N * 2f - 1f, dy = (y + 0.5f) / N * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float th = Mathf.Atan2(dy, dx);
+                float a;
+                if (r < rl)
+                {
+                    float t = Mathf.Clamp01((r - rl * 0.62f) / (rl * 0.38f));
+                    a = 0.55f * t * t * t;                      // limb glow, just inside the edge
+                }
+                else
+                {
+                    float d = r - rl;
+                    float lump = 0.82f + 0.18f * Mathf.Sin(th * 5f + 1.3f) * Mathf.Sin(th * 3f - 0.4f);
+                    a = (0.9f * Mathf.Exp(-d * 11f) + 0.32f * Mathf.Exp(-d * 3.2f) * lump);
+                }
+                a *= 1f - SmoothStep(0.86f, 1f, r);
+                px[y * N + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255f));
+            }
+        coronaTex.SetPixels32(px);
+        coronaTex.Apply(false, true);
+        return coronaTex;
+    }
+
     static float EaseOut(float k) => 1f - (1f - k) * (1f - k) * (1f - k);
     static float Sq(float x) => x * x;
     static float SmoothStep(float a, float b, float x)
@@ -504,7 +651,9 @@ public class GenesisFx : MonoBehaviour
     {
         if (dustMesh != null) Destroy(dustMesh);
         if (glowMesh != null) Destroy(glowMesh);
+        if (coronaMesh != null) Destroy(coronaMesh);
         if (dustMat != null) Destroy(dustMat);
         if (glowMat != null) Destroy(glowMat);
+        if (coronaMat != null) Destroy(coronaMat);
     }
 }

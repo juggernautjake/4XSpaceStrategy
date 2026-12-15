@@ -644,6 +644,12 @@ the very end, a beat behind the orbit lines.
   `LateUpdate` with `SetVertices`/`SetColors` (no allocation), FX/Additive, glow `_Color` 4.2 so it blooms.
   Six palettes, random spin; own xorshift seeded per load (`TickCount ^ name`) — never `UnityEngine.Random`.
   PerfProbe `GenesisFx.Tick`.
+  **Second pass (2026-12-14):** every size has a screen floor in `u` (world size of one 720p pixel at the
+  system's distance, from the camera each frame); alphas ~3x; dust `_Color` 2.0. 30 nebula puffs on two
+  spiral arms become the disc's haze once the system exists. A corona (own quad + procedural limb texture,
+  drawn just in front of the star so depth does not hide the limb) and 8 streamer rays; a beacon glow on
+  the star in the wide shot. `GenesisSequence.ApplyStar` holds the forming star at half emission while fx
+  exists, so it is coloured rather than clipped white.
 - `GalaxyLOD` forces `proxyFade`/`toDeep` to 0 while `GenesisSequence.Running` (proxies were flat discs over
   the forming system).
 - `LoadingScreen.Open` hides every other visible canvas child (CanvasGroup alpha 0, no raycasts — as StartMenu

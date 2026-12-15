@@ -4,9 +4,21 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-// Transient notifications at the top-middle of the screen plus a persistent history window.
+// Transient notifications plus a persistent history window.
 // Clicking a notification (toast or history row) runs its action — used to jump the camera to a
 // completed research site and show its report.
+//
+// RIGHT-HAND COLUMN (2026-12-14). "The notification stack covers the centre of the screen during play —
+// five kill cards stacked down the middle over the action." Toasts were a 440-wide column at top centre,
+// four deep, one card per kill. Now:
+//   * they sit in a narrower column on the RIGHT, under the music strip, clear of the action;
+//   * at most three are on screen (the oldest bows out early);
+//   * a repeat MERGES into the card already showing instead of stacking: every "<unit> destroyed" of the
+//     same kind (your losses / your kills) is one card with a ×N counter showing the latest, and an
+//     identical title+kind repeat does the same. The merged card's life restarts, and it does not chime
+//     again. The history window still lists every one.
+//   * the "(click to dismiss)" line is gone (it said the obvious and cost a line per card); a card with an
+//     action still says "click to view".
 public class NotificationManager : MonoBehaviour
 {
     public static NotificationManager Instance;
@@ -43,15 +55,16 @@ public class NotificationManager : MonoBehaviour
 
     void Build(Transform canvas)
     {
-        // Toast stack (top-centre).
+        // Toast column (top-RIGHT, 2026-12-14).
         var holder = UIFactory.NewUI(canvas, "Toasts").GetComponent<RectTransform>();
-        holder.anchorMin = holder.anchorMax = new Vector2(0.5f, 1f);
-        holder.pivot = new Vector2(0.5f, 1f);
-        holder.sizeDelta = new Vector2(440, 0);
-        // Below the HUD bar (40) AND the resource strip under it (GameHUD.StatusStripHeight).
-        holder.anchoredPosition = new Vector2(0, -(40f + GameHUD.StatusStripHeight + 8f));
+        holder.anchorMin = holder.anchorMax = new Vector2(1f, 1f);
+        holder.pivot = new Vector2(1f, 1f);
+        holder.sizeDelta = new Vector2(ToastWidth, 0);
+        // Below the HUD bar (40), the resource strip / music strip under it (GameHUD.StatusStripHeight,
+        // MusicPlayerUI sits at -40 on the right) and a small gap.
+        holder.anchoredPosition = new Vector2(-8f, -(40f + GameHUD.StatusStripHeight + 10f));
         var vlg = holder.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.spacing = 6; vlg.childAlignment = TextAnchor.UpperCenter;
+        vlg.spacing = 5; vlg.childAlignment = TextAnchor.UpperRight;
         vlg.childControlWidth = true; vlg.childControlHeight = true;
         vlg.childForceExpandWidth = true; vlg.childForceExpandHeight = false;
         toastContainer = holder;
@@ -71,6 +84,8 @@ public class NotificationManager : MonoBehaviour
     {
         var e = new Entry { title = title, message = message, detail = string.IsNullOrEmpty(detail) ? message : detail, onClick = onClick, kind = kind };
         history.Insert(0, e);
+        // A repeat joins the card already on screen (2026-12-14) — quietly.
+        if (TryMerge(e)) { if (historyRoot != null && historyRoot.activeSelf) RefreshHistory(); return; }
         SimpleAudio.Instance?.PlayNotify(kind);
         SpawnToast(e);
         if (historyRoot != null && historyRoot.activeSelf) RefreshHistory();
@@ -78,7 +93,35 @@ public class NotificationManager : MonoBehaviour
 
     // At most this many toasts on screen. A burst (a battle, a wave of survey reports) used to stack
     // toasts down the middle of the screen until they faded; now the oldest bows out early instead.
-    const int MaxToasts = 4;
+    const int MaxToasts = 3;
+    const float ToastWidth = 330f;
+
+    /// Which toasts a new one may merge into: every "... destroyed" of one kind, or the same title.
+    static string MergeKey(Entry e)
+    {
+        if (string.IsNullOrEmpty(e.title)) return null;
+        if (e.title.EndsWith(" destroyed", StringComparison.Ordinal)) return "destroyed|" + (int)e.kind;
+        return e.title + "|" + (int)e.kind;
+    }
+
+    bool TryMerge(Entry e)
+    {
+        string key = MergeKey(e);
+        if (key == null || toastContainer == null) return false;
+        for (int i = toastContainer.childCount - 1; i >= 0; i--)
+        {
+            var t = toastContainer.GetChild(i).GetComponent<NotificationToast>();
+            if (t == null || t.Leaving || t.mergeKey != key) continue;
+            t.count++;
+            t.click = e.onClick;
+            if (t.titleText != null)
+                t.titleText.text = $"<b>{e.title}</b>   <color=#FFFFFF><size=+2>×{t.count}</size></color>";
+            if (t.messageText != null) t.messageText.text = e.message;
+            t.Refresh();
+            return true;
+        }
+        return false;
+    }
 
     void SpawnToast(Entry e)
     {
@@ -102,18 +145,22 @@ public class NotificationManager : MonoBehaviour
         var fitter = panel.gameObject.AddComponent<ContentSizeFitter>();
         fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         var vlg = panel.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(10, 10, 8, 8); vlg.spacing = 2;
         vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true;
 
+        vlg.padding = new RectOffset(9, 9, 6, 6); vlg.spacing = 1;
+
+        var toast = panel.gameObject.AddComponent<NotificationToast>();
+        toast.life = 6.5f;
+        toast.mergeKey = MergeKey(e);
+        toast.click = e.onClick;
+
         var btn = panel.gameObject.AddComponent<Button>();
-        btn.onClick.AddListener(() => { e.onClick?.Invoke(); Destroy(panel.gameObject); });
+        btn.onClick.AddListener(() => { toast.click?.Invoke(); Destroy(panel.gameObject); });
 
-        UIFactory.WrapText(panel.transform, $"<b>{e.title}</b>", UITheme.BodySize, KindColor(e.kind));
-        UIFactory.WrapText(panel.transform, e.message, UITheme.SmallSize, UITheme.Text);
-        UIFactory.WrapText(panel.transform, e.onClick != null ? "<size=10><i>(click to view)</i></size>" : "<size=10><i>(click to dismiss)</i></size>",
-            UITheme.SmallSize, UITheme.SubText);
-
-        panel.gameObject.AddComponent<NotificationToast>().life = 6.5f;
+        toast.titleText = UIFactory.WrapText(panel.transform, $"<b>{e.title}</b>", UITheme.BodySize, KindColor(e.kind));
+        toast.messageText = UIFactory.WrapText(panel.transform, e.message, UITheme.SmallSize, UITheme.Text);
+        if (e.onClick != null)
+            UIFactory.WrapText(panel.transform, "<size=10><i>(click to view)</i></size>", UITheme.SmallSize, UITheme.SubText);
     }
 
     public void ToggleHistory()
@@ -167,6 +214,11 @@ public class NotificationManager : MonoBehaviour
 public class NotificationToast : MonoBehaviour, UnityEngine.EventSystems.IPointerEnterHandler, UnityEngine.EventSystems.IPointerExitHandler
 {
     public float life = 6f;
+    // Merging (2026-12-14, NotificationManager.TryMerge).
+    public string mergeKey;
+    public int count = 1;
+    public System.Action click;
+    public TMP_Text titleText, messageText;
     float age, shown;
     float leaveT = -1f;   // >= 0 once dismissed early (Leave)
     bool hovered;
@@ -180,6 +232,13 @@ public class NotificationToast : MonoBehaviour, UnityEngine.EventSystems.IPointe
 
     /// Fade out now rather than at the end of its life (the stack is full).
     public void Leave() { if (leaveT < 0f) leaveT = 0f; }
+
+    /// Another notification merged in: a full life again, and a small pulse to say so.
+    public void Refresh()
+    {
+        age = 0f;
+        transform.localScale = new Vector3(1.03f, 1.03f, 1f);
+    }
 
     void Awake()
     {
@@ -211,7 +270,9 @@ public class NotificationToast : MonoBehaviour, UnityEngine.EventSystems.IPointe
         if (cg != null && cg.alpha != a) cg.alpha = a;
         if (transform.localScale.x != 1f)
         {
-            float sc = k >= 1f ? 1f : Mathf.Lerp(0.96f, 1f, 1f - (1f - k) * (1f - k));
+            float sc = k >= 1f
+                ? Mathf.MoveTowards(transform.localScale.x, 1f, dt * 0.25f)   // a merge's pulse settling
+                : Mathf.Lerp(0.96f, 1f, 1f - (1f - k) * (1f - k));
             transform.localScale = new Vector3(sc, sc, 1f);
         }
         if (age >= life) Destroy(gameObject);

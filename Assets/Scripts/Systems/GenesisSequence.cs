@@ -416,8 +416,13 @@ public class GenesisSequence : MonoBehaviour
         float size = Mathf.Lerp(SpeckFraction, 1f, 1f - (1f - k) * (1f - k));
         float bright = k * k;
         starBody.localScale = starFull * size;
+        // While the film's corona is drawn (GenesisFx), the forming star is held at half its emission
+        // (2026-12-14 second pass): at full it clipped to a flat white disc filling a fifth of the screen;
+        // at half it keeps its colour and the corona's limb glow and halo carry the brightness. The real
+        // star that replaces it at ignition (under the flash) is untouched.
+        float glowCap = fx != null ? 0.5f : 1f;
         if (starMat != null && starMat.HasProperty("_EmissionColor"))
-            starMat.SetColor("_EmissionColor", Color.Lerp(starEmission * 0.15f, starEmission, bright));
+            starMat.SetColor("_EmissionColor", Color.Lerp(starEmission * 0.15f, starEmission * glowCap, bright));
         if (starLight != null) starLight.intensity = starLightFull * Mathf.Lerp(0.1f, 1f, bright);
         if (coronaMat != null)
         {
