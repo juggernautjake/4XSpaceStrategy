@@ -71,6 +71,10 @@ public class OrbitController : MonoBehaviour
 
     /// Attach (or retune) the minimum-on-screen-width holder on a ring. Shared with the habitable-zone
     /// band, which had the same hairline problem at range.
+    /// Never more than this much of the viewport height where the ring passes nearest the camera (about
+    /// 5 px at 1080p): close-ups of a ship or a planet otherwise wore their orbit as a broad ribbon.
+    public const float MaxRingScreenFraction = 0.0045f;
+
     public static void HoldScreenWidth(LineRenderer lr, float baseWidth, float minScreenFraction)
     {
         if (lr == null) return;
@@ -78,6 +82,7 @@ public class OrbitController : MonoBehaviour
         if (hold == null) hold = lr.gameObject.AddComponent<MinScreenWidthLine>();
         hold.baseWidth = baseWidth;
         hold.minScreenFraction = minScreenFraction;
+        hold.maxScreenFraction = MaxRingScreenFraction;
     }
 
     void BuildRing()

@@ -313,8 +313,12 @@ public class GenesisFx : MonoBehaviour
         m.colors32 = c;
         m.triangles = tri;
         // The quads are placed in world space every frame; a fixed, generous box keeps the mesh from
-        // being culled by bounds that were computed when every quad sat at the origin.
-        m.bounds = new Bounds(Vector3.zero, Vector3.one * 1e6f);
+        // being culled by bounds that were computed when every quad sat at the origin. CENTRED ON THE
+        // STAR, not the world origin (play-test 2026-12-14): transparent meshes are drawn far-to-near by
+        // their bounds' centre, and a box centred 1400 units away put the whole film first in the queue,
+        // so the sky's own transparent layers (StarsFar, Nebula, GasCloud) were painted straight over it
+        // and not one mote of dust reached the screen. MakeRenderer also raises the sorting order.
+        m.bounds = new Bounds(center, Vector3.one * 1e6f);
         return m;
     }
 
@@ -327,7 +331,13 @@ public class GenesisFx : MonoBehaviour
         mr.sharedMaterial = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
+        // Drawn after every backdrop layer whatever the distances: the sky is all order 0, and in the
+        // transparent queue a higher sorting order wins before distance is considered.
+        mr.sortingOrder = FilmSortingOrder;
     }
+
+    /// Above the backdrop's sky layers (order 0), so the film is never painted over.
+    const int FilmSortingOrder = 50;
 
     // ============================================================================================
     // THE FRAME

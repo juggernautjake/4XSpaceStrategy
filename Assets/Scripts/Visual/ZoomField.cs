@@ -196,6 +196,11 @@ public class ZoomFieldRenderer : MonoBehaviour
     // a bright cyan cage filling the screen. Close in, the camera is INSIDE the well, so the grid is
     // background, never the subject: it tops out at NearInfill of its colour.
     const float NearInfill = 0.28f;
+    // INSIDE THE WELL IT GOES (2026-12-14, 1080p close-ups). The grid's lines are a fixed share of a
+    // cell, so once the camera is close enough that a cell spans the screen each line is a band tens of
+    // pixels wide — the blue bars behind every close-up of a ship. At that zoom the grid says nothing the
+    // planet doesn't, so past InsideRatio the infill fades to nothing by GoneRatio. The rim stays.
+    const float InsideRatio = 0.9f, GoneRatio = 2.5f;
 
     void LateUpdate()
     {
@@ -242,14 +247,16 @@ public class ZoomFieldRenderer : MonoBehaviour
             // The well the camera is riding (local gravity) is drawn brighter — the cheap, in-world half
             // of the "Local Gravity" indicator (the HUD label is MapPickerDriver's).
             if (b == lgPlanet) c.a = Mathf.Min(1f, c.a * 1.25f + 0.05f);
-            float near = 1f;
+            float near = 1f, inside = 0f;
             if (cam != null)
             {
                 float d = Vector3.Distance(cam.transform.position, f.go.transform.position);
-                near = Mathf.InverseLerp(FarRatio, NearRatio, r / Mathf.Max(0.001f, d));
+                float ratio = r / Mathf.Max(0.001f, d);
+                near = Mathf.InverseLerp(FarRatio, NearRatio, ratio);
+                inside = Mathf.InverseLerp(InsideRatio, GoneRatio, ratio);
             }
             float baseA = c.a;
-            c.a = baseA * Mathf.Lerp(FarInfill, NearInfill, near);
+            c.a = baseA * Mathf.Lerp(FarInfill, NearInfill, near) * (1f - inside);
             f.mat.color = c;
             f.rim.startColor = f.rim.endColor =
                 new Color(c.r, c.g, c.b, Mathf.Clamp01(baseA * 0.8f + 0.12f) * Mathf.Lerp(FarRim, 1f, near));

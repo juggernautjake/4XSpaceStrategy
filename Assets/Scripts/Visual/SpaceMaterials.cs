@@ -225,6 +225,13 @@ public class MinScreenWidthLine : MonoBehaviour
     /// Floor on apparent thickness, as a fraction of viewport height. ~0.0022 is about 2.4px at 1080p.
     public float minScreenFraction = 0.0022f;
 
+    /// CEILING on apparent thickness where the line passes nearest the camera, as a fraction of viewport
+    /// height; 0 = none. (2026-12-14, 1080p close-ups: with only a floor, the authored world width won
+    /// close in, and an orbit ring passing a ship close-up became a blue ribbon a tenth of the screen
+    /// wide.) Measured from the nearest point of the ring, not its centre: the centre of an orbit ring is
+    /// the star, far away, which would make the ceiling far too generous exactly when it matters.
+    public float maxScreenFraction = 0f;
+
     LineRenderer lr;
     Camera cam;
 
@@ -253,7 +260,19 @@ public class MinScreenWidthLine : MonoBehaviour
         float s = Mathf.Max(0.0001f, transform.lossyScale.x);
         float floorLocal = floorWorld / s;
 
-        lr.startWidth = lr.endWidth = Mathf.Max(baseWidth, floorLocal);
+        float w = Mathf.Max(baseWidth, floorLocal);
+        if (maxScreenFraction > 0f)
+        {
+            // A ring in its own XZ plane: the nearest point is about |flat distance - radius| away
+            // sideways and the camera's height above the plane away vertically.
+            Vector3 rel = cam.transform.position - transform.position;
+            float ringR = Mathf.Max(lr.bounds.extents.x, lr.bounds.extents.z);
+            float flat = new Vector2(rel.x, rel.z).magnitude;
+            float nearDist = Mathf.Max(0.001f, new Vector2(flat - ringR, rel.y).magnitude);
+            float capWorld = 2f * nearDist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * maxScreenFraction;
+            w = Mathf.Min(w, capWorld / s);
+        }
+        lr.startWidth = lr.endWidth = w;
     }
 }
 
