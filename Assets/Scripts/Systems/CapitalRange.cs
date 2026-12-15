@@ -34,14 +34,31 @@ using UnityEngine;
 // smallest distance / radius over every seat and substation) — so a Logistics Hub out at the edge is a
 // substation: the ground next to it is cheap again.
 //
-// THE SOFT BAND: DesignBalance.softBand tiles past the limits are buildable at a price (output at
-// softOutputMult). 0 by default since 2026-12-09; kept so the sandbox can turn it back on.
+// OUTSIDE THE LIMITS — ALLOWED, AT A STEEPENING PENALTY (2026-12-14; replaces the 12-09 rule "refused
+// outside the limits", and the soft band that went with it). Jacob: "Allow at -20%/tile, and the penalty
+// should increase the further away you get from what is needed, to the point of non-function." Outline §4:
+// "Outside range: -20% efficiency per grid beyond boundary (warnings given; building still allowed)".
+//   * d = whole tiles past the nearest circle (TilesBeyond: ceil of Excess; a building is judged at its
+//     NEAREST tile, FitOf). OutsideMult(d) = max(0, 1 - a*d - g*d*(d-1)) with a = outsideFirstTilePenalty
+//     (0.20) and g = outsidePenaltyGrowth (0.05): 80% / 50% / 10% / 0% at 1 / 2 / 3 / 4 tiles, and 0 from
+//     outsideZeroTiles (4) out regardless. OutputMult applies it to every output (SurfaceOutput.Run / Energy).
+//   * The PLAYER may build there: nothing in the build gate refuses it any more. The placement panels say
+//     the % and, at 0%, that the building will be non-functional — and a 0% placement needs a click on a
+//     confirm button (PlanetViewWindow: AskPlace for fixed classes, "Build anyway" for drawn shapes).
+//   * POWER: "what is needed" is the city's power. The limits ARE the grid's circles, so ground past them
+//     is outside the power grid — no seat or node lights it. PowerGrid is not changed: a building out
+//     there can still be fed by CONTACT with a powered neighbour (the hop rule), exactly like an old
+//     save's corner building always was, and a linked Power Node whose circle reaches it pulls it back
+//     inside the limits (no penalty at all). Cutting contact power as well would stack the 15% emergency
+//     floor on top of this curve and make the first -20% tile meaningless, and would switch off old saves.
+//   * The GAME does not build out there: SurfaceBuildManager.FindSpot and the founding-plant search ask
+//     InsideLimits per cell, so rivals and auto-placement stay inside, as before.
 //
-// EXEMPT from the build gate: the seat itself, grown settlements (CityGrowth places them), new-city
+// EXEMPT from the penalty: the seat itself, grown settlements (CityGrowth places them), new-city
 // founders (Town, City Center — founding a city is how you build somewhere new), Roads (they connect
 // cities) and Power Nodes (they link separate cities' grids). A world with no seat has no limits at all,
-// and Dev Mode ignores them. A building standing outside every circle (an old save's square corners) is
-// left alone: it keeps working, pays the full edge transmission loss, and nothing new goes up beside it.
+// and Dev Mode ignores them. A building already standing outside every circle (an old save's square
+// corners) keeps standing and pays the same curve as a new one, plus the full edge transmission loss.
 //
 // POWER NODES AND LOGISTICS HUBS (2026-12-13): "Capitol Build Range needs to BE the Power Grid."
 //   * A Power Node is LINKED when it stands within DesignBalance.nodeLinkReach (6) tiles of a building
@@ -59,7 +76,8 @@ using UnityEngine;
 // buildings, the ranges, the map width) — checked at most once a frame per world, without allocating —
 // and each building's distance to them is cached against the same signature (Fit).
 // ============================================================================================
-public enum RangeZone { Unrestricted, Inside, Soft, Outside }
+// 2026-12-14: Soft / Outside (refused) became Outside (allowed, reduced output) / NonFunctional (0%).
+public enum RangeZone { Unrestricted, Inside, Outside, NonFunctional }
 
 public static class CapitalRange
 {
@@ -535,7 +553,7 @@ public static class CapitalRange
     /// Tiles past the nearest circle at this cell's centre (<= 0 = inside), float.MaxValue with none.
     public static float Excess(CelestialBody b, int x, int y) => SignedDistance(b, x + 0.5f, y + 0.5f);
 
-    /// The cell rectangle that holds every circle of the city limits (plus the soft band and a margin),
+    /// The cell rectangle that holds every circle of the city limits (plus a one-tile margin),
     /// for searches that would otherwise scan the whole map (SurfaceBuildManager.FindSpot). False when
     /// there is no seat, or the limits cross the map's east-west seam — search everything then.
     public static bool LimitsBounds(CelestialBody b, out RectInt box)
@@ -544,7 +562,9 @@ public static class CapitalRange
         if (b?.surface == null) return false;
         var s = Anchors(b);
         if (!s.seat || s.list.Count == 0) return false;
-        float pad = DesignBalance.Current.softBand + 1f;
+        // Just the margin (2026-12-14: was softBand + 1). The game's own searches stay INSIDE the limits
+        // even though the player may build past them (InsideLimits), so the box needs nothing more.
+        float pad = 1f;
         float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
         foreach (var a in s.list)
         {
@@ -559,28 +579,59 @@ public static class CapitalRange
         return true;
     }
 
+    // ---- Outside the limits: the penalty curve (2026-12-14, see the header) ----
+
+    /// Whole tiles past the limits for an Excess / FitOf distance: 0 inside (or on the edge), 1 for a
+    /// cell whose centre is up to a tile past the circle, and so on. int.MaxValue with no circles.
+    public static int TilesBeyond(float excess)
+    {
+        if (excess <= 0f) return 0;
+        if (excess >= 1000000f) return int.MaxValue;
+        return Mathf.CeilToInt(excess);
+    }
+
+    /// The output multiplier d tiles past the limits: 1 inside, then 0.80 / 0.50 / 0.10 / 0 with the
+    /// defaults. DesignBalance.outsideFirstTilePenalty / outsidePenaltyGrowth / outsideZeroTiles.
+    public static float OutsideMult(int d)
+    {
+        if (d <= 0) return 1f;
+        var bal = DesignBalance.Current;
+        if (bal.outsideZeroTiles > 0 && d >= bal.outsideZeroTiles) return 0f;
+        if (d > 1000) return 0f;   // int.MaxValue (no circles) — and keeps the float maths small
+        float fd = d;
+        return Mathf.Clamp01(1f - bal.outsideFirstTilePenalty * fd - bal.outsidePenaltyGrowth * fd * (fd - 1f));
+    }
+
+    /// The first distance (tiles past the limits) at which output is 0 — the "non-functional from N
+    /// tiles" the notes quote. -1 if the curve never gets there within 64 tiles (a sandbox set to 0s).
+    public static int ZeroOutputTiles()
+    {
+        for (int d = 1; d <= 64; d++)
+            if (OutsideMult(d) <= 0f) return d;
+        return -1;
+    }
+
     public static RangeZone ZoneAt(CelestialBody b, int x, int y)
     {
         if (b == null || GameMode.DevMode || !HasSeat(b)) return RangeZone.Unrestricted;
         float e = Excess(b, x, y);
         if (e <= 0f) return RangeZone.Inside;
-        if (e <= DesignBalance.Current.softBand) return RangeZone.Soft;
-        return RangeZone.Outside;
+        return OutsideMult(TilesBeyond(e)) > 0f ? RangeZone.Outside : RangeZone.NonFunctional;
     }
 
-    /// The per-cell gate, called from SurfaceBuildManager.CellBuildable.
-    public static bool CellAllowed(CelestialBody b, SurfaceBuildingInfo info, int x, int y, out string why)
+    /// For the GAME's own placements (rival colonies, founding plants, SurfaceBuildManager.FindSpot): may it
+    /// put this class on this cell? Only inside the limits — a rival never builds at a penalty — unless the
+    /// class is exempt, the world has no seat, or Dev Mode is on. The player's build gate no longer asks
+    /// this (2026-12-14: outside is allowed for the player, at OutsideMult).
+    public static bool InsideLimits(CelestialBody b, SurfaceBuildingInfo info, int x, int y)
     {
-        why = null;
         if (info == null || Exempt(info.type)) return true;
-        if (ZoneAt(b, x, y) != RangeZone.Outside) return true;
-        int soft = DesignBalance.Current.softBand;
-        why = $"outside the city limits — power can't be carried this far ({SeatRange(b)} tiles from the capitol" +
-              $"{(soft > 0 ? $", +{soft} at reduced output" : "")}). Plant a Power Node within " +
-              $"{DesignBalance.Current.nodeLinkReach} tiles of power, build a Logistics Hub, research Power Transmission, " +
-              "or found a new city (Town)";
-        return false;
+        var z = ZoneAt(b, x, y);
+        return z == RangeZone.Unrestricted || z == RangeZone.Inside;
     }
+
+    // (CellAllowed — the per-cell refusal outside the limits SurfaceBuildManager.CellBuildable called — was
+    // removed on 2026-12-14: nothing about the limits refuses a player's building any more.)
 
     static Fit FitOf(AnchorSet s, PlacedBuilding p)
     {
@@ -601,28 +652,74 @@ public static class CapitalRange
         return f;
     }
 
-    /// Output multiplier for a standing building: the soft band's penalty. With no soft band (the default)
-    /// there is none — a building outside the limits (an old save's square corner) keeps its output and
-    /// pays the full edge transmission loss instead.
+    /// Output multiplier for a standing building: OutsideMult of how far its NEAREST tile stands past the
+    /// limits (2026-12-14; was the soft band's flat softOutputMult). 1 for exempt classes, in Dev Mode, and
+    /// on a world with no seat. An old save's building outside the circles simply pays the curve.
     public static float OutputMult(CelestialBody b, PlacedBuilding p)
     {
-        if (b == null || p == null || Exempt(p.Type) || GameMode.DevMode || DesignBalance.Current.softBand <= 0) return 1f;
+        if (b == null || p == null || Exempt(p.Type) || GameMode.DevMode) return 1f;
         var s = Anchors(b);
-        if (!s.seat) return 1f;
-        return FitOf(s, p).excess > 0f ? DesignBalance.Current.softOutputMult : 1f;
+        if (!s.seat || s.list.Count == 0) return 1f;
+        return OutsideMult(TilesBeyond(FitOf(s, p).excess));
     }
 
-    /// The cursor's words for a cell: null inside the limits, a warning in the soft band.
-    public static string ZoneNote(CelestialBody b, SurfaceBuildingInfo info, int x, int y)
+    /// Tiles a standing building's nearest tile is past the limits (0 inside / exempt / no seat / Dev Mode).
+    public static int TilesBeyond(CelestialBody b, PlacedBuilding p)
     {
-        if (info == null || Exempt(info.type)) return null;
-        switch (ZoneAt(b, x, y))
-        {
-            case RangeZone.Soft: return $"Just outside the city limits: output {DesignBalance.Current.softOutputMult * 100f:0}%";
-            case RangeZone.Outside: return "Outside the city limits";
-            default: return null;
-        }
+        if (b == null || p == null || Exempt(p.Type) || GameMode.DevMode) return 0;
+        var s = Anchors(b);
+        if (!s.seat || s.list.Count == 0) return 0;
+        return TilesBeyond(FitOf(s, p).excess);
     }
+
+    /// What a building of this class would produce on these cells: judged, like a standing one, at the
+    /// footprint's NEAREST tile. `beyond` = that tile's distance past the limits (0 inside).
+    public static float OutputMultAt(CelestialBody b, SurfaceBuildingInfo info, IEnumerable<Vector2Int> cells, out int beyond)
+    {
+        beyond = 0;
+        if (b == null || info == null || cells == null || Exempt(info.type) || GameMode.DevMode) return 1f;
+        var s = Anchors(b);
+        if (!s.seat || s.list.Count == 0) return 1f;
+        float best = float.MaxValue;
+        foreach (var c in cells)
+        {
+            float e = Signed(s, c.x + 0.5f, c.y + 0.5f);
+            if (e < best) best = e;
+        }
+        if (best == float.MaxValue) return 1f;   // no cells
+        beyond = TilesBeyond(best);
+        return OutsideMult(beyond);
+    }
+
+    /// Would a building of this class on these cells be non-functional (0% output past the limits)? The
+    /// placement UI asks for a confirmation when it would.
+    public static bool NonFunctionalAt(CelestialBody b, SurfaceBuildingInfo info, IEnumerable<Vector2Int> cells)
+        => OutputMultAt(b, info, cells, out int beyond) <= 0f && beyond > 0;
+
+    /// The placement words for these cells: null inside the limits (or exempt), otherwise the % output,
+    /// that it is outside the power grid, and — at 0% — that it will not work. Plain text (no colour tags);
+    /// `nonFunctional` says which colour the caller should use.
+    public static string OutsideNote(CelestialBody b, SurfaceBuildingInfo info, IEnumerable<Vector2Int> cells, out bool nonFunctional)
+    {
+        nonFunctional = false;
+        float mult = OutputMultAt(b, info, cells, out int beyond);
+        if (beyond <= 0) return null;
+        int zero = ZeroOutputTiles();
+        string tiles = beyond >= 1000 ? "far" : $"{beyond} tile{(beyond == 1 ? "" : "s")}";
+        string rule = $"-{DesignBalance.Current.outsideFirstTilePenalty * 100f:0}% for the first tile, steeper each tile after" +
+                      (zero > 0 ? $"; 0% from {zero} tiles out" : "");
+        if (mult <= 0f)
+        {
+            nonFunctional = true;
+            return $"Outside the city limits and the power grid ({tiles} out): output 0% — this building will be " +
+                   $"NON-FUNCTIONAL here ({rule}). Extend the limits with a linked Power Node, or build closer.";
+        }
+        return $"Outside the city limits and the power grid ({tiles} out): output {mult * 100f:0}% ({rule}).";
+    }
+
+    /// The cursor's words for one cell (OutsideNote for a single tile).
+    public static string ZoneNote(CelestialBody b, SurfaceBuildingInfo info, int x, int y)
+        => OutsideNote(b, info, new[] { new Vector2Int(x, y) }, out _);
 
     // ---- Transmission loss ----
 

@@ -89,6 +89,9 @@ public class DesignBalanceData
     //   3 (2026-12-09): Fighter / Bomber squadron split — hull squadron + unlockAnyOf, Fighter name, Strike role's hull.
     //   4 (2026-12-10): Science / Construction interior 20 / 24 -> 10; new Scout hull + Explorer role (RestoreMissing).
     //   5 (2026-12-10): FTL progression — every hull's ftlLevel / ftlDrive from the defaults.
+    //   6 (2026-12-10): FTL methods — ftlDrivePerSize, ftlJumpRange, ftlSpeedMult from the defaults.
+    //   7 (2026-12-14): building OUTSIDE the city limits allowed at a penalty (outsideFirstTilePenalty,
+    //      outsidePenaltyGrowth, outsideZeroTiles); the soft band (softBand / softOutputMult / softCostMult) retired.
     public int balanceVersion = DesignBalance.Version;
 
     // ---- City limits / power reach (outline §2; build range and power grid merged 2026-12-09) ---------
@@ -100,9 +103,17 @@ public class DesignBalanceData
     public int capitalRange = 6;            // city limits in tiles past the seat's footprint (Euclidean circle)
     public int capitalRangePerTech = 1;     // each Power Transmission tech
     public int capitalRangeCap = 10;        // the most a seat's hard range can ever be, techs and Administration included
-    public int softBand = 0;                // tiles past the hard range that are allowed, at a price (kept tunable; 0 = off)
-    public float softCostMult = 1.35f;      // build cost inside the soft band
-    public float softOutputMult = 0.80f;    // output inside the soft band
+    // OUTSIDE THE CITY LIMITS (2026-12-14, Jacob — reverses the 12-09 "refused outside, soft band 0"):
+    // "Allow at -20%/tile, and the penalty should increase the further away you get from what is needed,
+    // to the point of non-function." A building d tiles past the nearest circle produces
+    //     max(0, 1 - outsideFirstTilePenalty * d - outsidePenaltyGrowth * d * (d - 1))
+    // = 80% at 1 tile, 50% at 2, 10% at 3, 0% (non-functional) at 4 — and never anything from
+    // outsideZeroTiles out, whatever the curve says (0 = only where the curve itself reaches zero).
+    // CapitalRange.OutsideMult. Replaces the soft band (softBand / softOutputMult / softCostMult, removed
+    // the same day: JsonUtility ignores those keys in an older saved file).
+    public float outsideFirstTilePenalty = 0.20f;   // output lost on the first tile past the limits
+    public float outsidePenaltyGrowth = 0.05f;      // how much steeper each further tile is (the d*(d-1) term)
+    public int outsideZeroTiles = 4;                // output is 0 from this many tiles out (0 = where the curve hits 0)
     public int extenderRange = 3;           // UNUSED since 2026-12-13 (the Logistics Hub no longer has a reach of its own); kept so override files still load
     // Power Nodes and Logistics Hubs (2026-12-13): "Capitol Build Range needs to BE the Power Grid." A Power Node
     // that is linked to power carries its own small circle of city limits; a Logistics Hub has none, and
@@ -334,7 +345,7 @@ public static class DesignBalance
 {
     public const string OverridePath = "design-balance";      // Resources/design-balance.json
     /// The current DesignBalanceData.balanceVersion. See UpgradeOldFile.
-    public const int Version = 6;
+    public const int Version = 7;
     public const string UserFile = "design-balance.json";     // persistentDataPath, written by the sandbox
 
     static DesignBalanceData current;
@@ -445,12 +456,12 @@ public static class DesignBalance
         {
             // Capital range: 6 + a 2-tile soft band (8 in practice) became 6 in total, capped at 10.
             d.capitalRange = def.capitalRange;
-            d.softBand = def.softBand;
+            // (d.softBand was reset here too; the field is gone since 2026-12-14 — see v7.)
             d.capitalRangeCap = def.capitalRangeCap;
             // Same day: componentLimitPerTech changed MEANING (component slots -> interior tiles, 2 -> 4).
             d.componentLimitPerTech = def.componentLimitPerTech;
             Debug.Log("[DesignBalance] saved sandbox balance predates the 2026-12-09 capital range change; " +
-                      "capital range, soft band and range cap reset to the new defaults (save balance again to keep them).");
+                      "capital range and range cap reset to the new defaults (save balance again to keep them).");
         }
         if (from < 2)
         {
@@ -505,6 +516,16 @@ public static class DesignBalance
             d.ftlDrivePerSize = def.ftlDrivePerSize;
             d.ftlJumpRange = new List<float>(def.ftlJumpRange);
             d.ftlSpeedMult = new List<float>(def.ftlSpeedMult);
+        }
+        if (from < 7)
+        {
+            // 2026-12-14 outside-the-limits penalty: three new fields. An older file has no keys for them,
+            // so FromJsonOverwrite already left the defaults in place; written back explicitly so the rule
+            // reads the same as the others and a hand-edited file with stray values starts clean. The
+            // retired soft-band keys an old file still carries are simply ignored by JsonUtility.
+            d.outsideFirstTilePenalty = def.outsideFirstTilePenalty;
+            d.outsidePenaltyGrowth = def.outsidePenaltyGrowth;
+            d.outsideZeroTiles = def.outsideZeroTiles;
         }
         d.balanceVersion = Version;
     }
