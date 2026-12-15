@@ -144,6 +144,12 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A+M] The built ship in game and its thumbnail match the design, including Z layers.
 - [ ] [A] Old saved designs (before the lattice, `hullScale` marker) load and upgrade correctly (formatVersion 5).
 - [ ] [A+M] Mirror X / Y / Z makes a true mirror image (2026-12-14): a Corner plate, Inner corner and Delta Wing placed on one side appear reflected on the other (not the same piece moved across); a drive / slope twin is unchanged from before; R on either twin turns both and they stay mirror images; the in-game model shows the twin's faces lit from outside (no inside-out faces).
+- [ ] [A+M] Hull shapes (2026-12-14): with an armour or frame block selected the palette shows 32 shape icons in 5 groups (Blocks, Slopes, Corners, Curves, Details), each with a tooltip; [ / ] step through them; every shape draws in the build view, the preview, View 3D and the built ship, for all 5 races (Terran / Pyrothian raised plates on sloped faces, Cryithn crystals and faceted curves, Sylvan ribs, Aquarii soft shading).
+- [ ] [A+M] Auto-orient (K toggles, remembered): a Slope dropped on a slab's top edge faces outward and down the edge; a Corner on a box corner closes it; leaning the pointer toward a cell side turns an ambiguous slope that way; the preview shows the orientation before the click; R / Shift+R / Alt+R take over for that cell only.
+- [ ] [A] Flush faces: neighbouring shapes hide the faces they cover (slope back on a cube, two slopes side by side, slope beside a corner/hip) — no z-fighting, no holes.
+- [ ] [A+M] "Bevel edges" on a box hull: every outer edge becomes the chosen edge shape (Slope / Bevel / Curved slope) and every outer corner its corner (Corner / Bevel tip / Dome), all flush; one Ctrl+Z restores the cubes.
+- [ ] [A] Stats: a shaped armour plate costs, weighs and holds hull by its volume (Slope 50%) and armours by volume × (1 + slope bonus), never above a cube; designs without shapes give exactly the old numbers.
+- [ ] [A] Old saves load unchanged (shape codes 0..20 and rot 0..15 mean what they did); a design with shapes 21..45 or rolled pieces round-trips through save / load and the built ship's layout (not "outdated").
 
 ## 10. Races (each of the 5)
 For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:

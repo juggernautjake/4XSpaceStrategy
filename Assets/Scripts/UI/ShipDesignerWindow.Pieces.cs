@@ -286,11 +286,13 @@ public partial class ShipDesignerWindow
         key = key * 31 + brushRot * 32 + brushShape;
         key = key * 31 + MirrorMask * 4096 + mirrorAxisX2 * 64 + mirrorAxis2;
         key = key * 31 + mirrorAxisZ2 * 1024 + DesignCiv;
+        // 2026-12-14 hull shapes: the rot the click would give (auto-orient's choice here) is part of the key.
+        var c = ShipComponents.Get(selectedComponent);
+        byte rot = BrushRotAt(c, hover), shape = BrushShapeFor(c);
+        key = key * 131 + rot;
         if (key == l3PreviewKey) return;
         l3PreviewKey = key;
 
-        var c = ShipComponents.Get(selectedComponent);
-        byte rot = BrushRotFor(c), shape = BrushShapeFor(c);
         int fdeg = BrushFacingDeg(c, hover);
         int civ = DesignCiv;
         var pf = ShipPieceKit.ProfileOf(civ);
@@ -343,7 +345,9 @@ public partial class ShipDesignerWindow
         if (c == null) return;
         byte shape = BrushShapeFor(c);
         if (shape != 0) p.shape = ShipPieces.MirrorShape(shape, mask);
-        byte rot = BrushRotFor(c);
+        // 2026-12-14 hull shapes: the stroke's own cell takes auto-orient's choice (BrushRotAt); its mirror twins
+        // reflect THAT, so a mirrored hull bevels symmetrically.
+        byte rot = mask == 0 ? (l5LastRot = BrushRotAt(c, cell)) : l5LastRot;
         p.rot = ShipDesign.IsDirectional(c, p) ? (mask == 0 ? rot : ShipPieces.MirrorPieceRot(c, p.shape, rot, mask)) : (byte)0;   // 2026-12-14: a true reflection
         int yaw = ShipDesign.RotYaw(brushRot);
         if (p.primary && ShipDesign.HasArc(c) && !c.spinal && yaw != 0)
@@ -352,9 +356,11 @@ public partial class ShipDesignerWindow
 
     void RotateBrush(bool pitch)
     {
-        bool flip = ShipDesign.RotFlip(brushRot);   // 2026-12-14 designer mirror: keep the flag
-        brushRot = pitch ? ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot), ShipDesign.RotPitch(brushRot) + 1, flip)
-                         : ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot) + 1, ShipDesign.RotPitch(brushRot), flip);
+        TakeBrushFromAuto();   // 2026-12-14 hull shapes: over an empty cell, turn what auto-orient shows there
+        bool flip = ShipDesign.RotFlip(brushRot);   // 2026-12-14 designer mirror: keep the flag (and the roll)
+        int roll = ShipDesign.RotRoll(brushRot);
+        brushRot = pitch ? ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot), ShipDesign.RotPitch(brushRot) + 1, roll, flip)
+                         : ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot) + 1, ShipDesign.RotPitch(brushRot), roll, flip);
         var c = ShipComponents.Get(selectedComponent);
         string what;
         if (c != null && ShipDesign.HasArc(c) && !c.spinal)
@@ -362,7 +368,7 @@ public partial class ShipDesignerWindow
         else
         {
             var f = ShipPieces.Forward(brushRot);
-            what = $"new pieces point {DirName(f)} (yaw {ShipDesign.RotYaw(brushRot) * 90}°, pitch {ShipDesign.RotPitch(brushRot) * 90}°)";
+            what = $"new pieces {OrientText(brushRot)} (yaw {ShipDesign.RotYaw(brushRot) * 90}°, pitch {ShipDesign.RotPitch(brushRot) * 90}°)";
         }
         SetStatus("Brush turned: " + what + ".", true);
         l3PreviewKey = long.MinValue;
@@ -416,7 +422,7 @@ public partial class ShipDesignerWindow
                 var tw = working.At(kv.Value.x, kv.Value.y, kv.Value.z);
                 if (tw != null && tw.id == p.id && ShipDesign.IsDirectional(c, tw)) tw.rot = ShipPieces.MirrorPieceRot(c, tw.shape, r, kv.Key);   // 2026-12-14: its mirror image, flag and all
             }
-        SetStatus($"{c.name}: points {DirName(ShipPieces.Forward(r))} (yaw {ShipDesign.RotYaw(r) * 90}°, pitch {ShipDesign.RotPitch(r) * 90}°).", true);
+        SetStatus($"{c.name}: {OrientText(r)} (yaw {ShipDesign.RotYaw(r) * 90}°, pitch {ShipDesign.RotPitch(r) * 90}°). Alt+R rolls it.", true);
         RefreshEdit();
         return true;
     }
@@ -453,30 +459,9 @@ public partial class ShipDesignerWindow
         }
     }
 
-    /// The plate shape picker, shown while an armour-class block is selected.
-    void BuildShapePicker()
-    {
-        var c = ShipComponents.Get(selectedComponent);
-        if (c == null || !ShipDesign.IsArmour(c) || c.structure) return;
-        var r = UIFactory.NewUI(paletteHolder, "Shapes");
-        var h = r.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 2; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true; h.childForceExpandHeight = true;
-        UIFactory.AddLayout(r, 22f);
-        foreach (var s in ShipPieces.BrushShapes)
-        {
-            byte sh = s;
-            var b = UIFactory.Button(r.transform, ShipPieces.ShapeName(sh), () =>
-            {
-                brushShape = sh;
-                l3PreviewKey = long.MinValue;
-                SetStatus($"Plate shape: {ShipPieces.ShapeName(sh)} ({ShipPieces.ShapeVolume(sh) * 100f:0}% of a cube). R / Shift+R turn it.", true);
-                BuildPalette();
-            }, 22);
-            var t = b.GetComponentInChildren<TMP_Text>();
-            t.enableAutoSizing = true; t.fontSizeMin = 7; t.fontSizeMax = UITheme.SmallSize;
-            b.GetComponent<Image>().color = brushShape == sh ? UITheme.ButtonActive : UITheme.ButtonBg;
-        }
-    }
+    /// The plate shape picker, shown while an armour-class block is selected. 2026-12-14 hull shapes: the grouped
+    /// icon palette with auto-orient and Bevel edges (ShipDesignerWindow.Shapes.cs).
+    void BuildShapePicker() => BuildShapePalette();
 
     /// Category header + rows for one palette category (the All tab shows every category in turn).
     void BuildPaletteCategory(PaletteCategory cat, HullBalance hull)
@@ -534,7 +519,7 @@ public partial class ShipDesignerWindow
         }
         if (c.structure) sb.Append("\nStructure: no interior space; turns with R / Shift+R (wings and fins lift evasion).");
         else if (c.kind == ComponentKind.Thruster) sb.Append("\nR / Shift+R turn the drive: only drives pushing astern add thrust; sideways or vertical ones are manoeuvring thrusters (evasion ×1.5).");
-        else if (ShipDesign.IsArmour(c)) sb.Append("\nPick a plate shape above the list (cube, slope, half, corner…); R / Shift+R turn a shaped plate.");
+        else if (ShipDesign.IsArmour(c)) sb.Append("\nPick a plate shape above the list (blocks, slopes, corners, curves, details; [ / ] step). Auto-orient (K) turns a new shaped plate to fit; R / Shift+R / Alt+R turn it by hand. Shaped plates weigh and cost by their volume.");
         return sb.ToString();
     }
 
@@ -612,11 +597,12 @@ public partial class ShipDesignerWindow
             wx += 4;
         }
         // one plate of every shape, turned to show it, along the bow on the bottom layer
-        int px = X0;
+        int px = X0, prow = (Y0 + Y1) / 2 - 2;
         foreach (var s in ShipPieces.BrushShapes)
         {
-            Put("arm_composite", px, (Y0 + Y1) / 2, -1, ShipDesign.MakeRot(px / 2 % 4, 0), s);
+            Put("arm_composite", px, prow, -1, ShipDesign.MakeRot(px / 2 % 4, 0), s);
             px += 2;
+            if (px > X1) { px = X0; prow += 2; }   // 2026-12-14 hull shapes: 32 shapes take two rows
         }
         working.Normalize();
         LatticeOnLoad();
