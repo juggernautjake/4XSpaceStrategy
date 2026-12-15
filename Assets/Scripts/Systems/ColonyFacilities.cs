@@ -178,7 +178,7 @@ public static class ColonyFacilities
             var info = p.Info;
             string d = info.index == SurfaceIndexKind.None
                 ? $"Lv{p.level} · ({p.x},{p.y})"
-                : $"Lv{p.level} · ({p.x},{p.y}) · {p.efficiency * 100f:F0}% sited";
+                : $"Lv{p.level} · ({p.x},{p.y}) · {SurfaceIndex.ShortName(info.index)} {Index2.Format(Index2.Mult(info.index, p.efficiency))}";   // 2026-12-14 Index 2.0
             list.Add(new Entry
             {
                 name = info.name, detail = d, color = info.color,

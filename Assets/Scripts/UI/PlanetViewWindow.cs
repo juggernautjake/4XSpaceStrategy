@@ -2746,6 +2746,12 @@ public partial class PlanetViewWindow : MonoBehaviour
                             // RefreshConfirmPanel, which settled on this same swatch glyph).
                             sb.Append($"  <size=10><color=#{ihex}>•</color><color=#9FB4C8> the map is showing this world's best " +
                                       $"{SurfaceIndex.Name(info.index)} ground</color></size>");
+                            // Index 2.0 (2026-12-14): the green-ringed patches are the best spots for this building.
+                            if (Index2.Exists(body, info.index))
+                                sb.Append($" <size=10><color=#96FFA5>· green rings = ×{Index2.BestSpot:0.00}+ best spots</color>" +
+                                          $"<color=#9FB4C8> (best here {Index2.Format(Index2.BestMult(body, info.index))})</color></size>");
+                            else if (!GameMode.DevMode)
+                                sb.Append($"\n<size=10><color=#FF7A6E>{Index2.AbsentText(body, info.index)}</color></size>");
                         }
                         else
                             sb.Append($"  <size=10><color=#C9A94D>{SurfaceIndex.Name(info.index)} not surveyed — " +
@@ -2763,15 +2769,21 @@ public partial class PlanetViewWindow : MonoBehaviour
                         string zone = RangeNote(new[] { hoverCell }, info);
                         if (zone != null) sb.Append($"\n{zone}");
 
-                        if (info.index != SurfaceIndexKind.None)
+                        // 2026-12-14 Index 2.0: the multiplier this footprint would get ("Mineral x1.15
+                        // (best spot)"), the race's ground as its own line, and the two multiplied — the
+                        // figures above already include both (SurfaceBuildManager.PredictedYield).
+                        if (info.index != SurfaceIndexKind.None || RaceResources.Produces(info))
                         {
                             float e = SurfaceBuildManager.EfficiencyAt(body, selected.Value, hoverCell.x, hoverCell.y, rotation);
-                            string hex = ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(e));
+                            var foot = SurfaceBuildingDatabase.Footprint(selected.Value, hoverCell.x, hoverCell.y, rotation);
+                            sb.Append(Index2.SiteText(body, info, foot, e));
                             // Absolute AND relative: what it yields, and how that ranks on THIS world —
                             // because on a poor world the best available site is still worth knowing.
-                            float pct = SurfaceIndex.Percentile(body, info.index, hoverCell.x, hoverCell.y);
-                            sb.Append($"\n{SurfaceIndex.Name(info.index)} <color=#{hex}><b>{e * 100f:F0}% ({SurfaceBuildManager.EfficiencyLabel(e)})</b></color>");
-                            sb.Append($" <size=10><color=#9FB4C8>· better than {pct * 100f:F0}% of this world</color></size>");
+                            if (info.index != SurfaceIndexKind.None && Index2.Exists(body, info.index))
+                            {
+                                float pct = SurfaceIndex.Percentile(body, info.index, hoverCell.x, hoverCell.y);
+                                sb.Append($" <size=10><color=#9FB4C8>· better than {pct * 100f:F0}% of this world</color></size>");
+                            }
                         }
 
                         // A drawn class has nothing to say about a single hovered cell yet — the shape
@@ -2837,6 +2849,15 @@ public partial class PlanetViewWindow : MonoBehaviour
                         // "Pyrothian: Heart Vent +25%".
                         string raceTag = RaceResources.IndexTag(activeIndex);
                         if (raceTag.Length > 0) sur.Append($"  <color=#9FB4C8>·</color> <size=10>{raceTag}</size>");
+                    }
+
+                    // The Tectonic Plates view's key (2026-12-14, outline §7).
+                    if (IndexToggles.PlatesOn(body) && IndexToggles.PlatesAvailable(body))
+                    {
+                        if (sur.Length > 0) sur.Append('\n');
+                        sur.Append("<b>Tectonic Plates</b> — <color=#FF5A48>red</color> margins press together, " +
+                                   "<color=#5AA8FF>blue</color> pull apart, <color=#C878FF>violet</color> slide past; " +
+                                   "<size=10><color=#9FB4C8>brighter = working harder = hotter Geothermal ground. Arrows: each plate's push.</color></size>");
                     }
 
                     if (showPowerOverlay)
@@ -3024,12 +3045,14 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             if (SurfaceIndex.Unlocked(body, info.index))
             {
+                // 2026-12-14 Index 2.0: this tile's multiplier, and the race's ground as a separate line.
                 float v = SurfaceIndex.Get(body, info.index, x, y);
-                float pct = SurfaceIndex.Percentile(body, info.index, x, y);
-                string hex = ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(v));
-                sb.Append($"\n<color=#8FD0FF>{SurfaceIndex.Name(info.index)}</color> " +
-                          $"<color=#{hex}><b>{v * 100f:F0}% ({SurfaceBuildManager.EfficiencyLabel(v)})</b></color>");
-                sb.Append($"\n<size=10><color=#9FB4C8>better than {pct * 100f:F0}% of this world</color></size>");
+                sb.Append(Index2.SiteText(body, info, new List<Vector2Int> { new Vector2Int(x, y) }, SurfaceIndex.Productive(info.index, v)));
+                if (Index2.Exists(body, info.index))
+                {
+                    float pct = SurfaceIndex.Percentile(body, info.index, x, y);
+                    sb.Append($"\n<size=10><color=#9FB4C8>better than {pct * 100f:F0}% of this world</color></size>");
+                }
             }
             else
                 sb.Append($"\n<color=#C9A94D>{SurfaceIndex.Name(info.index)} not surveyed — " +
@@ -3058,10 +3081,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                    ?? SurfaceBuildManager.ExpansionTargetAt(body, selected.Value, new Vector2Int(x, y));
         if (joining != null)
         {
-            string jhex = ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(joining.efficiency));
             sb.Append($"\n<color=#4DFF6E>Joins the {joining.Info.name.ToLower()} here</color> " +
-                      $"<size=10><color=#9FB4C8>({joining.TileCount} tiles, " +
-                      $"<color=#{jhex}>{joining.efficiency * 100f:F0}% sited</color>)</color></size>");
+                      $"<size=10><color=#9FB4C8>({joining.TileCount} tiles, {Index2.Sited(joining)})</color></size>");
         }
 
         // ---- The building as drawn so far ----
@@ -4289,7 +4310,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // to find it by being refused.
             string idx = info.index == SurfaceIndexKind.None
                 ? "<color=#9FB4C8>terrain doesn't matter</color>"
-                : $"<color=#8FD0FF>needs {SurfaceIndex.Name(info.index)} {SurfaceIndex.Floor(info.index) * 100f:F0}%+</color>";
+                : $"<color=#8FD0FF>on {SurfaceIndex.ShortName(info.index)} ground, ×{Index2.MinMult:0.00}–×{Index2.MaxMult:0.00}</color>";   // 2026-12-14 Index 2.0
 
             // What it does to the GRID beyond the +/- energy above: how far it carries power, what it banks.
             var pw = new System.Text.StringBuilder();
@@ -4327,9 +4348,12 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // The water collectors need no survey (SurfaceBuildManager.CellBuildable exempts them).
                 if (!SurfaceIndex.Unlocked(body, info.index) && !WaterSupply.IsCollector(t))
                     return $"{line}\n<color=#{warn}>{SurfaceIndex.Name(info.index)} not surveyed yet — {SurfaceIndex.LockReason(body, info.index)}</color>";
-                float best = SurfaceIndex.Best(body, info.index), floor = SurfaceIndex.Floor(info.index);
-                if (best < floor)
-                    return $"{line}\n<color=#{warn}>This world's best {SurfaceIndex.Name(info.index)} is {best * 100f:F0}% — nowhere here qualifies</color>";
+                // 2026-12-14 Index 2.0: an absent index already greys the card through CanPlaceType above;
+                // otherwise the card quotes the best multiplier on offer here.
+                if (!Index2.Exists(body, info.index))
+                    return $"{line}\n<color=#{warn}>{Index2.AbsentText(body, info.index)}</color>";
+                float bestM = Index2.BestMult(body, info.index);
+                line += $" · <color=#9FB4C8>best here</color> {Index2.Rich(bestM)}";
             }
             // Water siting that no spot on this world can meet (2026-12-09, WaterSupply).
             if (!GameMode.DevMode && WaterSupply.IsSeat(t) && WaterSupply.SeatRuleApplies(body) && !WaterSupply.AnySeatSite(body)
@@ -4520,10 +4544,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             live.Text(t, () =>
             {
                 var info = cap.Info;
-                string hex = ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(cap.efficiency));
-                string eff = info.index == SurfaceIndexKind.None
-                    ? "<color=#9FB4C8>full output</color>"
-                    : $"<color=#{hex}>{cap.efficiency * 100f:F0}% — {SurfaceBuildManager.EfficiencyLabel(cap.efficiency)}</color>";
+                string eff = Index2.Sited(cap);   // 2026-12-14 Index 2.0: "Mineral x1.15 (best spot)"
                 string adj = SurfaceBuildManager.AdjacencyBonus(body, cap) > 0f
                     ? $"  <color=#8FD0FF>+{SurfaceBuildManager.AdjacencyBonus(body, cap) * 100f:F0}% synergy</color>" : "";
                 return $"<b>{info.name}</b> at ({cap.x},{cap.y})  <size=10>{eff}{adj}</size>";
@@ -4709,10 +4730,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         live.Text(stats, () =>
         {
             var info = cap.Info;
-            string site = info.index == SurfaceIndexKind.None
-                ? "<color=#9FB4C8>terrain-independent</color>"
-                : $"{SurfaceIndex.Name(info.index)} <color=#{ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(cap.efficiency))}>" +
-                  $"{cap.efficiency * 100f:F0}% ({SurfaceBuildManager.EfficiencyLabel(cap.efficiency)})</color>";
+            // 2026-12-14 Index 2.0: the index multiplier, then the race's ground as its own factor (both are
+            // in the Output figure below; RaceResources.GroundNote / GroundMult, never folded into the index).
+            string site = Index2.Sited(cap, "terrain-independent");
+            float gm = RaceResources.Produces(info) ? RaceResources.GroundMult(body, cap) : 1f;
+            if (Mathf.Abs(gm - 1f) >= 0.005f)
+                site += $" · <color=#{(gm > 1f ? "5AD88C" : "FF7A6E")}>ground {(gm > 1f ? "+" : "")}{Mathf.RoundToInt((gm - 1f) * 100f)}%</color>";
             string adj = SurfaceBuildManager.AdjacencyBonus(body, cap) > 0f
                 ? $" · <color=#8FD0FF>+{SurfaceBuildManager.AdjacencyBonus(body, cap) * 100f:F0}% synergy</color>" : "";
 
@@ -4735,7 +4758,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                                 : $" · <color=#FFBF4D>Grid {net.index} at {net.served * 100f:F0}%</color>";
             }
             return $"({cap.x},{cap.y}) · {site}{adj}{power}\n" +
-                   $"<color=#9FB4C8>Output ×{cap.OutputMult * pf * (1f + SurfaceBuildManager.AdjacencyBonus(body, cap)):0.00}</color> (siting × tech level" +
+                   $"<color=#9FB4C8>Output ×{cap.OutputMult * gm * pf * (1f + SurfaceBuildManager.AdjacencyBonus(body, cap)):0.00}</color> (siting × tech level" +
+                   $"{(Mathf.Abs(gm - 1f) >= 0.005f ? " × ground" : "")}" +
                    $"{(cap.health < 0.999f ? " × condition" : "")}" +
                    $"{(info.powerDraw > 0f ? " × power" : "")}" +
                    $"{(SurfaceBuildManager.AdjacencyBonus(body, cap) > 0f ? " × synergy" : "")})";
@@ -5678,7 +5702,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // colours the map no longer paints is worse than no legend.
             //
             // Each cell carries its band's own outline down its right-hand edge, which is what the map
-            // does at the boundary between two bands. Read left to right it is 70s, 80s, 90s, 100.
+            // does at the boundary between two bands. Read left to right it is x0.75 .. x1.25 (Index 2.0).
             int steps = SurfaceIndex.Steps(k);
             var strip = UIFactory.NewUI(card, "Ramp"); UIFactory.AddLayout(strip, 14);
             var srt = strip.GetComponent<RectTransform>();
@@ -5697,15 +5721,26 @@ public partial class PlanetViewWindow : MonoBehaviour
                 lrt.anchorMin = new Vector2(0.86f, 0f); lrt.anchorMax = Vector2.one;
                 lrt.offsetMin = Vector2.zero; lrt.offsetMax = Vector2.zero;
 
-                // Labelled from the index's OWN floor — 70 for minerals, 40 for the rest — so each cell
-                // names the value its colour actually starts at.
-                float lo = SurfaceIndex.Floor(k) + i * SurfaceIndex.BandStep;
-                var lab = UIFactory.Text(qrt, $"{lo * 100f:F0}",
-                                         9, new Color(0f, 0f, 0f, 0.75f), TextAlignmentOptions.Center);
-                lab.raycastTarget = false;
-                UIFactory.Stretch(lab.rectTransform);
+                // 2026-12-14 Index 2.0: one cell per MULTIPLIER step, x0.75 .. x1.25. Eleven cells are too
+                // narrow for eleven labels, so every other one is named (.75, .85, .95, 1.05, 1.15, 1.25)
+                // in the number colours the map's per-tile figures use (white at x1.00, greener above,
+                // yellow -> orange -> red below), on a dark pip so they read over any index's hue.
+                if (i % 2 == 0)
+                {
+                    float legendM = Index2.MinMult + i * Index2.StepSize;
+                    var lab = UIFactory.Text(qrt, $"<color=#{Index2.HexOf(legendM)}>{legendM:0.00}</color>".Replace(">0.", ">."),
+                                             9, Color.white, TextAlignmentOptions.Center);
+                    lab.raycastTarget = false;
+                    lab.outlineWidth = 0.25f;
+                    lab.outlineColor = new Color32(0, 0, 0, 255);
+                    lab.overflowMode = TextOverflowModes.Overflow;
+                    UIFactory.Stretch(lab.rectTransform);
+                }
             }
             Note(card, SurfaceIndex.Describe(k));
+            // Index 2.0 (2026-12-14): what the strip's numbers mean, once.
+            Note(card, $"<size=10><color=#9FB4C8>Each band is an output multiplier: ×1.00 is a building's base output; " +
+                       $"×{Index2.MinMult:0.00} to ×{Index2.MaxMult:0.00} in steps of {Index2.StepSize:0.00}. Uncoloured ground has none.</color></size>");
             // Which of the player's race's buildings do better or worse on this ground (2026-12-14, RaceResources).
             string raceTag = RaceResources.IndexTag(k);
             if (raceTag.Length > 0) Note(card, raceTag);
@@ -6117,6 +6152,17 @@ public partial class PlanetViewWindow : MonoBehaviour
         // costs the player's own selection nothing.
         // The moon panes follow the same toggles (one bar for the whole system). Before the host's own
         // early-outs, so a moon's highlights update even when the planet has nothing to draw.
+        // BEST SPOTS (2026-12-14, Index 2.0): while a building is held, its own index's tiles at or above
+        // Index2.BestSpot (x1.15 by default) are painted brighter and ringed green, so the best places for
+        // THIS building are what the eye lands on. None otherwise. Resolved before the moons repaint.
+        bestSpotKind = SurfaceIndexKind.None;
+        if (tab == Tab.Build && selected.HasValue)
+        {
+            var held = SurfaceBuildingDatabase.Get(selected.Value);
+            if (held.index != SurfaceIndexKind.None && SurfaceIndex.Unlocked(body, held.index))
+                bestSpotKind = held.index;
+        }
+
         RefreshMoonOverlays();
 
         overlayKinds.Clear();
@@ -6130,11 +6176,15 @@ public partial class PlanetViewWindow : MonoBehaviour
                 overlayKinds.Add(info.index);
         }
 
-        bool show = overlayKinds.Count > 0 && body.surface != null;
+        // THE TECTONIC PLATES VIEW (2026-12-14, outline §7), its own toggle on the index bar.
+        overlayPlates = body.surface != null && IndexToggles.PlatesOn(body) && IndexToggles.PlatesAvailable(body);
+
+        bool show = (overlayKinds.Count > 0 || overlayPlates) && body.surface != null;
         overlayImage.gameObject.SetActive(show);
         if (!show) return;
 
-        var kind = overlayKinds[overlayKinds.Count - 1];   // the plate arrows below follow the topmost
+        // the plate arrows below follow the topmost
+        var kind = overlayKinds.Count > 0 ? overlayKinds[overlayKinds.Count - 1] : SurfaceIndexKind.None;
         RefreshIndexOverlay(overlayKinds);
 
         // The plate PUSH ARROWS come up with the Geothermal index too, not only with the dedicated
@@ -6142,8 +6192,13 @@ public partial class PlanetViewWindow : MonoBehaviour
         // one margin reads 100% and shakes and the margin on the other side of the same continent reads
         // 45% and does not. Without the arrows the index is a picture of consequences with the cause left
         // out, and the player has to switch views to find it.
-        if (kind == SurfaceIndexKind.Geothermal && TectonicsMap.Active(body)) DrawPlateArrows();
+        if ((overlayPlates || kind == SurfaceIndexKind.Geothermal) && TectonicsMap.Active(body)) DrawPlateArrows();
     }
+
+    /// The held building's index while placing, whose best spots are emphasised (2026-12-14, Index 2.0).
+    SurfaceIndexKind bestSpotKind = SurfaceIndexKind.None;
+    /// Is the Tectonic Plates view up on the host map (2026-12-14)?
+    bool overlayPlates;
 
     // ============================================================================================
     // AN INDEX MAP: PATCHES, NOT A WASH
@@ -6220,7 +6275,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
     void RefreshIndexOverlay(List<SurfaceIndexKind> kinds)
     {
-        if (kinds == null || kinds.Count == 0 || body?.surface == null) return;
+        // 2026-12-14: the plates view may be up with no index at all.
+        if (kinds == null || (kinds.Count == 0 && !overlayPlates) || body?.surface == null) return;
 
         int w0 = body.surface.width, h0 = body.surface.height;
         int sub0 = OverlaySub(w0, h0);
@@ -6245,6 +6301,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         key = KeyMix(key, System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(body));
         key = KeyMix(key, tw0); key = KeyMix(key, th0); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
         key = KeyMix(key, SurfaceIndex.DataVersion);
+        // 2026-12-14 Index 2.0: the best-spot emphasis and the plates view change the picture too.
+        key = KeyMix(key, (int)bestSpotKind + 100);
+        key = KeyMix(key, overlayPlates ? 7 : 3);
+        key = KeyMix(key, Mathf.RoundToInt(Index2.BestSpot * 100f));
         bool settled = true;
         for (int i = 0; i < kinds.Count; i++)
         {
@@ -6263,6 +6323,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         System.Array.Clear(overlayPx, 0, overlayPx.Length);
 
         for (int i = 0; i < kinds.Count; i++) PaintIndexInto(kinds[i], overlayPx, tw0, th0, sub0);
+        if (overlayPlates) PaintPlatesInto(body, overlayPx, tw0, th0, sub0);
 
         overlayTex.SetPixels32(overlayPx);
         overlayTex.Apply();
@@ -6334,6 +6395,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         // the whole reason the survey is drawn while it runs rather than reported when it ends.
         var activeMark = new Color32(240, 246, 255, 150);
         int deepShips = Mathf.Max(1, Survey.ShipsOn(pb, true));
+
+        // BEST SPOTS (2026-12-14, Index 2.0): the held building's own index, at or above Index2.BestSpot.
+        // The band IS the multiplier step now (SurfaceIndex.Band), so the test is one integer compare.
+        bool markBest = kind == bestSpotKind;
+        int bestStep = Index2.StepOf(Index2.BestSpot);
+        var bestEdge = new Color32(150, 255, 165, 255);
         bool sweeping = !reveal.complete && reveal.started;
 
         for (int y = 0; y < h; y++)
@@ -6358,6 +6425,15 @@ public partial class PlanetViewWindow : MonoBehaviour
                 step[i] = band;
                 fill[i] = bandFill[band];
                 edgeOf[i] = bandEdge[band];
+                if (markBest && band >= bestStep)
+                {
+                    // Lifted toward green and made more solid, ringed in bright green: unmistakable, but
+                    // still the index's own hue underneath so overlapping indexes stay tellable apart.
+                    var bf = Color32.Lerp(fill[i], new Color32(110, 255, 130, 255), 0.35f);
+                    bf.a = (byte)Mathf.Max(fill[i].a, 165);
+                    fill[i] = bf;
+                    edgeOf[i] = bestEdge;
+                }
 
                 // Under the sweep head, the cell is drawn white instead of its band colour — it is being
                 // read right now, and what it is worth is not settled until the head has passed.
@@ -6535,6 +6611,100 @@ public partial class PlanetViewWindow : MonoBehaviour
                     for (int sx = 0; sx < sub; sx++)
                         px[(y * sub + sy) * tw + (x * sub + sx)] = fault;
             }
+    }
+
+    // ============================================================================================
+    // THE TECTONIC PLATES VIEW (2026-12-14, Index 2.0 — outline §7: "Tectonic plates: separate
+    // Voronoi-style overlay with pressure/shear")
+    //
+    // The plates already exist: TectonicsMap grows them from Voronoi cells on the sphere, gives each a
+    // push, and every margin a convergence (driven together > 0, pulled apart < 0) and a shear (sliding
+    // past). The terrain folds its ranges from them and the Geothermal index reads its heat off them
+    // (GeothermalMap: activity = max(convergence, 0.85 x shear)), so high-pressure and high-shear margins
+    // ARE the hot ground — this view shows the cause the Geothermal map shows the consequence of.
+    //
+    //   * Every plate is washed in its own faint tint (a golden-ratio hue per plate id, so neighbours
+    //     differ and the same plate is the same colour every time).
+    //   * Every boundary tile (TectonicsMap.Tiles' one-tile, 4-connected line) is coloured by what that
+    //     stretch of margin does: RED for pressure, BLUE for a rift, VIOLET for shear — whichever is
+    //     strongest there — and brighter the harder it works. One Sample per border tile only.
+    //
+    // Composited over any index washes already in the buffer (cheap: one blend per texel, repainted only
+    // when the overlay key changes) and drawn with the push arrows (DrawPlateArrows).
+    // ============================================================================================
+    void PaintPlatesInto(CelestialBody pb, Color32[] px, int tw, int th, int sub)
+    {
+        if (pb?.surface == null || !TectonicsMap.Active(pb)) return;
+        var map = TectonicsMap.Tiles(pb);
+        if (map == null) return;
+        int w = pb.surface.width, h = pb.surface.height;
+        if (map.width != w || map.height != h || map.plate == null || map.border == null) return;
+
+        int lastPlate = int.MinValue;
+        Color32 tint = default;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int i = y * w + x;
+                Color32 c;
+                if (map.border[i])
+                {
+                    var hit = TectonicsMap.Sample(pb, (x + 0.5f) / w, (y + 0.5f) / h);
+                    c = PlateStressColour(hit.convergence, hit.shear);
+                    for (int sy = 0; sy < sub; sy++)
+                        for (int sx = 0; sx < sub; sx++)
+                            px[(y * sub + sy) * tw + (x * sub + sx)] = c;
+                    continue;
+                }
+                int pid = map.plate[i];
+                if (pid != lastPlate) { lastPlate = pid; tint = PlateTint(pid); }
+                for (int sy = 0; sy < sub; sy++)
+                    for (int sx = 0; sx < sub; sx++)
+                    {
+                        int t = (y * sub + sy) * tw + (x * sub + sx);
+                        px[t] = Blend(px[t], tint);
+                    }
+            }
+    }
+
+    /// A plate's faint wash: hue by golden ratio on its id.
+    static Color32 PlateTint(int plateId)
+    {
+        float hue = Mathf.Repeat(plateId * 0.61803398f + 0.11f, 1f);
+        var c = Color.HSVToRGB(hue, 0.42f, 0.95f);
+        c.a = 0.22f;
+        return c;
+    }
+
+    /// A margin's colour: red = pressure, blue = rift, violet = shear, whichever is strongest; dim grey
+    /// where the margin is barely working. Shared with the tile readout's legend words.
+    static Color32 PlateStressColour(float convergence, float shear)
+    {
+        float press = Mathf.Max(0f, convergence), rift = Mathf.Max(0f, -convergence);
+        shear = Mathf.Clamp01(shear);
+        Color hue; float mag;
+        if (press >= rift && press >= shear) { hue = new Color(1.00f, 0.28f, 0.20f); mag = press; }
+        else if (rift >= shear) { hue = new Color(0.35f, 0.66f, 1.00f); mag = rift; }
+        else { hue = new Color(0.80f, 0.47f, 1.00f); mag = shear; }
+        var c = Color.Lerp(new Color(0.55f, 0.55f, 0.60f), hue, Mathf.Clamp01(0.35f + mag * 1.3f));
+        c.a = 0.95f;
+        return c;
+    }
+
+    /// "Plate margin: pressure 62% · shear 20%" for the tile readout, or null off the margins / plates off.
+    static string PlateMarginText(CelestialBody b, int x, int y)
+    {
+        if (b?.surface == null || !IndexToggles.PlatesOn(b) || !TectonicsMap.Active(b)) return null;
+        var map = TectonicsMap.Tiles(b);
+        int w = b.surface.width, h = b.surface.height;
+        if (map == null || map.width != w || map.height != h || x < 0 || y < 0 || x >= w || y >= h) return null;
+        int plateId = map.plate[y * w + x];
+        if (!map.border[y * w + x]) return $"<size=10><color=#9FB4C8>Plate {plateId + 1}</color></size>";
+        var hit = TectonicsMap.Sample(b, (x + 0.5f) / w, (y + 0.5f) / h);
+        string hex = ColorUtility.ToHtmlStringRGB(PlateStressColour(hit.convergence, hit.shear));
+        string kind = hit.convergence >= 0f ? "pressure" : "rift";
+        return $"<size=10><color=#{hex}><b>Plate margin</b></color> <color=#9FB4C8>{kind} {Mathf.Abs(hit.convergence) * 100f:F0}% · " +
+               $"shear {hit.shear * 100f:F0}%</color></size>";
     }
 
     /// Park the ground overlay at the very bottom of the map stack.
@@ -8781,7 +8951,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     // ============================================================================================
 
     /// Below this many pixels per tile the yield numbers are suppressed — they would not fit.
-    const float YieldIconMinTilePx = 22f;
+    /// 22 -> 36 (2026-12-14, Index 2.0): a line is now a symbol plus "×1.15", about four ems wide.
+    const float YieldIconMinTilePx = 36f;
 
     /// How far out from the hovered tile the numbers reach, in tiles. Four gives a 9x9 block: big enough
     /// to hold any footprint in the game with room around it, small enough to read at a glance.
@@ -8938,9 +9109,12 @@ public partial class PlanetViewWindow : MonoBehaviour
                 for (int i = 0; i < n; i++)
                 {
                     if (i > 0) text.Append('\n');
-                    // Lifted toward white so the number reads on any terrain, keeping its index's hue.
-                    var col = Color.Lerp(SurfaceIndex.Outline(kinds[i], ts[i]), Color.white, 0.25f);
-                    string hex = ColorUtility.ToHtmlStringRGB(col);
+                    // 2026-12-14 Index 2.0: the figure is the tile's MULTIPLIER ("×1.15"), coloured by the
+                    // outline's scale — white at ×1.00, greener above, yellow -> orange -> red below — rather
+                    // than in the index's hue. Which index a line belongs to is the symbol's job now (left of
+                    // the number, below); the colour says how good the ground is, the same on every index.
+                    float m = Index2.Mult(kinds[i], vals[i]);
+                    string hex = Index2.HexOf(m);
                     // SYMBOL LEFT OF THE NUMBER (2026-12-14, outline: "Symbol left of number; multiples
                     // stack vertically"). A stack of bare figures in four hues said "these are different
                     // indexes" but not which; the index's symbol in front of each line says which. An
@@ -8948,7 +9122,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                     // it costs no object at all — this runs for every tile of the block round the cursor.
                     text.Append(ResourceIcons.IndexTag(kinds[i]));
                     text.Append("<color=#").Append(hex).Append("><b>");
-                    text.Append(Mathf.RoundToInt(vals[i] * 100f));
+                    text.Append(Index2.Format(m));
                     text.Append("</b></color>");
                 }
 
@@ -8963,7 +9137,8 @@ public partial class PlanetViewWindow : MonoBehaviour
 
                 // Width factor 0.42 -> 0.32 (2026-12-14): each line is now a symbol (about one em) plus
                 // up to three digits, so the old size would spill a two-digit line over the cell's sides.
-                float size = Mathf.Clamp(Mathf.Min(tileW * 0.32f, tileH * 0.78f / n), 11f, 22f);
+                // 0.32 -> 0.22 the same day (Index 2.0): "×1.15" is five glyphs, not two or three.
+                float size = Mathf.Clamp(Mathf.Min(tileW * 0.22f, tileH * 0.78f / n), 9f, 20f);
                 var label = UIFactory.Text(go.transform, text.ToString(),
                                            Mathf.RoundToInt(size), Color.white, TextAlignmentOptions.Center);
                 label.raycastTarget = false;
@@ -10547,8 +10722,10 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (!SurfaceIndex.ShownFor(b, k, v, out float t)) continue;
 
             listed++;
+            // 2026-12-14 Index 2.0: symbol, name in the index's hue, then the multiplier in the outline's
+            // number colours (white x1.00, greener above, yellow -> orange -> red below).
             string hex = ColorUtility.ToHtmlStringRGB(SurfaceIndex.Outline(k, t));
-            sb.Append($"\n<size=11><color=#{hex}>{SurfaceIndex.ShortName(k)} <b>{v * 100f:F0}%</b></color></size>");
+            sb.Append($"\n<size=11>{ResourceIcons.IndexTag(k)}<color=#{hex}>{SurfaceIndex.ShortName(k)}</color> {Index2.Rich(Index2.Mult(k, v))}</size>");
         }
 
         // "The 'no resource here' indicator will never have anything to show on Gas Giants."
@@ -10558,6 +10735,10 @@ public partial class PlanetViewWindow : MonoBehaviour
         // apply. "Nothing here" reads as bad luck; the truth is that there is nothing to have.
         if (listed == 0 && b.type != CelestialBodyType.GasGiant)
             sb.Append("\n<size=10><color=#5A6A7A><i>no resource here</i></color></size>");
+
+        // The Tectonic Plates view's own line (2026-12-14): which plate, and on a margin its pressure/shear.
+        string margin = PlateMarginText(b, x, y);
+        if (margin != null) sb.Append('\n').Append(margin);
 
         if (locked > 0)
             sb.Append($"\n<size=10><color=#5A6A7A>{locked} more index{(locked == 1 ? "" : "es")} not yet surveyed</color></size>");
@@ -11353,7 +11534,9 @@ public partial class PlanetViewWindow : MonoBehaviour
             var m = kv.Key; var img = kv.Value;
             if (m == null || img == null) continue;
             IndexToggles.Active(m, moonKinds);
-            bool show = moonKinds.Count > 0 && m.surface != null;
+            // 2026-12-14: the Tectonic Plates view rides along on moons with plates, like the indexes do.
+            bool moonPlates = m.surface != null && IndexToggles.PlatesOn(m) && IndexToggles.PlatesAvailable(m);
+            bool show = (moonKinds.Count > 0 || moonPlates) && m.surface != null;
             img.gameObject.SetActive(show);
             if (!show) continue;
 
@@ -11378,6 +11561,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             long key = 1469598103934665603L;
             key = KeyMix(key, tw); key = KeyMix(key, th); key = KeyMix(key, GameMode.DevMode ? 1 : 0);
             key = KeyMix(key, SurfaceIndex.DataVersion);
+            key = KeyMix(key, moonPlates ? 7 : 3); key = KeyMix(key, (int)bestSpotKind + 100);   // 2026-12-14
             bool settled = true;
             for (int i = 0; i < moonKinds.Count; i++)
             {
@@ -11397,6 +11581,7 @@ public partial class PlanetViewWindow : MonoBehaviour
                 moonOverlayPx[m] = px = new Color32[tw * th];
             else System.Array.Clear(px, 0, px.Length);
             for (int i = 0; i < moonKinds.Count; i++) PaintIndexInto(m, moonKinds[i], px, tw, th, sub);
+            if (moonPlates) PaintPlatesInto(m, px, tw, th, sub);
             tex.SetPixels32(px);
             tex.Apply();
             img.texture = tex;

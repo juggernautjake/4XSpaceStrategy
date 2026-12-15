@@ -309,7 +309,8 @@ public class PlacedBuilding
     public int type;          // SurfaceBuildingType
     public int x, y;          // origin cell
     public int rotation;      // 0..3, in 90° steps
-    public float efficiency;  // 0..1, locked in at placement time from the ground it sits on
+    public float efficiency;  // 0..1: the footprint's average index score, set at placement and re-read when terraforming
+                              // changes the ground (2026-12-14 Index 2.0, Index2.Recheck); OutputMult turns it into x0.75..x1.25
 
     // Tech level, 1..MaxLevel. Upgrading raises output and toughness — the same "a tier buys you more"
     // ladder the shipyard and research centre already use.
@@ -398,7 +399,12 @@ public class PlacedBuilding
     /// one missed call site is a building that scales its cost but not its yield. Unchanged (x1) for
     /// anything that was not drawn.
     /// x the building's tech boost (Tech.buildingBoost -> TechEffects.BuildingTechMult, tech tree v2 A3; 1 = none).
-    public float OutputMult => Mathf.Clamp01(efficiency) * LevelMult * Mathf.Clamp01(health) * SizeMult * TechEffects.BuildingTechMult(Type);
+    ///
+    /// 2026-12-14 Index 2.0: the siting factor is no longer the raw 0..1 efficiency but base x multiplier
+    /// (Index2.SitingYield: x0.75 .. x1.25 in 0.05 steps, x1.00 = the index's base output). `efficiency`
+    /// itself still stores the footprint's average index score, so saves are unchanged. For a building that
+    /// reads no index it is 1, exactly as before.
+    public float OutputMult => Index2.SitingYield(Info != null ? Info.index : SurfaceIndexKind.None, efficiency) * LevelMult * Mathf.Clamp01(health) * SizeMult * TechEffects.BuildingTechMult(Type);
 
     /// Repair the record after a load. JsonUtility fills MISSING fields with 0, so a save written
     /// before levels/health existed comes back as level 0 / health 0 — a dead, non-existent tier.

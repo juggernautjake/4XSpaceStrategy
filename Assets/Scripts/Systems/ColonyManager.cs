@@ -172,6 +172,9 @@ public class ColonyManager : MonoBehaviour
         {
             if (b.owner == FactionManager.Player) TickColony(b, step);
             if (b.terraforming) TickTerraform(b, step);
+            // 2026-12-14 Index 2.0: standing buildings re-read their ground when terraforming (or anything
+            // else) changed it — every owner's, rivals' included. A stamp compare when nothing moved.
+            Index2.Recheck(b);
         }
 
         // Drinking water (2026-12-09): after every world has paid its income this step, the people drink

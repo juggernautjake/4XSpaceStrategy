@@ -128,13 +128,12 @@ public static class SurfaceBuildManager
                 // THE NUMBERS, not just the rule: what this tile reads, what it needs, and — when the
                 // whole world falls short — that moving the cursor will not help. "Mineral Index here
                 // 34%, needs 70%" tells the player how far off they are and which map to look at.
-                float floor = SurfaceIndex.Floor(info.index);
-                float best = SurfaceIndex.Best(b, info.index);
-                why = best < floor
-                    ? $"{SurfaceIndex.Name(info.index)} tops out at {best * 100f:F0}% on this world and a " +
-                      $"{info.name} needs {floor * 100f:F0}% — nowhere here will take one"
-                    : $"{SurfaceIndex.Name(info.index)} here {SurfaceIndex.Get(b, info.index, x, y) * 100f:F0}%, " +
-                      $"needs {floor * 100f:F0}% — try the highlighted ground";
+                // 2026-12-14 Index 2.0: said in multipliers. A tile under the floor is not "x0.60", it is
+                // no index ground at all; a world with none anywhere has the index ABSENT, and says why.
+                why = !Index2.Exists(b, info.index)
+                    ? $"{Index2.AbsentText(b, info.index)} — nowhere here will take a {info.name}"
+                    : $"no {SurfaceIndex.ShortName(info.index)} ground here (a {info.name} needs ×{Index2.MinMult:0.00} or better; " +
+                      $"this world's best is {Index2.Format(Index2.BestMult(b, info.index))}) — try the highlighted ground";
                 return false;
             }
         }
@@ -284,8 +283,23 @@ public static class SurfaceBuildManager
         // Phrased with the threshold in it because this is REVERSIBLE for NEW builds: thinning the air
         // back under the line puts solar on the menu again, which is the sort of consequence that makes
         // an atmosphere project worth running. Deliberately NOT promising it improves arrays already
-        // standing — PlacedBuilding.efficiency is frozen at placement, so it does not, and saying so
-        // would be a lie the player could check.
+        // standing — PlacedBuilding.efficiency was frozen at placement.
+        // 2026-12-14 Index 2.0: no longer frozen. Standing buildings are re-read from their ground as
+        // terraforming changes it (Index2.Recheck), so thinning the air now improves arrays already up.
+        // ---- AN ABSENT INDEX TAKES ITS BUILDINGS OFF THE MENU (2026-12-14, Index 2.0) ----
+        //
+        // "Worlds may lack Mineral, Geothermal, Water, Solar, Weather, etc." A world with no plates has no
+        // geothermal ground, a dry one no hydrology, a sterile one no farmland, an airless one no weather:
+        // the index is ABSENT (Index2.Exists), its toggle is not offered, and nothing that reads it can be
+        // built — said here, on the card, with the reason, rather than by refusing every tile one by one.
+        // A Solar Array keeps its own fuller wording just below (the air-pressure arithmetic).
+        if (info.index != SurfaceIndexKind.None && t != SurfaceBuildingType.SolarArray && !GameMode.DevMode
+            && !Index2.Exists(b, info.index))
+        {
+            why = Index2.AbsentText(b, info.index);
+            return false;
+        }
+
         if (t == SurfaceBuildingType.SolarArray && !SurfaceIndex.SolarViable(b) && !GameMode.DevMode)
         {
             why = $"no ground on this world reaches {SurfaceIndex.Floor(SurfaceIndexKind.Solar) * 100f:F0}% Solar — " +
@@ -454,11 +468,10 @@ public static class SurfaceBuildManager
             float here = EfficiencyAt(b, t, x, y, rotation);
             if (here < info.minIndex)
             {
-                float best = SurfaceIndex.Best(b, info.index);
-                why = best >= SurfaceIndex.Floor(info.index)
-                    ? $"{SurfaceIndex.Name(info.index)} only {here * 100f:F0}% here. Try the highlighted sites."
-                    : $"{SurfaceIndex.Name(info.index)} tops out at {best * 100f:F0}% on this world — " +
-                      $"nowhere on it will support one. Look for a world that highlights this index.";
+                // 2026-12-14 Index 2.0: in multipliers, and an absent index named as absent.
+                why = Index2.Exists(b, info.index)
+                    ? $"{SurfaceIndex.Name(info.index)} only {Index2.Format(Index2.Mult(info.index, here))} here. Try the highlighted sites."
+                    : $"{Index2.AbsentText(b, info.index)}. Look for a world that highlights this index.";
                 return false;
             }
         }
@@ -548,7 +561,14 @@ public static class SurfaceBuildManager
     public static string PredictedYield(CelestialBody b, SurfaceBuildingType t, int x, int y, int rotation)
     {
         var info = SurfaceBuildingDatabase.Get(t);
-        float eff = EfficiencyAt(b, t, x, y, rotation);
+        // 2026-12-14 Index 2.0: the figures are what the tick will pay — the authored rate x the index's
+        // base x this footprint's multiplier (Index2.SitingYield, as PlacedBuilding.OutputMult applies it)
+        // x the race's ground (RaceResources.GroundMultAt, as SurfaceOutput applies it). The two factors
+        // themselves are printed as separate lines by Index2.SiteText, beside this, never inside it.
+        var cells = SurfaceBuildingDatabase.Footprint(t, x, y, rotation);
+        float site = Index2.SitingYield(info.index, EfficiencyAt(b, t, x, y, rotation));
+        // The ground scales metal, water, research and power only (never growth or Industry), as SurfaceOutput.
+        float eff = site * (RaceResources.Produces(info) ? RaceResources.GroundMultAt(b, cells) : 1f);
 
         var parts = new List<string>();
         // Symbol + number (ResourceIcons, 2026-12-09) — this string is only ever shown in TMP text.
@@ -556,10 +576,10 @@ public static class SurfaceBuildManager
         if (info.energyPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Energy)}{info.energyPerSec * eff:0.00}/s");
         if (info.waterPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Water)}{info.waterPerSec * eff:0.00}/s");
         if (info.researchPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Research)}{info.researchPerSec * eff:0.00}/s ({ResearchMixText(info)})");
-        if (info.popGrowthPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Population)}{info.popGrowthPerSec * eff:0.0}/s growth");
+        if (info.popGrowthPerSec > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Population)}{info.popGrowthPerSec * site:0.0}/s growth");
         if (info.storageCapacity > 0f) parts.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{info.storageCapacity:0}");
         if (t == SurfaceBuildingType.Factory)
-            parts.Add($"{ResourceIcons.Tag(ResourceKind.Industry)}{Industry.PerFactory * eff:0.0} (+{Industry.PerFactory * eff * Industry.SpeedPerPoint * 100f:0}% build speed)");
+            parts.Add($"{ResourceIcons.Tag(ResourceKind.Industry)}{Industry.PerFactory * site:0.0} (+{Industry.PerFactory * site * Industry.SpeedPerPoint * 100f:0}% build speed)");
 
         // Power, from the placing player's point of view: what it will feed the grid, what it will take
         // out of it, and how far it will carry it. Quoted here rather than only on the card because
@@ -576,12 +596,11 @@ public static class SurfaceBuildManager
         // Synergy and the power ROUTE (lit directly, via N adjacent buildings, or too far) — the same
         // functions the economy and the building card use (SurfaceSynergy, PowerGrid.ProspectFor), so
         // "+25% from adjacent Mine" here is what the tick will pay.
-        var cells = SurfaceBuildingDatabase.Footprint(t, x, y, rotation);
         string syn = SurfaceSynergy.PreviewText(b, t, cells);
         if (syn != null) parts.Add(syn);
-        // The player's race's take on this ground (2026-12-14, RaceResources): "ground +12% for Pyrothians".
-        string ground = RaceResources.PreviewText(b, info, cells);
-        if (ground != null) parts.Add(ground);
+        // The player's race's take on this ground (2026-12-14, RaceResources) is no longer a part of this
+        // line: it is in the figures above, and Index2.SiteText prints it as its own line next to the index
+        // multiplier, so the two factors read separately and neither is counted twice (Index 2.0).
         string route = PowerGrid.ProspectText(b, info, cells, cells.Count, false);
         if (route != null) parts.Add(route);
 
@@ -2064,6 +2083,8 @@ public static class SurfaceBuildManager
         return Mathf.Clamp01(Occupied(b).Count / (float)buildable);
     }
 
+    /// The old score words. 2026-12-14 Index 2.0: readouts of a building's siting use Index2.Label /
+    /// Index2.Rich on the multiplier instead; kept for anything still describing a raw 0..1 score.
     public static string EfficiencyLabel(float e)
     {
         if (e >= 0.85f) return "Excellent";

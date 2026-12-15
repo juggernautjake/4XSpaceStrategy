@@ -67,6 +67,16 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A] Water supply, satisfaction, population growth, city growth into a City Center.
 - [ ] [A] Surface synergy, support buildings, facility power, building upgrades and demolition.
 - [ ] [A+M] Index overlays and icons (IndexIconBar), the layers line in the Inspector, survey scans.
+- [ ] [A+M] Index 2.0 (2026-12-14):
+  - Per-tile numbers read "×0.75"–"×1.25" in 0.05 steps, with the index symbol on the left. ×1.00 is white, above is greener, below goes yellow → orange → red. Several indexes stack.
+  - The legend strip has 11 bands labelled .75 … 1.25.
+  - The Natural Resources parent opens Geothermal / Solar / Wind, and Surface Ecology opens Water / Fertility. A child appears only if its index exists on the open world(s).
+  - On a world without an index (dry rock: Hydro; no plates: Geothermal; sterile: Fertile; airless: Weather), the toggle is missing and the build card says "… is absent on this world: <reason>". Placement is refused.
+  - Holding a building: the hover shows "Mineral ×1.15 (…)" and, separately, "Race ground ±N% for <race>" plus the combined ×. Tiles at ×1.15+ glow and are ringed green. The output figures equal what the building then produces (check against its card after placing).
+  - The building card, the Built-here list, the Inspector's structures and the grid popup show the multiplier, not "% sited".
+  - The economy is about the same as before Index 2.0 on a typical start (compare metal, energy and food per minute on the same seed).
+  - Load a save from before Index 2.0: it loads, buildings keep producing, and nothing reads 0 that didn't before.
+- [ ] [A+M] Tectonic Plates toggle (bottom of the index bar, on worlds with plates once the survey has started): plate tints, red/blue/violet boundaries, push arrows. The hover shows "Plate margin: pressure N% · shear N%". It works with an index on at the same time and on moons, and turning it off clears the arrows.
 - [ ] [A] Earthquakes damage buildings and Seismic tech reduces it; planet health; bombardment.
 
 ## 5. Economy, logistics and transport (pass 2)
@@ -182,6 +192,7 @@ For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
 ## 13. Terraforming
 - [ ] [A] Terraform projects progress; ceiling and speed techs apply; climate changes the terrain and its repaint.
 - [ ] [A] The X-series techs (atmosphere, hydrosphere, desiccation, moon and stellar engineering) each do what they say.
+- [ ] [A] Index 2.0 re-check: terraform a world that has buildings (thin the air under solar, flood near a hydro pump, seed a biosphere under farms). Within a few seconds the standing buildings' × (card and output) follows the new ground. If an index disappears completely, its buildings produce 0.
 
 ## 14. Orbital and FTL structures
 - [ ] [A] Orbital placement tool, stations and station effects, wormhole gates, fling beacons, the hyperlane route UI.

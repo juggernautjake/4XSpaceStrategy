@@ -294,6 +294,14 @@ public class DesignBalanceData
     public float raceOreStudyWeight = 1f;        // ore study cost x (1 - (affinity - 1) x this), within 0.6..1.4; 0 = off
     public float raceAppraisalAIWeight = 60f;    // rival colonisation score points per 1.0 of a world's race appraisal
 
+    // ---- Index 2.0 (2026-12-14, Data/Index2.cs) ----
+    // Every survey index now reads as a multiplier x0.75 .. x1.25 in 0.05 steps (outline §7). x1.00 produces the
+    // index's BASE: the middle of its old usable band (Mineral 0.85, Solar 0.60, every other index 0.70 of the
+    // authored rate), so mid-band ground produces exactly what it did before and the economy's average holds.
+    // NEW fields, so no balanceVersion bump: an older sandbox file has no such keys and keeps these defaults.
+    public float index2YieldScale = 1f;          // x every index building's base output (1 = today's economy; 1.2 = 20% richer ground everywhere)
+    public float index2BestSpot = 1.15f;         // placement highlights tiles at or above this multiplier as the best spots
+
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys
