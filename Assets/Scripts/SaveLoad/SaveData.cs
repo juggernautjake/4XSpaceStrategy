@@ -55,11 +55,14 @@ public class SaveGame
     ///      get the legacy "surveyed shows the Mineral index" inference once; v3 saves never do.
     ///   4  orbit speeds at the 2026-12-09 rate (half the old one). Older saves' stored speeds are
     ///      halved on load (OrbitalMechanics.LegacySpeedFix).
+    ///   5  (2026-12-14) built ships' and build orders' design layouts carry sizes on the Master Outline hull
+    ///      table (Destroyer 8 .. Titan 60). Older saves' layouts are moved onto it on load
+    ///      (GameStateSerializer.UpgradeHullScale; library designs do it by ShipDesignDTO.hullScale).
     ///
     /// NO INITIALIZER, deliberately. JsonUtility leaves a field the JSON does not mention at whatever
     /// the initializer set, so defaulting this to CurrentVersion would make every save ever written
     /// claim to be current — which is precisely the question it exists to answer. Capture sets it.
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
     public int formatVersion;
     public int speciesIndex = 0;
 

@@ -31,7 +31,8 @@ using UnityEngine;
 // designs have theirs converted to the empire's primary drive on load (ShipDesignLibrary.ConvertLegacyDrives).
 //
 // EFFICIENCY: a design needs drive RATING DriveNeeded(size) = max(1, ceil(size x ftlDrivePerSize)) — bigger
-// hulls need more drive tiles. Efficiency = rating x RatingMult(level) / needed, capped at 1. Below
+// hulls need more drive tiles. (2026-12-14: `size` is the design's WEIGHTED size, ShipDesign.WeightedSize, so the
+// hulls the Master Outline grew — Destroyer .. Titan — need the drive they needed at their old size.) Efficiency = rating x RatingMult(level) / needed, capped at 1. Below
 // ftlMinEfficiency (50%) the method can't be used; between, charges take longer (/ eff), jumps reach less
 // (x eff) and lanes / warp are slower (x eff). Catalogue ships and grandfathered ships (saves from before
 // FTL rules, Unit.ftlGrandfathered) have built-in drives for every method their empire owns, at 100%.
@@ -198,9 +199,12 @@ public static class FtlRules
     /// Every hull but the hangar-sized squadrons may carry FTL drives (Scout, Science, Corvette and larger).
     public static bool HullTakesDrive(HullBalance h) => h != null && !h.squadron;
 
-    /// Drive rating a design of this size needs for 100% efficiency.
-    public static int DriveNeeded(int size)
-        => Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(1, size) * Mathf.Max(0f, DesignBalance.Current.ftlDrivePerSize) - 0.001f));
+    /// Drive rating a design of this WEIGHTED size (ShipDesign.WeightedSize, 2026-12-14) needs for 100% efficiency.
+    public static int DriveNeeded(float weightedSize)
+        => Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(1f, weightedSize) * Mathf.Max(0f, DesignBalance.Current.ftlDrivePerSize) - 0.001f));
+
+    /// Drive rating this design needs for 100% efficiency (its weighted size, 2026-12-14).
+    public static int DriveNeeded(ShipDesign d) => DriveNeeded(d != null ? d.WeightedSize : 1f);
 
     /// A design's raw rating for a method: its own drive tiles plus any legacy universal drive tiles.
     public static float DesignRating(ShipDesignStats s, FtlMethod m)
@@ -214,7 +218,7 @@ public static class FtlRules
     public static float DesignEfficiency(ShipDesign d, ShipDesignStats s, FtlMethod m, int level)
     {
         if (d == null || !HullTakesDrive(d.Hull) || !NeedsDrive(m)) return 0f;
-        return Mathf.Clamp01(DesignRating(s, m) * RatingMult(level) / DriveNeeded(d.size));
+        return Mathf.Clamp01(DesignRating(s, m) * RatingMult(level) / DriveNeeded(d));
     }
 
     /// The design already carries the full rating for this method.
@@ -404,7 +408,7 @@ public static class FtlRules
         if (h == null) return "";
         if (!HullTakesDrive(h))
             return "<color=#FFB070>none</color> — a squadron carries no FTL drive; it crosses between stars at sublight (slowly)";
-        int need = DriveNeeded(d.size), lvl = PlayerLevel();
+        int need = DriveNeeded(d), lvl = PlayerLevel();
         float mult = RatingMult(lvl);
         var sb = new StringBuilder();
         sb.Append($"needs drive rating <b>{need}</b> <size=10><color=#9FB4C8>(size {d.size}; {TierName(lvl)}: x{mult:0.##} per tile)</color></size>");
@@ -434,7 +438,7 @@ public static class FtlRules
     {
         if (c == null || c.ftlDrive <= 0f) return "";
         var b = DesignBalance.Current;
-        string per = $"Rating {c.ftlDrive:0.#} per tile; a hull needs 1 per {Mathf.RoundToInt(1f / Mathf.Max(0.01f, b.ftlDrivePerSize))} size for full efficiency (below {Pct(MinEfficiency)} it can't be used).";
+        string per = $"Rating {c.ftlDrive:0.#} per tile; a hull needs 1 per {Mathf.RoundToInt(1f / Mathf.Max(0.01f, b.ftlDrivePerSize))} size (Destroyers and bigger count less per size point: a size-60 Titan counts as 30) for full efficiency (below {Pct(MinEfficiency)} it can't be used).";
         switch (c.ftlMethod)
         {
             case FtlMethod.Hyperlane:

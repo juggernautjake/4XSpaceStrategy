@@ -37,13 +37,13 @@ public partial class ShipDesignerWindow
         perfHoverLink = -1;
         var h = working.Hull;
         var sb = new System.Text.StringBuilder("\n<b>Performance</b>  <size=10><color=#9FB4C8>(hover a line for why)</color></size>\n");
-        float massPerSize = DesignBalance.Current.hullMassPerSize;
+        float massPerSize = DesignBalance.Current.hullMassPerSize;   // x the weighted size below (2026-12-14)
 
         // ---- movement ----
         Line(sb, "accel", "Acceleration", $"{s.acceleration:0.##}",
             $"Acceleration {s.acceleration:0.##} = thrust {s.thrust:0.#} / mass {s.mass:0.#}.\n" +
             $"Thrust counts only drives with a nozzle on open space, x power {s.powerFactor * 100f:0}%, x thrust line {s.thrustAlign * 100f:0}%.\n" +
-            $"Mass = hull {working.size * massPerSize:0.#} + every tile (armour heaviest, frame lightest).");
+            $"Mass = hull {working.WeightedSize * massPerSize:0.#} + every tile (armour heaviest, frame lightest).");
         s.ToUnit(out _, out _, out _, out int uSpeed, out int uSensor);
         Line(sb, "speed", "Top speed", $"{s.speed:0.#}  <size=10><color=#9FB4C8>(ship {uSpeed})</color></size>",
             $"Speed {s.speed:0.#} = hull base {(h != null ? h.baseSpeed : 0f):0.#} x (1 + sqrt {s.acceleration:0.##}) x role.\n" +
@@ -128,8 +128,9 @@ public partial class ShipDesignerWindow
         if (s.thrust > 0f && s.thrustAlign < 0.95f) warn.Add($"Thrust off-centre: -{(1f - s.thrustAlign) * 100f:0}% push");
         if (s.thrust <= 0f) warn.Add("No working drive — it barely moves");
         else if (s.turnMult < 0.8f) warn.Add($"Sluggish: turns at {s.turnMult * 100f:0}% of a typical {(h != null ? h.name : working.hull)}");
-        if (FtlRules.DriveNeeded(working.size) > 0 && s.ftlDrive > 0f && s.ftlDrive < FtlRules.DriveNeeded(working.size))
-            warn.Add($"FTL drive too small: {s.ftlDrive:0.#} of {FtlRules.DriveNeeded(working.size)} needed");
+        // 2026-12-14: the design's weighted size (Master Outline hull sizes), as FtlRules reads it.
+        if (FtlRules.DriveNeeded(working) > 0 && s.ftlDrive > 0f && s.ftlDrive < FtlRules.DriveNeeded(working))
+            warn.Add($"FTL drive too small: {s.ftlDrive:0.#} of {FtlRules.DriveNeeded(working)} needed");
         bool plated = false; foreach (var p in working.parts) { var c = ShipComponents.Get(p.id); if (c != null && c.kind == ComponentKind.Armor && c.armor > 0f) { plated = true; break; } }
         if (plated && guns > 0)
             for (int f = 0; f < 4; f++)

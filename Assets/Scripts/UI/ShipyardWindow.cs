@@ -437,7 +437,7 @@ public class ShipyardWindow : MonoBehaviour
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
             string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce, CostKind.Ship)}</color>   " +
                               $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
-                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText((6f + 3f * c.design.size) * TechEffects.BuildTimeMult)}</color>";
+                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(UnitManager.DesignBuildDays(c.design) * TechEffects.BuildTimeMult)}</color>";
             if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
         }
     }

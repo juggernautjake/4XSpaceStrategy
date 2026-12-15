@@ -106,7 +106,7 @@ public static class ShipLayout
     {
         if (h == null) return 1.3f;
         if (h.size <= 1) return 2.3f;
-        if (h.size >= 28) return 0.7f;
+        if (h.size >= 50) return 0.7f;   // 2026-12-14 Master Outline sizes: the Titan (60) alone, as 28 was (Titan 30)
         return 1.3f;
     }
 
@@ -182,8 +182,9 @@ public static class ShipLayout
         f.shieldTap = shieldTiles > 0 ? tapTiles / shieldTiles : 0f;
 
         // ---- mass distribution: the hull's structure spread over its tiles, plus each tile's own mass ----
-        int size = Mathf.Max(1, d.size), A = d.parts.Count;
-        float structure = size * DesignBalance.Current.hullMassPerSize / A;
+        int A = d.parts.Count;
+        // 2026-12-14: the weighted size (ShipDesign.WeightedSize), as the hull mass in ShipDesignStats.Of.
+        float structure = d.WeightedSize * DesignBalance.Current.hullMassPerSize / A;
         float M = 0f, cx = 0f, cy = 0f;
         foreach (var p in d.parts)
         {
@@ -277,7 +278,8 @@ public static class ShipPerformance
     public static float SizeOf(Unit u)
     {
         if (u == null) return 1f;
-        if (u.FromDesign) { var d = u.BuiltDesign; if (d != null) return Mathf.Max(1, d.size); }
+        // 2026-12-14: the weighted size (ShipDesign.WeightedSize) — the scale the catalogue inversion below is on.
+        if (u.FromDesign) { var d = u.BuiltDesign; if (d != null) return Mathf.Max(1f, d.WeightedSize); }
         var i = u.Info;
         if (i == null) return 1f;
         if (i.isStation) return 40f;

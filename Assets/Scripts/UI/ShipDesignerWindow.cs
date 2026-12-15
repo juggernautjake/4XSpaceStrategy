@@ -1635,7 +1635,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
         sb.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Speed")}{s.speed:0.#}\n");
-        sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.size * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
+        // 2026-12-14: hull mass reads the weighted size (Master Outline hull sizes), as ShipDesignStats.Of does.
+        sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.WeightedSize * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
         sb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
         sb.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
         // Control (2026-12-09): Control Rooms give capacity, systems use it; squadrons need none.
