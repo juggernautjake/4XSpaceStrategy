@@ -3407,6 +3407,18 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   cargo, elapsed/duration; `CityFreight.Export/Import` re-derives the route and resumes at the same fraction; loaded
   shipments have no job, so they unload into their city). `eco*` still written as the sums. Older saves: the pool goes
   to the reserve (`PlayerEconomy.Import`) and `CityStock.Maintain` splits it by city storage, capital gets the remainder.
+- **AutoRoads (2026-12-14)** — `Systems/AutoRoads.cs`: per-world road planner and builder, ticked from
+  `CoreSystemsTicker` (steps every 0.25 days; PerfProbe `Core.AutoRoads`, `Core.AutoRoads.Plan`). `Plan` builds a grid
+  (`BuildGrid`: kinds Free/Road/RoadSite/Blocked/City, terrain costs, road clusters + union-find networks), links the
+  networks Prim-style from the capital (one `Run` Dijkstra per link, planned tiles as zero-cost sources), adds spurs to
+  outlying production (`CapitalRange.TilesBeyond` > 0; rivals: ≥ `autoRoadRivalSpurMin` from cities), and with
+  SO_INTERSTATE lists trunk tiles (`PlanTrunks`: freight tally from `CityFreight.On`, else capital spines) to upgrade.
+  `BuildNext` queues via `SurfaceBuildQueue.EnqueueFixed` (player; reserve via `Affordable`) or `ForcePlace` (rivals),
+  `Reconcile` turns a vanished auto job into built or "no road" (`noRebuild`; cancelled upgrade → `noUpgrade`).
+  Hooks: `BuildDemolition.ConfirmSplit` → `NotePlayerCleared`; `RivalFleets.Develop` counts `CountNonRoad`;
+  `CoreSystems` NewGame/Capture/Apply (`CoreSystemsDTO.autoRoads`, `AutoRoadsDTO`); toolbox slot 6 "AR" and the ghost
+  dots in `UI/PlanetViewAutoRoads.cs` (`BuildAutoRoadsToggle` / `TickAutoRoadsView`); Settings → Gameplay default
+  (`AutoRoads.DefaultOn`, PlayerPrefs `AutoRoads.DefaultOn`); tunables `DesignBalance.autoRoad*`.
 - New `SurfaceBuildingType`s (appended): Road (toolboxOnly), StorageFacility (1×1, +1k storage, +1 Labor), LogisticsHub,
   DeepCoreMine, PlanetaryAdministration / OrbitalFoundry / DeepSpaceArray (`empireUnique`). `CoreBuildings` holds the
   limited buildings' effects (`FoundryBonus` in `BuildPower.ForLevel`, `SensorMult`).

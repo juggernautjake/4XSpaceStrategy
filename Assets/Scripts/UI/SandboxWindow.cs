@@ -109,6 +109,9 @@ public class SandboxWindow : MonoBehaviour
         Float("Storage Facility storage", d.storageFacilityStorage, 100f, 5000f, v => d.storageFacilityStorage = v, "F0");
         Float("Road-connected share", d.shareBase, 0f, 0.5f, v => d.shareBase = v, "F2");
         Float("Road build speed bonus", d.roadBuildSpeed, 0f, 1f, v => d.roadBuildSpeed = v, "F2");
+        // 2026-12-14 auto-roads: pace and reserve (AutoRoads).
+        Float("Auto-roads tiles per world per day", d.autoRoadTilesPerDay, 0f, 10f, v => d.autoRoadTilesPerDay = v, "F1");
+        Float("Auto-roads metal reserve", d.autoRoadReserveMetal, 0f, 2000f, v => d.autoRoadReserveMetal = v, "F0");
         Float("Specialisation bonus per city", d.specialisationPerCity, 0f, 0.2f, v => d.specialisationPerCity = v, "F2");
         Int("Support ships per flagship (base)", d.supportCapacityBase, 0, 20, v => d.supportCapacityBase = v);
         Int("Designer interior tiles per Fleet Logistics", d.componentLimitPerTech, 0, 20, v => d.componentLimitPerTech = v);

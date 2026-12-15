@@ -84,6 +84,13 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A] A city lacking resources gets them shipped (CityFreight) from nearby cities, by road, at 50/100/150% speed.
 - [ ] [A] Interstate building and SO_INTERSTATE / SO_FREIGHT1 / SO_FREIGHT2 visibly speed up freight and raise its capacity.
 - [ ] [A] Material delivery, roads connecting buildings, surface traffic visuals.
+- [ ] [A] Auto-roads (2026-12-14): found a second city (City Center) on a settled world → within a few days a dotted planned route appears and road sites queue (≤ 2 at a time), cheapest link first, around water/mountains, never through buildings; once built, CityLogistics shows both cities on one network. `AgentScripts/AutoRoadsProbe.cs` checks plan, queue and network.
+- [ ] [A] Auto-roads pacing: with metal under the reserve (150) nothing queues; player's own jobs keep first call on Labor; PerfProbe `Core.AutoRoads.Plan` stays under a few ms per plan.
+- [ ] [A] Auto-roads spurs: a mine/farm/power plant built outside the city limits gets a short spur (≤ 12 tiles) to the network.
+- [ ] [A] Auto-roads interstates: research SO_INTERSTATE → trunk road tiles (busiest freight pair, else capital to nearest city) become Interstate sites one or two at a time; blue dots mark the ones still to come.
+- [ ] [M] Auto-roads control: the AR toolbox button switches one world (frame on/off, tooltip status); off cancels and refunds queued auto sites; Settings → Gameplay "Auto-build roads" sets the default. Bulldoze an auto road tile → it is never rebuilt (survives save/load); cancel an auto site from the queue → same.
+- [ ] [A] Auto-roads rivals: rival worlds grow roads to their outlying buildings (and between cities if they have several); their development cap is unaffected.
+- [ ] [A] Auto-roads save: a save from before 2026-12-14 auto-roads loads with every world on the default; toggles and "no road" tiles round-trip.
 - [ ] [A] Trade routes between systems; industry; world economy numbers match the HUD.
 - [ ] [A] Saves with `stockVersion` 1 load; older saves without stock load with sensible ledgers.
 

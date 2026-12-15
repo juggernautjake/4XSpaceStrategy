@@ -92,14 +92,16 @@ public static class RivalFleets
                 continue;
             }
             int cap = Mathf.Min(14, 3 + b.population / 15);
-            if (built.Count >= cap) continue;
+            // 2026-12-14 auto-roads: its roads (AutoRoads) are not development, so they never use up the cap.
+            int devCount = AutoRoads.CountNonRoad(built);
+            if (devCount >= cap) continue;
             // The capitol isn't in DevOrder: count from the first building after it, so the farm comes first.
             // A world whose limits are full fails every search below, every cycle. Once a pass places
             // nothing, wait until its building count changes (a structure lost or replaced by another count)
             // or its city limits change before searching again (2026-12-13: these failing searches were the play-test's stall).
-            long fullKey = built.Count * 1000003L ^ CapitalRange.LimitsSignature(b);   // limits grow with research too
+            long fullKey = devCount * 1000003L ^ CapitalRange.LimitsSignature(b);   // limits grow with research too
             if (fullAt.TryGetValue(b, out long was) && was == fullKey) continue;
-            int start = Mathf.Max(0, built.Count - 1) % DevOrder.Length;
+            int start = Mathf.Max(0, devCount - 1) % DevOrder.Length;
             bool placed = false;
             using var perfBuild = PerfBuild.Measure();
             for (int k = 0; k < DevOrder.Length; k++)

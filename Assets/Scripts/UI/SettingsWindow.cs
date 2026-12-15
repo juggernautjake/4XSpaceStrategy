@@ -10,6 +10,7 @@ public class SettingsWindow : MonoBehaviour
 
     GameObject root;
     Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT, perfT;
+    Toggle autoRoadsT;   // 2026-12-14 auto-roads: the default for every world
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS, combatS;
     Button combatFxB;
     TMPro.TMP_Text nowPlayingT;
@@ -156,6 +157,13 @@ public class SettingsWindow : MonoBehaviour
             on => { if (!suppress) GameConfig.SetOrganicCityGrowth(on); });
         UIFactory.Label(col, "<size=10><color=#7C8CA0>Colonies grow their own settlements as they populate, and those " +
                              "take up ground you might have wanted. Off: worlds only ever hold what you place.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 30);
+        // 2026-12-14 auto-roads: the default for every world; the Planet View toolbox (AR) overrides it per world.
+        autoRoadsT = UIFactory.Toggle(col, "Auto-build roads", AutoRoads.DefaultOn,
+            on => { if (!suppress) AutoRoads.SetDefault(on); });
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>Your worlds lay roads between their cities and out to buildings past the " +
+                             "city limits, and upgrade the busiest to Interstates once researched, paying as you would. " +
+                             "Switch it per world with AR in the Planet View toolbox. A road you bulldoze is never rebuilt.</color></size>",
                         UITheme.SmallSize, UITheme.SubText, 30);
 
         ShowTab(Tab.Audio);
@@ -356,6 +364,7 @@ public class SettingsWindow : MonoBehaviour
         SyncDroneStyle();
         // Loading a save can change this underneath us, so re-read rather than trusting the widget.
         if (cityGrowthT != null) cityGrowthT.isOn = GameConfig.OrganicCityGrowth;
+        if (autoRoadsT != null) autoRoadsT.isOn = AutoRoads.DefaultOn;   // 2026-12-14 auto-roads
         if (pixelT != null) pixelT.isOn = ShipPixelation.On;
         if (shieldT != null) shieldT.isOn = ShieldBubble.Enabled;
         if (damageT != null) damageT.isOn = ShipLights.DamageEffects;
