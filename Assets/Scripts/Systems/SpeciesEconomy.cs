@@ -89,6 +89,12 @@ public static class SpeciesEconomy
         profiles.Clear();
         // ---- One line per race that has its own economy ----
         Add(SylvanWays.Profile(bal));
+        // 2026-12-14: the other four races' smaller profiles (Systems/RaceWays.cs) — output leanings, a few
+        // names and blurbs; costs, art and stations as before.
+        Add(RaceWays.Terran(bal));
+        Add(RaceWays.Aquarius(bal));
+        Add(RaceWays.Pyrothian(bal));
+        Add(RaceWays.Cryithn(bal));
     }
 
     static void Add(SpeciesEconomyProfile p) { if (p != null && p.species >= 0) profiles[p.species] = p; }
@@ -114,6 +120,33 @@ public static class SpeciesEconomy
     }
 
     public static SpeciesEconomyProfile OfWorld(CelestialBody b) => For(SpeciesOfWorld(b));
+
+    /// The race's economic leanings in one line for the codex (SpeciesWindow), e.g. "Mines +20% · Hydro
+    /// Plants -25%"; "" when it has none. Uses the SHARED names (BaseName), since the codex compares races.
+    /// Allocates: UI-build time only (2026-12-14).
+    public static string TraitLine(int species)
+    {
+        var p = For(species);
+        var sb = new System.Text.StringBuilder();
+        foreach (var kv in p.categoryOutput)
+            Trait(sb, kv.Key + " buildings", kv.Value);
+        foreach (var kv in p.typeOutput)
+        {
+            var info = SurfaceBuildingDatabase.Get(kv.Key);
+            Trait(sb, info != null ? info.BaseName : kv.Key.ToString(), kv.Value);
+        }
+        if (p.PaysInFood) { if (sb.Length > 0) sb.Append(" · "); sb.Append("builds with Food in place of most metal"); }
+        foreach (var kv in p.unavailable) { if (sb.Length > 0) sb.Append(" · "); sb.Append("no ").Append(SurfaceBuildingDatabase.Get(kv.Key)?.BaseName ?? kv.Key.ToString()); }
+        return sb.ToString();
+    }
+
+    static void Trait(System.Text.StringBuilder sb, string what, float mult)
+    {
+        int pct = Mathf.RoundToInt((mult - 1f) * 100f);
+        if (pct == 0) return;
+        if (sb.Length > 0) sb.Append(" · ");
+        sb.Append(what).Append(pct > 0 ? " +" : " ").Append(pct).Append('%');
+    }
 
     /// The species of a faction: the player's, or a rival's FactionAI profile (the player's if unknown).
     public static int SpeciesOfFaction(Faction f)

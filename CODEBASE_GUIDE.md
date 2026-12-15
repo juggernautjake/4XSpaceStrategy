@@ -118,6 +118,26 @@ Enum `OreType` (None + 14 ores from Ferralite → Xenocryst).
   (the Ocean class is "ocean world" from 85%, its physics line) and explained by `WorldExplanation.AquaticNote`.
   Placement says so: card note, cursor/confirm "Underwater · Aquarii can build on water", and a sea-blue wash
   on art standing on water (`PlanetViewWindow.AddBuildingArt`).
+- **Race identity (2026-12-14, "techs and mechanics fit each race; differentiate the visuals")** — audit result:
+  every civ tech (TechContentSpecies), species-unique building and species ship block was traced to a reader and
+  works; the attributes are all read (iq → EmpireTech level 11, fertility → birth rate, longevity → Population,
+  durability / adaptability → Carrying). Gaps fixed: (1) only the Sylvans had a SpeciesEconomy profile, so the
+  other four produced identically — **`Systems/RaceWays.cs`** adds small profiles (output multipliers, a few
+  names and description blurbs; numbers in DesignBalance "The other four races' ways"): Terrans Science ×1.10 and
+  water works ×1.25; Aquarii farms (Kelp Beds) ×1.20, Hydro ×1.25, mines ×0.85; Pyrothians mines ×1.20,
+  Geothermal ×1.25, Combustion ×1.15, Hydro ×0.75; Cryithn mines ×1.15, Science ×1.05, Solar ×0.75, Geothermal
+  ×0.85. Rivals get their race's numbers (OfWorld). (2) The Sylvans had 7 civ techs: **SY_CHLORO Chloroplast
+  Lattices** (Leaf Arrays +20%). (3) Aquarii codex said "short-lived" at longevity 5 — text fixed. (4)
+  `SurfaceBuildingInfo.description` cached its blurb across species switches — now keyed on the blurb too.
+  `SpeciesEconomy.TraitLine(species)` lists a race's leanings; the codex (SpeciesWindow) shows it plus a "Look:"
+  line, a race-coloured edge and band on every card.
+- **`Data/RacePalette.cs`** (2026-12-14) — THE per-race colour table: `RacePalette.For(species)` →
+  `RaceColours { hull, accent, emissive, station, panel, ui, uiDim }` (no allocation; -1 = neutral). Read by
+  CivShipStyle's defaults (generated hulls), OrbitalStructureVisuals (station hull + panels per race, rivals by
+  `SpeciesOfFaction`), GameHUD (a 2 px race stripe under the bar, the status strip's outline and the race name in
+  its colour, re-tinted on OnSpeciesChanged) and SpeciesWindow. `ui` IS `Species.color`. Cryithn UI colour moved
+  from icy blue (too close to Terran blue) to ice-lilac, their ship hull icier; the Sylvan livery is bark instead
+  of violet. Ship designer / model code should read this for any per-race tint rather than new literals.
 - **`SpeciesManager`** — `Current`, `CurrentIndex`, event `OnSpeciesChanged`.
   - **`Select(index)`** — switch species, recompute the world, fire the event.
   - **`RecomputeWorld()`** — re-score every body's habitability for the current species + refresh the zone.

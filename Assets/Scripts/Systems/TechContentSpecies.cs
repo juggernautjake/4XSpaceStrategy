@@ -4,7 +4,7 @@ using UnityEngine;
 // ============================================================================================
 // CIV (SPECIES) TECHS (2026-12-10, docs/tech-tree-v2.md §2.4, phase A4)
 //
-// Seven or eight techs per species, 39 in all, added to TechDatabase from TechContent.AddTo (one call). Each
+// Eight techs per species, 40 in all (the Sylvans' eighth, SY_CHLORO, added 2026-12-14), added to TechDatabase from TechContent.AddTo (one call). Each
 // sets Tech.species EXPLICITLY (SpeciesDatabase order: 0 Terrans, 1 Aquarii, 2 Pyrothians, 3 Cryithn,
 // 4 Sylvans) — the id prefix (TR_ / AQ_ / PY_ / CR_ / SY_) is only a naming convention; the gates and the icon
 // badge (TechIcons.SpeciesGlyph) read the field. The gates:
@@ -249,6 +249,16 @@ public static class TechContentSpecies
             "+10% habitability ceiling on Ice worlds; terraforming 15% faster.")
             .Civ(species: 4).InPool(ResearchPool.Society).Fx(terraSpeed: 0.15f)
             .Affinity((CelestialBodyType.IcePlanet, 0.10f)));
+        // 2026-12-14 (race identity audit): the Sylvans were the one race with seven civ techs, and nothing in their
+        // line touched the Leaf Array — the photosynthetic people's strongest power plant (SylvanWays x1.4) and
+        // the clearest expression of "dependent on adequate sunlight". An ordinary building boost through the
+        // existing hook (Tech.buildingBoost -> TechEffects.BuildingTechMult -> PlacedBuilding.OutputMult, which
+        // SurfaceOutput.Energy reads), so nothing new is wired. New id: no save holds it until it is researched.
+        all.Add(N("SY_CHLORO", "Chloroplast Lattices", TechBranch.Power, 2, 170, new[] { "SY_CANOPY" },
+            "Leaves bred thinner and darker, every cell packed with light-catchers: a Leaf Array that drinks the dimmest star.",
+            "Leaf Arrays (Solar Arrays) +20% output.")
+            .Civ(species: 4).InPool(ResearchPool.Physics).Boost(SurfaceBuildingType.SolarArray, 1.20f)
+            .WithIcon("Sun", "Tree"));
         all.Add(N("SY_GAIA", "Gaian Accord", TechBranch.Expansion, 3, 400, new[] { "X14", "SY_SPORES" },
             "Every living thing on a world brought into one slow agreement: the planet itself starts helping.",
             "+10 terraform ceiling on every world, terraforming 20% faster, +5% population growth.")

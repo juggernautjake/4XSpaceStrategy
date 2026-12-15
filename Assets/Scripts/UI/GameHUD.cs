@@ -12,6 +12,12 @@ public class GameHUD : MonoBehaviour
     Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn;
     Slider timeSlider;
     bool suppress;
+    // 2026-12-14 (race identity): a 2 px stripe along the bottom of the bar and the status strip's outline in
+    // the player's race colour (RacePalette.ui), and the race's name written in it. Re-tinted on
+    // SpeciesManager.OnSpeciesChanged (ApplyRaceAccent); nothing per frame.
+    Image raceStripe;
+    Outline stripOutline;
+    string raceHex = "FFFFFF";
 
     public void Build(Transform canvas)
     {
@@ -19,6 +25,13 @@ public class GameHUD : MonoBehaviour
         var brt = bar.rectTransform;
         brt.anchorMin = new Vector2(0, 1); brt.anchorMax = new Vector2(1, 1);
         brt.pivot = new Vector2(0.5f, 1); brt.sizeDelta = new Vector2(0, 40); brt.anchoredPosition = Vector2.zero;
+
+        raceStripe = UIFactory.Panel(bar.transform, "RaceStripe", UITheme.AccentDim);
+        raceStripe.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;   // not one of the bar's buttons
+        raceStripe.raycastTarget = false;
+        var rsrt = raceStripe.rectTransform;
+        rsrt.anchorMin = new Vector2(0f, 0f); rsrt.anchorMax = new Vector2(1f, 0f);
+        rsrt.pivot = new Vector2(0.5f, 0f); rsrt.sizeDelta = new Vector2(0f, 2f); rsrt.anchoredPosition = Vector2.zero;
 
         var h = bar.gameObject.AddComponent<HorizontalLayoutGroup>();
         h.padding = new RectOffset(8, 8, 5, 5); h.spacing = 5;
@@ -97,6 +110,7 @@ public class GameHUD : MonoBehaviour
         var sol = strip.gameObject.AddComponent<Outline>();
         sol.effectColor = new Color(UITheme.AccentDim.r, UITheme.AccentDim.g, UITheme.AccentDim.b, 0.6f);
         sol.effectDistance = new Vector2(1f, -1f);
+        stripOutline = sol;
         var sh = strip.gameObject.AddComponent<HorizontalLayoutGroup>();
         sh.padding = new RectOffset(16, 16, 2, 2);
         sh.childControlWidth = true; sh.childControlHeight = true;
@@ -117,12 +131,14 @@ public class GameHUD : MonoBehaviour
 
         PlanetUI.OnBodySelected += HandleSelected;
         PlanetUI.OnClosed += UpdateContext;
+        SpeciesManager.OnSpeciesChanged += ApplyRaceAccent;
         SpeciesManager.OnSpeciesChanged += UpdateStatus;
         ResearchManager.OnChanged += UpdateStatus;
         PlayerEconomy.OnChanged += UpdateStatus;
         TimeControl.OnChanged += UpdateSpeed;
         GameMode.OnChanged += UpdateContext;
 
+        ApplyRaceAccent();
         UpdateContext();
         UpdateStatus();
         UpdateSpeed();
@@ -226,6 +242,14 @@ public class GameHUD : MonoBehaviour
         UpdateStatus();
     }
 
+    void ApplyRaceAccent()
+    {
+        var pal = RacePalette.Player;
+        raceHex = ColorUtility.ToHtmlStringRGB(pal.ui);
+        if (raceStripe != null) raceStripe.color = new Color(pal.ui.r, pal.ui.g, pal.ui.b, 0.85f);
+        if (stripOutline != null) stripOutline.effectColor = new Color(pal.uiDim.r, pal.uiDim.g, pal.uiDim.b, 0.8f);
+    }
+
     void UpdateStatus()
     {
         if (statusText == null) return;
@@ -237,7 +261,7 @@ public class GameHUD : MonoBehaviour
         // (2026-12-09) The pools carry their ResourceIcons symbol now (PoolTag), and the resources theirs.
         float rpIncome = ResearchManager.IncomePerSecond();
         string rpRate = rpIncome > 0.005f ? $" <color=#{ResourceIcons.HexOf(ResourceKind.Research)}>(+{rpIncome:0.0}/day)</color>" : "";
-        statusText.text = $"{EmpireResources()}   ·   <b>{SpeciesManager.Current.name}</b>   ·   " +
+        statusText.text = $"{EmpireResources()}   ·   <b><color=#{raceHex}>{SpeciesManager.Current.name}</color></b>   ·   " +
             $"{PoolTag(ResearchPool.Physics)} <b>{ResearchManager.PoolPoints(ResearchPool.Physics)}</b> " +
             $"{PoolTag(ResearchPool.Society)} <b>{ResearchManager.PoolPoints(ResearchPool.Society)}</b> " +
             $"{PoolTag(ResearchPool.Engineering)} <b>{ResearchManager.PoolPoints(ResearchPool.Engineering)}</b>{rpRate}";
@@ -371,6 +395,7 @@ public class GameHUD : MonoBehaviour
     {
         PlanetUI.OnBodySelected -= HandleSelected;
         PlanetUI.OnClosed -= UpdateContext;
+        SpeciesManager.OnSpeciesChanged -= ApplyRaceAccent;
         SpeciesManager.OnSpeciesChanged -= UpdateStatus;
         ResearchManager.OnChanged -= UpdateStatus;
         PlayerEconomy.OnChanged -= UpdateStatus;

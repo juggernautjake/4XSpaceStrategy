@@ -176,7 +176,9 @@ public static class SpeciesDatabase
             biology = "Amphibious, gilled semi-aquatics with permeable skin; require constant moisture.",
             habitat = "Ocean worlds, coastal shallows, reefs and thawing ice worlds — anywhere with water.",
             strengths = "Explosive population growth and rapid colonization of any wet world.",
-            weaknesses = "Desiccate quickly on arid or scorching worlds; physically frail and short-lived.",
+            // 2026-12-14: "and short-lived" dropped — their longevity is 5, the same as the Terrans' "unremarkable
+            // lifespans", so the codex promised a weakness the numbers never had.
+            weaknesses = "Desiccate quickly on arid or scorching worlds; physically frail.",
             color = new Color(0.3f, 0.85f, 0.8f),
             iq = 6, longevity = 5, fertility = 9, durability = 4, adaptability = 5,
             idealTemp = 0.42f, tolerance = 1.15f,
@@ -222,7 +224,10 @@ public static class SpeciesDatabase
             habitat = "Frozen worlds, glaciers, and cold barren outer planets — often living underground.",
             strengths = "Extraordinarily long-lived and wise; centuries of accumulated knowledge.",
             weaknesses = "Barely reproduce and abhor heat; warm worlds are lethal to them.",
-            color = new Color(0.6f, 0.85f, 1f),
+            // 2026-12-14: ice-lilac, was icy blue (0.6, 0.85, 1) — nearly the Terrans' (0.4, 0.7, 1) side by side in
+            // the codex and on the thumbnail rings, and at odds with their own frosted-violet ships, buildings and
+            // shots (RacePalette, RaceVfx, BuildingArtSpecies). Presentation only; never saved.
+            color = new Color(0.76f, 0.74f, 1f),
             iq = 8, longevity = 10, fertility = 3, durability = 6, adaptability = 6,
             idealTemp = 0.16f, tolerance = 1.35f,
             // Subsurface burrowers, so surface pressure matters less; ammonia needs some air to stay

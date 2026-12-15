@@ -135,6 +135,10 @@ public class SurfaceBuildingInfo
     // the description. The authored words are BaseName / BaseDescription. No allocation per read: the
     // Sylvan names are literals and the flavoured description is cached.
     string baseName, baseDescription, sylvanDescription, sylvanDescriptionOf;
+    // 2026-12-14: the blurb the cached description was built with. With only the Sylvans having blurbs the
+    // cache never saw two different ones; now four more races do, so a species switch (SpeciesManager.Select,
+    // a load) must rebuild it rather than keep the last race's line in front.
+    string sylvanBlurbOf;
     public string name
     {
         get
@@ -150,10 +154,12 @@ public class SurfaceBuildingInfo
         {
             var blurb = SpeciesEconomy.BlurbOf(type);
             if (blurb == null) return baseDescription;
-            if (sylvanDescription == null || !ReferenceEquals(sylvanDescriptionOf, baseDescription))
+            if (sylvanDescription == null || !ReferenceEquals(sylvanDescriptionOf, baseDescription)
+                || !string.Equals(sylvanBlurbOf, blurb))
             {
                 sylvanDescription = blurb + baseDescription;
                 sylvanDescriptionOf = baseDescription;
+                sylvanBlurbOf = blurb;
             }
             return sylvanDescription;
         }

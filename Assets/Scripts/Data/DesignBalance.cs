@@ -239,6 +239,26 @@ public class DesignBalanceData
     public float sylvanSeedlingGrowth = 0.3f;    // a Great Seedling (a Sylvan Town) on top
     public float sylvanSeedlingFood = 1.5f;
 
+    // ---- The other four races' ways (2026-12-14, Systems/RaceWays.cs) ----
+    // Until today only the Sylvans had a SpeciesEconomy profile, so the other four built and produced exactly
+    // alike. Each now leans its economy toward its vibe: a multiplier on what that building type MAKES (metal,
+    // water, research, power, a farm's food — SpeciesEconomy.OutputMult; growth and storage are not touched).
+    // A rival of the race gets the same (SpeciesEconomy.OfWorld reads the owner's species). An older sandbox
+    // file has none of these names, so FromJsonOverwrite leaves these defaults; 1 = no change.
+    public float terranResearchMult = 1.10f;     // Terrans: every Science-category building (tool-makers, iq 9)
+    public float terranWaterMult = 1.25f;        // Terrans: Desalination Plants and Hydro Pumps (they are the race that drinks)
+    public float aquariiFarmMult = 1.20f;        // Aquarii: farms are kelp beds
+    public float aquariiHydroMult = 1.25f;       // Aquarii: Hydro Plants (and Tidal Generators keep their own number)
+    public float aquariiMineMult = 0.85f;        // Aquarii: a dry-land trade for a people who desiccate
+    public float pyroMineMult = 1.20f;           // Pyrothians: Mines and Deep-Core Mines (they walk into the vents)
+    public float pyroGeothermalMult = 1.25f;     // Pyrothians: Geothermal Plants
+    public float pyroCombustionMult = 1.15f;     // Pyrothians: Combustion Plants (fire is home)
+    public float pyroHydroMult = 0.75f;          // Pyrothians: Hydro Plants (cold running water is not their craft)
+    public float cryithnMineMult = 1.15f;        // Cryithn: Mines and Deep-Core Mines (burrowers)
+    public float cryithnResearchMult = 1.05f;    // Cryithn: every Science-category building (centuries of memory)
+    public float cryithnSolarMult = 0.75f;       // Cryithn: Solar Arrays (a people of the dark outer system)
+    public float cryithnGeothermalMult = 0.85f;  // Cryithn: Geothermal Plants (they abhor heat)
+
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys

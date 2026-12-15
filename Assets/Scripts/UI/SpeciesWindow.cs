@@ -63,12 +63,20 @@ public class SpeciesWindow : MonoBehaviour
     {
         bool current = index == SpeciesManager.CurrentIndex;
 
+        // 2026-12-14 (race identity): every card is edged in its race's colour (RacePalette) — dim for the
+        // others, full and thicker for the current one — and a 4 px band of it runs down the left side, so the
+        // five read as five peoples at a glance rather than five identical panels.
+        var pal = RacePalette.For(index);
         var card = UIFactory.Panel(list, "Card", current ? new Color(0.12f, 0.20f, 0.28f, 0.95f) : UITheme.RowBg);
-        if (current)
-        {
-            var ol = card.gameObject.AddComponent<Outline>();
-            ol.effectColor = UITheme.Good; ol.effectDistance = new Vector2(1.5f, -1.5f);
-        }
+        var ol = card.gameObject.AddComponent<Outline>();
+        ol.effectColor = current ? pal.ui : pal.uiDim;
+        ol.effectDistance = current ? new Vector2(1.5f, -1.5f) : new Vector2(1f, -1f);
+        var band = UIFactory.Panel(card.transform, "RaceBand", pal.ui);
+        band.gameObject.AddComponent<LayoutElement>().ignoreLayout = true;
+        band.raycastTarget = false;
+        var brt = band.rectTransform;
+        brt.anchorMin = new Vector2(0f, 0f); brt.anchorMax = new Vector2(0f, 1f);
+        brt.pivot = new Vector2(0f, 0.5f); brt.sizeDelta = new Vector2(4f, 0f); brt.anchoredPosition = Vector2.zero;
         var vlg = card.gameObject.AddComponent<VerticalLayoutGroup>();
         vlg.padding = new RectOffset(10, 10, 8, 8); vlg.spacing = 3;
         vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true;
@@ -76,7 +84,7 @@ public class SpeciesWindow : MonoBehaviour
         fit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
         var title = UIFactory.Text(card.transform, $"<b>{s.name}</b>  <size=11><color=#9FB4C8>Known for {s.signature}</color></size>",
-            18, new Color(s.color.r, s.color.g, s.color.b), TextAlignmentOptions.Left);
+            18, pal.ui, TextAlignmentOptions.Left);
         UIFactory.AddLayout(title.gameObject, 24);
 
         AddText(card, s.description, UITheme.Text, 34);
@@ -95,10 +103,31 @@ public class SpeciesWindow : MonoBehaviour
         string climate = s.idealTemp > 0.66f ? "hot worlds" : s.idealTemp < 0.34f ? "cold worlds" : "temperate worlds";
         AddText(card, $"<color=#FFD24D>Prefers {climate}; tolerance x{s.tolerance:0.0}</color>", UITheme.SubText, 20);
 
+        // 2026-12-14: what the race's economy does differently (SpeciesEconomy profile: SylvanWays / RaceWays),
+        // and the look its ships and stations wear, so the codex states the identity the game plays out.
+        string econ = SpeciesEconomy.TraitLine(index);
+        if (!string.IsNullOrEmpty(econ))
+            AddText(card, $"<color=#{RacePalette.UiHex(index)}>Economy:</color> {econ}", UITheme.SubText, 20);
+        AddText(card, $"<color=#{RacePalette.UiHex(index)}>Look:</color> {LookLine(index)}", UITheme.SubText, 20);
+
         if (!current)
             UIFactory.Button(card.transform, $"View worlds as {s.name}", () => SpeciesManager.Select(index), 28);
         else
             AddText(card, "<b><color=#4DFF6E>&gt; Current perspective</color></b>", UITheme.Good, 20);
+    }
+
+    // One line on each race's ships and stations (RacePalette / CivShipStyle / RaceVfx). SpeciesDatabase order.
+    static string LookLine(int index)
+    {
+        switch (index)
+        {
+            case 0: return "clean grey steel hulls with cobalt livery and aviation lamps; blue-white drives and bolts.";
+            case 1: return "smooth pearl-teal hulls with coral livery and a slow bioluminescent glow; teal pulses and water-skin shields.";
+            case 2: return "heavy basalt hulls with ember-red livery and molten seams that throb; orange plasma and fire-coloured shields.";
+            case 3: return "faceted ice-white crystal hulls with aurora-violet livery and a shimmer; prismatic beams that shatter.";
+            case 4: return "grown moss-green hulls with bark livery, ribs and leaf fins; green spore-trail shots and sap.";
+            default: return "";
+        }
     }
 
     void AddText(Image card, string text, Color color, float h)
