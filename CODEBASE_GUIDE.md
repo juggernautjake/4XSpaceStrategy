@@ -2363,7 +2363,7 @@ MACHINE; this says how good it is with a kind of GROUND, ORE and WORLD — no Ra
 
 | Race | Values more | Values less | Plays like | Settles / builds first | Researches toward | Trades / fights for |
 |---|---|---|---|---|---|---|
-| Terrans | wet ground +10% (river & shore cities, the race that drinks), rare elements +25% (ores study −25%, HQ Minerals worlds) | — | the generalist; water-anchored cities, a science lead fed by rare elements | temperate worlds with seas and rivers; Desalination / Hydro Pump early (RaceWays water ×1.25) | Water Reclamation (deepens wet ground), Scientific Method | High Quality Minerals worlds, water |
+| Terrans | wet ground +10% (river & shore cities, the race that drinks), living soil +5%, rare elements +25% (ores study −25%, HQ Minerals worlds) | — (no ground penalty anywhere) | the generalist; water-anchored cities, a science lead fed by rare elements | temperate worlds with seas and rivers; Desalination / Hydro Pump early (RaceWays water ×1.25) | Water Reclamation (deepens wet ground), Scientific Method | High Quality Minerals worlds, water |
 | Aquarii | wet ground +15%, icy ground +5% (ice is water waiting) | arid −15%, volcanic −10% | builds ON the sea (aquatic), breeds fast, food and hydro economy | ocean worlds, then ice moons with seas beneath; Kelp Beds and Hydro first | Pelagic Colonisation (deepens wet / icy, + Ice / Ocean habitability), Kelp Cultivation, Tidal Harmonics | oceans; metal (mines ×0.85) from others |
 | Pyrothians | volcanic ground +20%, metal crust +20% (fire and metal ores study −20%) | icy −15%, wet −10% | the industrial furnace; metal and heat power, poor on water worlds | volcanic worlds with live plates; Vent Bores, Heart Vents and the Magma Forge on lava fields | Vent Mining (deepens volcanic / metal), Deep Forge Rites, Magma Reactors | volcanic and metal-crust worlds; water and food |
 | Cryithn | icy ground +20%, crystal fields +20%, bare rock +10% (ice ores and crystals study −20%) | volcanic −15% | patient miners and scholars of the cold dark; solar-poor | cold, rocky and icy worlds and moons; mines and Halls of Memory in the ice and rock | Burrow Cities (deepens icy / crystal / rock, + Barren / Moon / Asteroid habitability), Crystal Lenses | crystal-field and ice worlds; power from others (Solar ×0.75) |
@@ -2384,7 +2384,7 @@ frames: "Prized for Pyrothians  + volcanic ground · + Geothermal ground"); ever
 Codex, Inspector ores, Planet View survey ores: race cost + `OreTag`); species codex "Resources:" line and the New
 Game species tooltip (`AffinityLine`, `Seeks`).
 
-**Tuning:** DesignBalance `terranWaterGround`, `terranRareElements`, `aquarii{Water,Ice,Dry,Heat}Ground`,
+**Tuning:** DesignBalance `terranWaterGround`, `terranSoilGround`, `terranRareElements`, `aquarii{Water,Ice,Dry,Heat}Ground`,
 `pyro{Heat,Metal,Ice,Water}Ground`, `cryithn{Ice,Crystal,Rock,Heat}Ground`, `sylvan{Soil,Rock,Dry,Heat}Ground`,
 `raceResourceTechGrowth`, `raceGroundCap`, `raceOreStudyWeight`, `raceAppraisalAIWeight`. New fields: an older
 sandbox file simply lacks the keys and keeps these defaults (no balanceVersion bump). Nothing is saved; old saves

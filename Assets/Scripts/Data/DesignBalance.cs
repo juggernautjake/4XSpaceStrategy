@@ -271,6 +271,7 @@ public class DesignBalanceData
     // wasteland), bare rock (mountains, hills, highlands, crater, barren, regolith, canyon), metal crust, crystal
     // fields; rare elements is ores and High Quality Minerals worlds only.
     public float terranWaterGround = 1.10f;      // Terrans: river and sea-shore cities (the race that drinks)
+    public float terranSoilGround = 1.05f;       // Terrans: farmland and open country, a little (the generalists: no ground penalty anywhere)
     public float terranRareElements = 1.25f;     // Terrans: rare elements for research (tool-makers) — ores / worlds only
     public float aquariiWaterGround = 1.15f;     // Aquarii: at home in and beside the water
     public float aquariiIceGround = 1.05f;       // Aquarii: ice is water waiting (Pelagic Colonisation)

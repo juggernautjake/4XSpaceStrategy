@@ -82,6 +82,7 @@ public static class RaceResources
         if (bal == null) return;
 
         Set(TechContentSpecies.Terrans, RaceResource.Water, bal.terranWaterGround);
+        Set(TechContentSpecies.Terrans, RaceResource.Soil, bal.terranSoilGround);
         Set(TechContentSpecies.Terrans, RaceResource.Rare, bal.terranRareElements);
 
         Set(TechContentSpecies.Aquarii, RaceResource.Water, bal.aquariiWaterGround);
