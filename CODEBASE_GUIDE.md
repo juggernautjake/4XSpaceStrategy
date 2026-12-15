@@ -1378,6 +1378,22 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   numbers; optional `Resources/ship-styles.json` overrides). The v3 hull reads `step`, `finish` and `greebleDensity`
   from it. The older field-shape fields (profile, steps, blur, jag, wobble, bias, bulk, falloff,
   keelRatio, rim, heightScale, flat) are kept for JSON compatibility but are no longer used. `ProceduralShips` is now only a shim.
+- **Designer 3D lattice build view** (2026-12-14, P2; `UI/ShipDesignerWindow.Lattice.cs`, partial; plan
+  dev-requests/planning/2026-12-14-designer-3d-plan.md §4). The default middle view: cubes per cell (unlit, one cached
+  material per face colour, inner faces skipped; red = must-face-space system that doesn't, amber = cut off, hovered
+  system lit, off-slice dimmed, cells between slice and camera a transparent ghost) rendered by a disabled camera on its
+  own stage (`L3StageOrigin`) into a RenderTexture (View 3D technique). Slice bar (bottom-left of the grid area): Plan/3D
+  swap, axis Z (layers, default) / X (frame, fixed x) / Y (profile, fixed y), -/+ step (PageUp/PageDown), View (reset
+  camera). Pointer → `L3PointerCell` (ViewportPointToRay onto the slice mid-plane) → the window's lattice edit core.
+  Middle-drag / WASD orbit (yaw + clamped pitch, no roll), wheel zoom, Shift+wheel turns an arc, R / Shift+R turn a
+  directional piece (`ShipDesign.RotatePiece`), Shift+PageUp/Down nudges the design a layer. Mesh rebuilt only when
+  `l3Dirty` (set by `RefreshGrid`); cursor cubes placed per frame. `CloseLattice` on destroy. **Window edit core is 3D**
+  (`ShipDesignerWindow.cs`): `hover` / `strokeFrom` / `strokeLast` are `Vector3Int` lattice cells; `PressCell`,
+  `PointerOver`, `StrokeTo(Vector3Int)` (walks x, y, then z), `ApplyStroke`, `MirrorPaint`, `TurnFacingAt`,
+  `CursorColour`, `PaintVerdict(Vector3Int)`; the Plan board (`CellDown/Enter/Scroll`) feeds them (x, y, `layerZ`) and
+  draws only the active layer (`RefreshGrid` filters `p.z == layerZ`, `OutsideMap(layerZ)`, `blockArt.Refresh(working,
+  layerZ)`, wedges for primaries on the layer). `ShiftDesign(dx,dy,dz)`; Recenter also centres the layers on 0; `Load` /
+  `NewDesignFor` → `LatticeOnLoad` (layer 0). Mirror is still the Y (port/starboard) line, per layer (P3 generalizes).
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
