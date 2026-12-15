@@ -29,7 +29,7 @@ using UnityEngine.EventSystems;
 //   Constructing  work     building an orbital structure, or a designed ship lending Construction-Bay labour
 //   Travelling    move     any other trip (sublight, in-system, returning)
 //   Studying      work     Scan for Hyperlanes running, or a science hull within study radius of debris
-//   Repairing     work     docked, damaged and mending (ShipRepair.RatePerDay > 0)
+//   Repairing     work     damaged and mending (ShipRepair.IsRepairing; 2026-12-14 not only docked)
 //   Mining / Hauling  work a docked miner / a docked transport running its supply route
 //   Awaiting orders info   YOUR ship, at rest in open space with nothing queued (or its queue paused)
 //   In orbit      info     docked at a world or parked in its gravity well (ShipRoster.PlaceOf)
@@ -287,7 +287,7 @@ public static class ShipStatusIcons
         else if (OrbitalStructures.IsWorking(u) || LendsLabour(u)) st.state = ShipState.Constructing;
         else if (travelling) st.state = ShipState.Travelling;
         else if (Hyperlanes.IsScanning(u, out _, out _) || StudyingDebris(u)) st.state = ShipState.Studying;
-        else if (u.location != null && hull < 0.999f && ShipRepair.RatePerDay(u) > 0f) st.state = ShipState.Repairing;
+        else if (hull < 0.999f && ShipRepair.IsRepairing(u)) st.state = ShipState.Repairing;   // 2026-12-14: the cached rule (docked, station, friendly space, W6 field)
         else if (u.location != null && info != null && info.isWorker && info.mineBonus > 0f) st.state = ShipState.Mining;
         else if (u.location != null && info != null && info.isWorker && info.supplyBonus > 0f && ShipBays.CargoFactor(u) > 0f) st.state = ShipState.Hauling;
         else if (mine && !station && u.status == UnitStatus.Idle && ShipRoster.PlaceOf(u) == null
@@ -466,7 +466,7 @@ public static class ShipStatusIcons
         switch (s.state)
         {
             case ShipState.Stranded: detail = s.reason ?? ""; break;
-            case ShipState.Repairing: detail = $"{ShipRepair.RatePerDay(u) * 100f:0.#}% of its hull a day — {u.HealthFraction * 100f:0}% now"; break;
+            case ShipState.Repairing: detail = $"{ShipRepair.StatusLine(u)} ({u.HealthFraction * 100f:0}% now)"; break;
             case ShipState.OutOfAmmo:
             case ShipState.Rearming: detail = Magazines.SupplyReport(u); break;
             case ShipState.Studying: detail = Hyperlanes.IsScanning(u, out _, out float left) ? $"Scanning for hyperlanes ({GameCalendar.Duration(left)} left)" : "Studying debris"; break;

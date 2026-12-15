@@ -1095,6 +1095,17 @@ Drawing and sound only: nothing here feeds the simulation. **Race flavour lives 
   - Below 25%: **fires** (up to `MaxFires`), heavy smoke, the fire loop, and a drifting roll
     (`ShipLights.DamageRoll`, applied to the hull's parts about the bow).
   - Repairs walk all of it back: scorch steps down, parts reattach, fires go out.
+  - 2026-12-14: 75–50% also throws an occasional spark; under 25% the drive misfires (`ShipLights.EngineSputter`).
+  - **Repair look (2026-12-14)**: while `ShipRepair.IsRepairing` (polled 4×/s) — blue-white welding glints and
+    sparks at the damage points (breaches first), a teal scan bar sweeping bow↔stern (`ShipLights.BowLocal/RightLocal`),
+    and 3 (drydock) / 2 (station) blinking repair drones circling the hull. Sprites made on the first repair only.
+- **Staged deaths + impacts by weapon (2026-12-14, `ExplosionRenderer`)**: `Death(at, size, station, vel, brokeApart)` —
+  a rupture flash at once; a fighter (HullScale ≤ 0.5) just pops; bigger hulls get 1–3 internal blasts (1–6 over
+  0.6–1.4 s when ShipWrecks broke the hull) through `pending`, then `DetonateShip` (flash, fireball, debris/sparks with
+  the hull's momentum, shockwave, a second slow ring for capitals, a lingering glow 0.6–2.4 s, drifting smoke).
+  `Impact(..., weapon)`: beam/pulse/plasma = molten scorch riding the hull + vapour wisp (plasma: molten drops);
+  rail/autocannon/PD = white pinpoint + dense spark fan (rail punches out the far side) + chips; missile/torpedo =
+  fireball, blast ring, smoke. CombatManager passes `w` and `UnitModelRenderer.VelocityOf(victim)` — two call sites.
 - **Death** (`CombatManager.Destroy`): a large hull in view (HullScale ≥ 1.3, not a station) breaks into 2–4
   pieces (`ShipWrecks.BreakApart`). The readable LOD0 mesh is cut along a slanted bow axis. The pieces drift
   with the ship's momentum, burn at the cut, set off secondary blasts and fade out over 10–14 s, and the turrets
@@ -2970,6 +2981,10 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
 - `FleetLogistics` — per fleet: the largest flagship commands (`SupportCapacity`), no flagship = `looseGroupCapacity`;
   extra flagship hulls escort if `CanSupport`, else fight at 75%; aura → `AttackFactor(unit)` (read by `Unit.EffectiveAttack`).
 - `ShipRepair` (CoreSystems.cs) — out-of-combat repair at owned worlds (15% yard / 4%), W6 field repair, Living Armor.
+  2026-12-14: + 8% at a world with a friendly station, + 1.5% anywhere in a system its owner claimed; nothing while
+  `InCombat` or within `RepairDelay` (4 days) of the last hit (`Unit.shieldHitAt`); the player's drydock rate costs
+  metal (10% of the hull's metal price per full hull; unpaid → world rate). Rates cached 2×/s (`IsRepairing`, `RateOf`,
+  `SourceOf`, `EtaDays`, `StatusLine`) for the visuals, the "Repairing" status icon, the ship panel and Inspector CONDITION.
   `CombatManager.DesignDefence` — a designed target's evasion and armour-type multipliers per round.
 - Unit / order / build-order body references are saved with `*Sys1` (system index + 1): body ids repeat per system.
 - `Bombardment` (in PlanetHealth.cs) — designed ships with planet weapons at an enemy world. `ShipBays` (CoreSystems.cs) —

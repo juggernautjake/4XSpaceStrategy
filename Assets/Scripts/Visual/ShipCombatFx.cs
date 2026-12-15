@@ -31,6 +31,13 @@ using UnityEngine;
 //   < 25%  FIRES (1–3, CombatFx.MaxFires) at the breaches, heavy smoke, the fire loop (CombatAudio), and a
 //          slow drifting roll (ShipLights.DamageRoll).
 //   Health coming back (repairs) walks all of it back: scorch steps down, parts reattach, fires go out.
+//   2026-12-14 additions: 75-50% occasional sparks off the scorched plating (smoke still from 60%); under 25%
+//   the drive MISFIRES (ShipLights.EngineSputter: plume cores cut out at random, worse toward death).
+// ---- REPAIR (2026-12-14, ShipRepair.IsRepairing, polled 4x/s) -------------------------------------
+//   While a ship mends: blue-white WELDING sparks at its damage points (the breaches first), a teal SCAN
+//   SWEEP — a bar of light gliding bow to stern and back — and, at a drydock or station, two or three
+//   little repair DRONES circling the hull with blinking lamps. Field repair (W6, friendly space) has the
+//   welding and the sweep only. Sprites are made on the ship's first repair, never for a whole ship.
 // ============================================================================================
 public class ShipCombatFx : MonoBehaviour
 {
@@ -74,6 +81,16 @@ public class ShipCombatFx : MonoBehaviour
     int detachedCount;
     static MaterialPropertyBlock block;
     int fires;
+
+    // ---- repair (2026-12-14) ----
+    Spr scanSpr;
+    Spr[] droneSpr;
+    bool repairing, repairSprites;
+    ShipRepair.Source repairSource;
+    float repairCheck, weldT, scanPhase;
+    static readonly Color WeldColour = new Color(0.75f, 0.95f, 1.8f);
+    static readonly Color ScanColour = new Color(0.25f, 1.5f, 1.05f);
+    static readonly Color DroneColour = new Color(0.6f, 1.3f, 1.8f);
 
     public bool Detached(int part) => part >= 0 && part < detached.Length && detached[part];
 
@@ -211,11 +228,114 @@ public class ShipCombatFx : MonoBehaviour
             else if (!partsRested) RestParts();
         }
         TickDetach(hf);
+        // The drive misfires as the hull fails (2026-12-14) — set here, not in TickDamage, so the plumes
+        // (drawn at any size over 2.5 px) stop sputtering as soon as repairs lift the hull past 25%.
+        rig.EngineSputter = ShipLights.DamageEffects && hf < 0.25f && !isStation ? Mathf.Lerp(0.25f, 1f, Mathf.InverseLerp(0.25f, 0.03f, hf)) : 0f;
+
+        // Repairing? (ShipRepair's cache; 4x a second is plenty for an effect that lasts days.)
+        repairCheck -= udt;
+        if (repairCheck <= 0f)
+        {
+            repairCheck = 0.25f;
+            repairing = ShipRepair.IsRepairing(unit);
+            repairSource = repairing ? ShipRepair.SourceOf(unit) : ShipRepair.Source.None;
+        }
 
         if (!detail) { HideSprites(); rig.DamageRoll = Mathf.MoveTowards(rig.DamageRoll, 0f, udt * 2f); return; }
         spritesShown = true;
         TickGlows(hf, camRot, lossy, wpp, udt);
         TickDamage(hf, dt, udt, camRot, lossy, wpp);
+        TickRepair(hf, udt, camRot, lossy, wpp);
+    }
+
+    // ---- repair: welding sparks, a scan sweep, drones (2026-12-14) -----------------------------------
+    void TickRepair(float hf, float udt, Quaternion camRot, float lossy, float wpp)
+    {
+        if (!repairing)
+        {
+            if (repairSprites) HideRepairSprites();
+            return;
+        }
+        if (!repairSprites) BuildRepairSprites();
+        float len = WorldLen;
+        var er = ExplosionRenderer.Instance;
+        float time = Time.unscaledTime;
+
+        // Welding: a blue-white glint and a couple of falling sparks at a damage point, breaches first.
+        weldT -= udt;
+        if (weldT <= 0f && er != null && points.Length > 0)
+        {
+            weldT = Random.Range(0.15f, 0.4f) / Mathf.Max(0.4f, CombatFx.BreachRate);
+            int idx = hf < 0.5f && Random.value < 0.7f ? breach[Random.Range(0, breach.Length)] : Random.Range(0, points.Length);
+            Vector3 p = transform.TransformPoint(points[idx]);
+            er.Glint(p, WeldColour, len * 0.045f, 0.12f);
+            Vector3 down = -transform.TransformDirection(up);
+            for (int i = 0; i < 2; i++)
+                er.Spark(p, (down + Random.insideUnitSphere * 0.8f).normalized * len * Random.Range(0.15f, 0.35f),
+                         new Color(0.8f, 0.9f, 1f), Random.Range(0.2f, 0.35f), len * 0.012f);
+        }
+
+        // The scan sweep: a bar across the hull gliding stern -> bow -> stern (2.4 s a pass, a beat's rest).
+        Vector3 bowL = rig.BowLocal, rightL = rig.RightLocal;
+        scanPhase += udt / 2.4f;
+        if (scanPhase > 2.25f) scanPhase -= 2.25f;
+        float leg = Mathf.PingPong(Mathf.Min(scanPhase, 2f), 1f);
+        float sweepOn = scanPhase < 2f ? Mathf.Sin(Mathf.Min(scanPhase, 2f) * Mathf.PI * 0.5f * 2f) : 0f;
+        if (scanSpr != null && bowL.sqrMagnitude > 1e-6f)
+        {
+            float halfL = hullLength * 0.5f;
+            Vector3 local = bounds.center + bowL * Mathf.Lerp(-halfL, halfL, leg);
+            float width = Mathf.Abs(Vector3.Dot(bounds.size, rightL));
+            if (width < 1e-4f) width = hullLength * 0.3f;
+            Show(scanSpr, true);
+            var t = scanSpr.tr;
+            t.localPosition = local;
+            t.rotation = FxKit.Streak(transform.TransformDirection(rightL));
+            float w = Mathf.Max(hullLength * 0.035f * lossy, 1.5f * wpp) / lossy;
+            float l = Mathf.Max(width * 1.25f * lossy, 4f * wpp) / lossy;
+            t.localScale = new Vector3(w, l, 1f);
+            Color c = ScanColour;
+            c.a = Mathf.Clamp01(0.15f + 0.45f * Mathf.Abs(sweepOn));
+            FxKit.SetColour(scanSpr.r, c);
+        }
+
+        // Drones: only at a drydock or a station, the yard's own work crews.
+        int drones = repairSource == ShipRepair.Source.Yard ? 3 : repairSource == ShipRepair.Source.Station ? 2 : 0;
+        for (int i = 0; i < droneSpr.Length; i++)
+        {
+            if (i >= drones) { Show(droneSpr[i], false); continue; }
+            float a = time * (0.55f + 0.12f * i) + i * 2.1f + seed * 0.01f;
+            Vector3 local = bounds.center
+                          + bowL * Mathf.Cos(a) * hullLength * 0.62f
+                          + rightL * Mathf.Sin(a) * Mathf.Max(hullLength * 0.25f, Mathf.Abs(Vector3.Dot(bounds.size, rightL)) * 0.75f)
+                          + up * hullLength * (0.12f + 0.05f * Mathf.Sin(a * 1.7f));
+            float blink = FleetClock.Strobe(0.8f, i * 0.33f, 0.25f);
+            Draw(droneSpr[i], local, DroneColour * (1f + blink), 0.55f + 0.45f * blink, 1f, camRot, lossy, wpp);
+        }
+    }
+
+    void BuildRepairSprites()
+    {
+        repairSprites = true;
+        if (scanSpr == null) scanSpr = MakeSprMat("RepairScan", FxKit.SharedAdditive(FxKit.StreakTex()), 1f, 1.5f);
+        if (droneSpr == null)
+        {
+            droneSpr = new Spr[3];
+            for (int i = 0; i < droneSpr.Length; i++) droneSpr[i] = MakeSpr("RepairDrone", FxKit.Dot(), hullLength * 0.035f, 2.5f);
+        }
+    }
+
+    Spr MakeSprMat(string name, Material mat, float scale, float minPx)
+    {
+        var r = FxKit.MakeQuad(transform, name, mat);
+        r.gameObject.SetActive(false);
+        return new Spr { tr = r.transform, r = r, baseScale = scale, minPx = minPx, on = false };
+    }
+
+    void HideRepairSprites()
+    {
+        Show(scanSpr, false);
+        if (droneSpr != null) for (int i = 0; i < droneSpr.Length; i++) Show(droneSpr[i], false);
     }
 
     // ---- parts --------------------------------------------------------------------------------------
@@ -557,7 +677,23 @@ public class ShipCombatFx : MonoBehaviour
             Draw(fireSpr[i], local, fc, flick, (0.7f + 0.5f * flick) * size, camRot, lossy, wpp);
         }
 
-        if (!on || er == null || dt <= 0f || hf > 0.6f) { ReportAudio(hf, udt, centre); return; }
+        if (!on || er == null || dt <= 0f || hf > 0.75f) { ReportAudio(hf, udt, centre); return; }
+
+        // 75-50% (2026-12-14): the scorched plating throws an occasional spark — damaged, not yet hurt.
+        if (hf >= 0.5f)
+        {
+            sparkT -= dt;
+            if (sparkT <= 0f)
+            {
+                sparkT = Random.Range(1.2f, 2.6f) / Mathf.Max(0.4f, CombatFx.BreachRate);
+                Vector3 sp = transform.TransformPoint(points[Random.Range(0, points.Length)]);
+                if (vfx.damageStyle == RaceDamage.Shatter) er.Glint(sp, vfx.damageColour, len * 0.035f, 0.25f);
+                else
+                    for (int i = 0; i < 2; i++)
+                        er.Spark(sp, Random.onUnitSphere * Random.Range(0.5f, 1.3f), new Color(1f, 0.75f, 0.35f), Random.Range(0.18f, 0.32f), len * 0.04f);
+            }
+            if (hf > 0.6f) { ReportAudio(hf, udt, centre); return; }
+        }
 
         float sev = Mathf.InverseLerp(0.6f, 0.0f, hf);
         // ---- smoke: wisps from 60%, a heavy pall under 25% ----
@@ -674,5 +810,6 @@ public class ShipCombatFx : MonoBehaviour
         for (int i = 0; i < shieldSpr.Length; i++) Show(shieldSpr[i], false);
         for (int i = 0; i < hangarSpr.Length; i++) Show(hangarSpr[i], false);
         for (int i = 0; i < fireSpr.Length; i++) Show(fireSpr[i], false);
+        if (repairSprites) HideRepairSprites();
     }
 }

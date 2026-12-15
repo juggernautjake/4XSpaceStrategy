@@ -323,27 +323,81 @@ public static class ShipBays
 // ============================================================================================
 // SHIP REPAIR (2026-12-09 review: nothing healed a ship — a refit was the only repair in the game)
 //
-// Out of combat, a damaged ship mends a share of its maximum hull per day:
-//   docked at one of its owner's worlds with a shipyard ....... 15%
-//   docked at any other world its owner holds .................. 4%
-//   anywhere, once Adaptive Damage Control (W6) is researched .. +2% (the OWNER's research, 2026-12-10:
-//                                                                  rivals' ships too; TechHooks.FieldRepair)
-//   anywhere, for a design carrying Living Armor ............... +1% per plate (max +5%)
-//   anywhere, for a design carrying Bio-Hydraulic / Grown Hull .. its selfRepair (ShipDesignStats, max +5%)
+// Out of combat, a damaged ship mends a share of its maximum hull per day. 2026-12-14 ("ships can look
+// damaged and can be repaired"): the rule was extended, not replaced — one BASE rate for where the ship is
+// (the best that applies), plus what it carries with it:
+//   BASE (best of)
+//     docked at one of its owner's worlds with a shipyard (drydock) ... 15%  (the player pays metal, below)
+//     at a world where its owner has a station (any role) ............. 8%   (2026-12-14)
+//     docked at any other world its owner holds ....................... 4%
+//     anywhere in a system its owner has claimed (StarSystemData.owner)  1.5% (2026-12-14)
+//   PLUS, anywhere
+//     Adaptive Damage Control (W6) researched ......................... +2% (the OWNER's research, 2026-12-10:
+//                                                                         rivals' ships too; TechHooks.FieldRepair)
+//     a design carrying Living Armor .................................. +1% per plate (max +5%)
+//     a design carrying Bio-Hydraulic / Grown Hull .................... its selfRepair (ShipDesignStats, max +5%)
 //   and the whole rate x the design's repairMult (Modular Plating 1.5)
-// Rival garrisons mend at their own worlds by the same docked rule.
+// NOT WHILE FIGHTING (2026-12-14): no repair while the ship is engaged (shooting or shot at:
+// CombatManager.InCombat) or for RepairDelay (4) days after it was last hit (Unit.shieldHitAt, which
+// Shields.Absorb stamps on EVERY hit, screen or no screen). Before this a ship mended between volleys.
+// COST (2026-12-14, the player only — rivals' economy is abstract): the drydock rate is paid for in metal,
+// YardCostShare (10%) of the hull's metal price per full hull mended there, drawn a whole unit at a time
+// through PlayerEconomy.Spend (CostKind.Ship). With no metal the yard works at the plain world rate (4%)
+// until there is some again. Ordinary world / station / field repair stays free.
+//
+// The rate for every damaged ship is worked out twice a (real) second into a cache (it can ask which
+// system a parked ship is in, which walks the systems) and applied every tick from it; the visuals
+// (ShipCombatFx: welding sparks, scan sweep, drones) and the UI (status icon "Repairing", the ship panel's
+// ETA) read the same cache through IsRepairing / RateOf / EtaDays / StatusLine. Runtime only, never saved.
 // ============================================================================================
 public static class ShipRepair
 {
     public const float YardPerDay = 0.15f, WorldPerDay = 0.04f, FieldPerDay = 0.02f;
+    public const float StationPerDay = 0.08f, SystemPerDay = 0.015f;
+    /// Days (game seconds, Shields.Clock) after the last hit before repairs start.
+    public const float RepairDelay = 4f;
+    /// Metal per full hull mended at a drydock, as a share of the hull's metal price (player only).
+    public const float YardCostShare = 0.10f;
 
-    public static float RatePerDay(Unit u)
+    public enum Source { None, Field, System, World, Station, Yard }
+
+    struct Entry { public float rate; public Source source; }
+    static readonly Dictionary<Unit, Entry> cache = new Dictionary<Unit, Entry>();
+    static readonly HashSet<(CelestialBody, Faction)> stations = new HashSet<(CelestialBody, Faction)>();
+    static float evalIn;
+    static float owedMetal;          // the player's drydock bill, paid a whole unit at a time
+    static bool yardUnpaid;          // the last payment failed: yards work at the world rate until affordable
+    static readonly PerfSection PEval = PerfProbe.Section("Core.ShipRepair.Evaluate");
+
+    /// Shot at, shooting, or hit in the last RepairDelay days: no repairs.
+    public static bool Blocked(Unit u)
+        => u != null && (CombatManager.InCombat(u) || Shields.Clock - u.shieldHitAt < RepairDelay);
+
+    /// What this ship WOULD mend per day where it is now, ignoring the combat block (uncached — it may walk
+    /// the systems for a parked ship; the UI reads RateOf instead).
+    public static float RatePerDay(Unit u) => Evaluate(u, out _);
+
+    static float Evaluate(Unit u, out Source source)
     {
+        source = Source.None;
         if (u == null || u.IsDestroyed || u.Info == null) return 0f;
         float rate = 0f;
         var at = u.location;
-        if (at != null && u.owner != null && at.owner == u.owner)
-            rate += at.shipyardLevel > 0 ? YardPerDay : WorldPerDay;
+        if (at != null && u.owner != null)
+        {
+            if (at.owner == u.owner)
+            {
+                bool yard = at.shipyardLevel > 0 && !(yardUnpaid && u.owner == FactionManager.Player);
+                rate = yard ? YardPerDay : WorldPerDay;
+                source = yard ? Source.Yard : Source.World;
+            }
+            if (rate < StationPerDay && stations.Contains((at, u.owner))) { rate = StationPerDay; source = Source.Station; }
+        }
+        if (source == Source.None && u.owner != null)
+        {
+            var sys = ShipRoster.SystemOf(u);
+            if (sys != null && sys.owner == u.owner) { rate = SystemPerDay; source = Source.System; }
+        }
         if (TechHooks.FieldRepair(u)) rate += FieldPerDay;
         var d = u.FromDesign ? u.BuiltDesign : null;
         if (d != null)
@@ -354,20 +408,116 @@ public static class ShipRepair
             var st = u.BuiltStats;
             if (st != null) { rate += st.selfRepair; rate *= Mathf.Max(0.1f, st.repairMult); }
         }
+        if (rate > 0f && source == Source.None) source = Source.Field;
         return rate;
+    }
+
+    /// Is this ship mending right now? (damaged, a rate > 0, not blocked by combat). Cheap: a cache lookup.
+    public static bool IsRepairing(Unit u)
+        => u != null && cache.TryGetValue(u, out var e) && e.rate > 0f && !Blocked(u) && u.HealthFraction < 0.999f;
+
+    /// Hull fraction per day this ship is mending at (0 when not repairing).
+    public static float RateOf(Unit u) => IsRepairing(u) ? cache[u].rate : 0f;
+
+    /// Where the repair comes from (None when not repairing).
+    public static Source SourceOf(Unit u) => IsRepairing(u) ? cache[u].source : Source.None;
+
+    /// Days to a full hull at the current rate, or -1 when not repairing.
+    public static float EtaDays(Unit u)
+    {
+        float r = RateOf(u);
+        if (r <= 0f) return -1f;
+        return (1f - u.HealthFraction) / r;
+    }
+
+    /// One line for the ship panel / tooltips: "Repairing at drydock — 15%/day, full in 4 days",
+    /// "Repairs held — under fire", or "" for a whole ship / one with nowhere to mend.
+    public static string StatusLine(Unit u)
+    {
+        if (u == null || u.IsDestroyed || u.HealthFraction >= 0.999f) return "";
+        if (IsRepairing(u))
+        {
+            string where;
+            switch (cache[u].source)
+            {
+                case Source.Yard: where = "at drydock"; break;
+                case Source.Station: where = "at station"; break;
+                case Source.World: where = "in orbit"; break;
+                case Source.System: where = "in friendly space"; break;
+                default: where = "in the field"; break;
+            }
+            return $"Repairing {where} — {RateOf(u) * 100f:0.#}%/day, full in {GameCalendar.Duration(EtaDays(u))}";
+        }
+        if (cache.ContainsKey(u) && Blocked(u)) return "Repairs held — under fire";
+        if (yardUnpaid && u.owner == FactionManager.Player && u.location != null && u.location.owner == u.owner
+            && u.location.shipyardLevel > 0)
+            return "Drydock repairs need metal";
+        return "";
     }
 
     public static void Tick(float dtDays)
     {
         var um = UnitManager.Instance;
         if (um == null || dtDays <= 0f) return;
-        foreach (var u in um.Units)
+
+        evalIn -= Time.unscaledDeltaTime;
+        if (evalIn <= 0f)
         {
+            evalIn = 0.5f;
+            using (PEval.Measure()) Rebuild(um);
+        }
+
+        var player = FactionManager.Player;
+        foreach (var kv in cache)
+        {
+            var u = kv.Key;
             if (u == null || u.hp < 0f || u.IsDestroyed) continue;     // hp < 0 = never touched, already full
             int max = u.EffectiveHealth;
-            if (u.hp >= max || CombatManager.InCombat(u)) continue;
-            float rate = RatePerDay(u);
-            if (rate > 0f) u.Health = u.hp + max * rate * dtDays;
+            if (u.hp >= max || Blocked(u)) continue;
+            float rate = kv.Value.rate;
+            if (rate <= 0f) continue;
+            float before = u.hp;
+            u.Health = u.hp + max * rate * dtDays;
+            // The drydock bill (player only): this tick's mending at the yard, at YardCostShare of the price.
+            if (kv.Value.source == Source.Yard && u.owner == player && u.Info != null && u.Info.costMetal > 0)
+                owedMetal += (u.hp - before) / Mathf.Max(1, max) * u.Info.costMetal * YardCostShare;
+        }
+
+        if (owedMetal >= 1f)
+        {
+            int n = Mathf.FloorToInt(owedMetal);
+            if (PlayerEconomy.Spend(n, 0, CostKind.Ship)) { owedMetal -= n; yardUnpaid = false; }
+            else { yardUnpaid = true; owedMetal = Mathf.Min(owedMetal, 5f); }
         }
     }
+
+    /// Work out every damaged ship's rate (twice a second), and where friendly stations sit.
+    static void Rebuild(UnitManager um)
+    {
+        cache.Clear();
+        stations.Clear();
+        var list = um.Units;
+        for (int i = 0; i < list.Count; i++)
+        {
+            var u = list[i];
+            var info = u != null ? u.Info : null;
+            if (info == null || !info.isStation || u.location == null || u.owner == null || u.IsDestroyed) continue;
+            if (info.stationRole == StationRole.None || info.stationRole == StationRole.WormholeGate || info.stationRole == StationRole.FlingBeacon) continue;
+            stations.Add((u.location, u.owner));
+        }
+        // A failed payment clears once the empire can pay the bill again.
+        if (yardUnpaid && PlayerEconomy.CanAfford(Mathf.Max(1, Mathf.CeilToInt(owedMetal)), 0, CostKind.Ship)) yardUnpaid = false;
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var u = list[i];
+            if (u == null || u.hp < 0f || u.IsDestroyed) continue;
+            if (u.hp >= u.EffectiveHealth) continue;
+            float rate = Evaluate(u, out var src);
+            if (rate > 0f) cache[u] = new Entry { rate = rate, source = src };
+        }
+    }
+
+    /// Forget every ship (a galaxy is being replaced). The cache also rebuilds itself twice a second.
+    public static void Reset() { cache.Clear(); stations.Clear(); owedMetal = 0f; yardUnpaid = false; evalIn = 0f; }
 }
