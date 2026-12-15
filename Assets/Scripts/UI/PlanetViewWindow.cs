@@ -349,13 +349,19 @@ public partial class PlanetViewWindow : MonoBehaviour
     // ============================================================================================
     // THE SHORTCUT COLUMN — bottom right of the map window, mirroring the index bar (2026-10-09)
     //
-    // From the bottom up: Demolish (a white bulldozer that turns red while demolition is on), Power Grid
-    // (a lightning bolt) and Terrain Heightmap (the arch over a flat line — the 500 m contours). Black
-    // plates like the index buttons, and the same bright square frame round whichever are switched on.
+    // From the bottom up: Demolish (a white bulldozer that turns red while demolition is on) and Power
+    // Grid (a lightning bolt). Black plates like the index buttons, and the same bright square frame
+    // round whichever are switched on.
+    //
+    // TOPOGRAPHICAL OVERLAY REMOVED (2026-12-14, outline): the Terrain Heightmap button that sat in slot 2
+    // is gone. SurfaceTextureRenderer.ShowContours is session-only and defaults off, so with no button the
+    // contour lines simply never draw. The Dev Mode Terrain TAB is untouched. The toolbox above (roads,
+    // storage, the paint brush) moved down a slot to close the gap; nothing addresses a slot by number
+    // outside BuildShortcutBar / BuildToolbox.
     // ============================================================================================
     RectTransform shortcutBar;
     RawImage demolishIcon;
-    Image powerFrame, contourFrame, demolishFrame;
+    Image powerFrame, demolishFrame;
     const float ShortcutPx = 26f, ShortcutGap = 4f, ShortcutMargin = 6f;
     static readonly Color ShortcutPlate = new Color(0.02f, 0.02f, 0.03f, 0.88f);
 
@@ -365,24 +371,27 @@ public partial class PlanetViewWindow : MonoBehaviour
         shortcutBar.anchorMin = shortcutBar.anchorMax = new Vector2(1f, 0f);
         shortcutBar.pivot = new Vector2(1f, 0f);
         shortcutBar.anchoredPosition = new Vector2(-ShortcutMargin, ShortcutMargin);
-        shortcutBar.sizeDelta = new Vector2(ShortcutPx, ShortcutPx * 3f + ShortcutGap * 2f);
+        shortcutBar.sizeDelta = new Vector2(ShortcutPx, ShortcutPx * 2f + ShortcutGap);   // BuildToolbox grows it
 
         demolishIcon = ShortcutButton(0, PixelIcons.Bulldozer, Color.white, ToggleDemolishShortcut,
             "<b>Demolish</b>  (X)\nClear buildings: paint the tiles, then confirm.", out demolishFrame);
         ShortcutButton(1, PixelIcons.Bolt, new Color(0.45f, 0.82f, 1.00f), () => { showPowerOverlay = !showPowerOverlay; lastSig = null; },
             "<b>Power grid</b>\nShow where electricity reaches.", out powerFrame);
-        ShortcutButton(2, PixelIcons.Heightmap, Color.white, ToggleContours,
-            "<b>Terrain heightmap</b>\nShow or hide the elevation lines.", out contourFrame);
-        BuildToolbox();   // roads, storage, brush size and shape above these (PlanetViewToolbox.cs, 2026-12-08)
+        BuildToolbox();   // roads, storage and the paint brush above these (PlanetViewToolbox.cs, 2026-12-08)
     }
 
     RawImage ShortcutButton(int slot, Texture2D icon, Color tint, System.Action onClick, string tip, out Image frame)
+        => ShortcutButton(shortcutBar, new Vector2(0f, slot * (ShortcutPx + ShortcutGap)), icon, tint, onClick, tip, out frame);
+
+    /// The same button anywhere (2026-12-14): the paint brush's flyout puts its Area fill cell in a row
+    /// beside the column rather than in a slot of it. `pos` is from the parent's bottom centre.
+    RawImage ShortcutButton(RectTransform parent, Vector2 pos, Texture2D icon, Color tint, System.Action onClick, string tip, out Image frame)
     {
-        var cell = UIFactory.NewUI(shortcutBar, "Shortcut").GetComponent<RectTransform>();
+        var cell = UIFactory.NewUI(parent, "Shortcut").GetComponent<RectTransform>();
         cell.anchorMin = cell.anchorMax = new Vector2(0.5f, 0f);
         cell.pivot = new Vector2(0.5f, 0f);
         cell.sizeDelta = new Vector2(ShortcutPx, ShortcutPx);
-        cell.anchoredPosition = new Vector2(0f, slot * (ShortcutPx + ShortcutGap));
+        cell.anchoredPosition = pos;
 
         var plate = cell.gameObject.AddComponent<Image>();
         plate.color = ShortcutPlate;
@@ -434,17 +443,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (tmp != null && tmp.isFocused) return true;
         var legacy = go.GetComponent<InputField>();
         return legacy != null && legacy.isFocused;
-    }
-
-    void ToggleContours()
-    {
-        SurfaceTextureRenderer.ShowContours = !SurfaceTextureRenderer.ShowContours;
-        // The lines are baked into the map textures: rebuild the planet's, and let the moon panes be
-        // rebuilt from scratch with the new setting.
-        RefreshMapTexture();
-        ClearMoonPanes();
-        LayoutPanes();
-        lastSig = null;
     }
 
     /// Per frame: the bulldozer goes red while demolishing, and the frames show what is switched on.
@@ -593,7 +591,6 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (demolishIcon != null) demolishIcon.color = demo ? new Color(1f, 0.25f, 0.2f) : Color.white;
         SetShortcutFrame(demolishFrame, demo, new Color(1f, 0.3f, 0.25f));
         SetShortcutFrame(powerFrame, showPowerOverlay, new Color(0.45f, 0.82f, 1.00f));
-        SetShortcutFrame(contourFrame, SurfaceTextureRenderer.ShowContours, new Color(0.85f, 0.88f, 0.92f));
         TickToolbox();
     }
 
@@ -617,9 +614,12 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
     }
 
+    // The brush flyout (2026-12-14) hangs OUTSIDE the column's rect, to its left, so it is asked for on
+    // its own: a press on a flyout option must not also start a brush stroke on the map behind it.
     bool PointerOverShortcuts(Vector2 p)
-        => shortcutBar != null && shortcutBar.gameObject.activeInHierarchy &&
-           RectTransformUtility.RectangleContainsScreenPoint(shortcutBar, p, null);
+        => (shortcutBar != null && shortcutBar.gameObject.activeInHierarchy &&
+            RectTransformUtility.RectangleContainsScreenPoint(shortcutBar, p, null))
+           || PointerOverBrushFlyout(p);
     // The Power grid is now a Survey overlay rather than its own tab: this flag is the "showing the power
     // grid" option. NOT exclusive with the index ramps any more — the grid has its own layer above the
     // buildings while an index ramp sits below them, so both can be read at once.
@@ -903,7 +903,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         hostIndexBar = IndexIconBar.Attach(gridHolder, body);
         // Only the worlds whose maps are open count toward which indexes the bar offers.
         hostIndexBar.OpenWorlds = () => openMaps;
-        // ...and its mirror in the bottom-right corner: Demolish, Power Grid, Terrain Heightmap.
+        // ...and its mirror in the bottom-right corner: Demolish, Power Grid, then the toolbox.
         BuildShortcutBar(gridHolder);
 
         // ============================================================================================
@@ -8869,6 +8869,12 @@ public partial class PlanetViewWindow : MonoBehaviour
                     // Lifted toward white so the number reads on any terrain, keeping its index's hue.
                     var col = Color.Lerp(SurfaceIndex.Outline(kinds[i], ts[i]), Color.white, 0.25f);
                     string hex = ColorUtility.ToHtmlStringRGB(col);
+                    // SYMBOL LEFT OF THE NUMBER (2026-12-14, outline: "Symbol left of number; multiples
+                    // stack vertically"). A stack of bare figures in four hues said "these are different
+                    // indexes" but not which; the index's symbol in front of each line says which. An
+                    // inline TMP sprite (ResourceIcons.IndexTag, a cached string) in this same label, so
+                    // it costs no object at all — this runs for every tile of the block round the cursor.
+                    text.Append(ResourceIcons.IndexTag(kinds[i]));
                     text.Append("<color=#").Append(hex).Append("><b>");
                     text.Append(Mathf.RoundToInt(vals[i] * 100f));
                     text.Append("</b></color>");
@@ -8883,7 +8889,9 @@ public partial class PlanetViewWindow : MonoBehaviour
                 float inset = Mathf.Clamp(Mathf.Min(tileW, tileH) * 0.06f, 0.5f, 3f);
                 UIFactory.Stretch(plate.rectTransform, inset, inset, inset, inset);
 
-                float size = Mathf.Clamp(Mathf.Min(tileW * 0.42f, tileH * 0.78f / n), 11f, 22f);
+                // Width factor 0.42 -> 0.32 (2026-12-14): each line is now a symbol (about one em) plus
+                // up to three digits, so the old size would spill a two-digit line over the cell's sides.
+                float size = Mathf.Clamp(Mathf.Min(tileW * 0.32f, tileH * 0.78f / n), 11f, 22f);
                 var label = UIFactory.Text(go.transform, text.ToString(),
                                            Mathf.RoundToInt(size), Color.white, TextAlignmentOptions.Center);
                 label.raycastTarget = false;

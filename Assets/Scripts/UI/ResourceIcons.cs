@@ -26,7 +26,11 @@ public enum StatIcon
     // orders and actions
     Move, Survey, Colonize, Claim, Terraform, Home, Stop, Pause, Play, Hold, Info, Refit, SelfDestruct, Scrap,
     // status effects (2026-12-09; appended so every earlier name and atlas slot is unchanged)
-    Ion
+    Ion,
+    // the three energy indexes' own symbols (2026-12-14; appended, same reason): the per-tile index
+    // numbers carry their index's symbol, and Mineral / Water / Fertility already have theirs (metal,
+    // water, food) while these three would otherwise all be the same energy bolt. See IndexTag.
+    Geothermal, Wind, Solar
 }
 
 // ============================================================================================
@@ -67,7 +71,7 @@ public enum StatIcon
 public static class ResourceIcons
 {
     public const int Count = 13;          // resource icons (ResourceKind)
-    public const int StatCount = 38;      // stat / action icons (StatIcon), stored after the resources
+    public const int StatCount = 41;     // stat / action icons (StatIcon), stored after the resources
     const int Total = Count + StatCount;
     public const int Size = 32;          // texels per icon side
     const int GridSide = 16;             // the authored grid; doubled to Size
@@ -85,7 +89,8 @@ public static class ResourceIcons
         "supply", "time", "rank", "satisfaction",
         "move", "survey", "colonize", "claim", "terraform", "home", "stop", "pause", "play", "hold", "info",
         "refit", "selfdestruct", "scrap",
-        "ion"
+        "ion",
+        "geothermal", "wind", "solar"
     };
 
     static readonly string[] labels =
@@ -97,7 +102,8 @@ public static class ResourceIcons
         "Supply upkeep", "Time", "Rank", "Satisfaction",
         "Move", "Survey", "Colonize", "Claim", "Terraform", "Return home", "Stop", "Pause", "Resume", "Hold position", "Info",
         "Refit", "Self-destruct", "Scrap",
-        "Ionized"
+        "Ionized",
+        "Geothermal", "Wind", "Solar"
     };
 
     /// The signature colours. Physics/Society/Engineering match GameHUD.PoolHex.
@@ -156,6 +162,9 @@ public static class ResourceIcons
         new Color32(255, 106,  61, 255),   // SelfDestruct — fire orange     FF6A3D
         new Color32(180, 188, 200, 255),   // Scrap        — grey            B4BCC8
         new Color32(158, 203, 255, 255),   // Ion          — electric blue   9ECBFF
+        new Color32(240, 104,  64, 255),   // Geothermal   — magma red       F06840
+        new Color32(150, 222, 236, 255),   // Wind         — pale sky teal   96DEEC
+        new Color32(255, 178,  46, 255),   // Solar        — sun orange      FFB22E
     };
 
     static readonly string[] hexes = new string[Total];
@@ -318,6 +327,25 @@ public static class ResourceIcons
             case SurfaceIndexKind.Wind:
             case SurfaceIndexKind.Solar: r = ResourceKind.Energy; return true;
             default: r = ResourceKind.Metal; return false;
+        }
+    }
+
+    /// The inline symbol for a survey INDEX (2026-12-14): `<sprite name="...">`, cached, no allocation.
+    ///
+    /// Outline: "Symbol left of number; multiples stack vertically." The per-tile index numbers on the
+    /// map put this in front of each figure. Mineral, Water and Fertility read as what they find (metal,
+    /// water, food — the same symbols as the index buttons' badges); the three energy indexes each get
+    /// their own (Geothermal, Wind, Solar), since "energy, energy, energy" would not say which is which.
+    /// Inline in the SAME label as the number on purpose: those labels are built per tile, and a sprite
+    /// tag costs nothing there, where an Image per line per tile would be hundreds of extra objects.
+    public static string IndexTag(SurfaceIndexKind k)
+    {
+        switch (k)
+        {
+            case SurfaceIndexKind.Geothermal: return Tag(StatIcon.Geothermal);
+            case SurfaceIndexKind.Wind: return Tag(StatIcon.Wind);
+            case SurfaceIndexKind.Solar: return Tag(StatIcon.Solar);
+            default: return ForIndex(k, out var r) ? Tag(r) : "";
         }
     }
 
@@ -818,6 +846,9 @@ public static class ResourceIcons
             case StatIcon.SelfDestruct: return SelfDestructRows;
             case StatIcon.Scrap: return ScrapRows;
             case StatIcon.Ion: return IonRows;
+            case StatIcon.Geothermal: return GeothermalRows;
+            case StatIcon.Wind: return WindRows;
+            case StatIcon.Solar: return SolarRows;
             default: return InfoRows;
         }
     }
@@ -1745,6 +1776,71 @@ public static class ResourceIcons
         "...#s...........",
         "..ws.......w....",
         "................",
+        "................",
+    };
+
+    // ---- The three energy indexes (2026-12-14) — see IndexTag ----
+
+    /// Fire and steam rising from a crack in the rock: Geothermal.
+    static readonly string[] GeothermalRows =
+    {
+        "................",
+        "......l..l......",
+        ".....l..l.......",
+        "......l..l......",
+        ".......ll.......",
+        "......yffy......",
+        ".....yfyyfy.....",
+        ".....fyhhyf.....",
+        "......fyyf......",
+        "..####.ff.####..",
+        ".#hh##s..s##hh#.",
+        ".#####s..s#####.",
+        ".ssssss..ssssss.",
+        "..dddddddddddd..",
+        "................",
+        "................",
+    };
+
+    /// Three gusts with curled ends: Wind.
+    static readonly string[] WindRows =
+    {
+        "................",
+        "..........###...",
+        ".........#...#..",
+        ".............#..",
+        "..##########h...",
+        "................",
+        "............##..",
+        ".#############h.",
+        "................",
+        "...#########h...",
+        "............#...",
+        "........#..#....",
+        ".........##.....",
+        "................",
+        "................",
+        "................",
+    };
+
+    /// A sun disc with eight rays: Solar.
+    static readonly string[] SolarRows =
+    {
+        "................",
+        ".......##.......",
+        "..#....##....#..",
+        "...#........#...",
+        "......####......",
+        ".....#hhhh#.....",
+        "....#hhllhh#....",
+        ".##.#hllllh#.##.",
+        ".##.#hllllh#.##.",
+        "....#hhllhh#....",
+        ".....#hhhh#.....",
+        "......####......",
+        "...#........#...",
+        "..#....##....#..",
+        ".......##.......",
         "................",
     };
 

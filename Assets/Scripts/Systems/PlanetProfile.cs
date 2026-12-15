@@ -87,10 +87,24 @@ public static class PlanetProfile
         if (p.baseTypes.Count == 0) sb.Append("unknown");
         for (int i = 0; i < p.baseTypes.Count; i++)
             sb.Append($"{(i > 0 ? ", " : "")}{p.baseTypes[i].type} {p.baseTypes[i].share * 100f:0}%");
-        sb.Append($"\n<color=#9FB4C8>Layers:</color> water {p.waterCover * 100f:0}% · ice/snow {p.iceCover * 100f:0}% · " +
-                  $"biosphere {(p.biosphere ? $"{p.lifeCover * 100f:0}% living ground" : "none")}");
+        sb.Append("\n<color=#9FB4C8>Layers:</color> ").Append(LayersLine(b));
         sb.Append("\n<color=#9FB4C8>Terraforming changes the layers; the base stays.</color>");
         return sb.ToString();
+    }
+
+    /// Just the layer coverage — "water 12% · ice/snow 3% · biosphere 40% living ground" (2026-12-14).
+    ///
+    /// Readout above was written for the outline's planet-type readout and never got a caller: the
+    /// Inspector already shows its other two lines in its own way (the base types as the Surface grid,
+    /// the temperature as its own row), so quoting all of Readout there would say both twice. This is
+    /// the one part nothing showed — how much of the world the terraformable layers cover — for the
+    /// Inspector's body card, beside the Surface grid and the temperature. Readout uses it too, so the
+    /// two can never word the layers differently.
+    public static string LayersLine(CelestialBody b)
+    {
+        var p = Of(b);
+        return $"water {p.waterCover * 100f:0}% · ice/snow {p.iceCover * 100f:0}% · " +
+               $"biosphere {(p.biosphere ? $"{p.lifeCover * 100f:0}% living ground" : "none")}";
     }
 
     /// The world a Water Convoy for `target` draws from: the wettest OTHER major world in its system with

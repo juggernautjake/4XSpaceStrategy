@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using TMPro;
 
 // ============================================================================================
 // THE INDEXES BECOME MAP FURNITURE
@@ -131,10 +132,53 @@ public class IndexIconBar : MonoBehaviour
 {
     CelestialBody body;
     RectTransform bar;
-    readonly List<SurfaceIndexKind> built = new List<SurfaceIndexKind>();
-    readonly List<Image> frames = new List<Image>();
-    readonly List<Image> plates = new List<Image>();
-    readonly List<SurfaceIndexKind> scratch = new List<SurfaceIndexKind>();
+
+    // ============================================================================================
+    // NESTED TOGGLES (2026-12-14, outline)
+    //
+    // "Natural Resources parent: Geothermal, Solar, Wind. Surface Ecology parent: Water and Fertility.
+    // Toggles appear only if the index currently exists."
+    //
+    // Six buttons in one column was a list to read rather than a control to use, and the six are really
+    // two questions plus one: "where is the energy" (heat, sun, wind), "what is the land like" (water,
+    // fertility) and "where is the ore". So the column now holds a PARENT button per group and Mineral on
+    // its own. Clicking a parent opens a row of its children to its LEFT (the column hugs the map's right
+    // edge), clicking it again closes the row; the children are the same toggles as before. A parent is
+    // shown only while at least one of its children is offered (Has, on an open world, revealed by the
+    // survey), and only offered children appear in its row — so the twice-a-second availability re-check
+    // keeps working under terraforming: water arriving on a dry world brings Surface Ecology with it.
+    // A parent wears the frame of whichever of its children is on, so a collapsed group still says that
+    // something inside it is showing. Open/closed is per bar (UI state, not a fact about a world).
+    // ============================================================================================
+    const int NoGroup = -1;
+    static readonly string[] GroupNames = { "Natural Resources", "Surface Ecology" };
+    static readonly SurfaceIndexKind[][] GroupKids =
+    {
+        new[] { SurfaceIndexKind.Geothermal, SurfaceIndexKind.Solar, SurfaceIndexKind.Wind },
+        new[] { SurfaceIndexKind.Water, SurfaceIndexKind.Fertile },
+    };
+    readonly bool[] groupOpen = new bool[2];
+
+    static int GroupOf(SurfaceIndexKind k)
+    {
+        for (int g = 0; g < GroupKids.Length; g++)
+            for (int i = 0; i < GroupKids[g].Length; i++)
+                if (GroupKids[g][i] == k) return g;
+        return NoGroup;
+    }
+
+    /// One built button: an index toggle (`group` = NoGroup or the row it sits in), or a group parent.
+    struct Built
+    {
+        public SurfaceIndexKind kind;
+        public int group;
+        public bool parent;
+        public Image frame, plate;
+    }
+
+    readonly List<Built> built = new List<Built>();
+    readonly List<RectTransform> rows = new List<RectTransform>();   // open child rows, for the hover mask
+    int builtMask = -1;                                              // offered kinds, one bit per kind
 
     const float IconPx = 26f;      // the art is 16x16; drawn larger so it is a comfortable click target
     const float GapPx = 4f;
@@ -246,105 +290,197 @@ public class IndexIconBar : MonoBehaviour
 
     void ToggleGroup(SurfaceIndexKind k) => IndexToggles.ToggleSystem(body, k);
 
-    bool AvailabilityChanged()
+    /// Every offered kind as one bit each (2026-12-14): the bar's layout is a function of this and the
+    /// open groups, so comparing it is the whole "has availability changed" question.
+    int OfferedMask()
     {
-        int n = 0;
+        int mask = 0;
+        if (body == null) return 0;
         foreach (var k in SurfaceIndex.All)
-        {
-            if (!Offered(k)) continue;
-            if (n >= built.Count || built[n] != k) return true;
-            n++;
-        }
-        return n != built.Count;
+            if (Offered(k)) mask |= 1 << (int)k;
+        return mask;
+    }
+
+    bool AvailabilityChanged() => OfferedMask() != builtMask;
+
+    static bool InMask(int mask, SurfaceIndexKind k) => (mask & (1 << (int)k)) != 0;
+
+    void ToggleGroupOpen(int g)
+    {
+        if (g < 0 || g >= groupOpen.Length) return;
+        groupOpen[g] = !groupOpen[g];
+        Rebuild();
     }
 
     void Rebuild()
     {
         for (int i = bar.childCount - 1; i >= 0; i--) Destroy(bar.GetChild(i).gameObject);
         built.Clear();
-        frames.Clear();
-        plates.Clear();
+        rows.Clear();
 
         // NEVER DEACTIVATED. This component lives on the bar's own GameObject, so switching that off
         // when nothing was offered also switched off the Update that checks for something becoming
         // offered — the bar went dark and never came back. That is how the buttons "disappeared". An
         // empty bar is simply a zero-height bar with no children.
         bar.gameObject.SetActive(true);
-        if (body == null) { bar.sizeDelta = new Vector2(IconPx, 0f); return; }
+        builtMask = OfferedMask();
+        if (body == null || builtMask == 0) { bar.sizeDelta = new Vector2(IconPx, 0f); return; }
 
+        // The column's entries in canonical order (SurfaceIndex.All): a standalone index where it falls,
+        // a group's parent where its FIRST offered child falls (2026-12-14) — so Mineral, then Natural
+        // Resources, then Surface Ecology, and a group with nothing offered is simply not there.
+        var column = new List<int>();          // >= 0: a group; otherwise -(1 + (int)kind)
+        bool[] groupAdded = new bool[GroupKids.Length];
         foreach (var k in SurfaceIndex.All)
-            if (Offered(k)) built.Add(k);
-
-        if (built.Count == 0) { bar.sizeDelta = new Vector2(IconPx, 0f); return; }
+        {
+            if (!InMask(builtMask, k)) continue;
+            int g = GroupOf(k);
+            if (g == NoGroup) column.Add(-(1 + (int)k));
+            else if (!groupAdded[g]) { groupAdded[g] = true; column.Add(g); }
+        }
 
         // A COLUMN, not a row. "The index toggle buttons should stack vertically, not horizontally."
         // Six icons across the top of the map is a strip of furniture over the ground you are reading;
         // down the right edge they are out of the way of everything except the map's own margin.
-        float tall = built.Count * IconPx + (built.Count - 1) * GapPx;
+        float tall = column.Count * IconPx + (column.Count - 1) * GapPx;
         bar.sizeDelta = new Vector2(IconPx, tall);
 
-        for (int i = 0; i < built.Count; i++)
+        var top = new Vector2(0.5f, 1f);
+        for (int i = 0; i < column.Count; i++)
         {
-            var kind = built[i];
-
-            var cell = UIFactory.NewUI(bar, $"Index_{kind}").GetComponent<RectTransform>();
-            cell.anchorMin = cell.anchorMax = new Vector2(0.5f, 1f);
-            cell.pivot = new Vector2(0.5f, 1f);
-            cell.sizeDelta = new Vector2(IconPx, IconPx);
-            cell.anchoredPosition = new Vector2(0f, -i * (IconPx + GapPx));
-
-            // A dark plate behind the art. The icons are 16x16 pixel art with transparent margins and
-            // they sit over a planet's terrain — without something to sit ON, a brown mineral icon over
-            // brown desert is invisible, which is the one thing a button must never be.
-            var plate = cell.gameObject.AddComponent<Image>();
-            plate.color = PlateIdle;
-            plates.Add(plate);
-
-            // The active frame, drawn as four edges rather than a sprite so its thickness stays constant
-            // and it never depends on an asset that might not import.
-            var frame = MakeFrame(cell);
-            frames.Add(frame);
-
-            var iconGO = UIFactory.NewUI(cell, "Icon");
-            var icon = iconGO.AddComponent<RawImage>();
-            icon.raycastTarget = false;
-            icon.texture = IconFor(kind);
-            // Point-filtered: the art is 16x16 and drawn at 26, and bilinear on pixel art at a
-            // non-integer scale is exactly the mush the artist was avoiding by working at 16x16.
-            if (icon.texture != null) icon.texture.filterMode = FilterMode.Point;
-            var irt = icon.rectTransform;
-            irt.anchorMin = Vector2.zero; irt.anchorMax = Vector2.one;
-            irt.offsetMin = new Vector2(3, 3); irt.offsetMax = new Vector2(-3, -3);
-            // A missing texture would otherwise draw a white square over the icon's own plate; the
-            // index's colour at least says which button it is.
-            if (icon.texture == null) icon.color = SurfaceIndex.Outline(kind);
-
-            // WHAT IT FINDS (2026-12-09): the resource this index yields, as its ResourceIcons symbol in the
-            // bottom-right corner — the same ingot / bolt / droplet / wheat as the stats strip, the tray
-            // cards and the markers this overlay drops on the map (ResourceMapMarkers).
-            if (ResourceIcons.ForIndex(kind, out var yields))
+            var at = new Vector2(0f, -i * (IconPx + GapPx));
+            int entry = column[i];
+            if (entry < 0)
             {
-                var badgeGO = UIFactory.NewUI(cell, "Yields");
-                var badge = badgeGO.AddComponent<Image>();
-                badge.sprite = ResourceIcons.SpriteOf(yields);
-                badge.preserveAspect = true;
-                badge.raycastTarget = false;
-                var brt = badge.rectTransform;
-                brt.anchorMin = brt.anchorMax = new Vector2(1f, 0f);
-                brt.pivot = new Vector2(1f, 0f);
-                brt.sizeDelta = new Vector2(13f, 13f);
-                brt.anchoredPosition = new Vector2(3f, -3f);
+                BuildIndexButton(bar, top, at, (SurfaceIndexKind)(-entry - 1), NoGroup);
+                continue;
             }
 
-            var btn = cell.gameObject.AddComponent<Button>();
-            btn.targetGraphic = plate;
-            var captured = kind;
-            btn.onClick.AddListener(() => ToggleGroup(captured));
+            int g = entry;
+            BuildGroupButton(bar, top, at, g);
+            if (!groupOpen[g]) continue;
 
-            UIFactory.Tooltip(cell.gameObject, TipFor(kind));
+            // The open group's row: its offered children, left of the parent at the parent's height, in
+            // the outline's order (Geothermal, Solar, Wind / Water, Fertility) reading left to right.
+            int n = 0;
+            foreach (var k in GroupKids[g]) if (InMask(builtMask, k)) n++;
+            if (n == 0) continue;
+            var row = UIFactory.NewUI(bar, $"Group_{g}_Row").GetComponent<RectTransform>();
+            row.anchorMin = row.anchorMax = new Vector2(0f, 1f);
+            row.pivot = new Vector2(1f, 1f);
+            row.sizeDelta = new Vector2(n * IconPx + (n - 1) * GapPx, IconPx);
+            row.anchoredPosition = new Vector2(-GapPx, at.y);
+            rows.Add(row);
+            int j = 0;
+            foreach (var k in GroupKids[g])
+            {
+                if (!InMask(builtMask, k)) continue;
+                BuildIndexButton(row, new Vector2(0f, 1f), new Vector2(IconPx * 0.5f + j * (IconPx + GapPx), 0f), k, g);
+                j++;
+            }
         }
 
         Retint();
+    }
+
+    /// One square button cell: the dark plate, the active frame. Anchored and pivoted at `anchor`.
+    RectTransform MakeCell(RectTransform parent, string name, Vector2 anchor, Vector2 pos, out Image plate, out Image frame)
+    {
+        var cell = UIFactory.NewUI(parent, name).GetComponent<RectTransform>();
+        cell.anchorMin = cell.anchorMax = anchor;
+        cell.pivot = new Vector2(0.5f, 1f);
+        cell.sizeDelta = new Vector2(IconPx, IconPx);
+        cell.anchoredPosition = pos;
+
+        // A dark plate behind the art. The icons are 16x16 pixel art with transparent margins and
+        // they sit over a planet's terrain — without something to sit ON, a brown mineral icon over
+        // brown desert is invisible, which is the one thing a button must never be.
+        plate = cell.gameObject.AddComponent<Image>();
+        plate.color = PlateIdle;
+
+        // The active frame, drawn as four edges rather than a sprite so its thickness stays constant
+        // and it never depends on an asset that might not import.
+        frame = MakeFrame(cell);
+        return cell;
+    }
+
+    void BuildIndexButton(RectTransform parent, Vector2 anchor, Vector2 pos, SurfaceIndexKind kind, int group)
+    {
+        var cell = MakeCell(parent, $"Index_{kind}", anchor, pos, out var plate, out var frame);
+        built.Add(new Built { kind = kind, group = group, parent = false, frame = frame, plate = plate });
+
+        var iconGO = UIFactory.NewUI(cell, "Icon");
+        var icon = iconGO.AddComponent<RawImage>();
+        icon.raycastTarget = false;
+        icon.texture = IconFor(kind);
+        // Point-filtered: the art is 16x16 and drawn at 26, and bilinear on pixel art at a
+        // non-integer scale is exactly the mush the artist was avoiding by working at 16x16.
+        if (icon.texture != null) icon.texture.filterMode = FilterMode.Point;
+        var irt = icon.rectTransform;
+        irt.anchorMin = Vector2.zero; irt.anchorMax = Vector2.one;
+        irt.offsetMin = new Vector2(3, 3); irt.offsetMax = new Vector2(-3, -3);
+        // A missing texture would otherwise draw a white square over the icon's own plate; the
+        // index's colour at least says which button it is.
+        if (icon.texture == null) icon.color = SurfaceIndex.Outline(kind);
+
+        // WHAT IT FINDS (2026-12-09): the resource this index yields, as its ResourceIcons symbol in the
+        // bottom-right corner — the same ingot / bolt / droplet / wheat as the stats strip, the tray
+        // cards and the markers this overlay drops on the map (ResourceMapMarkers).
+        if (ResourceIcons.ForIndex(kind, out var yields))
+            CornerBadge(cell, ResourceIcons.SpriteOf(yields));
+
+        var btn = cell.gameObject.AddComponent<Button>();
+        btn.targetGraphic = plate;
+        var captured = kind;
+        btn.onClick.AddListener(() => ToggleGroup(captured));
+
+        UIFactory.Tooltip(cell.gameObject, TipFor(kind));
+    }
+
+    /// A group's parent (2026-12-14): the group's symbol (energy for Natural Resources, the terraform
+    /// leaf for Surface Ecology), a "+" / "-" in the corner for closed / open, and a click opens the row.
+    void BuildGroupButton(RectTransform parent, Vector2 anchor, Vector2 pos, int g)
+    {
+        var cell = MakeCell(parent, $"Group_{g}", anchor, pos, out var plate, out var frame);
+        built.Add(new Built { kind = SurfaceIndexKind.None, group = g, parent = true, frame = frame, plate = plate });
+
+        var art = UIFactory.NewUI(cell, "Icon").AddComponent<Image>();
+        art.sprite = g == 0 ? ResourceIcons.SpriteOf(ResourceKind.Energy) : ResourceIcons.SpriteOf(StatIcon.Terraform);
+        art.preserveAspect = true;
+        art.raycastTarget = false;
+        var artRt = art.rectTransform;
+        artRt.anchorMin = Vector2.zero; artRt.anchorMax = Vector2.one;
+        artRt.offsetMin = new Vector2(4, 4); artRt.offsetMax = new Vector2(-4, -4);
+
+        var mark = UIFactory.Text(cell, groupOpen[g] ? "-" : "+", 11, Color.white, TextAlignmentOptions.BottomLeft);
+        mark.raycastTarget = false;
+        mark.fontStyle = FontStyles.Bold;
+        var mrt = mark.rectTransform;
+        mrt.anchorMin = Vector2.zero; mrt.anchorMax = Vector2.one;
+        mrt.offsetMin = new Vector2(3, 0); mrt.offsetMax = Vector2.zero;
+
+        var btn = cell.gameObject.AddComponent<Button>();
+        btn.targetGraphic = plate;
+        int captured = g;
+        btn.onClick.AddListener(() => ToggleGroupOpen(captured));
+
+        var names = new System.Text.StringBuilder();
+        foreach (var k in GroupKids[g])
+            if (InMask(builtMask, k)) names.Append(names.Length > 0 ? ", " : "").Append(SurfaceIndex.Name(k));
+        UIFactory.Tooltip(cell.gameObject, $"<b>{GroupNames[g]}</b>\n{names}\n<color=#9FB4C8>Click to {(groupOpen[g] ? "hide" : "show")} these overlays' toggles.</color>");
+    }
+
+    static void CornerBadge(RectTransform cell, Sprite sprite)
+    {
+        var badge = UIFactory.NewUI(cell, "Yields").AddComponent<Image>();
+        badge.sprite = sprite;
+        badge.preserveAspect = true;
+        badge.raycastTarget = false;
+        var brt = badge.rectTransform;
+        brt.anchorMin = brt.anchorMax = new Vector2(1f, 0f);
+        brt.pivot = new Vector2(1f, 0f);
+        brt.sizeDelta = new Vector2(13f, 13f);
+        brt.anchoredPosition = new Vector2(3f, -3f);
     }
 
     Image MakeFrame(RectTransform cell)
@@ -378,14 +514,27 @@ public class IndexIconBar : MonoBehaviour
     void Retint()
     {
         if (body == null) return;
-        for (int i = 0; i < built.Count && i < frames.Count; i++)
+        for (int i = 0; i < built.Count; i++)
         {
-            bool active = GroupOn(built[i]);
+            var b = built[i];
+            if (b.frame == null) continue;
+            // A parent is lit by its first child that is on (2026-12-14), offered children only.
+            SurfaceIndexKind lit = SurfaceIndexKind.None;
+            if (!b.parent) { if (GroupOn(b.kind)) lit = b.kind; }
+            else
+                foreach (var k in GroupKids[b.group])
+                    if (InMask(builtMask, k) && GroupOn(k)) { lit = k; break; }
+            bool active = lit != SurfaceIndexKind.None;
             // The index's own BRIGHTEST colour, which is the top band's outline — so the square round
             // the button is literally the colour of the strongest ground that button will show.
-            frames[i].color = active ? SurfaceIndex.Outline(built[i], 1f) : new Color(0, 0, 0, 0);
+            var want = active ? SurfaceIndex.Outline(lit, 1f) : new Color(0, 0, 0, 0);
+            if (b.frame.color != want) b.frame.color = want;
             // ...and the plate gets out of the icon's way once the frame is carrying the state.
-            if (i < plates.Count && plates[i] != null) plates[i].color = active ? PlateOn : PlateIdle;
+            if (b.plate != null)
+            {
+                var plateWant = active ? PlateOn : PlateIdle;
+                if (b.plate.color != plateWant) b.plate.color = plateWant;
+            }
         }
     }
 
@@ -423,6 +572,13 @@ public class IndexIconBar : MonoBehaviour
             var canvas = b.bar.GetComponentInParent<Canvas>();
             Camera cam = canvas != null && canvas.renderMode != RenderMode.ScreenSpaceOverlay ? canvas.worldCamera : null;
             if (RectTransformUtility.RectangleContainsScreenPoint(b.bar, screen, cam)) return true;
+            // An open group's row hangs outside the column's rect (2026-12-14), so it is asked on its own.
+            for (int r = 0; r < b.rows.Count; r++)
+            {
+                var row = b.rows[r];
+                if (row != null && row.gameObject.activeInHierarchy
+                    && RectTransformUtility.RectangleContainsScreenPoint(row, screen, cam)) return true;
+            }
         }
         return false;
     }

@@ -219,6 +219,11 @@ public partial class InspectorWindow
             if (poiN > 0)
                 Stat(detail, "Points of Interest", () => poiN.ToString());
             Stat(detail, "Average Temperature", () => $"{PlanetTemperature.BodyAverageCelsius(b):0} °C");
+            // THE LAYERS OVER THE BASE (2026-12-14, outline §3: "Water/ice and biosphere are modifier
+            // layers applied on top"). The Surface grid above pictures the base types, which terraforming
+            // does not touch; this row is what it DOES change, so a terraforming project's progress shows
+            // here. Live, not built once: PlanetProfile.Of memoises the grid walk for ~120 frames.
+            Stat(detail, "Layers", () => PlanetProfile.LayersLine(b));
         }
 
         // World-scale resources and hit points, and — on a world with cities — each city's storage and

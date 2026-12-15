@@ -9,12 +9,21 @@ using TMPro;
 // "Toolbox (bottom right of planet surface map, with topography and bulldozer): road placement button +
 // brush tools (sizes 1×1, 2×2, 3×3… and simple shapes)."
 //
-// Above the bulldozer / power / heightmap buttons (slots 0-2), from the bottom:
-//   3  RD   Road paint tool      — roads come from here, never from the Civil list
-//   4  ST   Storage paint tool   — the 1×1 Storage Facility, painted
-//   5  1x1  brush size           — cycles 1×1 / 2×2 / 3×3
-//   6  SQ   brush shape          — cycles square / round / line
-//   7  ▭    Area fill toggle (B) — click-drag brush (default) vs. drag a rectangle; see AREA FILL below
+// Above the bulldozer / power buttons (slots 0-1), from the bottom:
+//   2  RD   Road paint tool      — roads come from here, never from the Civil list
+//   3  ST   Storage paint tool   — the 1×1 Storage Facility, painted
+//   4  BR   Paint Brush          — opens a flyout row to its left holding:
+//             1x1  brush size           — cycles 1×1 / 2×2 / 3×3
+//             SQ   brush shape          — cycles square / round / line
+//             ▭    Area fill toggle (B) — click-drag brush (default) vs. drag a rectangle; see AREA FILL below
+//
+// ONE PAINT BRUSH BUTTON (2026-12-14, outline: "Single expandable Paint Brush button (shape/size options
+// inside)"). Size, shape and area fill used to be three slots of their own (5-7), stacked over the map
+// above a heightmap button that is now gone too (see BuildShortcutBar). They are set once and then left,
+// so they live behind one button: click it and a row of the three opens beside it; click it again, or
+// anywhere else, and the row closes. The settings themselves, and the B hotkey for Area fill, work
+// whether the row is open or not. The collapsed button turns Area-fill green while that method is on, so
+// the paint method still shows at a glance.
 // With a paint tool on, press and drag on the map: every cell under the brush that can take one gets its
 // own 1×1 structure, queued through the normal fixed-structure path (SurfaceBuildQueue.EnqueueFixed), so
 // cost, Labor, build time and every placement rule (tech, capital range — roads are exempt — water,
@@ -40,7 +49,7 @@ public partial class PlanetViewWindow
     // method a toggle option on the bottom right with the other paint methods."
     //
     // So click-drag painting is the DEFAULT for every painted class, and the rectangle is this toggle
-    // (slot 7, hotkey B). With it on, every painted class drags a box instead:
+    // (in the Paint Brush flyout, hotkey B). With it on, every painted class drags a box instead:
     //   Free classes (farm, mine, ...)        one building, the filled rectangle (BuildPlacement.SetBox)
     //   Square / Rectangle (reactor, ...)     one building, the dragged square / rectangle (as before)
     //   one-tile fixed (Storage Facility)     one structure per cell in the box, on release (FillArea)
@@ -56,38 +65,78 @@ public partial class PlanetViewWindow
     Vector2Int areaAnchor, areaCorner;
     readonly List<Vector2Int> areaFillCells = new List<Vector2Int>();
 
-    const int ToolboxSlots = 8;
+    const int ToolboxSlots = 5;          // bulldozer, power, roads, storage, paint brush
+    const int BrushSlot = 4;
+    const int BrushFlyoutCells = 3;      // size, shape, area fill
     static readonly string[] ShapeNames = { "SQ", "O", "LN" };
     static readonly string[] ShapeWords = { "square", "round", "line" };
+
+    // ---- The Paint Brush flyout (2026-12-14) ----
+    RectTransform brushButton, brushFlyout;
+    TMP_Text brushLabel;
+    Image brushFrame;
+    bool brushOpen;
 
     void BuildToolbox()
     {
         if (shortcutBar == null) return;
         shortcutBar.sizeDelta = new Vector2(ShortcutPx, ShortcutPx * ToolboxSlots + ShortcutGap * (ToolboxSlots - 1));
-        areaFillIcon = ShortcutButton(7, PixelIcons.AreaFill, Color.white, ToggleAreaFill,
+        areaFill = PlayerPrefs.GetInt(AreaFillPref, 0) == 1;
+        ToolTextButton(2, "RD", new Color(0.85f, 0.78f, 0.62f), () => TogglePaint(SurfaceBuildingType.Road),
+            "<b>Roads</b>\nPaint roads (drag). Cities joined by road share storage, build faster and trade specialisations. Right-click or Esc to stop.",
+            out roadFrame);
+        ToolTextButton(3, "ST", new Color(0.75f, 0.80f, 0.85f), () => TogglePaint(SurfaceBuildingType.StorageFacility),
+            "<b>Storage Facilities</b>\nPaint 1×1 storage yards: +1,000 storage and +1 Labor each.",
+            out storeFrame);
+        brushLabel = ToolTextButton(BrushSlot, "BR", Color.white, ToggleBrushFlyout,
+            "<b>Paint brush</b>\nClick for the brush options: size, shape and Area fill (B).\nClick again, or anywhere else, to close them.",
+            out brushFrame);
+        brushButton = brushLabel != null ? brushLabel.transform.parent as RectTransform : null;
+
+        // The row, to the LEFT of the brush button (the column hugs the map's right edge), at its height.
+        // A child of the column, so KeepControlsOnTop lifts it with the column above every pane.
+        float rowW = ShortcutPx * BrushFlyoutCells + ShortcutGap * (BrushFlyoutCells - 1);
+        brushFlyout = UIFactory.NewUI(shortcutBar, "BrushFlyout").GetComponent<RectTransform>();
+        brushFlyout.anchorMin = brushFlyout.anchorMax = new Vector2(0f, 0f);
+        brushFlyout.pivot = new Vector2(1f, 0f);
+        brushFlyout.sizeDelta = new Vector2(rowW, ShortcutPx);
+        brushFlyout.anchoredPosition = new Vector2(-ShortcutGap, BrushSlot * (ShortcutPx + ShortcutGap));
+
+        // Cell i's bottom centre, measured from the row's bottom centre (the buttons' anchor).
+        float step = ShortcutPx + ShortcutGap, x0 = -rowW * 0.5f + ShortcutPx * 0.5f;
+        brushSizeLabel = ToolTextButton(brushFlyout, new Vector2(x0, 0f), $"{brushSize}x{brushSize}", Color.white, CycleBrushSize,
+            "<b>Brush size</b>\n1×1, 2×2 or 3×3 — how many tiles each stroke covers.", out _);
+        brushShapeLabel = ToolTextButton(brushFlyout, new Vector2(x0 + step, 0f), ShapeNames[brushShape], Color.white, CycleBrushShape,
+            "<b>Brush shape</b>\nSquare, round or a horizontal line.", out _);
+        areaFillIcon = ShortcutButton(brushFlyout, new Vector2(x0 + step * 2f, 0f), PixelIcons.AreaFill, Color.white, ToggleAreaFill,
             "<b>Area fill: drag a rectangle</b>  (B)\nOff (default): click-drag paints one tile — or one smallest-size " +
             "building — at a time under the cursor.\nOn: press, drag a box and release to fill it. Applies to every " +
             "painted structure and to the Road / Storage brushes.", out areaFillFrame);
-        areaFill = PlayerPrefs.GetInt(AreaFillPref, 0) == 1;
-        ToolTextButton(3, "RD", new Color(0.85f, 0.78f, 0.62f), () => TogglePaint(SurfaceBuildingType.Road),
-            "<b>Roads</b>\nPaint roads (drag). Cities joined by road share storage, build faster and trade specialisations. Right-click or Esc to stop.",
-            out roadFrame);
-        ToolTextButton(4, "ST", new Color(0.75f, 0.80f, 0.85f), () => TogglePaint(SurfaceBuildingType.StorageFacility),
-            "<b>Storage Facilities</b>\nPaint 1×1 storage yards: +1,000 storage and +1 Labor each.",
-            out storeFrame);
-        brushSizeLabel = ToolTextButton(5, "1x1", Color.white, CycleBrushSize,
-            "<b>Brush size</b>\n1×1, 2×2 or 3×3 — how many tiles each stroke covers.", out _);
-        brushShapeLabel = ToolTextButton(6, ShapeNames[0], Color.white, CycleBrushShape,
-            "<b>Brush shape</b>\nSquare, round or a horizontal line.", out _);
+        brushOpen = false;
+        brushFlyout.gameObject.SetActive(false);
     }
 
-    TMP_Text ToolTextButton(int slot, string text, Color tint, System.Action onClick, string tip, out Image frame)
+    void ToggleBrushFlyout() => SetBrushOpen(!brushOpen);
+
+    void SetBrushOpen(bool open)
     {
-        var cell = UIFactory.NewUI(shortcutBar, "Tool").GetComponent<RectTransform>();
+        brushOpen = open;
+        if (brushFlyout != null && brushFlyout.gameObject.activeSelf != open) brushFlyout.gameObject.SetActive(open);
+    }
+
+    bool PointerOverBrushFlyout(Vector2 p) => brushOpen && Showing(brushFlyout, p);
+
+    TMP_Text ToolTextButton(int slot, string text, Color tint, System.Action onClick, string tip, out Image frame)
+        => ToolTextButton(shortcutBar, new Vector2(0f, slot * (ShortcutPx + ShortcutGap)), text, tint, onClick, tip, out frame);
+
+    /// A text button anywhere (2026-12-14, for the brush flyout); `pos` is from the parent's bottom centre.
+    TMP_Text ToolTextButton(RectTransform parent, Vector2 pos, string text, Color tint, System.Action onClick, string tip, out Image frame)
+    {
+        var cell = UIFactory.NewUI(parent, "Tool").GetComponent<RectTransform>();
         cell.anchorMin = cell.anchorMax = new Vector2(0.5f, 0f);
         cell.pivot = new Vector2(0.5f, 0f);
         cell.sizeDelta = new Vector2(ShortcutPx, ShortcutPx);
-        cell.anchoredPosition = new Vector2(0f, slot * (ShortcutPx + ShortcutGap));
+        cell.anchoredPosition = pos;
 
         var plate = cell.gameObject.AddComponent<Image>();
         plate.color = ShortcutPlate;
@@ -170,6 +219,22 @@ public partial class PlanetViewWindow
         {
             var want = areaFill ? AreaFillOn : Color.white;
             if (areaFillIcon.color != want) areaFillIcon.color = want;
+        }
+
+        // The Paint Brush flyout (2026-12-14): framed while open; the collapsed button wears the Area-fill
+        // green while that method is on. A left press anywhere but the row or the button closes the row.
+        // The button itself is left out because it toggles on its RELEASE (Button.onClick): counting it
+        // here would close the row on the press and reopen it on the release.
+        SetShortcutFrame(brushFrame, brushOpen, new Color(0.85f, 0.88f, 0.92f));
+        if (brushLabel != null)
+        {
+            var bw = areaFill ? AreaFillOn : Color.white;
+            if (brushLabel.color != bw) brushLabel.color = bw;
+        }
+        if (brushOpen && Input.GetMouseButtonDown(0))
+        {
+            Vector2 mp = Input.mousePosition;
+            if (!PointerOverBrushFlyout(mp) && !Showing(brushButton, mp)) SetBrushOpen(false);
         }
     }
 
