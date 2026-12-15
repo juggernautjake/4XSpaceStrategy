@@ -32,6 +32,13 @@ Compares `MASTER-OUTLINE.md` with the code on `main` at `a266235`. Four read-onl
 - **§9:** ≥1 design per hull and one always kept; components left / live stats right; firing arcs; hangars cruiser+; exposure rules; no overlap; validation; fighter/bomber size 1; roles; visuals from the layout.
 - **§11:** needs-based AI research, builds, expands, personality.
 
+## Jacob's answers (2026-12-14)
+- **D6 designer → REBUILD AS A TRUE 3D LATTICE**, as the outline says.
+- **D1 range → ALLOW OUTSIDE THE LIMITS**: −20% per tile, "and the penalty should increase the further away you get from what is needed, to the point of non-function" (so the penalty steepens with distance and reaches zero output).
+- **D7 hull sizes → SWITCH** to Destroyer 8, Cruiser 18, Battleship 30, Dreadnought 42, Titan 60 (retune HP/thresholds to match).
+- **D4/D5 logistics → REAL TRANSPORT**: "resources actually have to use roads and transportation methods to move around. If a city is trying to build something and doesn't have the resources, but other cities around it do have the combined resources, those resources will be transported in some manner to that location... this might allow for new techs revolving around transportation for different speeds."
+- Still open: D2, D3, D8–D17.
+
 ## Decisions for Jacob (outline vs. what's built)
 
 | # | Outline says | Built now (and why) | Options |

@@ -1156,7 +1156,10 @@ public class CameraController : MonoBehaviour
     float zoomBank;                    // notches banked against the boundary ahead
     float zoomBankTime = -10f;         // unscaled time of the last wheel input
     int zoomBankSign;                  // +1 zooming in, -1 out
-    const float ZoomBankWindow = 0.35f;
+    // 1.5 s, not 0.35 (2026-12-14 review): at 0.35 a player who scrolls one deliberate notch at a time
+    // could NEVER cross a boundary, since every pause emptied the bank. A lone accidental nudge still
+    // gets held; a second notch in the same direction within 1.5 s goes through.
+    const float ZoomBankWindow = 1.5f;
     /// Input.GetAxis("Mouse ScrollWheel") per wheel notch at Unity's default sensitivity (exp(0.1 x 6) =
     /// the ~x1.8 per notch above). Trackpads deliver fractions of it, which bank as fractions.
     const float WheelNotch = 0.1f;
