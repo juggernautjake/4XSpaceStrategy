@@ -43,6 +43,19 @@ public static class Habitability
     // excellent for its own species around every star and on every difficulty, and the species-mode
     // band drawn on the map (HabitableZoneVisualizer reads GetZone) is exactly where it and its kind of
     // world are. tools/habitability-audit.mjs tabulates it, before and after.
+    //
+    // 2026-12-15 — ONE SCALE, AND ZONES WHERE THE PLAYER EXPECTS THEM. The rule above is unchanged; what
+    // feeds it is not. The ideal and the width now come from ClimateScale (one 0..1 -> °C curve for every
+    // species, comfort as a fraction of absolute temperature), and the starlight inside the zone follows
+    // the carbonate-silicate thermostat (InsolationRules). The bands came out:
+    //
+    //   Pyrothians 0.44-0.80R (rings 2-3, close in) · Sylvans 0.80-1.55R (the whole liquid-water zone,
+    //   the widest) · Terrans 0.80-1.32R (Earth's orbit at 0.99R) · Aquarii 0.88-1.55R · Cryithn
+    //   2.25-2.81R (ring 7, past the frost line)
+    //
+    // where they used to be 0.53-0.99 / 0.85-1.21 / 0.89-1.10 / 0.90-1.15 / 0.91-1.55: an ice species
+    // sharing Mars's orbit with the Terrans, and a furnace species reaching into the green band.
+    // docs/habitable-zones.md has the tables.
     // ============================================================================================
 
     /// How many of Rate's temperature widths either side of the ideal a species' band reaches. At 1 the
@@ -54,10 +67,16 @@ public static class Habitability
     public const float ExcellentRating = 85f;
 
     /// The species' band: the orbits where a world of its own kind sits within its tolerance. See above.
+    ///
+    /// EVERY STAR WITH LIGHT HAS ONE (2026-12-15), not only those with a liquid-water zone. An O or B
+    /// giant has no stable zone for LIFE to begin in (StarDatabase.ApplyZone), but its starlight still
+    /// falls off with distance, so there is still an orbit where a Pyrothian or a Cryithn would be
+    /// comfortable — far out and wide, as befits a blue giant. Only a black hole, which gives no light,
+    /// has no band for anyone.
     public static bool GetZone(StarData star, Species species, out float inner, out float outer)
     {
         inner = outer = 0f;
-        if (star == null || !star.hasHabitableZone || species == null) return false;
+        if (star == null || star.isBlackHole || species == null) return false;
         ZoneRel(species, out float innerRel, out float outerRel);
         float r = Mathf.Max(0.5f, StarDatabase.ReferenceDistance(star));
         inner = Mathf.Max(0.5f, innerRel * r);
@@ -272,20 +291,16 @@ public static class Habitability
     /// Gravity starts to cost a colony below this fraction of its species' home mass, and above this one.
     const float LightFraction = 0.6f, HeavyFraction = 1.8f;
 
-    /// The temperature this species is most at home in, in °C. Life-bearing species share the cradle's
-    /// own target (so a terraformed world and a homeworld agree on "ideal"); the furnace- and ice-world
-    /// species map their preference across a far wider range, because they are not liquid-water life.
-    public static float IdealCelsius(Species species)
-    {
-        if (species == null) return 20f;
-        if (GalaxyGenerator.CradleWantsLife(species)) return GalaxyGenerator.CradleTargetCelsius(species);
-        return Mathf.Lerp(-150f, 450f, Mathf.Clamp01(species.idealTemp));
-    }
+    /// The temperature this species is most at home in, in °C — ClimateScale's, the one 0..1 -> °C curve
+    /// (2026-12-15). It used to be two curves (Lerp(5, 42) for liquid-water life via CradleTargetCelsius,
+    /// Lerp(-150, 450) for everyone else), so 0.5 meant 23 °C to one species and 150 °C to another.
+    public static float IdealCelsius(Species species) => ClimateScale.IdealCelsius(species);
 
-    /// How many °C off its ideal a species can be before the rating falls hard. Tolerance widens it, and
-    /// so does an ideal far from temperate.
-    static float TemperatureWidth(Species species, float ideal)
-        => 15f * Mathf.Clamp(species.tolerance, 0.6f, 1.6f) + Mathf.Abs(ideal - 20f) * 0.25f;
+    /// How many °C off its ideal a species can be before the rating falls to one half — the half-width of
+    /// its band (ClimateScale.HalfWidthC: a fraction of absolute temperature, widened by tolerance and by
+    /// distance from temperate). The same width draws the species' zone, so a world on the zone's edge
+    /// rates exactly "half as good as home" on temperature.
+    static float TemperatureWidth(Species species, float ideal) => ClimateScale.HalfWidthC(species);
 
     // How feasible it is to TERRAFORM a body to livability for a species (0..100), separate from its
     // current habitability. A world can be uninhabitable now yet very terraformable: what matters is

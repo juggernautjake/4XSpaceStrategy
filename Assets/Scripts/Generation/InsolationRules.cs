@@ -22,10 +22,10 @@ using UnityEngine;
 // Three regimes, split at the star's own zone edges (StarDatabase.HzInnerRel / HzOuterRel — the same
 // numbers the green rings are drawn from, so the picture and the physics cannot disagree):
 //
-//   INSIDE THE ZONE      the plain law, exactly as before. Every world already generated in a zone
-//                        keeps the climate it has. 49 °C at the inner edge, -42 °C at the outer, plus
-//                        up to 45 °C of greenhouse — which is the liquid-water window, near enough,
-//                        and is what makes the zone the zone.
+//   INSIDE THE ZONE      the CARBONATE-SILICATE THERMOSTAT (2026-12-15, see below). 28 °C at the
+//                        inner edge, -10 °C at the outer, plus up to 45 °C of greenhouse — the
+//                        liquid-water window across the whole green band, which is what makes the
+//                        zone the zone. Earth-normal (15 °C) at R, exactly as before.
 //
 //   INSIDE THE INNER EDGE   a RUNAWAY GREENHOUSE. The real mechanism at the real place: past the
 //                        moist-greenhouse limit water vapour feeds back on itself and the surface goes
@@ -40,6 +40,22 @@ using UnityEngine;
 //                        OuterCeilingC, which is cold enough that the warmest tile on the warmest
 //                        thick-aired world out there (+45 greenhouse, +15 equator, +6 weather) is still
 //                        under freezing. Ring 6 is around -60 °C, ring 9 around -190 °C.
+//
+// ---- THE THERMOSTAT (2026-12-15) ---------------------------------------------------------------
+//
+// "We probably shouldn't have ice planets or big water planets next to the sun(s)."
+//
+// Under the plain law the zone ran 49 °C at its inner edge to -42 °C at its outer, so a one-atmosphere
+// world was frozen across the whole outer third of the green band — the band the player reads as "water
+// is liquid here" was full of ice worlds, and a species' liquid-water zone was a sliver around R.
+//
+// Real habitable zones are as wide as they are because of a feedback, not because of the bare flux law:
+// rock weathering pulls carbon dioxide out of the air faster on a warm world and slower on a cool one,
+// so a cool world's sky thickens until it warms and a warm world's thins until it cools (Walker, Hays &
+// Kasting 1981). Inside the zone the climate therefore follows the flux much more gently than the
+// inverse-square law: T = 288 K × rel^-0.2 instead of rel^-0.5. It is the same law at R (15 °C, heat 1)
+// and it still falls outward everywhere — the two feedbacks either side are where the thermostat fails:
+// inside the inner edge it runs away, beyond the outer edge the CO2 freezes out and the world snowballs.
 //
 // The RESULT is the heat parameter every other system already reads (terrain, atmosphere loss,
 // PlanetTemperature, the classifier), converted through PlanetTemperature's own inverse so the
@@ -70,6 +86,13 @@ public static class InsolationRules
     /// square root.
     static float PlainKelvin(float rel) => PlanetTemperature.ReferenceKelvin / Mathf.Sqrt(Mathf.Max(0.01f, rel));
 
+    /// How steeply temperature falls with distance INSIDE the zone, as a power of rel — 0.5 would be the
+    /// bare flux law; the carbonate-silicate thermostat flattens it. See the header. (2026-12-15)
+    public const float ThermostatExponent = 0.2f;
+
+    static float ThermostatKelvin(float rel)
+        => PlanetTemperature.ReferenceKelvin * Mathf.Pow(Mathf.Max(0.01f, rel), -ThermostatExponent);
+
     /// Surface temperature from starlight alone, in Kelvin, for a body at `rel` = distance / the star's
     /// reference distance. No greenhouse, no type, no internal heat — those are the body's business.
     public static float KelvinAt(float rel)
@@ -85,7 +108,7 @@ public static class InsolationRules
             float k = PlainKelvin(xo) + (PlainKelvin(rel) - PlainKelvin(xo)) * SnowballGain;
             return Mathf.Min(k, OuterCeilingC + 273.15f);
         }
-        return PlainKelvin(rel);
+        return ThermostatKelvin(rel);
     }
 
     public static float KelvinAt(StarData star, float distance) => KelvinAt(RelOf(star, distance));
@@ -190,5 +213,48 @@ public static class InsolationRules
         if (heat < lo) return (lo - heat) / Mathf.Max(0.0001f, lo);
         if (heat > hi) return (heat - hi) / Mathf.Max(0.0001f, hi);
         return 0f;
+    }
+
+    // ============================================================================================
+    // THE THREE TEMPERATURE BANDS (2026-12-15)
+    //
+    // Which kinds of world may form where is decided by these, and only these (WorldClassifier.Physics,
+    // WorldOddity, WorldConsistency and AgentScripts/HabZoneProbe all ask BandOf):
+    //
+    //   HOT        inside the zone's inner edge, where starlight runs away past every boiling point.
+    //              Volcanic and scorched/greenhouse barren worlds. Never ice, never an ocean.
+    //   TEMPERATE  the zone: liquid water is possible. Rocky and ocean worlds; barren if airless or frozen.
+    //   COLD       beyond the zone's outer edge (the snow line for surface ice): ice and frozen rock.
+    //
+    // Read from the orbit AND the starlight the world actually gets, because a black hole's worlds sit at
+    // every `rel` yet are lit by nothing: a world inside the inner edge only counts as hot if its starlight
+    // really is (RollHeat never gives a hot-band orbit less than the runaway floor), and any world whose
+    // starlight is at the snowball ceiling is cold wherever it orbits.
+    // ============================================================================================
+    public enum ClimateBand { Hot, Temperate, Cold }
+
+    /// The least heat a hot-band world's starlight can have (the runaway floor, less a margin for rounding).
+    static float HotHeatMin => PlanetTemperature.HeatForKelvin(InnerFloorC + 273.15f - 10f);
+    /// The most heat a cold-band world's starlight can have (the snowball ceiling, plus a margin).
+    static float ColdHeatMax => PlanetTemperature.HeatForKelvin(OuterCeilingC + 273.15f + 10f);
+
+    /// The band for an orbit (`rel`) and the starlight heat a world there has. Pure.
+    public static ClimateBand BandOf(float rel, float starlightHeat)
+    {
+        if (rel < StarDatabase.HzInnerRel && starlightHeat >= HotHeatMin) return ClimateBand.Hot;
+        if (rel > StarDatabase.HzOuterRel || starlightHeat <= ColdHeatMax) return ClimateBand.Cold;
+        return ClimateBand.Temperate;
+    }
+
+    /// The band a body sits in: its orbit and the starlight heat it has — the same pair the classifier
+    /// read when it decided the body's type (WorldClassifier.Physics), so the two can never disagree.
+    /// Temperate when there is no star to measure against.
+    public static ClimateBand BandOf(CelestialBody b)
+    {
+        if (b == null) return ClimateBand.Temperate;
+        var star = b.hostStar != null ? b.hostStar : b.system != null ? b.system.combinedStar : null;
+        if (star == null) return ClimateBand.Temperate;
+        if (star.isBlackHole) return ClimateBand.Cold;
+        return BandOf(RelOf(star, b.distanceFromStar), b.terrainParams.heat);
     }
 }
