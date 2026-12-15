@@ -763,6 +763,9 @@ public class CombatManager : MonoBehaviour
         if (target == null || target.IsDestroyed || w == null) return;
         // In-place research upgrades of a catalogue shooter, and point defence against strike craft (TechHooks).
         damage *= TechHooks.HitMult(shooter, target, w);
+        // 2026-12-14 synergy: a CATALOGUE ship fights with its race's standard layout's synergies (attack / defence
+        // stand-in); a designed ship has its own in its stats already (ShipSynergy.HitMult).
+        damage *= ShipSynergy.HitMult(shooter, target);
 
         // ---- THE SHIELD TAKES IT FIRST (Shields.cs has the rules) ----
         //
@@ -790,6 +793,9 @@ public class CombatManager : MonoBehaviour
             if (target.FromDesign && mounts.TryGetValue(target, out var tm) && tm != null && tm.headed)
                 armourMult *= ShipPerformance.CoverMult(target, ShipPerformance.FaceOf(tm.bow, tm.starboard, PosOf(target), from));
             dealt = ArmouredDamage(raw, target.Armor * armourMult * TechHooks.ArmourMult(target), w.penetration);
+            // 2026-12-14 synergy: a hit may strike an exposed reactor, warheads stored by a reactor, or an exposed
+            // bridge (the design's core-strike chance, ShipSynergy.CritMult): x1.5 hull damage.
+            dealt *= ShipSynergy.CritMult(target);
             target.Health -= dealt;
             CombatTally.Add(shooter, CombatTally.Dealt, dealt);
             CombatTally.Add(shooter, CombatTally.Graze, 1f - evadeMult);

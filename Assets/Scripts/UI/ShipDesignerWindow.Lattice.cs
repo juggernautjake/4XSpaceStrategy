@@ -135,6 +135,7 @@ public partial class ShipDesignerWindow
         if (l3SolidMesh != null) { Destroy(l3SolidMesh); l3SolidMesh = null; }
         if (l3GhostMesh != null) { Destroy(l3GhostMesh); l3GhostMesh = null; }
         if (l3GridMesh != null) { Destroy(l3GridMesh); l3GridMesh = null; }
+        CloseSynergyLinks();   // 2026-12-14 synergy
         foreach (var m in l3Mats.Values) if (m != null) Destroy(m);
         l3Mats.Clear();
         if (l3GhostMat != null) { Destroy(l3GhostMat); l3GhostMat = null; }
@@ -628,6 +629,7 @@ public partial class ShipDesignerWindow
         var ghostVerts = new List<Vector3>();
         var ghostTris = new List<int>();
         L3BuildPieces(cells3, exposed, hoverGroup, split, mainPiece, ghostVerts, ghostTris);
+        L3BuildSynergyLinks();   // 2026-12-14 synergy: glowing links between synergising pieces (ShipDesignerWindow.Synergy.cs)
 
         l3GhostMesh.Clear();
         l3GhostMesh.indexFormat = ghostVerts.Count > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16;

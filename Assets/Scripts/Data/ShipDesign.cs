@@ -1440,10 +1440,15 @@ public partial class ShipDesignStats
                 if (c.kind == ComponentKind.Armor) { armorWeight += c.armor; vsK += c.armor * c.vsKinetic; vsE += c.armor * c.vsEnergy; vsX += c.armor * c.vsExplosive; }
             }
         }
-        s.selfRepair = Mathf.Min(0.05f, s.selfRepair);
         // Layout facts (ShipPerformance.cs, 2026-12-10): thrust line, reactor feed, fire control, shield tap,
         // fabrication line, handling, armour coverage — where the blocks sit, not only how many.
         var lay = ShipLayout.Analyse(d, systems);
+        // 2026-12-14 synergy (ShipSynergy.cs): the placement rule book and the owner race's own rules, evaluated
+        // ONCE here (a built ship's stats are cached on it), then folded into the numbers below; capped there.
+        var syn = ShipSynergy.Evaluate(d, systems, owner, lay);
+        s.synergy = syn;
+        s.selfRepair = Mathf.Min(0.05f, s.selfRepair + syn.selfRepairAdd);   // synergy: Living tissue, Heartwood
+        s.squadronRegrow *= syn.regrowMult;                                   // synergy: Flight-deck support, Brood cluster
         if (armorWeight > 0f) { s.vsKinetic = vsK / armorWeight; s.vsEnergy = vsE / armorWeight; s.vsExplosive = vsX / armorWeight; }
 
         // An underpowered ship runs its weapons, shields and drives at the share it can feed.
@@ -1460,11 +1465,14 @@ public partial class ShipDesignStats
         float controlMult = 1f - s.controlPenalty;
 
         s.hp *= 1f + r.hp;
-        s.armor *= 1f + r.armor;
+        s.armor *= (1f + r.armor) * syn.armourMult;   // 2026-12-14 synergy: Forge heart
         s.shield *= (1f + r.shields) * s.powerFactor;
         s.shieldRegen *= (1f + r.shieldRegen) * s.powerFactor * (1f + lay.shieldTap);   // Shield Tap
+        // 2026-12-14 synergy: Shield lattice / Root network (capacity), Shield focus / Root network (regen).
+        s.shield *= syn.shieldMult; s.shieldRegen *= syn.shieldRegenMult;
         // NOT x TechEffects.SensorRangeMult: the fog (Visibility.PlayerSensorsSee) applies the Sensors techs
         // to every ship at run time, so baking them in here counted them twice for a designed ship.
+        s.sensor = Mathf.Max(0f, s.sensor + syn.sensorAdd);   // 2026-12-14 synergy: Clear view, Buried sensor, Lens triangulation
         s.sensor *= 1f + r.sensors;
         // Speed: thrust against MASS (hull size + tiles, armour heaviest). Diminishing, so stacking thrusters
         // helps but never doubles twice. With no tiles the mass is size × 1.5, the old formula exactly.
@@ -1473,7 +1481,7 @@ public partial class ShipDesignStats
         s.thrust = thrust * s.powerFactor * lay.thrustAlign;   // drives off the centre of mass push less
         s.acceleration = s.thrust / s.mass;
         s.speed = h.baseSpeed * (1f + Mathf.Sqrt(s.acceleration)) * (1f + r.speed);
-        s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(s.mass / massPerSize)) * (1f + r.evasion), 0f, 0.75f);
+        s.evasion = Mathf.Clamp((h.baseEvasion + evasionAdd / Mathf.Sqrt(s.mass / massPerSize)) * (1f + r.evasion) * syn.evasionMult, 0f, 0.75f);   // x synergy (Balanced drives, Standard pattern, Shoal darting)
         s.hangar *= 1f + r.hangar;
         s.command *= 1f + r.command;
         s.labor *= 1f + lay.fabrication;   // Fabrication Line: construction bay beside a mining bay
@@ -1511,17 +1519,19 @@ public partial class ShipDesignStats
                 exposed = exposed, facing = d.FacingOf(cl), arc = ShipDesign.ArcOf(c),
                 feed = feed, feedBonus = feedBonus, fireControl = fireControl
             };
+            syn.ApplyWeapon(w);   // 2026-12-14 synergy: this system's placement bonuses, capped per system (ShipSynergy)
             // Planet weapons are not ship guns: a Planetcracker and a Bombardment Battery hit worlds
             // (Bombardment), not hulls, so neither adds to the ship's attack. (The battery used to count, and
             // out-gunned the railgun slot for slot.)
             bool shipGun = c.family != WeaponFamily.PlanetBuster && c.family != WeaponFamily.Bombard;
-            w.perDay = exposed && shipGun ? dmg * rate * n * acc : 0f;
+            w.perDay = exposed && shipGun ? w.damage * w.fireRate * n * w.accuracy : 0f;   // 2026-12-14: read back after synergy
             s.weapons.Add(w);
             s.damagePerDay += w.perDay;
             if (!c.ionizes && w.perDay > 0f) { vsShW += w.perDay; vsShSum += w.perDay * c.vsShields; }
         }
         if (vsShW > 0f) s.vsShields = vsShSum / vsShW;
         s.FinishPerformance(d, h, lay);
+        s.turnMult = Mathf.Clamp(s.turnMult * syn.turnMult, 0.5f, 1.6f);   // 2026-12-14 synergy: Manoeuvring jets
 
         AddBonus(s, "damage", r.damage); AddBonus(s, "accuracy", r.accuracy); AddBonus(s, "evasion", r.evasion);
         AddBonus(s, "speed", r.speed); AddBonus(s, "sensors", r.sensors); AddBonus(s, "hull", r.hp);

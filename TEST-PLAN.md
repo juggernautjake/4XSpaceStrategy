@@ -143,6 +143,20 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A+M] Race shape variants for every part type (5 races).
 - [ ] [A+M] The built ship in game and its thumbnail match the design, including Z layers.
 - [ ] [A] Old saved designs (before the lattice, `hullScale` marker) load and upgrade correctly (formatVersion 5).
+- [ ] [A+M] **Synergies (ShipSynergy.cs):**
+  - Each generic rule fires on a minimal layout and shows in Performance > Synergies with its value and tooltip. For example: a laser against a reactor gives Reactor feed; a sensor touching a gun gives Targeting cluster; a cargo bay beside a missile launcher gives Ordnance store; a reactor on the hull edge gives the "Reactor exposed" warning.
+  - Damage/Day, shields, evasion and armour change by the stated amount. The per-weapon and ship-wide caps hold when rules stack.
+- [ ] [A+M] Synergies per race (design as each of the 5 races):
+  - Every race rule fires: Standard pattern, Redundant power, Brood cluster, Living tissue, Shoal darting, Forge heart, Heat vents, Long gun line, Cold reactors, Lens triangulation, Root network, Heartwood.
+  - Researching a civ tech raises the race strength (×1.12 each).
+- [ ] [M] The synergy links in the 3D build view (green, race colour, red) are readable and update on every edit. Hovering a piece lists its synergies.
+- [ ] [A+M] In game, a designed ship with powered guns or shield links shows race-coloured conduits on its generated hull. They are hidden when the ship is small on screen, and nothing allocates per frame.
+- [ ] [A] Combat:
+  - An exposed-reactor design takes core strikes (about 1 in 8 hits at 12%).
+  - Braced blocks are knocked out last.
+  - Ordnance store raises magazine size.
+  - Catalogue rival warships get their race's standard-layout stand-in (at most +12% attack and +10% defence).
+  - BattleSim mirror matches with synergy stay near 50/50.
 
 ## 10. Races (each of the 5)
 For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:

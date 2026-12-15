@@ -40,6 +40,8 @@ public static class ShipDamage
         public readonly Dictionary<int, float> group = new Dictionary<int, float>();
         public string line = "";
         public bool counted;
+        /// 2026-12-14 synergy: per tile, braced by armour (ShipSynergy.BracedMask) — knocked out last. Null = none.
+        public bool[] braced;
     }
 
     static readonly Dictionary<Unit, State> states = new Dictionary<Unit, State>();
@@ -58,6 +60,7 @@ public static class ShipDamage
             || st.design != d || st.down == null || st.down.Length != d.parts.Count)
         {
             st = new State { layout = u.designLayout, name = u.designName, design = d, down = new bool[d.parts.Count] };
+            st.braced = ShipSynergy.BracedMask(u, d);   // 2026-12-14 synergy: armour-braced blocks go last
             float a = (u.id * 137) % 360 * Mathf.Deg2Rad;
             st.dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
             states[u] = st;
@@ -110,6 +113,7 @@ public static class ShipDamage
             }
             if (!surface) continue;
             float score = (p.x - cx) * st.dir.x + (p.y - cy) * st.dir.y + ((p.x * 73856093 ^ p.y * 19349663 ^ p.z * 83492791) & 1023) / 4096f;
+            if (st.braced != null && i < st.braced.Length && st.braced[i]) score -= ShipSynergy.BracePenalty;   // 2026-12-14 synergy
             if (score > bestScore) { bestScore = score; best = i; }
         }
         return best;

@@ -66,6 +66,9 @@ public static class TechHooks
 
     /// Research changed somewhere (the player's or a rival's): every owner's upgrades are re-read on next use.
     public static void MarkDirty() { version++; }
+    /// 2026-12-14 synergy: the research version, so ShipSynergy can re-read a catalogue ship's race strength when
+    /// research changes (its stand-in cache keys on it).
+    public static int Version => version;
 
     static bool Has(bool isPlayer, Faction f, string id)
         => isPlayer ? TechContent.Has(id) : ShipComponents.OwnerHas(f, id);
@@ -213,5 +216,5 @@ public static class TechHooks
     }
 
     /// A new game: forget every owner (faction ids are reused).
-    public static void Reset() { rivals.Clear(); MarkDirty(); }
+    public static void Reset() { rivals.Clear(); MarkDirty(); ShipSynergy.ResetCaches(); }   // 2026-12-14 synergy: + the stand-in caches
 }

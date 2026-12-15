@@ -908,6 +908,9 @@ public class UnitModelRenderer : MonoBehaviour
         // The mesh path is how the baked engine and gun hardpoints are found (ShipHardpoints).
         var lights = go.AddComponent<ShipLights>();
         lights.Init(u, entry.modelRotation, tint, civPath ?? entry.path);
+        // 2026-12-14 synergy: power conduits / shield web / brood line between the generated hull's anchors
+        // (ShipSynergyVisuals). Last, so sizing, tint, LOD and the rig never see its renderer. Built once.
+        if (procedural) ShipSynergyVisuals.Attach(go, u);
 
         // Seeded from the unit id so an orbit is stable across frames and reloads, and two stations at
         // one world never share a ring.

@@ -1981,6 +1981,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
                     : working.PrimaryOk(c, prim.x, prim.y, prim.z) ? "<color=#4DFF6E>Faces space</color>\n"
                     : $"<color=#FFB070>Move its {ShipDesign.MountName(c)} to a tile touching open space</color>\n");
         sb.Append("<size=10><color=#9FB4C8>Before role and research bonuses (the totals above include them).</color></size>\n");
+        sb.Append(SynergyHoverText(part));   // 2026-12-14 synergy: the synergies this piece takes part in
 
         sb.Append($"\n<b>HOVERED TILE</b>\n{c.name} {(part.primary ? ShipDesign.MountName(c) : "sub-grid")} at {where}\n");
         sb.Append($"{L("Cost")}{ResourceIcons.Price(c.metal, c.energy, CostKind.Ship)}\n");

@@ -120,6 +120,8 @@ public partial class ShipDesignerWindow
                              "drives -> slower and slower to turn, gun blocks -> weaker mounts, then silent ones, shield blocks -> a smaller screen, reactors -> a smaller capacitor.\nRepairs give them back.";
         sb.Append("<link=\"blocks\"><size=10><color=#9FB4C8>Battle damage knocks out blocks (hover)</color></size></link>\n");
 
+        AppendSynergies(sb, s);   // 2026-12-14 synergy: the "Synergies" section (ShipDesignerWindow.Synergy.cs)
+
         // ---- warnings ----
         var warn = new List<string>();
         if (s.powerFactor < 0.999f) warn.Add($"Power: {s.powerFactor * 100f:0}% — weapons, shields and drives throttled");
@@ -142,6 +144,7 @@ public partial class ShipDesignerWindow
             sb.Append("</color>");
         }
         perfText.text = sb.ToString();
+        L3BuildSynergyLinks();   // 2026-12-14 synergy: the build view's links follow the stats
     }
 
     /// Hover tooltips on the performance lines (Update).
