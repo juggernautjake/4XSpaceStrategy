@@ -72,6 +72,23 @@ public static class CityFreight
             return Vector2.Lerp(path[i], path[i + 1], k);
         }
 
+        /// How far along its route the vehicle is, by DISTANCE (0..1) — for the traffic layer's route dots.
+        public float DistanceFraction()
+        {
+            if (path.Count < 2 || at.Count < 2) return 1f;
+            float t = Mathf.Max(0f, elapsed - loadDays);
+            float total = 0f, done = 0f;
+            for (int i = 1; i < path.Count && i < at.Count; i++)
+            {
+                float seg = (path[i] - path[i - 1]).magnitude;
+                float a = at[i - 1], bb = at[i];
+                if (t >= bb) done += seg;
+                else if (t > a && bb > a) done += seg * (t - a) / (bb - a);
+                total += seg;
+            }
+            return total > 0f ? Mathf.Clamp01(done / total) : 1f;
+        }
+
         public string CargoWords()
         {
             var sb = new System.Text.StringBuilder();

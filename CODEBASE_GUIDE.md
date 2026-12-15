@@ -3072,6 +3072,10 @@ Files: `Systems/OrbitalStructures.cs` (rules, sites, builders, save), `Systems/F
   `RefundJob` (cancel / failed completion): trucks on the road keep going and unload at the site's city, the rest
   of what was paid is refunded there. `Maintain` (from `CityStock.Maintain`): shipments on unowned worlds → reserve.
   `Readout(b)` lines in `CityLogistics.Readout` and the planet stats hover (`PlanetViewWindow.CityStockLines`).
+- **Freight in Surface traffic (2026-12-14):** `SurfaceTraffic.SyncShipments` (with `SyncConvoys`, 4 Hz) gives each
+  `CityFreight` shipment on the viewed world a Hauler (`Veh.ship`; ≤ 2 × MaxConvoys), its path buffer = the shipment's
+  route thinned to `MaxPts`; `StepShip` eases `v.pos` to `Shipment.Position` (loading at the source, then driving),
+  `v.s = DistanceFraction × len` for the hover's route dots; arrival → `shipDone`, fade out. `Describe` "Freight: …".
 - **Interstate + transport techs (2026-12-14):** `SurfaceBuildingType.Interstate` (appended; toolboxOnly, 1×1 fixed,
   tech `SO_INTERSTATE` "Interstate Highways"). `CityFreight.IsRoad(t)` (Road or Interstate) replaced the `== Road`
   checks in CityLogistics networks, MaterialDelivery, PowerGrid, CapitalRange.Exempt, SurfaceTrafficRoutes,
