@@ -215,7 +215,7 @@ public partial class ShipDesignerWindow
         CtlK + "Right-drag" + CtlE + "erase\n" +
         CtlK + "Ctrl+click" + CtlE + "pick up a placed tile's part as your brush\n" +
         CtlK + "Move tool" + CtlE + "drag a system's main tile onto another tile of the same system\n" +
-        CtlK + "Ctrl+Z / Ctrl+Shift+Z" + CtlE + "undo / redo\n" +
+        CtlK + "Ctrl+Z, Ctrl+Y" + CtlE + "undo / redo (also Ctrl+Shift+Z): every edit, turn, flip, shape and bevel\n" +
         CtlK + "Arrow keys" + CtlE + "nudge the whole design one cell; Center recentres it\n" +
         CtlK + "PageUp / PageDown" + CtlE + "step the active slice; with Shift, move the ship a layer\n" +
         CtlK + "Slice bar Z / X / Y" + CtlE + "build in horizontal layers / upright frames across the ship / profiles along the keel\n" +
@@ -251,6 +251,12 @@ public partial class ShipDesignerWindow
 
     static readonly string PiecesHelp =
         CtlK + "R / Shift+R" + CtlE + "turn the piece under the cursor (yaw / pitch; a gun: its facing ±90°), else the brush — the see-through preview shows it\n" +
+        // 2026-12-15: the piece keys that were missing from this list (Shapes.cs L5ShapeKeys, Orient.cs).
+        CtlK + "Alt+R" + CtlE + "roll the piece under the cursor (else the brush); also the Roll button\n" +
+        CtlK + "M" + CtlE + "flip: the piece's true mirror image (else the brush's); also the Flip button\n" +
+        CtlK + "[ / ]" + CtlE + "previous / next plate shape (armour and frame brushes)\n" +
+        CtlK + "K" + CtlE + "auto-orient on / off: new shaped plates and systems turn to fit the hull surface\n" +
+        CtlK + "Red preview" + CtlE + "a click there would be refused: the line under the view says why\n" +
         CtlK + "Shift+wheel" + CtlE + "(3D) turn the weapon under the cursor\n" +
         CtlK + "Wheel on a weapon" + CtlE + "(Plan) turn its arc 45° a notch\n" +
         CtlK + "Arcs" + CtlE + "show every firing arc (hover one to see just its own)\n" +

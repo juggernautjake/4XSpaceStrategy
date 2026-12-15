@@ -72,6 +72,19 @@ public class HullBalance
     public int ftlLevel;
     public bool ftlDrive;
     public string modelType = "Scout";   // existing UnitType whose model draws this hull
+    // 2026-12-15 CLASS LIMITS (Jacob: "how to parameterize each ship class so that when we are building a specific
+    // ship type we have limitations on what exactly we can build"). On top of the gates the hull already has
+    // (interior, hangarAllowed, flagship, squadron, SpinalMinSize), a per-class sheet the designer enforces
+    // (ShipDesign.NewSystemAllowed / CanPlace / Problems, Data/ShipDesignLimits.cs) and shows as "Class limits":
+    //   maxWeaponSystems  gun / missile / beam SYSTEMS (painted batteries; hangars and point defence not counted)
+    //   maxHangarSystems  hangar systems (only where hangarAllowed)
+    //   forbiddenKinds    ComponentKind names this class may not mount at all ("Shield", "Weapon", ...)
+    // Same convention as `interior`: 0 = the built-in table (DesignBalance.DefaultWeaponSystems / ...), which
+    // is what a balance file saved before these fields reads as; -1 = no limit. Systems, not tiles: tiles are
+    // already capped by the interior budget, and a battery is one gun position however many tiles it has.
+    public int maxWeaponSystems;
+    public int maxHangarSystems;
+    public List<string> forbiddenKinds = new List<string>();
 }
 
 [Serializable]
@@ -538,6 +551,41 @@ public static class DesignBalance
             case "Titan": return 180;
             default: return Mathf.Clamp(10 + Mathf.RoundToInt(5.6f * Mathf.Max(1, nominalSize)), 10, 400);
         }
+    }
+
+    // ---- class limits (2026-12-15) ------------------------------------------------------------------------
+    /// The most weapon systems a design of this hull may carry (HullBalance.maxWeaponSystems; 0 there = this
+    /// table), or -1 for no limit. The table is one battery per five interior tiles, at least two: about 2.5x
+    /// what the standard-design generators lay out (guns are ~35% of the budget in 4-8 tile batteries), so the
+    /// standard ships stay legal and the cap only bites on a ship that is all small turrets.
+    public static int WeaponSystemsOf(HullBalance h)
+    {
+        if (h == null) return -1;
+        if (h.maxWeaponSystems != 0) return h.maxWeaponSystems < 0 ? -1 : h.maxWeaponSystems;
+        return DefaultWeaponSystems(h);
+    }
+
+    public static int DefaultWeaponSystems(HullBalance h) => h == null ? -1 : Mathf.Max(2, InteriorOf(h) / 5);
+
+    /// The most hangar systems (HullBalance.maxHangarSystems; 0 = this table), -1 = no limit. A hull without
+    /// hangarAllowed takes none whatever this says (ShipComponents.AllowedOn). Table: one per 16 interior tiles,
+    /// at least two (Cruiser 4, Battleship 6, Dreadnought 8, Titan 11).
+    public static int HangarSystemsOf(HullBalance h)
+    {
+        if (h == null) return -1;
+        if (!h.hangarAllowed) return 0;
+        if (h.maxHangarSystems != 0) return h.maxHangarSystems < 0 ? -1 : h.maxHangarSystems;
+        return Mathf.Max(2, InteriorOf(h) / 16);
+    }
+
+    /// Is this kind of part forbidden on the class (HullBalance.forbiddenKinds, ComponentKind names, any case)?
+    public static bool KindForbidden(HullBalance h, ComponentKind k)
+    {
+        if (h == null || h.forbiddenKinds == null) return false;
+        string n = k.ToString();
+        foreach (var s in h.forbiddenKinds)
+            if (!string.IsNullOrEmpty(s) && string.Equals(s.Trim(), n, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     public static RoleBalance Role(string id)

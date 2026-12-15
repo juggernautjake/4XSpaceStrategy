@@ -252,6 +252,8 @@ public static class ShipComponents
         // 2026-12-14 Master Outline sizes: Destroyer (8) and up, as 6 was on the old table (DesignBalance.SpinalMinSize).
         if (c.spinal && h.size < DesignBalance.SpinalMinSize) { why = $"a spinal mount needs a hull of size {DesignBalance.SpinalMinSize} or more"; return false; }
         if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (squadrons cross between stars at sublight, or by gates and beacons)"; return false; }
+        // 2026-12-15 class limits: a kind of part the hull's limits sheet rules out (HullBalance.forbiddenKinds).
+        if (DesignBalance.KindForbidden(h, c.kind)) { why = $"the {h.name} class limits forbid {c.kind.ToString().ToLowerInvariant()} parts"; return false; }
         return true;
     }
 

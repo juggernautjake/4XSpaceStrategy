@@ -59,6 +59,9 @@ public partial class ShipDesignerWindow
         problemsText = UIFactory.WrapText(wb, "", UITheme.SmallSize, UITheme.Warn);
 
         statsText = AddStatSection(statsCol, "overview", "Overview", true).text;
+        // 2026-12-15: where the price comes from, and the hull class's rules (ShipDesignerWindow.CostLimits.cs).
+        AddStatSection(statsCol, "limits", "Class limits", true);
+        AddStatSection(statsCol, "cost", "Cost breakdown", false);
         AddStatSection(statsCol, "defence", "Defence", true);
         AddStatSection(statsCol, "offence", "Offence", true);
         AddStatSection(statsCol, "mobility", "Mobility", true);

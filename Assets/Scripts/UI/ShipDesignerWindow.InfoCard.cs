@@ -192,6 +192,11 @@ public partial class ShipDesignerWindow
         }
         if (want == null) { if (icShownSource != 0) HideCard(); return; }
 
+        // 2026-12-15: keep the card on top. It was raised only when it was (re)filled, so a pinned card went UNDER
+        // the Controls panel or View 3D opened after it (both raise themselves) and looked like it never opened.
+        if (icRoot.gameObject.activeSelf && icRoot.parent != null && icRoot.GetSiblingIndex() != icRoot.parent.childCount - 1)
+            icRoot.SetAsLastSibling();
+
         int group = int.MinValue;
         if (src == 2) { var p = working.At(hover.x, hover.y, hover.z); if (p != null) group = p.group; }
         if (want == icShownId && src == icShownSource && selectedComponent == icShownSel && group == icShownGroup) return;
@@ -308,6 +313,22 @@ public partial class ShipDesignerWindow
         sb.Append($"<color=#9FB4C8>Cost</color><pos=44%>{ResourceIcons.Price(c.metal, c.energy, CostKind.Ship)}");
         if (compare) sb.Append("<pos=72%>").Append(Delta(c.metal + c.energy, o.metal + o.energy, false, "0"));
         sb.Append('\n');
+        // 2026-12-15 cost breakdown: what this part already costs on the bench design, and its share of the total.
+        {
+            int tiles = 0; float pm = 0f, pe = 0f;
+            foreach (var p in working.parts)
+            {
+                if (p.id != c.id) continue;
+                float vol = p.shape != 0 && ShipDesign.IsArmour(c) ? ShipShapes.Volume(p.shape) : 1f;
+                tiles++; pm += c.metal * vol; pe += c.energy * vol;
+            }
+            if (tiles > 0 && lastStats != null)
+            {
+                float tot = Mathf.Max(1f, lastStats.metal + lastStats.energy);
+                sb.Append($"<color=#9FB4C8>On this design</color><pos=44%>{tiles} tile{(tiles == 1 ? "" : "s")}: {ResourceIcons.Price(Mathf.RoundToInt(pm), Mathf.RoundToInt(pe), water: 0)} " +
+                          $"<color=#9FB4C8>({(pm + pe) / tot * 100f:0}% of the ship)</color>\n");
+            }
+        }
         if (c.supply > 0f || (compare && o.supply > 0f))
         {
             sb.Append($"<color=#9FB4C8>Supply / day</color><pos=44%>{c.supply:0.##}");
