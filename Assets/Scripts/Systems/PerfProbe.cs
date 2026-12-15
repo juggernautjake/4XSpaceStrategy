@@ -32,6 +32,12 @@ public sealed class PerfSection
     internal long ticks;      // this overlay window (about a second)
     internal long logTicks;   // this log period (about ten seconds)
     internal float lastSpikeLog = -10f;   // realtime of the last spike warning (rate limit)
+    // THIS FRAME (2026-12-14): ticks since PerfProbe.EndFrame last ran, kept whatever Enabled says, so a
+    // slow frame can be explained after the fact (PerfOverlay's slow-frame line). `inFrame` = already on
+    // PerfProbe's touched list, so a reset walks only the sections that actually ran.
+    internal long frameTicks;
+    internal int frameCalls;
+    internal bool inFrame;
 
     /// Average cost per frame over the last completed window, in milliseconds.
     public double MsPerFrame { get; internal set; }
@@ -93,6 +99,12 @@ public static class PerfProbe
             if (start == 0L) return;
             long d = Stopwatch.GetTimestamp() - start;
             if (Enabled) { section.ticks += d; section.logTicks += d; }
+            // Per-frame accumulator (2026-12-14): two adds and, the first time a section runs in a frame,
+            // one list append — cheap enough to keep on with the overlay off, which is the point: the
+            // stall nobody was measuring is the one that needs explaining.
+            section.frameTicks += d;
+            section.frameCalls++;
+            if (!section.inFrame) { section.inFrame = true; touched.Add(section); }
             // SPIKES (2026-12-13): an average per frame hides a half-second stall once every ten seconds
             // (the first play-test log showed exactly that). Name any single call over SpikeMs as it
             // happens, at most once a second per section so a slow frame cannot flood the console.
@@ -103,6 +115,39 @@ public static class PerfProbe
                 UnityEngine.Debug.LogWarning($"[Perf] spike: {section.Name} took {ms:0} ms in one call");
             }
         }
+    }
+
+    // ---- this frame (2026-12-14) ----
+    // The sections that have run since the last EndFrame. Bounded by the number of sections (each joins
+    // once per frame), so it cannot grow even if nothing ever calls EndFrame.
+    static readonly List<PerfSection> touched = new List<PerfSection>();
+    static readonly System.Comparison<PerfSection> ByFrameTicks = (a, b) => b.frameTicks.CompareTo(a.frameTicks);
+
+    /// Append "Name 12.3 ms (xN), ..." for every section that ran since the last EndFrame, costliest
+    /// first, at most `max` of them. Sorts the touched list in place; call EndFrame afterwards.
+    public static void AppendFrame(System.Text.StringBuilder sb, int max)
+    {
+        if (touched.Count == 0) { sb.Append("(no measured section ran)"); return; }
+        touched.Sort(ByFrameTicks);
+        for (int i = 0; i < touched.Count && i < max; i++)
+        {
+            var t = touched[i];
+            if (i > 0) sb.Append(", ");
+            sb.Append(t.Name).Append(' ').Append((t.frameTicks * MsPerTick).ToString("0.0")).Append(" ms");
+            if (t.frameCalls > 1) sb.Append(" (x").Append(t.frameCalls).Append(')');
+        }
+        if (touched.Count > max) sb.Append(", +").Append(touched.Count - max).Append(" more");
+    }
+
+    /// Forget this frame's per-section times. Called once a frame by PerfOverlay, early in the frame.
+    public static void EndFrame()
+    {
+        for (int i = 0; i < touched.Count; i++)
+        {
+            var t = touched[i];
+            t.frameTicks = 0; t.frameCalls = 0; t.inFrame = false;
+        }
+        touched.Clear();
     }
 
     /// Close the overlay window: turn each section's ticks into ms per frame over `frames` and start a

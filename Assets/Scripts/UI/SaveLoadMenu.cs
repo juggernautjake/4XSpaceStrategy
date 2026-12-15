@@ -397,11 +397,19 @@ public class SaveLoadMenu : MonoBehaviour
         ert.offsetMin = offsetMin; ert.offsetMax = offsetMax;
     }
 
+    // PERF (2026-12-14): a load is the longest single frame in the game, and until now it showed up only
+    // as an anonymous hitch. Load.DoLoad is the whole click; Load.Read is the file read + JSON parse, and
+    // GameStateSerializer.Apply carries its own Load.Apply.* sections for the rebuild after it.
+    static readonly PerfSection PerfDoLoad = PerfProbe.Section("Load.DoLoad");
+    static readonly PerfSection PerfRead = PerfProbe.Section("Load.Read");
+
     void DoLoad(SaveHeader h)
     {
         if (ConfirmOpen) return;
+        using var perf = PerfDoLoad.Measure();
         string name = h.saveName;
-        var g = SaveSystem.Load(string.IsNullOrEmpty(h.fileName) ? name : h.fileName);
+        SaveGame g;
+        using (PerfRead.Measure()) g = SaveSystem.Load(string.IsNullOrEmpty(h.fileName) ? name : h.fileName);
         if (g == null) { status.text = $"Could not load '{name}'."; return; }
         GameStateSerializer.Apply(g);
         if (SimpleAudio.Instance != null) SimpleAudio.Instance.PlayLoad();

@@ -124,6 +124,15 @@ public static class ShipThumbnails
         runner = go.AddComponent<ShipThumbnailRunner>();
     }
 
+    /// The next class thumbnail TryDequeue would hand out, without taking it (2026-12-14: so the runner can
+    /// decide whether this frame can afford it before committing).
+    internal static bool TryPeek(out int key)
+    {
+        if (queue.Count == 0) { key = -1; return false; }
+        key = queue.Peek();
+        return true;
+    }
+
     internal static bool TryDequeue(out int key)
     {
         if (queue.Count == 0) { key = -1; return false; }
@@ -716,8 +725,33 @@ public class ShipThumbnailRunner : MonoBehaviour
     static Color32[] outBuf;
     static float[] shipR, shipG, shipB, shipA;
 
+    // ---- PERF (2026-12-14) ----
+    // Sections: the whole LateUpdate, and inside it the three things that can be slow — loading a hull
+    // prefab from Resources (cold the first time a class/civ is drawn anywhere), the capture itself, and
+    // generating a designed ship's model.
+    static readonly PerfSection PerfLateUpdate = PerfProbe.Section("Thumb.LateUpdate");
+    static readonly PerfSection PerfLoadPrefab = PerfProbe.Section("Thumb.LoadPrefab");
+    static readonly PerfSection PerfRender = PerfProbe.Section("Thumb.Render");
+    static readonly PerfSection PerfDesign = PerfProbe.Section("Thumb.DesignModel");
+
+    // ONE COLD ITEM A FRAME (2026-12-14). The 4 ms budget is only checked AFTER an item, so the first item
+    // of a frame always runs whatever it costs — and an item whose hull prefab has never been loaded pays
+    // the Resources.Load inside that uncapped slot. Opening a menu full of never-seen classes then lined up
+    // one cold load per frame at best, two at worst (MaxPerFrame). Now a cold item only runs if no other
+    // cold item has run this frame; otherwise it waits at the head of the queue for the next frame.
+    //
+    // "Cold" is judged per slot key (class + civ): a key this runner has made once has had every prefab it
+    // needs looked up, and UnitModelLibrary's prefab cache keeps those (hits and misses) for the session.
+    // A key not yet made here counts as cold even if the map happened to load the same prefab already —
+    // that errs towards waiting a frame, never towards a second uncapped load.
+    static readonly HashSet<int> warmKeys = new HashSet<int>();
+
+    static bool IsCold(int slotKey)
+        => ShipThumbnails.CivOfKey(slotKey) != ShipThumbnails.SilhouetteCiv && !warmKeys.Contains(slotKey);
+
     void LateUpdate()
     {
+        using var perf = PerfLateUpdate.Measure();
         ShipThumbnails.FlushRetired();
         if (ShipThumbnails.Pending == 0)
         {
@@ -729,9 +763,15 @@ public class ShipThumbnailRunner : MonoBehaviour
 
         float start = Time.realtimeSinceStartup;
         int done = 0;
-        while (done < MaxPerFrame && ShipThumbnails.TryDequeue(out int slotKey))
+        bool coldDone = false;
+        while (done < MaxPerFrame && ShipThumbnails.TryPeek(out int slotKey))
         {
+            bool cold = IsCold(slotKey);
+            if (cold && coldDone) break;   // the second cold one waits for the next frame
+            ShipThumbnails.TryDequeue(out slotKey);
             ShipThumbnails.Store(slotKey, Make(slotKey));
+            warmKeys.Add(slotKey);
+            if (cold) coldDone = true;
             done++;
             if (Time.realtimeSinceStartup - start > BudgetSeconds) break;
         }
@@ -751,7 +791,8 @@ public class ShipThumbnailRunner : MonoBehaviour
         GameObject model = null;
         try
         {
-            var gen = ShipModelCache.Acquire(req.design, req.layout, req.civ);
+            GeneratedShip gen;
+            using (PerfDesign.Measure()) gen = ShipModelCache.Acquire(req.design, req.layout, req.civ);
             if (gen != null)
             {
                 model = ShipModelCache.Instantiate(gen, stage, "ThumbGenerated");   // under the inactive stage
@@ -871,12 +912,18 @@ public class ShipThumbnailRunner : MonoBehaviour
     {
         var entry = UnitModelLibrary.For(t);
         if (entry == null) return null;
-        string civPath = UnitModelLibrary.CivPathFor(t, civ);
-        string path = civPath != null ? civPath : entry.path;
-        if (civPath != null) entry = UnitModelLibrary.EntryForPath(entry, civPath);
+        GameObject prefab;
+        string path;
+        // Every Resources.Load this item can cause happens in here (CivPathFor loads to test existence).
+        using (PerfLoadPrefab.Measure())
+        {
+            string civPath = UnitModelLibrary.CivPathFor(t, civ);
+            path = civPath != null ? civPath : entry.path;
+            if (civPath != null) entry = UnitModelLibrary.EntryForPath(entry, civPath);
 
-        var prefab = UnitModelLibrary.Prefab(path + ShipLOD.HiSuffix, true);
-        if (prefab == null) prefab = UnitModelLibrary.Prefab(path, true);
+            prefab = UnitModelLibrary.Prefab(path + ShipLOD.HiSuffix, true);
+            if (prefab == null) prefab = UnitModelLibrary.Prefab(path, true);
+        }
         if (prefab == null) return null;
 
         var go = Instantiate(prefab, stage);       // the stage is inactive: nothing wakes up
@@ -901,6 +948,7 @@ public class ShipThumbnailRunner : MonoBehaviour
 
     Texture2D Render(GameObject model, int civ, bool station)
     {
+        using var perf = PerfRender.Measure();
         stage.gameObject.SetActive(true);
 
         var rends = model.GetComponentsInChildren<Renderer>();

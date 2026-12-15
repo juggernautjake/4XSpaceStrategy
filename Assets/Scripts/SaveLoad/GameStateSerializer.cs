@@ -293,9 +293,22 @@ public static class GameStateSerializer
     /// The format of the save being applied, for the per-body migrations in FromDTO.
     static int loadingFormat = SaveGame.CurrentVersion;
 
+    // PERF (2026-12-14): sections only — nothing below changes what a load does. Load.Apply is the whole
+    // rebuild; .Systems is turning the saved systems back into StarSystemData/CelestialBody (inclusive
+    // of .Surfaces, the terrain generator re-baking every world in FromDTO, usually the bulk of it);
+    // .Visuals is the renderer building the galaxy's GameObjects (LoadGalaxy); .Restore is the economy /
+    // fleet / research imports after it; .Background is the skybox rebuild.
+    static readonly PerfSection PerfApply = PerfProbe.Section("Load.Apply");
+    static readonly PerfSection PerfSystems = PerfProbe.Section("Load.Apply.Systems");
+    static readonly PerfSection PerfSurfaces = PerfProbe.Section("Load.Apply.Surfaces");
+    static readonly PerfSection PerfVisuals = PerfProbe.Section("Load.Apply.Visuals");
+    static readonly PerfSection PerfRestore = PerfProbe.Section("Load.Apply.Restore");
+    static readonly PerfSection PerfBackground = PerfProbe.Section("Load.Apply.Background");
+
     public static void Apply(SaveGame game)
     {
         if (game == null) return;
+        using var perf = PerfApply.Measure();
         loadingFormat = game.formatVersion;
 
         // Say it out loud rather than letting it be a mystery later. A save from before terrain and
@@ -325,6 +338,7 @@ public static class GameStateSerializer
         // Rebuilt from scratch above, so its concealment has to be put back by hand.
         galaxy.center.hideReason = Restore(game.centerHideReason);
 
+        var perfSystems = PerfSystems.Measure();   // ended after the derelicts, below (no early return between)
         foreach (var sd in game.galaxySystems)
         {
             var sys = new StarSystemData
@@ -424,6 +438,7 @@ public static class GameStateSerializer
                     rewardMetal = dd.rewardMetal, rewardEnergy = dd.rewardEnergy, rewardResearch = dd.rewardResearch,
                     studied = dd.studied
                 });
+        perfSystems.Dispose();
 
         // The three research pools (2026-12-08): a save without them splits its single bank evenly.
         bool hasCore = game.core != null && game.core.present;
@@ -440,7 +455,8 @@ public static class GameStateSerializer
             if (sys != null && !OrbitSafety.Validate(sys.bodies, out _))
                 OrbitSafety.EnforceSystem(sys.bodies, sys.combinedStar);
 
-        GameManager.Instance.LoadGalaxy(galaxy);
+        using (PerfVisuals.Measure()) GameManager.Instance.LoadGalaxy(galaxy);
+        var perfRestore = PerfRestore.Measure();   // ended before the background, below (no early return between)
         SpeciesManager.Select(game.speciesIndex);
 
         // The empire's mark and livery. A save that predates them leaves `liveryChosen` false, and the
@@ -528,9 +544,10 @@ public static class GameStateSerializer
         SurfaceBuildQueue.Clear();
         // ...and the "this world used to have a shipyard" record, keyed on bodies from the dead galaxy.
         SurfaceBuildManager.ForgetFacilityHistory();
+        perfRestore.Dispose();
 
         var bg = SpaceBackground.Instance;
-        if (bg != null)
+        using (PerfBackground.Measure()) if (bg != null)
         {
             bg.SetSeed(game.bgSeed); bg.Rebuild();
             bg.SetSolidColor(new Color(game.bgR, game.bgG, game.bgB));
@@ -761,7 +778,7 @@ public static class GameStateSerializer
         // most of that, but clearing it is exact and costs nothing.
         if (!TectonicsMap.Import(b, dto.tectonics)) TectonicsMap.Invalidate(b);
 
-        b.surface = PlanetTerrainGenerator.GenerateSurface(b);
+        using (PerfSurfaces.Measure()) b.surface = PlanetTerrainGenerator.GenerateSurface(b);
 
         // ---- THE SAVED GROUND WINS ----
         //
