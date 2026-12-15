@@ -630,6 +630,25 @@ the very end, a beat behind the orbit lines.
   world on turn one and there would be nothing left to find.
 - Concealed is not paused: every hidden system is orbiting, ticking and thinking from the moment
   generation finishes.
+
+### GenesisSequence.cs + Visual/GenesisFx.cs  *(the genesis film, 2026-12-14)*
+- Beats: **nebula collapse** (`BeginStar`: `GenesisFx.Begin`, music `Nebula`, camera `Drift` push-in) →
+  **ignition** (`IgniteOnce`, once, when the star finishes growing or `SetSystem` arrives first: HDR flash +
+  shock ring cover the swap to the real star; music `Ignite`) → **disc** (`SetSystem` → `fx.SetSystem`: dust
+  re-laned at the planets' orbits) → **accretion** (per planet `fx.PlanetStarted` drains its lane into a
+  glowing clump while the world grows; music `PlanetFormed`) → **small bodies** (`SmallsStarted` glints;
+  `SmallBodies`) → **reveal** (`Finish`: `fx.FadeOut`, music `Reveal`, `GenesisCamera.EaseToRadius` pull-back,
+  `LoadingScreen.ShowGenesisTitles`). Skip kills the fx at once; `Abort`/`ResetState` always `KillFx()`;
+  `Abort` sends `End` if it was running (the `finally` backstop is unchanged).
+- `GenesisFx`: two preallocated quad meshes (dust 900 + clouds 12, glows ≤ 64 + a 96-segment ring), rebuilt in
+  `LateUpdate` with `SetVertices`/`SetColors` (no allocation), FX/Additive, glow `_Color` 4.2 so it blooms.
+  Six palettes, random spin; own xorshift seeded per load (`TickCount ^ name`) — never `UnityEngine.Random`.
+  PerfProbe `GenesisFx.Tick`.
+- `GalaxyLOD` forces `proxyFade`/`toDeep` to 0 while `GenesisSequence.Running` (proxies were flat discs over
+  the forming system).
+- `LoadingScreen.Open` hides every other visible canvas child (CanvasGroup alpha 0, no raycasts — as StartMenu
+  does) and `Close` restores them; the genesis title card is a lower-third band: overline, system name
+  (64pt, gradient, tracking eases 42→14) and "Choose your homeworld".
 - **`Sequence` is never saved.** `GameStateSerializer.Persist/Restore` flatten it to "visible" in both
   directions. A save taken mid-sequence would otherwise restore every system as concealed, and nothing
   on a loaded game ever clears it — an invisible galaxy with the Dev panel as the only way out. The
@@ -763,6 +782,26 @@ no Unity API besides `Mathf`, own xorshift RNG per band, every buffer allocated 
   `arpWave/arpPattern/arpRate`, `leadWave/leadDensity`, `bellWave/bellDensity`, `airLevel`,
   `drumKit/drumBase`, `swing`/`swing8`, `jazz`, `wow`, `reverb`, `delayMix`, `lenMin/lenMax`,
   `segueOut`, `battleFriendly` and the `*Level` trims. Nothing else to register.
+- **Contexts (2026-12-14)**: `MusicDirector.SetContext(MusicContext.Menu|Genesis|Gameplay)`,
+  `GenesisCue(GenesisMusicBeat.Nebula|Ignite|PlanetFormed|SmallBodies|Reveal|End)`, `Stinger(MusicStinger.
+  HomeworldFounded|SystemDiscovered)` (enums at file top level). Two **context songs** outside `Songs` (so never in
+  the bag or the track list), at `TitleIndex`/`GenesisIndex` = `Songs.Length`/`+1`, resolved by `SongAt(i)` on both
+  threads: **Starfall Overture** (title theme, D Lydian, a written lead motif via `MusicSong.motifA/motifB` — pairs of
+  {degree, sixteenths}, played verbatim) which segues into itself at its outro, and **Genesis** (C Lydian cue) whose
+  layer mix follows `genesisStage` (`CueMix`, applied at once in `Band.Block`) instead of the section plan; altProg in
+  the nebula, prog once ignited, the tonic held from the reveal. In Menu/Genesis `Update` runs `TickContext` only (no
+  shuffle, no battle start, no pause-duck). Back to Gameplay: the context song fades (`stopSeconds` 3.5 s after
+  genesis, 2.5 after the menu), 3–6 s gap, then the shuffle — or the last track the player picked by hand this
+  session (`playerChoice` → `resumeChoice`); a player-picked track still playing is left alone. Same context again
+  is a no-op. `CurrentIndex`/`TrackDisplay` report the context songs ("Starfall Overture (Title Theme)", "Genesis
+  (Cue)"). **One-shots**: main thread → `PostCue` (32-slot SPSC ring, dropped when output is 0) → audio thread
+  `FxCue` schedules notes on a preallocated FX bank (8 FM bells: glass ping / slow swell, a pitch-dropping sub, a
+  band-passed noise whoosh; `FxNote` scheduler, 24 slots). Ignite = bell cluster + sub drop + whoosh; PlanetFormed
+  = a bell one scale step higher per planet; SmallBodies = a glitter run; Reveal = a swelled tonic chord. Stingers
+  play in the current song's key: HomeworldFounded (`HomeworldOnboarding.Claim`) a rising arpeggio onto a swell,
+  SystemDiscovered (`SystemPresence.Known` when `visited` first flips) three pings, ≤ 1 per 20 s. Stingers are
+  ignored on the title screen and while `GameManager.IsGenerating`. Note `LoadingFiesta` still mutes all music
+  when the loading screen closes.
 
 ---
 
@@ -793,6 +832,11 @@ default on, PlayerPrefs — this replaced "always in Dev Mode"), and otherwise f
 8 s after a station is queued (`FocusForConstruction`). Never in an unexplored system. Fields are kept across
 the galaxy/system switch and only hidden (they used to be destroyed and rebuilt every crossing). Render queue
 `ZoomFieldRenderer.Queue` (3000). Per-planet colour / grid / size are Dev sliders in `OrbitControlPanel`, saved.
+**Restyled 2026-12-14** ("planets look like grey wireframe bubbles"): default tint cool blue-teal; the grid texture is
+baked with a radial falloff (clear inside ~0.2 of the radius where the planet sits, full over the middle, easing off
+at the edge; antialiased lines at 110 not 200) and a soft inner glow at the rim; the infill alpha falls to 35% and the
+rim to 65% as the field shrinks on screen (radius / camera distance, `NearRatio`/`FarRatio`). PerfProbe
+`ZoomFieldRenderer.LateUpdate`.
 
 ### SystemGridVisual.cs  *(the solar-system grid, 2026-10-11)*
 One per system, child of `sys.pivot` (built beside `DetectionRingVisual` in `VisualizeGalaxyStepped`): a faint
@@ -906,6 +950,13 @@ own lists via `GetItem` / `GetHull`).
   and repaints only those whose band/type changed. Returns false (caller rebuilds) with contours on, a size
   change or no state. `FillCell` is the single source of a cell's texels for both paths.
 - `Build(body)` — the legacy sampled render, same shading. Used by nothing on the main paths now.
+- **Per-cell variation (2026-12-14, paint only — tile types and saves untouched)**: `CellMod` multiplies each cell's
+  colour — on a gas giant, fine sub-bands wavered by the deck's own noise (`elevation`), a bright equatorial zone and
+  darker polar hoods; elsewhere `MacroNoise` (seamless two-octave value noise on a small per-body lattice, last body
+  cached) moves brightness ±8% and hue warm/cool. `GridColor32(body, tile, x, y)` carries it (the 2-arg overload has
+  none); FillGrid, TerraformRepaint and FillCell all use it. **Dithered biome edges**: at ≥ 4 texels a cell, FillCell
+  gives the outer texel row (two at 8+) the neighbour biome's colour through a 4x4 Bayer mask; the repaint path also
+  repaints the neighbours of every dirty cell.
 
 ### TerraformRepaint.cs  *(Visual — a terraform step's visuals, 2026-12-10)*
 - `TerrainChanged(body, TerrainDelta)` — from `TerraformVisuals.Advance`; `SurfaceReplaced(body)` — the old
@@ -919,6 +970,16 @@ own lists via `GetItem` / `GetHull`).
 ### PlanetAppearance.cs
 - **`Apply(body, go)`** — textures the sphere with its surface map, sets material params, adds a
   per-type **atmosphere** shell (airless bodies get none), and layers optional CC0 detail maps.
+- **Limb glow (2026-12-14)**: the shell uses `Resources/Shaders/PlanetAtmosphere.shader` ("Planet/Atmosphere":
+  fresnel rim faded to nothing at the shell's own edge, additive, `_SunPos` lights the day side, alpha One One so it
+  survives a transparent-clear preview camera). `NewRimMaterial` / `SetRimSun` (sun = the system pivot, skipped on
+  far preview stages) / `DestroyShell` (frees the material too). Falls back to the old flat Sprites/Default shell.
+- **Lava glow (2026-12-14)**: `ApplyLavaGlow` builds an emission MAP (MagmaField / MoltenRock / Volcano texels lit,
+  black elsewhere, `_EmissionColor` 1.6 so bloom catches it) for any world with lava; none otherwise (the old uniform
+  red emission on every volcanic world is gone). Owned by the `PlanetGlowMap` component, freed on re-apply/destroy.
+- **BodyFog.PaintSilhouette(go, body, rim)** now also hides the cloud shell and adds a faint cool `FogRim` shell (same
+  shader, one colour for every unidentified world; not on belt rocks); re-sweeps a concealed body's ConcealBinding so
+  the new renderer stays hidden. `Apply` destroys `FogRim`.
 
 ### PlanetTemperature.cs  *(°C, derived from heat — and the inverse)*
 - **`BaseCelsius(heat, atmosphere, type)`** — `288.15·√heat − 273.15 + typeNudge + atmosphere·45`. The
@@ -1468,6 +1529,20 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
 ---
 
 ## UI (`Assets/Scripts/UI/`)
+
+### StartMenu.cs + MenuBackdrop.cs + MenuButton.cs  *(title screen, 2026-12-14)*
+- Opaque full-screen layer. `MenuBackdrop` (nested Canvas, no raycaster): nebula (400x225 domain-warped fBm,
+  6 palettes, dust lanes, Ken Burns `uvRect`), far/near star tiles (static 512² textures, scrolled), inclined
+  spiral galaxy (384², 2–4 arms; tilt holder → squash → spinning RawImage), `PlanetLayer` (StartMenu's showcase
+  RenderTexture view, lower right, rim light `RimColor`), 40 motes; mouse parallax per layer. `Roll()` on every
+  open re-seeds (System.Random) and rebuilds the textures in a ≤ 4 ms/frame coroutine, fading them in; `Stop()`
+  on close. `BuildShade` = left shade + vignette on the menu canvas. PerfProbe `MenuBackdrop.Update`.
+- Left column: overline, 92pt gradient title with an 8-copy static halo, animated accent rule, tagline, then
+  five `MenuButton`s (invisible hit image, accent bar, wash, sliding label, hint line; hover/keyboard select;
+  sleeps via a flag, never `enabled = false`, so pointer events still arrive). Staggered entrance per open.
+  Footer: version + "Now playing" (refreshed on `MusicDirector.ChangeSerial`).
+- Music: `Open` → `SetContext(Menu)`; after `Close` the next `LateUpdate` hands to Gameplay unless a load or
+  genesis has begun (genesis takes Menu → Genesis itself).
 
 ### PlanetUI.cs  *(scene-wired hub)*
 - **`Show(body)`** — info panel + grid window; broadcasts `OnBodySelected`; builds the body readout
@@ -2650,8 +2725,16 @@ in a save older than format 5 get the same (`GameStateSerializer.UpgradeHullScal
 `StartingWeapon` (Energy/Ballistic/Launcher) and `StartingFtl` (Hyperlane/JumpDrive/WormholeGenerators/FlingBeacons),
 chosen in `GenerationMenu`; `Apply()` grants every `starting` tech + the two choices + default designs.
 
-### GenerationMenu.cs + NewGameIdentityBlock.cs  *(New Game screen, layout 2026-12-10)*
-Window 780x700 (fits the 1920x1080-reference canvas at any 16:9 size). Scroll column, top to bottom:
+### GenerationMenu.cs + NewGameIdentityBlock.cs  *(New Game screen, layout 2026-12-10; three columns 2026-12-14)*
+**2026-12-14:** window 1340x830, three columns (scroll view kept only as a safety net) + a pinned footer
+(summary, large START GAME): **left 360** name, species (colour strip, accent outline when selected),
+difficulty (three in a row, highlighted, with its rules), galaxy size slider + shape cycle; **middle** identity
+block, then Starting Weapon | Starting FTL side by side; **right 400** preview: species card (colour bar, name,
+signature, description, five attribute bars /10, habitat + air) and a 360x190 CPU sketch of the chosen shape
+with N systems and the home marked (`RefreshGalaxySketch`, redrawn only on change). The notes below describe the
+pieces that carried over.
+
+Original (2026-12-10) — window 780x700. Scroll column, top to bottom:
 - Faction name.
 - **Row: Species | Empire Colours & Mark.** Species buttons are as wide as the widest `name — signature` label
   (TMP `GetPreferredValues` + 18px per side, min 160); selected = accent wash + accent outline; tooltip = description,
@@ -3295,7 +3378,9 @@ stored tile-by-tile — it regenerates from `terrainSeed`; only ores + POIs are 
 
 ## Scripts root (`Assets/Scripts/`)
 
-- **TerrainColorMap.cs** — `Get(type)` single source of truth for terrain colours (fixed the magenta
+- **TerrainColorMap.cs** — (2026-12-14: hot/volcanic colours re-painted — GeyserField sulphur ochre, darker basalt
+  LavaRock, rustier CrackedGround/Badlands/Canyon, lighter AshWaste, cream SaltFlat; see the file's header)
+  `Get(type)` single source of truth for terrain colours (fixed the magenta
   bug); `Describe(type)` for tooltips.
 - **TerrainTile.cs** — one surface cell: `type, occupied, ore, oreRichness, shade`, `HasOre`.
 - **ResourceDeposit.cs** — `Add/Get` over a `ResourceType→float` dictionary.

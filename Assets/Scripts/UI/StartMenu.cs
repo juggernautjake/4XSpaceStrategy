@@ -18,16 +18,40 @@ using UnityEngine.Rendering.Universal;
 // side of the screen and reach the top and bottom of the screen. Keep the width enough to fit the buttons
 // with some padding space." So the buttons live in a full-height strip docked left, and the rest of the
 // screen is left open to the space backdrop — with one planet turning slowly in the middle of it.
+//
+// TITLE SCREEN (2026-12-14). "Please really work on the home menu." It was a 340px strip with a small
+// title, a row of placeholder light-bars and five plain buttons, over whatever the last game's camera was
+// looking at — usually a half-covered planet. It is a title screen now (MenuBackdrop builds the scene):
+//   * an opaque, animated procedural backdrop — a domain-warped nebula with a slow Ken Burns drift, two
+//     parallax star layers, a turning spiral galaxy and drifting motes, all re-rolled every time the menu
+//     opens and all following the mouse a little (parallax);
+//   * the showcase planet as the foreground beauty shot, lower right, with a coloured rim light;
+//   * a real title treatment on the left (gradient, glow, rule, tagline) over a soft shade;
+//   * MenuButtons — borderless, with an accent bar that grows, a label that slides and a glow on hover;
+//   * a footer with the version and what is playing; and a staggered entrance on every open.
+// The live game behind is fully covered, so the last game's camera position no longer matters.
 public class StartMenu : MonoBehaviour
 {
     public static StartMenu Instance;
 
-    // Wide enough for the 44px buttons' labels and the title with ~28px of air either side.
-    const float PanelWidth = 340f;
+    // The left column the title and buttons live in (reference pixels, 1920x1080 canvas).
+    const float ColumnWidth = 640f;
+    const float ButtonWidth = 430f;
+    const float ButtonHeight = 54f;
 
     GameObject root;
     Button firstButton;
     RawImage planetView;
+    MenuBackdrop backdrop;
+
+    // Entrance animation: each group fades and slides in on its own delay.
+    readonly System.Collections.Generic.List<(CanvasGroup g, RectTransform rt, Vector2 home, float delay)> intro =
+        new System.Collections.Generic.List<(CanvasGroup, RectTransform, Vector2, float)>();
+    float openedAt = -100f;
+    bool introDone = true;
+    RectTransform titleRule;
+    TMPro.TMP_Text nowPlaying;
+    int musicSerial = -1;
 
     public bool IsOpen => root != null && root.activeSelf;
 
@@ -42,66 +66,180 @@ public class StartMenu : MonoBehaviour
 
     void Build(Transform canvas)
     {
-        // A full-screen, fully transparent layer. It used to be an 88% black dim; it is see-through now so
-        // the backdrop shows beside the strip, but it is still an Image so it keeps swallowing clicks the
-        // way the dim did — nothing behind the main menu should be clickable.
-        var layer = UIFactory.Panel(canvas, "StartMenu", new Color(0f, 0f, 0f, 0f));
+        // Full-screen and OPAQUE now: the title scene covers the live game completely. Still an Image,
+        // so nothing behind the menu is clickable.
+        var layer = UIFactory.Panel(canvas, "StartMenu", new Color(0.004f, 0.006f, 0.014f, 1f));
         root = layer.gameObject;
         UIFactory.Stretch(layer.rectTransform);
         // Fade in rather than pop (WindowChrome). Screen-sized, so it is flagged as a main view: it fades
         // without the scale-settle, and Escape is left to this menu's own handling (it has no X).
         root.AddComponent<WindowChrome>().isMainView = true;
 
-        BuildShowcaseView(layer.transform);
+        backdrop = MenuBackdrop.Build(layer.rectTransform);
+        BuildShowcaseView(backdrop.PlanetLayer);
+        backdrop.BuildShade(layer.rectTransform);
 
-        var side = UIFactory.Panel(layer.transform, "Side", UITheme.PanelBg);
-        var srt = side.rectTransform;
-        srt.anchorMin = new Vector2(0f, 0f);
-        srt.anchorMax = new Vector2(0f, 1f);
-        srt.pivot = new Vector2(0f, 0.5f);
-        srt.anchoredPosition = Vector2.zero;
-        srt.sizeDelta = new Vector2(PanelWidth, 0f);
-        side.gameObject.AddComponent<Outline>().effectColor = UITheme.AccentDim;
-        var vlg = side.gameObject.AddComponent<VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(28, 28, 28, 28); vlg.spacing = 12;
-        vlg.childControlWidth = true; vlg.childControlHeight = true; vlg.childForceExpandWidth = true;
-        // OFF, and it has to be: the default (on) shares a full screen height out between the children,
-        // which turns four 44px buttons into four 200px slabs. The stack keeps its own size and sits in
-        // the middle of the strip instead.
-        vlg.childForceExpandHeight = false;
-        vlg.childAlignment = TextAnchor.MiddleCenter;
+        // ---- The left column: title, buttons, footer --------------------------------------------
+        var col = UIFactory.NewUI(layer.transform, "Column").GetComponent<RectTransform>();
+        col.anchorMin = new Vector2(0f, 0f); col.anchorMax = new Vector2(0f, 1f);
+        col.pivot = new Vector2(0f, 0.5f);
+        col.sizeDelta = new Vector2(ColumnWidth, 0f);
+        col.anchoredPosition = Vector2.zero;
 
-        UIFactory.Label(side.transform, "<b>4X SPACE STRATEGY</b>", UITheme.TitleSize, UITheme.Accent, 34).alignment = TMPro.TextAlignmentOptions.Center;
-        BuildLights(side.transform);
+        BuildTitle(col);
 
-        firstButton = UIFactory.Button(side.transform, "New Game", () => { CancelSandboxStart(); GenerationMenu.Instance?.Open(); }, 44);
-        UIFactory.HoverTint(firstButton);
-        UIFactory.HoverTint(UIFactory.Button(side.transform, "Load Game", () => { CancelSandboxStart(); SaveLoadMenu.Instance?.Open(); }, 44));
-        UIFactory.HoverTint(UIFactory.Button(side.transform, "Sandbox", StartSandbox, 44));
-        UIFactory.HoverTint(UIFactory.Button(side.transform, "Options", () => SettingsWindow.Instance?.Open(), 44));
-        UIFactory.HoverTint(UIFactory.Button(side.transform, "Exit", Exit, 44), new Color(0.40f, 0.17f, 0.17f, 1f));
+        var stack = UIFactory.NewUI(col, "Buttons").GetComponent<RectTransform>();
+        stack.anchorMin = stack.anchorMax = new Vector2(0f, 0.5f);
+        stack.pivot = new Vector2(0f, 1f);
+        stack.sizeDelta = new Vector2(ButtonWidth, 5f * (ButtonHeight + 8f));
+        stack.anchoredPosition = new Vector2(96f, 10f);
+
+        firstButton = AddButton(stack, 0, "New Game", "Forge a new empire in a freshly generated galaxy",
+                                () => { CancelSandboxStart(); GenerationMenu.Instance?.Open(); }, false);
+        AddButton(stack, 1, "Load Game", "Continue a saved empire",
+                  () => { CancelSandboxStart(); SaveLoadMenu.Instance?.Open(); }, false);
+        AddButton(stack, 2, "Sandbox", "A new galaxy with Dev Mode and the sandbox tools on", StartSandbox, false);
+        AddButton(stack, 3, "Options", "Video, audio, controls and music", () => SettingsWindow.Instance?.Open(), false);
+        AddButton(stack, 4, "Exit", "Quit to desktop", Exit, true);
+
+        BuildFooter(layer.rectTransform);
 
         root.SetActive(false);
     }
 
-    void BuildLights(Transform parent)
+    // ---- The title -------------------------------------------------------------------------------
+    void BuildTitle(RectTransform col)
     {
-        var row = UIFactory.NewUI(parent, "Lights");
-        UIFactory.AddLayout(row, 16);
-        var hl = row.AddComponent<HorizontalLayoutGroup>();
-        hl.spacing = 8; hl.childAlignment = TextAnchor.MiddleCenter;
-        hl.childControlWidth = true; hl.childControlHeight = true; hl.childForceExpandWidth = false;
+        var block = UIFactory.NewUI(col, "Title").GetComponent<RectTransform>();
+        block.anchorMin = block.anchorMax = new Vector2(0f, 1f);
+        block.pivot = new Vector2(0f, 1f);
+        block.sizeDelta = new Vector2(ColumnWidth - 96f, 330f);
+        block.anchoredPosition = new Vector2(96f, -120f);
 
-        Color[] palette = { UITheme.Accent, UITheme.Good, UITheme.Accent, UITheme.Warn, UITheme.Accent, UITheme.Good, UITheme.Accent };
-        var dots = new Image[palette.Length];
-        for (int i = 0; i < palette.Length; i++)
+        var over = UIFactory.Text(block, "A  GALAXY  OF  YOUR  MAKING", 17, UITheme.Accent, TMPro.TextAlignmentOptions.TopLeft);
+        over.characterSpacing = 14f;
+        TopLeft(over.rectTransform, 0f, 560f, 26f);
+
+        // A soft halo: the same words in the accent colour, offset a few pixels each way at a low alpha.
+        // Static — built once, never animated — so it costs nothing per frame.
+        const string Title = "<b>4X SPACE\nSTRATEGY</b>";
+        var halo = new Color(UITheme.Accent.r, UITheme.Accent.g, UITheme.Accent.b, 0.085f);
+        for (int i = 0; i < 8; i++)
         {
-            var d = UIFactory.Panel(row.transform, "Dot", palette[i]);
-            var le = d.gameObject.AddComponent<LayoutElement>();
-            le.preferredWidth = 10; le.preferredHeight = 10; le.minWidth = 10; le.minHeight = 10;
-            dots[i] = d;
+            float a = i * Mathf.PI / 4f;
+            var h = UIFactory.Text(block, Title, 92, halo, TMPro.TextAlignmentOptions.TopLeft);
+            h.characterSpacing = 6f; h.lineSpacing = -18f;
+            TopLeft(h.rectTransform, -34f, 620f, 230f);
+            h.rectTransform.anchoredPosition += new Vector2(Mathf.Cos(a) * 4f, Mathf.Sin(a) * 4f);
         }
-        row.AddComponent<BlinkingLights>().lights = dots;
+        var title = UIFactory.Text(block, Title, 92, Color.white, TMPro.TextAlignmentOptions.TopLeft);
+        title.characterSpacing = 6f; title.lineSpacing = -18f;
+        title.enableVertexGradient = true;
+        title.colorGradient = new TMPro.VertexGradient(Color.white, Color.white,
+                                                       Color.Lerp(UITheme.Accent, Color.white, 0.15f), UITheme.Accent);
+        TopLeft(title.rectTransform, -34f, 620f, 230f);
+
+        var rule = UIFactory.Panel(block, "Rule", UITheme.Accent);
+        rule.raycastTarget = false;
+        titleRule = rule.rectTransform;
+        titleRule.anchorMin = titleRule.anchorMax = new Vector2(0f, 1f);
+        titleRule.pivot = new Vector2(0f, 0.5f);
+        titleRule.sizeDelta = new Vector2(380f, 2f);
+        titleRule.anchoredPosition = new Vector2(2f, -272f);
+
+        var tag = UIFactory.Text(block, "<i>Every galaxy is born new. Every world is yours to shape.</i>", 21,
+                                 UITheme.SubText, TMPro.TextAlignmentOptions.TopLeft);
+        TopLeft(tag.rectTransform, -288f, 560f, 30f);
+
+        AddIntro(block, 0.05f);
+    }
+
+    static void TopLeft(RectTransform rt, float y, float w, float h)
+    {
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+        rt.pivot = new Vector2(0f, 1f);
+        rt.sizeDelta = new Vector2(w, h);
+        rt.anchoredPosition = new Vector2(0f, y);
+    }
+
+    // ---- The buttons -----------------------------------------------------------------------------
+    Button AddButton(RectTransform stack, int index, string label, string hint, System.Action onClick, bool danger)
+    {
+        var b = MenuButton.Make(stack, label, hint, onClick, danger, ButtonWidth, ButtonHeight);
+        var rt = b.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+        rt.pivot = new Vector2(0f, 1f);
+        rt.anchoredPosition = new Vector2(0f, -index * (ButtonHeight + 8f));
+        AddIntro(rt, 0.35f + index * 0.08f);
+        return b;
+    }
+
+    void AddIntro(RectTransform rt, float delay)
+    {
+        var g = UIFactory.Ensure<CanvasGroup>(rt.gameObject);
+        intro.Add((g, rt, rt.anchoredPosition, delay));
+    }
+
+    // ---- The footer ------------------------------------------------------------------------------
+    void BuildFooter(RectTransform layer)
+    {
+        var foot = UIFactory.NewUI(layer, "Footer").GetComponent<RectTransform>();
+        foot.anchorMin = new Vector2(0f, 0f); foot.anchorMax = new Vector2(1f, 0f);
+        foot.pivot = new Vector2(0.5f, 0f);
+        foot.sizeDelta = new Vector2(0f, 44f);
+        foot.anchoredPosition = Vector2.zero;
+
+        var ver = UIFactory.Text(foot, $"v{Application.version}   ·   Unity {Application.unityVersion}", 14,
+                                 new Color(UITheme.SubText.r, UITheme.SubText.g, UITheme.SubText.b, 0.65f),
+                                 TMPro.TextAlignmentOptions.BottomLeft);
+        UIFactory.Stretch(ver.rectTransform, 96f, 0f, 0f, 18f);
+
+        nowPlaying = UIFactory.Text(foot, "", 14, new Color(UITheme.SubText.r, UITheme.SubText.g, UITheme.SubText.b, 0.8f),
+                                    TMPro.TextAlignmentOptions.BottomRight);
+        UIFactory.Stretch(nowPlaying.rectTransform, 0f, 32f, 0f, 18f);
+        AddIntro(foot, 0.9f);
+    }
+
+    void Update()
+    {
+        if (IsOpen) TickMenu();
+        TickSandbox();
+    }
+
+    void TickMenu()
+    {
+        float t = Time.unscaledTime - openedAt;
+
+        // The entrance: each group fades in and slides 26px up into place on its own delay. Stops writing
+        // once everything has arrived, so an idle menu costs nothing here.
+        if (!introDone)
+        {
+            bool all = true;
+            foreach (var e in intro)
+            {
+                if (e.g == null) continue;
+                float k = Mathf.Clamp01((t - e.delay) / 0.7f);
+                if (k < 1f) all = false;
+                float ease = 1f - (1f - k) * (1f - k) * (1f - k);
+                e.g.alpha = ease;
+                e.rt.anchoredPosition = e.home + new Vector2(0f, -26f * (1f - ease));
+            }
+            if (titleRule != null)
+            {
+                float k = Mathf.Clamp01((t - 0.3f) / 1.1f);
+                titleRule.sizeDelta = new Vector2(380f * (1f - (1f - k) * (1f - k)), 2f);
+                if (k < 1f) all = false;
+            }
+            introDone = all;
+        }
+
+        // "Now playing", refreshed only when the music actually changes.
+        if (nowPlaying != null && MusicDirector.ChangeSerial != musicSerial)
+        {
+            musicSerial = MusicDirector.ChangeSerial;
+            int i = MusicDirector.CurrentIndex;
+            nowPlaying.text = i >= 0 ? "Now playing  —  " + MusicDirector.TrackDisplay(i) : "";
+        }
     }
 
     // ---- Sandbox start (2026-12-14) ----
@@ -117,7 +255,7 @@ public class StartMenu : MonoBehaviour
 
     void CancelSandboxStart() { sandboxPending = false; sandboxSawGenerating = false; }
 
-    void Update()
+    void TickSandbox()
     {
         if (!sandboxPending) return;
         var gm = GameManager.Instance;
@@ -139,8 +277,18 @@ public class StartMenu : MonoBehaviour
         if (firstButton != null && EventSystem.current != null)
             EventSystem.current.SetSelectedGameObject(firstButton.gameObject);
         HideGameUI();
-        // A fresh world every time the menu comes up, not the one from last time.
+        // A fresh world and a fresh sky every time the menu comes up, not the ones from last time.
+        backdrop?.Roll();
         StartShowcase();
+
+        // The title theme (2026-12-14).
+        MusicDirector.SetContext(MusicContext.Menu);
+        pendingGameplayMusic = false;
+        musicSerial = -1;
+
+        openedAt = Time.unscaledTime;
+        introDone = false;
+        foreach (var e in intro) if (e.g != null) { e.g.alpha = 0f; e.rt.anchoredPosition = e.home + new Vector2(0f, -26f); }
     }
 
     public void Close()
@@ -148,8 +296,15 @@ public class StartMenu : MonoBehaviour
         root.SetActive(false);
         if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         TearDownShowcase();
+        backdrop?.Stop();
         RestoreGameUI();
+        // Back to the game's music — but a frame later, and only if no new galaxy started in the
+        // meantime: New Game closes this menu a moment before the load begins, and the load's own cue
+        // takes over from the title theme directly (see LateUpdate).
+        pendingGameplayMusic = true;
     }
+
+    bool pendingGameplayMusic;
 
     // ---- The game's own always-on UI, hidden while the menu is up ----
     //
@@ -255,13 +410,12 @@ public class StartMenu : MonoBehaviour
 
     void BuildShowcaseView(Transform parent)
     {
-        // The free area: everything right of the strip. The planet is a square fitted inside it with a
-        // margin, so it stays centred in the open space at any aspect ratio.
-        var free = UIFactory.NewUI(parent, "ShowcaseArea").GetComponent<RectTransform>();
-        UIFactory.Stretch(free, PanelWidth, 0f, 0f, 0f);
-        var frame = UIFactory.NewUI(free, "Frame").GetComponent<RectTransform>();
-        frame.anchorMin = new Vector2(0.1f, 0.1f);
-        frame.anchorMax = new Vector2(0.9f, 0.9f);
+        // THE BEAUTY SHOT (2026-12-14): lower right, in front of the galaxy, clear of the title column —
+        // a square fitted into that corner region so it holds its place at any aspect ratio. The parent is
+        // the backdrop's planet layer, which carries the mouse parallax.
+        var frame = UIFactory.NewUI(parent, "Frame").GetComponent<RectTransform>();
+        frame.anchorMin = new Vector2(0.50f, -0.04f);
+        frame.anchorMax = new Vector2(0.99f, 0.78f);
         frame.offsetMin = frame.offsetMax = Vector2.zero;
 
         var img = UIFactory.NewUI(frame, "Planet");
@@ -326,7 +480,7 @@ public class StartMenu : MonoBehaviour
             data.antialiasing = AntialiasingMode.None;
             data.renderShadows = false;
         }
-        camGo.transform.position = globe.position + new Vector3(0f, 0f, -3.2f * GlobeScale);
+        camGo.transform.position = globe.position + new Vector3(0f, 0f, -2.7f * GlobeScale);
         camGo.transform.rotation = Quaternion.LookRotation(globe.position - camGo.transform.position, Vector3.up);
 
         stageRT = new RenderTexture(TexSize, TexSize, 16, RenderTextureFormat.ARGB32) { name = "MenuPlanetRT" };
@@ -344,6 +498,18 @@ public class StartMenu : MonoBehaviour
         key.color = new Color(1f, 0.97f, 0.92f);
         key.shadows = LightShadows.None;
         lightGo.transform.position = globe.position + Quaternion.Euler(18f, 35f, 0f) * new Vector3(0f, 0f, -GlobeScale * 2.2f);
+
+        // A RIM LIGHT from behind and to the upper left, in the backdrop's accent colour (2026-12-14), so the
+        // night side carries a thin coloured edge against the nebula instead of dissolving into it.
+        var rimGo = new GameObject("MenuPlanetRim");
+        rimGo.transform.SetParent(stage, false);
+        var rim = rimGo.AddComponent<Light>();
+        rim.type = UnityEngine.LightType.Point;
+        rim.intensity = 1.1f;
+        rim.range = GlobeScale * 5f;
+        rim.color = backdrop != null ? backdrop.RimColor : new Color(0.45f, 0.65f, 1f);
+        rim.shadows = LightShadows.None;
+        rimGo.transform.position = globe.position + new Vector3(-GlobeScale * 1.1f, GlobeScale * 0.7f, GlobeScale * 1.3f);
 
         dressed = false;
         alphaChecked = false;
@@ -464,6 +630,16 @@ public class StartMenu : MonoBehaviour
 
     void LateUpdate()
     {
+        // The deferred hand-back to the game's music (see Close). A load that started in between owns
+        // the music now — its Genesis cue replaced the title theme directly.
+        if (pendingGameplayMusic && !IsOpen)
+        {
+            pendingGameplayMusic = false;
+            var gm = GameManager.Instance;
+            bool loading = (gm != null && gm.IsGenerating) || GenesisSequence.Running;
+            if (!loading && MusicDirector.Context == MusicContext.Menu) MusicDirector.SetContext(MusicContext.Gameplay);
+        }
+
         // Anything that hides the menu without calling Close still takes the stage down with it, and
         // gives the game's UI back.
         if (!IsOpen)

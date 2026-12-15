@@ -111,6 +111,9 @@ public class GameManager : MonoBehaviour
             LoadingScreen.Instance?.Close();
             // The sequence's own flags, if it was cut off mid-load (an exception, a StopCoroutine).
             if (GenesisSequence.Running) GenesisSequence.Instance?.Abort();
+            // ...and the title theme must not outlive the menu that started this load (2026-12-14). The
+            // sequence's own End cue hands the music to the game; this covers a load with no sequence.
+            if (MusicDirector.Context == MusicContext.Menu) MusicDirector.SetContext(MusicContext.Gameplay);
             // Time is deliberately NOT restarted here (2026-12-13): a new game stays paused until the
             // player chooses a cradle world, and HomeworldOnboarding.Claim is what starts the clock.
             generating = false;

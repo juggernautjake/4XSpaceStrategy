@@ -418,6 +418,13 @@ public class GalaxyLOD : MonoBehaviour
 
         float toDeep = Blend(h, b2);
 
+        // NO GALAXY-VIEW MARKERS DURING THE NEW-GAME FILM (2026-12-14). The film frames the home system
+        // from high above, while this galaxy's limits are still computed from a galaxy that is half built,
+        // so the proxy fade and the deep blend could both come up under it: the forming star and the first
+        // planet were drawn as flat, unshaded, solid-colour proxy discs (g2-genesis-02). ApplyDetail
+        // already holds the real systems on for the film; this holds their stand-ins off.
+        if (GenesisSequence.Running) { proxyFade = 0f; toDeep = 0f; }
+
         // NOT multiplied by (1 - toDeep). The system stars stay fully lit inside the deep view: the
         // widest zoom is meant to show you the galaxy AND where you are in it, and fading the stars out
         // left it a pretty but uninformative picture.

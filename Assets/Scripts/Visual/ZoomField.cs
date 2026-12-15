@@ -30,7 +30,11 @@ public static class ZoomFieldRules
     /// ...and never less than this many planet radii, so a moonless world still has room for ships.
     public const float MinPlanetRadii = 5f;
 
-    public static readonly Color DefaultColor = new Color(0.85f, 0.87f, 0.90f, 0.5f);
+    // A cool blue-teal (2026-12-14), was a 50% light grey. With the old bright grid that grey made every
+    // well a grey wireframe bubble with a speck of a planet lost inside it — at system zoom the wells,
+    // not the worlds, were what the player saw. Only the DEFAULT changed: a Dev-set colour is saved on
+    // the body (zoomFieldColorSet) and still wins.
+    public static readonly Color DefaultColor = new Color(0.40f, 0.76f, 0.92f, 0.55f);
 
     /// Grid styles the Dev window can pick between.
     public static readonly string[] GridNames = { "Square", "Fine square", "Polar", "None" };
@@ -178,8 +182,20 @@ public class ZoomFieldRenderer : MonoBehaviour
            && (MapGrids.Show || b.showZoomField || ForceShow == b)
            && !VisibilityService.Unexplored(b);
 
+    static readonly PerfSection PerfLate = PerfProbe.Section("ZoomFieldRenderer.LateUpdate");
+    Camera cam;
+
+    // ---- FAR AWAY, A WELL IS A RING (2026-12-14) ----
+    // How big the field looks is roughly its radius over the camera's distance. Close in (the camera
+    // riding the well) the grid is drawn in full; out at system zoom the infill drops to a whisper and
+    // the rim carries the shape, so the planet in the middle is the thing you see.
+    const float NearRatio = 0.30f, FarRatio = 0.04f;
+    const float FarInfill = 0.35f, FarRim = 0.65f;
+
     void LateUpdate()
     {
+        using var perf = PerfLate.Measure();
+        if (cam == null) cam = Camera.main;
         if (ForceShow != null && Time.unscaledTime >= forceUntil) ForceShow = null;
         if (Time.unscaledTime >= nextReconcile)
         {
@@ -221,8 +237,17 @@ public class ZoomFieldRenderer : MonoBehaviour
             // The well the camera is riding (local gravity) is drawn brighter — the cheap, in-world half
             // of the "Local Gravity" indicator (the HUD label is MapPickerDriver's).
             if (b == lgPlanet) c.a = Mathf.Min(1f, c.a * 1.5f + 0.1f);
+            float near = 1f;
+            if (cam != null)
+            {
+                float d = Vector3.Distance(cam.transform.position, f.go.transform.position);
+                near = Mathf.InverseLerp(FarRatio, NearRatio, r / Mathf.Max(0.001f, d));
+            }
+            float baseA = c.a;
+            c.a = baseA * Mathf.Lerp(FarInfill, 1f, near);
             f.mat.color = c;
-            f.rim.startColor = f.rim.endColor = new Color(c.r, c.g, c.b, Mathf.Clamp01(c.a + 0.3f));
+            f.rim.startColor = f.rim.endColor =
+                new Color(c.r, c.g, c.b, Mathf.Clamp01(baseA * 0.8f + 0.12f) * Mathf.Lerp(FarRim, 1f, near));
         }
     }
 
@@ -275,6 +300,13 @@ public class ZoomFieldRenderer : MonoBehaviour
 
     /// The field's infill: white grid lines over a faint white wash, clipped to a circle. Tinted and
     /// faded by the material colour, so one texture per style serves every planet.
+    ///
+    /// RESTYLED 2026-12-14 — a tactical overlay, not a plate. The lines are fainter (110, was 200) and
+    /// FALL OFF with radius: nothing inside ~a fifth of the field (the planet sits there — a field is at
+    /// least MinPlanetRadii = 5 planet radii, so its disc is ≤ 0.2 of the field), rising to full over the
+    /// middle and easing off again toward the edge. The wash is almost nothing in the middle and gathers
+    /// into a soft inner glow just inside the rim, so the well reads as a bubble's edge with a clear
+    /// centre. Baked here, once per style, so it costs nothing per frame.
     static Texture2D GridTexture(int style)
     {
         if (gridTex.TryGetValue(style, out var t) && t != null) return t;
@@ -290,22 +322,32 @@ public class ZoomFieldRenderer : MonoBehaviour
                 byte a = 0;
                 if (r <= 1f)
                 {
-                    bool line = false;
+                    // 0..1 coverage of a line at this texel, antialiased over about one texel.
+                    float line = 0f;
                     if (style == 0 || style == 1)
                     {
                         float gx = Mathf.Repeat((u + 0.5f) * cells, 1f), gy = Mathf.Repeat((v + 0.5f) * cells, 1f);
-                        float w = style == 1 ? 0.10f : 0.07f;
-                        line = gx < w || gy < w;
+                        float dx = Mathf.Min(gx, 1f - gx), dy = Mathf.Min(gy, 1f - gy);
+                        float w = style == 1 ? 0.05f : 0.035f;       // half-width, in cells
+                        float soft = cells / (float)N;              // one texel, in cells
+                        // (Mathf.SmoothStep is an interpolation, not GLSL's smoothstep — hence 0,1,InverseLerp.)
+                        float cx = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(w, w + soft, dx));
+                        float cy = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(w, w + soft, dy));
+                        line = 1f - Mathf.Min(cx, cy);
                     }
                     else if (style == 2)
                     {
                         float ring = Mathf.Repeat(r * 6f, 1f);
                         float ang = Mathf.Repeat(Mathf.Atan2(v, u) / (Mathf.PI * 2f) * 16f, 1f);
-                        line = ring < 0.06f || (ang < 0.04f * Mathf.Max(0.3f, 1f - r) + 0.02f);
+                        line = ring < 0.06f || (ang < 0.04f * Mathf.Max(0.3f, 1f - r) + 0.02f) ? 1f : 0f;
                     }
-                    // Lines strong, the wash between them faint, so the field reads as an area and the
-                    // grid as its texture rather than as a solid plate.
-                    a = (byte)(line ? 200 : 40);
+
+                    float inner = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.16f, 0.45f, r));   // clear round the planet
+                    float outer = 1f - 0.55f * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 1f, r));
+                    float wash = 6f + 46f * Mathf.Pow(Mathf.InverseLerp(0.55f, 1f, r), 2.2f);   // the bubble's edge glow
+                    // ...and a hair of antialiasing on the disc's own edge.
+                    float edge = 1f - Mathf.InverseLerp(1f - 2f / N, 1f, r);
+                    a = (byte)Mathf.Clamp((110f * line * inner * outer + wash) * edge, 0f, 255f);
                 }
                 px[y * N + x] = new Color32(255, 255, 255, a);
             }

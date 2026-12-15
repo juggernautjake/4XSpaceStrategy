@@ -162,6 +162,7 @@ public static class HomeworldOnboarding
 
         b.owner = FactionManager.Player;
         b.birthrightClaim = true;
+        MusicDirector.Stinger(MusicStinger.HomeworldFounded);   // a warm flourish over the music (2026-12-14)
         b.claimingFaction = null;
         // LEVEL 2: "give the player access to level 2 survey status on this world, so they can see all
         // the Index information" — before they choose where the capitol goes.

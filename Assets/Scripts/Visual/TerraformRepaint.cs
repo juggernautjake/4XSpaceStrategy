@@ -185,7 +185,8 @@ public class TerraformRepaint : MonoBehaviour
     {
         var b = g.body;
         int w = g.w;
-        var c = SurfaceTextureRenderer.GridColor32(b, b.surface.tiles[i % w, i / w]);
+        // With the cell's coordinates, so the repaint carries the same per-cell variation BuildGrid does (2026-12-14).
+        var c = SurfaceTextureRenderer.GridColor32(b, b.surface.tiles[i % w, i / w], i % w, i / w);
         var target = g.isFading[i] ? g.to[i] : g.shown[i];
         if (target.r == c.r && target.g == c.g && target.b == c.b && target.a == c.a) return;
         g.from[i] = g.shown[i];

@@ -52,16 +52,22 @@ public static class PlanetAppearance
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", body.type == CelestialBodyType.OceanPlanet ? 0.5f : 0.15f);
             if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
 
-            // Volcanic worlds glow faintly.
-            if (body.type == CelestialBodyType.VolcanicPlanet && m.HasProperty("_EmissionColor"))
-            {
-                m.EnableKeyword("_EMISSION");
-                m.SetColor("_EmissionColor", new Color(0.6f, 0.15f, 0.05f));
-            }
+            // MOLTEN GROUND GLOWS, AND ONLY MOLTEN GROUND (2026-12-14).
+            //
+            // Volcanic worlds used to get one uniform red emission over the whole sphere, so the basalt,
+            // the ash and the lava all glowed the same — a dull red ball rather than a dark world with
+            // fire in its cracks. The emission is now a MAP: magma fields, molten rock and volcanoes in
+            // their own colours, black everywhere else. Bloom (PostFxController) picks up the hot texels.
+            // Any world with lava gets it, whatever its type; a world with none gets no emission at all.
+            ApplyLavaGlow(body, go, m);
 
             // Optionally layer in a dropped-in CC0 detail pack (no-op if none present).
             AssetIntegration.ApplyPlanetDetail(m, body.type);
         }
+
+        // The unidentified-world rim BodyFog paints goes the moment the real face is on.
+        var fogRim = go.transform.Find(BodyFog.RimName);
+        if (fogRim != null) DestroyShell(fogRim.gameObject);
 
         AddAtmosphere(body, go);
         AddClouds(body, go);
@@ -201,13 +207,119 @@ public static class PlanetAppearance
         }
     }
 
+    // ============================================================================================
+    // THE LIMB GLOW (2026-12-14)
+    //
+    // Shells are drawn with Resources/Shaders/PlanetAtmosphere: a fresnel rim, bright where the line of
+    // sight grazes the air and clear over the middle of the disc, lit on the side facing the system's
+    // star. The old flat Sprites/Default shell is the fallback if the shader is missing or unsupported.
+    // ============================================================================================
+    static Shader rimShader;
+    static bool rimShaderLooked;
+
+    /// A new rim material, or null if the shader cannot be had (the caller falls back).
+    public static Material NewRimMaterial(Color color, float power, float intensity, float haze)
+    {
+        if (!rimShaderLooked)
+        {
+            rimShaderLooked = true;
+            rimShader = Resources.Load<Shader>("Shaders/PlanetAtmosphere");
+            if (rimShader == null) Debug.LogWarning("[PlanetAppearance] Shaders/PlanetAtmosphere not found; atmospheres fall back to flat shells.");
+        }
+        if (rimShader == null || !rimShader.isSupported) return null;
+        var m = new Material(rimShader) { name = "PlanetRim" };
+        m.SetColor("_Color", color);
+        m.SetFloat("_Power", power);
+        m.SetFloat("_Intensity", intensity);
+        m.SetFloat("_Haze", haze);
+        return m;
+    }
+
+    /// Point the rim's day side at the body's own star. The system pivot is the barycentre and never
+    /// moves, so this is set once. Left off (an even rim) when there is no system, and on a preview
+    /// stage parked far from the galaxy (the Inspector globe, the menu showcase) whose light is its own.
+    public static void SetRimSun(Material m, CelestialBody body, Transform shell)
+    {
+        if (m == null || !m.HasProperty("_SunPos")) return;
+        var sys = SystemPresence.SystemOf(body);
+        Vector4 sun = Vector4.zero;
+        if (sys != null && sys.pivot != null && shell != null)
+        {
+            Vector3 p = sys.pivot.position;
+            if ((p - shell.position).sqrMagnitude < 50000f * 50000f) sun = new Vector4(p.x, p.y, p.z, 1f);
+        }
+        m.SetVector("_SunPos", sun);
+    }
+
+    /// Destroy a shell AND the material instance it owns (destroying the GameObject alone orphans it).
+    public static void DestroyShell(GameObject shell)
+    {
+        if (shell == null) return;
+        var r = shell.GetComponent<Renderer>();
+        if (r != null && r.sharedMaterial != null) Object.Destroy(r.sharedMaterial);
+        Object.Destroy(shell);
+    }
+
+    // ---- The lava map (2026-12-14) ----
+
+    static bool IsLava(TerrainType t)
+        => t == TerrainType.MagmaField || t == TerrainType.MoltenRock || t == TerrainType.Volcano;
+
+    static void ApplyLavaGlow(CelestialBody body, GameObject go, Material m)
+    {
+        var holder = go.GetComponent<PlanetGlowMap>();
+        var surf = body.surface;
+        Texture2D map = null;
+        if (surf != null && surf.tiles != null && body.type != CelestialBodyType.GasGiant
+            && m.HasProperty("_EmissionMap") && m.HasProperty("_EmissionColor"))
+        {
+            int w = surf.width, h = surf.height;
+            Color32[] px = null;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    var t = surf.tiles[x, y];
+                    if (t == null || !IsLava(t.type)) continue;
+                    if (px == null) px = new Color32[w * h];   // black until a lava tile is found
+                    // Volcano cores white-hot, open magma orange, pooled melt a deeper amber.
+                    px[y * w + x] = t.type == TerrainType.Volcano ? new Color32(255, 170, 70, 255)
+                                  : t.type == TerrainType.MagmaField ? new Color32(255, 96, 18, 255)
+                                  : new Color32(230, 120, 30, 255);
+                }
+            if (px != null)
+            {
+                map = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                {
+                    name = "LavaGlow", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear
+                };
+                map.SetPixels32(px);
+                map.Apply(false, true);   // never read back: drop the CPU copy
+            }
+        }
+
+        if (map == null)
+        {
+            if (m.IsKeywordEnabled("_EMISSION")) m.DisableKeyword("_EMISSION");
+            if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", Color.black);
+            if (holder != null) holder.Set(null);
+            return;
+        }
+
+        if (holder == null) holder = go.AddComponent<PlanetGlowMap>();
+        holder.Set(map);
+        m.SetTexture("_EmissionMap", map);
+        m.EnableKeyword("_EMISSION");
+        // Over bloom's threshold (1.05) on the hot texels only — the map is black elsewhere.
+        m.SetColor("_EmissionColor", new Color(1.6f, 1.6f, 1.6f, 1f));
+    }
+
     /// Public so the loading screen can give its preview sphere the SAME atmosphere the real body
     /// gets — the transition is only seamless if both are the same shell built by the same rule.
     public static void AddAtmosphere(CelestialBody body, GameObject go)
     {
-        // Remove any previous atmosphere (e.g. when re-applying).
+        // Remove any previous atmosphere (e.g. when re-applying) — and its material with it.
         var existing = go.transform.Find("Atmosphere");
-        if (existing != null) Object.Destroy(existing.gameObject);
+        if (existing != null) DestroyShell(existing.gameObject);
 
         // A RUNAWAY GREENHOUSE (2026-10-11) classifies as Barren — no plates — and Barren is airless in
         // the table below, so a 30-90 atmosphere world was drawn with no sky at all. Its own shell: a
@@ -236,10 +348,41 @@ public static class PlanetAppearance
         shell.transform.localScale = Vector3.one * thickness;
 
         var mr = shell.GetComponent<MeshRenderer>();
-        var mat = new Material(Shader.Find("Sprites/Default")); // reliable unlit transparent
-        mat.color = color;
+        // The limb glow (2026-12-14). Thicker air glows brighter and hazes the disc a little more; a
+        // giant's shell hugs it, so its rim is wider (lower power) to read at 1.02. A greenhouse sky is a
+        // bright overcast and gets a heavy haze. The table colour's own alpha was tuned for a flat wash,
+        // so the rim takes the hue at full strength and sets its own intensity.
+        float air = Mathf.Clamp01(body.atmosphereThickness);
+        bool giant = body.type == CelestialBodyType.GasGiant;
+        var rimColor = new Color(Mathf.Min(1f, color.r * 1.1f + 0.05f), Mathf.Min(1f, color.g * 1.1f + 0.05f),
+                                 Mathf.Min(1f, color.b * 1.1f + 0.05f), 1f);
+        var mat = NewRimMaterial(rimColor,
+                                 giant ? 2.2f : 3.0f,
+                                 greenhouse ? 1.5f : Mathf.Lerp(0.75f, 1.45f, air),
+                                 greenhouse ? 0.22f : giant ? 0.03f : Mathf.Lerp(0.02f, 0.07f, air));
+        if (mat != null) SetRimSun(mat, body, shell.transform);
+        else
+        {
+            mat = new Material(Shader.Find("Sprites/Default")); // the old flat shell, as a fallback
+            mat.color = color;
+        }
         mr.material = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
     }
+}
+
+/// Owns a globe's lava emission map (2026-12-14), so it is freed on re-apply and with the globe —
+/// whoever tears the globe down (system rebuild, Inspector stage, menu showcase) need not know it exists.
+public class PlanetGlowMap : MonoBehaviour
+{
+    Texture2D tex;
+
+    public void Set(Texture2D t)
+    {
+        if (tex != null && tex != t) Destroy(tex);
+        tex = t;
+    }
+
+    void OnDestroy() { if (tex != null) Destroy(tex); tex = null; }
 }

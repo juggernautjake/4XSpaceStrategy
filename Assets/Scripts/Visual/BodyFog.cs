@@ -59,6 +59,16 @@ public class BodyFog : MonoBehaviour
         ApplyFog();
     }
 
+    /// The name of the unidentified world's rim shell. PlanetAppearance.Apply removes it by this name.
+    public const string RimName = "FogRim";
+
+    // THE UNIDENTIFIED LOOK (2026-12-14). A near-black ball read as a hole, or as a rendering fault, at
+    // system zoom. It now wears a thin, cool, faint limb (the same rim shader the real atmospheres use,
+    // PlanetAppearance.NewRimMaterial): "something is there, catching the light". One colour for every
+    // unidentified world, so it says nothing about what kind of world it is. Lit on the star side when
+    // the body is in a system, so the silhouette keeps a terminator.
+    static readonly Color RimColor = new Color(0.46f, 0.62f, 0.86f, 1f);
+
     /// Strip a sphere down to an unidentified silhouette.
     ///
     /// STATIC AND SHARED, because there are two places a world is drawn: out in the system, and on the
@@ -66,7 +76,11 @@ public class BodyFog : MonoBehaviour
     /// player had never been near sat there in the Overview tab wearing its true surface while every
     /// readout beside it said "Unknown" — the panel contradicting itself, and giving away exactly what
     /// the fog exists to withhold. One definition of "featureless" means they cannot disagree.
-    public static void PaintSilhouette(GameObject go)
+    public static void PaintSilhouette(GameObject go) => PaintSilhouette(go, null, true);
+
+    /// `body` (optional) aims the rim's lit side at its star; `rim` false for belt rocks, which are too
+    /// small and too many for a shell each.
+    public static void PaintSilhouette(GameObject go, CelestialBody body, bool rim)
     {
         if (go == null) return;
         var rend = go.GetComponent<Renderer>();
@@ -86,9 +100,38 @@ public class BodyFog : MonoBehaviour
 
         var atm = go.transform.Find("Atmosphere");
         if (atm != null) atm.gameObject.SetActive(false);
+        // The cloud shell is the world's own weather — as much a giveaway as its air (2026-12-14).
+        var clouds = go.transform.Find("Clouds");
+        if (clouds != null) clouds.gameObject.SetActive(false);
+
+        if (rim && go.transform.Find(RimName) == null)
+        {
+            var mat = PlanetAppearance.NewRimMaterial(RimColor, 2.6f, 0.55f, 0f);
+            if (mat != null)
+            {
+                var shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                shell.name = RimName;
+                var col = shell.GetComponent<Collider>();
+                if (col != null) Object.Destroy(col);
+                shell.transform.SetParent(go.transform, false);
+                shell.transform.localScale = Vector3.one * 1.05f;
+                var mr = shell.GetComponent<MeshRenderer>();
+                mr.sharedMaterial = mat;
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                if (body != null) PlanetAppearance.SetRimSun(mat, body, shell.transform);
+
+                // Born enabled. If the body is already concealed, re-sweep so the binding owns (and
+                // later restores) the new renderer instead of it glowing round a hidden world.
+                var bind = go.GetComponent<ConcealBinding>();
+                if (bind != null && bind.Concealed) ConcealBinding.Set(go, true);
+            }
+        }
     }
 
-    void ApplyFog() => PaintSilhouette(gameObject);
+    void ApplyFog()
+        => PaintSilhouette(gameObject, body,
+                           body == null || (body.type != CelestialBodyType.Asteroid && body.beltId == 0));
 
     void Update()
     {
