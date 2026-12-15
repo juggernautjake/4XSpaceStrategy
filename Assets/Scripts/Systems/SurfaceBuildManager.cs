@@ -579,6 +579,9 @@ public static class SurfaceBuildManager
         var cells = SurfaceBuildingDatabase.Footprint(t, x, y, rotation);
         string syn = SurfaceSynergy.PreviewText(b, t, cells);
         if (syn != null) parts.Add(syn);
+        // The player's race's take on this ground (2026-12-14, RaceResources): "ground +12% for Pyrothians".
+        string ground = RaceResources.PreviewText(b, info, cells);
+        if (ground != null) parts.Add(ground);
         string route = PowerGrid.ProspectText(b, info, cells, cells.Count, false);
         if (route != null) parts.Add(route);
 

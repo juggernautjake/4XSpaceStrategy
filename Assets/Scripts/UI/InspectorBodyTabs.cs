@@ -177,6 +177,11 @@ public partial class InspectorWindow
             return $"<color={hex}><b>{b.habitability:F0}%</b> ({Habitability.Label(b.habitability, b.isHabitable)})</color>" +
                    $" <color=#9FB4C8>for {SpeciesManager.Current.name}</color>";
         });
+        // What its ground, ores and world features are worth to the player's race (2026-12-14, RaceResources):
+        // "Prized for Pyrothians  + volcanic ground · + Geothermal ground". The same appraisal rivals settle by.
+        Stat(card, "Resources", () => b.Surveyed
+            ? RaceResources.AppraisalLine(b)
+            : "<color=#7E8B9C>Not surveyed</color>");
 
         if (!b.Surveyed)
         {
@@ -573,6 +578,8 @@ public partial class InspectorWindow
 
             if (!known) { Note(card, "Click its deposits on the surface map, or survey this world, to identify it."); continue; }
             Note(card, info.description);
+            string raceOre = RaceResources.OreTag(ore);   // "Pyrothians: prized (volcanic ground +20%) — study -20%"
+            if (raceOre.Length > 0) Note(card, raceOre);
             if (done)
             {
                 UIFactory.WrapText(card, $"<color=#8FD0FF>Uses:</color> {info.uses}", UITheme.SmallSize, UITheme.Text);
@@ -584,8 +591,9 @@ public partial class InspectorWindow
                 live.Button(btn, () =>
                 {
                     bool can = ResearchManager.CanResearch(captured);
-                    return (can, can ? $"Research {info.displayName} ({info.researchCost} pts)"
-                                     : $"Research — need {info.researchCost} pts (have {ResearchManager.ResearchPoints})");
+                    int cost = RaceResources.StudyCost(captured);   // the player's race's price (2026-12-14)
+                    return (can, can ? $"Research {info.displayName} ({cost} pts)"
+                                     : $"Research — need {cost} pts (have {ResearchManager.ResearchPoints})");
                 });
             }
         }

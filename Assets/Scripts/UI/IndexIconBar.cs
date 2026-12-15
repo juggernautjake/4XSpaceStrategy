@@ -552,7 +552,10 @@ public class IndexIconBar : MonoBehaviour
         string finds = ResourceIcons.ForIndex(k, out var yieldKind)
             ? $"\n<color=#9FB4C8>Finds</color> {ResourceIcons.Tag(yieldKind)} <color=#{ResourceIcons.HexOf(yieldKind)}>{ResourceIcons.Label(yieldKind)}</color> <color=#9FB4C8>— the best ground is marked on the map with this symbol</color>"
             : "";
-        return $"<b>{SurfaceIndex.Name(k)}</b>\n{SurfaceIndex.Why(k)}{finds}{prog}";
+        // The player's race's leaning on this ground (2026-12-14, RaceResources / RaceWays).
+        string race = RaceResources.IndexTag(k);
+        if (race.Length > 0) race = "\n" + race;
+        return $"<b>{SurfaceIndex.Name(k)}</b>\n{SurfaceIndex.Why(k)}{finds}{race}{prog}";
     }
 
     // ---- Hover mask ------------------------------------------------------------------------------

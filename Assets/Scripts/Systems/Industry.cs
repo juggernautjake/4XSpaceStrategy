@@ -66,22 +66,27 @@ public static class SurfaceOutput
 
     // x SpeciesEconomy.OutputMult (2026-12-10): the owner race's own take on the building (Sylvan mines dig
     // less). 1 for a race without a profile.
+    // x RaceResources.GroundMult (2026-12-14): the owner race's take on the TERRAIN under the building (a
+    // Pyrothian plant on a lava field +20%, on a glacier -15%). Cached per building; 1 on neutral ground.
     public static float Metal(CelestialBody b, PlacedBuilding p)
         => p?.Info == null || p.Info.metalPerSec <= 0f ? 0f
-         : p.Info.metalPerSec * Run(b, p) * TechEffects.OreYieldMult * SpeciesEconomy.OutputMult(b, p);
+         : p.Info.metalPerSec * Run(b, p) * TechEffects.OreYieldMult * SpeciesEconomy.OutputMult(b, p) * RaceResources.GroundMult(b, p);
 
     public static float Water(CelestialBody b, PlacedBuilding p)
-        => p?.Info == null || p.Info.waterPerSec <= 0f ? 0f : p.Info.waterPerSec * Run(b, p) * SpeciesEconomy.OutputMult(b, p);
+        => p?.Info == null || p.Info.waterPerSec <= 0f ? 0f
+         : p.Info.waterPerSec * Run(b, p) * SpeciesEconomy.OutputMult(b, p) * RaceResources.GroundMult(b, p);
 
     /// Research before the empire-wide ResearchRateMult, which ColonyManager applies on top.
     public static float Research(CelestialBody b, PlacedBuilding p)
-        => p?.Info == null || p.Info.researchPerSec <= 0f ? 0f : p.Info.researchPerSec * Run(b, p) * SpeciesEconomy.OutputMult(b, p);
+        => p?.Info == null || p.Info.researchPerSec <= 0f ? 0f
+         : p.Info.researchPerSec * Run(b, p) * SpeciesEconomy.OutputMult(b, p) * RaceResources.GroundMult(b, p);
 
     /// A generator's output. Plants are not throttled by the grid they feed; the switchyard is synergy.
     public static float Energy(CelestialBody b, PlacedBuilding p)
         => p?.Info == null || p.Info.energyPerSec <= 0f ? 0f
          : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p) + TradeRoutes.OutputBonus(b))
-           * CapitalRange.OutputMult(b, p) * SpeciesEconomy.OutputMult(b, p);   // the race's take (Sylvan Leaf Arrays)
+           * CapitalRange.OutputMult(b, p) * SpeciesEconomy.OutputMult(b, p)   // the race's take (Sylvan Leaf Arrays)
+           * RaceResources.GroundMult(b, p);                                   // ...and its ground (2026-12-14)
 
     /// Storage ceiling this building adds. A drawn depot bigger than its authored footprint holds
     /// proportionally more (it used to hold the same whatever size it was drawn); never less than before.

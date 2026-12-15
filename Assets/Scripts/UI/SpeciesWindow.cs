@@ -108,6 +108,10 @@ public class SpeciesWindow : MonoBehaviour
         string econ = SpeciesEconomy.TraitLine(index);
         if (!string.IsNullOrEmpty(econ))
             AddText(card, $"<color=#{RacePalette.UiHex(index)}>Economy:</color> {econ}", UITheme.SubText, 20);
+        // 2026-12-14: which ground, ores and worlds are worth more or less to the race (RaceResources).
+        string res = RaceResources.AffinityLine(index);
+        if (!string.IsNullOrEmpty(res))
+            AddText(card, $"<color=#{RacePalette.UiHex(index)}>Resources:</color> {res}", UITheme.SubText, 20);
         AddText(card, $"<color=#{RacePalette.UiHex(index)}>Look:</color> {LookLine(index)}", UITheme.SubText, 20);
 
         if (!current)

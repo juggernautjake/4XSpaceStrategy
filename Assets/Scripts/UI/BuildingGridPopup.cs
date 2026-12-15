@@ -252,7 +252,8 @@ public class BuildingGridPopup : MonoBehaviour
             research += SurfaceOutput.Research(b, p);
             float syn = 1f + SurfaceSynergy.Bonus(b, p);   // a farm's Irrigation Hub (SupportBuildings)
             growth += i.popGrowthPerSec * p.OutputMult * PowerGrid.PowerFactor(b, p) * syn;
-            if (p.Type == SurfaceBuildingType.Farm) food += Carrying.FoodPerFarm * p.OutputMult * Carrying.FarmTechMult() * syn;
+            if (p.Type == SurfaceBuildingType.Farm) food += Carrying.FoodPerFarm * p.OutputMult * Carrying.FarmTechMult() * syn
+                                                            * SpeciesEconomy.OutputMult(b, p) * RaceResources.GroundMult(b, p);   // as Carrying.FoodSupply
             storage += SurfaceOutput.Storage(p);
             if (ColonyFacilities.IsHousing(p.Type)) labor += SurfaceLabor.HousingEach;
             if (i.powerDraw > 0f && net != null) draw += PowerGrid.DrawOf(b, p);
@@ -306,6 +307,9 @@ public class BuildingGridPopup : MonoBehaviour
                       (om <= 0f ? "output 0% — non-functional here." : $"output {om * 100f:0}%.") +
                       " A linked Power Node whose circle reaches it brings it back inside.</color></size>");
         }
+        // THE GROUND UNDER IT, FOR ITS RACE (2026-12-14, RaceResources) — already inside every figure above.
+        string ground = RaceResources.GroundNote(b, sel);
+        if (ground != null) sb.Append("\n<size=12>").Append(ground).Append("</size>");
         AppendPower(sb, b, sel, net);
 
         body.text = sb.ToString();

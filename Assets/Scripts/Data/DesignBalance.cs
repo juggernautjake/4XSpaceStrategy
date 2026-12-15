@@ -259,6 +259,40 @@ public class DesignBalanceData
     public float cryithnSolarMult = 0.75f;       // Cryithn: Solar Arrays (a people of the dark outer system)
     public float cryithnGeothermalMult = 0.85f;  // Cryithn: Geothermal Plants (they abhor heat)
 
+    // ---- Race resources (2026-12-14, Systems/RaceResources.cs) ----
+    // Which GROUND, ORES and WORLDS are worth more to which race. A producing building is scaled by the owner
+    // race's multiplier for the terrain family under its footprint (averaged over its tiles, capped at
+    // +-raceGroundCap); ores of a family study cheaper / dearer; FactionAI and the Inspector appraise worlds with
+    // the same table. RaceWays' numbers are about MACHINES and are not repeated here. NEW fields, so no
+    // balanceVersion bump: an older sandbox file has none of these keys and FromJsonOverwrite leaves these
+    // defaults. 1 = neutral. Families: wet (sea, lake, river, reef, swamp, shore), icy (ice, snow, glacier, sea
+    // ice, tundra, cryo-vents), volcanic (volcano, magma, lava, obsidian, ash, geysers, cracked, molten rock),
+    // living soil (plains, forest, grassland, jungle, savanna, steppe, taiga), arid (desert, dunes, salt, badlands,
+    // wasteland), bare rock (mountains, hills, highlands, crater, barren, regolith, canyon), metal crust, crystal
+    // fields; rare elements is ores and High Quality Minerals worlds only.
+    public float terranWaterGround = 1.10f;      // Terrans: river and sea-shore cities (the race that drinks)
+    public float terranRareElements = 1.25f;     // Terrans: rare elements for research (tool-makers) — ores / worlds only
+    public float aquariiWaterGround = 1.15f;     // Aquarii: at home in and beside the water
+    public float aquariiIceGround = 1.05f;       // Aquarii: ice is water waiting (Pelagic Colonisation)
+    public float aquariiDryGround = 0.85f;       // Aquarii: deserts dry out a gilled people
+    public float aquariiHeatGround = 0.90f;      // Aquarii: volcanic ground boils the shallows
+    public float pyroHeatGround = 1.20f;         // Pyrothians: lava fields and vents are home
+    public float pyroMetalGround = 1.20f;        // Pyrothians: metal crusts (furnace-world miners)
+    public float pyroIceGround = 0.85f;          // Pyrothians: ice saps a silicate body's heat
+    public float pyroWaterGround = 0.90f;        // Pyrothians: wet ground quenches their furnaces
+    public float cryithnIceGround = 1.20f;       // Cryithn: the cold is where they think best
+    public float cryithnCrystalGround = 1.20f;   // Cryithn: crystal fields (lens-growers, Crystal Lenses)
+    public float cryithnRockGround = 1.10f;      // Cryithn: bare rock to burrow into
+    public float cryithnHeatGround = 0.85f;      // Cryithn: they abhor heat
+    public float sylvanSoilGround = 1.15f;       // Sylvans: deep living soil to root in
+    public float sylvanRockGround = 0.90f;       // Sylvans: bare rock is hard rooting
+    public float sylvanDryGround = 0.90f;        // Sylvans: arid ground starves roots
+    public float sylvanHeatGround = 0.85f;       // Sylvans: fire is a forest's oldest enemy
+    public float raceResourceTechGrowth = 0.5f;  // the race's resource civ tech grows its POSITIVE ground figures by this (+20% -> +30%)
+    public float raceGroundCap = 0.35f;          // a building's ground multiplier stays within 1 +- this
+    public float raceOreStudyWeight = 1f;        // ore study cost x (1 - (affinity - 1) x this), within 0.6..1.4; 0 = off
+    public float raceAppraisalAIWeight = 60f;    // rival colonisation score points per 1.0 of a world's race appraisal
+
     // ---- Sensors (outline §6) --------------------------------------------------------------------
     public float sensorRangePerTech = 0.20f;     // each Sensors tech: +20% sensor range
     public int resurveySensorTier = 3;           // Sensors tier that allows anomaly re-surveys
