@@ -465,7 +465,7 @@ public class UnitManager : MonoBehaviour
         {
             id = nextOrderId++,
             type = type,
-            duration = DesignBuildDays(d) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)),
+            duration = DesignBuildDays(d) * RefitTimeShare * TechEffects.BuildTimeMult / (1f + 0.15f * (level - 1)) * RaceMilitary.Player.buildTime,   // 2026-12-15 race military: build time
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             yardBodyId = u.location != null ? u.location.id : -1, yardSys1 = SysKey(u.location),
@@ -495,7 +495,7 @@ public class UnitManager : MonoBehaviour
         {
             id = nextOrderId++,
             type = type,
-            duration = DesignBuildDays(d) * TechEffects.BuildTimeMult / speed,
+            duration = DesignBuildDays(d) * TechEffects.BuildTimeMult / speed * RaceMilitary.Player.buildTime,   // 2026-12-15 race military: build time
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             squadron = ReinforceSquadron,
@@ -527,7 +527,7 @@ public class UnitManager : MonoBehaviour
         {
             id = nextOrderId++,
             type = type,
-            duration = info.buildTime * TechEffects.BuildTimeMult / speed,
+            duration = info.buildTime * TechEffects.BuildTimeMult / speed * RaceMilitary.Player.buildTime,   // 2026-12-15 race military: build time
             metalPaid = GameMode.DevMode ? 0 : cm,
             energyPaid = GameMode.DevMode ? 0 : ce,
             squadron = ReinforceSquadron,

@@ -338,7 +338,7 @@ public partial class InspectorWindow
         var cls = Card(p);
         Stat(cls, "Build cost", () => $"{ResourceIcons.Tag(ResourceKind.Metal)}{ColonyManager.DiscCost(info.costMetal)} {ResourceIcons.Tag(ResourceKind.Energy)}{ColonyManager.DiscCost(info.costEnergy)}");
         Stat(cls, "Build power", () => $"{info.buildPower}");
-        Stat(cls, ResourceIcons.Tag(StatIcon.Time) + "Build time", () => $"{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}");
+        Stat(cls, ResourceIcons.Tag(StatIcon.Time) + "Build time", () => $"{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult * RaceMilitary.Player.buildTime)}");
         Note(cls, info.description);
     }
 

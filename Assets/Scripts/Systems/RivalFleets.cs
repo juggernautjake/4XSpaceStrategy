@@ -129,7 +129,9 @@ public static class RivalFleets
         {
             if (f == null || f.relation == FactionRelation.Player || FactionAI.ProfileFor(f) == null) continue;
             clock.TryGetValue(f.id, out float t);
-            t += dtDays;
+            // 2026-12-15 race military: a fast-building race's yards turn ships out sooner (RaceMilitary.buildTime).
+            var rm = RaceMilitary.Of(f);
+            t += dtDays / Mathf.Max(0.1f, rm.buildTime);
             if (t < BuildDays) { clock[f.id] = t; continue; }
             clock[f.id] = 0f;
 
@@ -146,6 +148,8 @@ public static class RivalFleets
             var doc = RaceDoctrine.For(f);
             int want = Target(worlds.Count);
             if (doc != null) want = Mathf.Clamp(Mathf.RoundToInt(want * doc.GarrisonMult(f)), 2, Mathf.RoundToInt(MaxPerFaction * 1.5f));
+            // 2026-12-15 race military: the same spending buys more cheap hulls and fewer dear ones (RaceMilitary.cost).
+            want = Mathf.Max(2, Mathf.RoundToInt(want / Mathf.Max(0.1f, rm.cost)));
             if (have >= want) continue;
 
             var type = Pick(f);

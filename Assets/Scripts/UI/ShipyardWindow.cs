@@ -442,7 +442,7 @@ public class ShipyardWindow : MonoBehaviour
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
             string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce, CostKind.Ship)}</color>   " +
                               $"<color=#8FD0FF>{UnitManager.DesignPower(c.design)} build power</color>   " +
-                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(UnitManager.DesignBuildDays(c.design) * TechEffects.BuildTimeMult)}</color>";
+                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(UnitManager.DesignBuildDays(c.design) * TechEffects.BuildTimeMult * RaceMilitary.Player.buildTime)}</color>";
             if (costText != c.lastCostText) { c.lastCostText = costText; c.costLine.text = costText; }
         }
     }
@@ -478,7 +478,7 @@ public class ShipyardWindow : MonoBehaviour
             string costHex = ColorUtility.ToHtmlStringRGB(affordable ? UITheme.SubText : UITheme.Bad);
             string costText = $"<color=#{costHex}>{ResourceIcons.Price(cm, ce, CostKind.Ship)}</color>   " +
                               $"<color=#8FD0FF>{info.buildPower} build power</color>   " +
-                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult)}</color>";
+                              $"{ResourceIcons.Tag(StatIcon.Time)}<color=#9FB4C8>{GameMode.BuildTimeText(info.buildTime * TechEffects.BuildTimeMult * RaceMilitary.Player.buildTime)}</color>";
             if (costText != c.lastCostText)
             {
                 c.lastCostText = costText;

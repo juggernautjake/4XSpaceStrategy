@@ -48,6 +48,13 @@ public static class SpeciesCosts
     /// What `species` pays for something authored at (metal, energy).
     public static SpeciesCost For(int metal, int energy, CostKind kind, int species)
     {
+        // 2026-12-15 race military: a SHIP costs the race's ship-cost multiple (RaceMilitary.cost — the Shoal's
+        // cheap hulls, the Long Watch's dear ones), before the food conversion so both shares move together.
+        if (kind == CostKind.Ship)
+        {
+            float rc = RaceMilitary.ForSpecies(species).cost;
+            metal = Mathf.RoundToInt(metal * rc); energy = Mathf.RoundToInt(energy * rc);
+        }
         var c = new SpeciesCost { metal = metal, energy = energy, food = 0 };
         var p = SpeciesEconomy.For(species);
         if (!p.PaysInFood || metal <= 0) return c;
@@ -64,6 +71,7 @@ public static class SpeciesCosts
     /// The same split for fractional amounts (refunds of part of a price).
     public static void SplitForPlayer(float metal, float energy, CostKind kind, out float m, out float e, out float f)
     {
+        if (kind == CostKind.Ship) { float rc = RaceMilitary.Player.cost; metal *= rc; energy *= rc; }   // 2026-12-15, as For
         m = metal; e = energy; f = 0f;
         var p = SpeciesEconomy.Player;
         if (!p.PaysInFood || metal <= 0f) return;

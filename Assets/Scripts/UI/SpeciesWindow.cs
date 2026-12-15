@@ -108,6 +108,10 @@ public class SpeciesWindow : MonoBehaviour
         string econ = SpeciesEconomy.TraitLine(index);
         if (!string.IsNullOrEmpty(econ))
             AddText(card, $"<color=#{RacePalette.UiHex(index)}>Economy:</color> {econ}", UITheme.SubText, 20);
+        // 2026-12-15: what its ships and crews are good and bad at (RaceMilitary), so the trade-off is on the card.
+        var mil = RaceMilitary.ForSpecies(index);
+        if (mil != RaceMilitary.Neutral)
+            AddText(card, $"<color=#{RacePalette.UiHex(index)}>Military — {mil.title}:</color> {mil.motto}.\n{mil.Line()}", UITheme.SubText, 20);
         // 2026-12-14: which ground, ores and worlds are worth more or less to the race (RaceResources).
         string res = RaceResources.AffinityLine(index);
         if (!string.IsNullOrEmpty(res))

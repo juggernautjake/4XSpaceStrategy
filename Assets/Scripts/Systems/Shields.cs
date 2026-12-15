@@ -50,11 +50,14 @@ public static class Shields
         if (info == null || info.isProbe) return 0;
         // A ship built from a design carries exactly the shields its designer gave it (none = -1).
         // x ShipPerformance.ShieldMult: shield blocks knocked out (ShipDamage) shrink the screen.
-        if (u.FromDesign && u.designShield != 0) return Mathf.Max(0, Mathf.RoundToInt(u.designShield * ShipPerformance.ShieldMult(u)));
+        // 2026-12-15 race military: x the race's shields (a catalogue screen is a share of the hull, so the race's
+        // hull multiplier is divided back out of it — Pyrothian plate is not a Pyrothian shield).
+        var rm = RaceMilitary.Of(u.owner);
+        if (u.FromDesign && u.designShield != 0) return Mathf.Max(0, Mathf.RoundToInt(u.designShield * ShipPerformance.ShieldMult(u) * rm.shields));
         float share = info.isStation ? StationShare
                     : (info.attack > 0 && !info.isWorker && !info.canColonize) ? WarshipShare
                     : CivilShare;
-        return Mathf.RoundToInt(u.EffectiveHealth * share);
+        return Mathf.RoundToInt(u.EffectiveHealth / Mathf.Max(0.1f, rm.hull) * share * rm.shields);
     }
 
     /// How well a weapon class drains a shield, as a multiplier on its damage. An Ion Cannon's mount (it flies

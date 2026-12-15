@@ -240,17 +240,17 @@ public class Unit
     public int EffectiveResearch => Mathf.RoundToInt(Info.research * (Info.canResearch ? RankMultiplier : 1f));
     // x the fleet's command factor (FleetLogistics): support ships past capacity fight worse, a titan's aura better.
     public int EffectiveAttack => Mathf.RoundToInt(BaseAttack * (BaseAttack > 0 ? RankMultiplier : 1f) * FleetLogistics.AttackFactor(this));
-    public int EffectiveHealth => Mathf.RoundToInt(BaseHealth * (1f + (int)Rank * 0.1f));
-    public int Armor => (FromDesign ? designArmor : Info.armor) + (int)Rank;
+    public int EffectiveHealth => Mathf.RoundToInt(BaseHealth * (1f + (int)Rank * 0.1f) * RaceMilitary.Of(owner).hull);   // 2026-12-15 race military: hull
+    public int Armor => Mathf.RoundToInt((FromDesign ? designArmor : Info.armor) * RaceMilitary.Of(owner).armour) + (int)Rank;   // 2026-12-15 race military: armour
     // An Ionized ship (Ion Cannon, 2026-12-09) is slower while it lasts: Ionization.SlowSpeed (runtime only).
     // x ShipPerformance.SpeedMult: a design whose drive blocks are shot away slows (ShipDamage; 1 otherwise).
-    public int Speed => Ionization.SlowSpeed(this, FromDesign && designSpeed > 0 ? Mathf.Max(1, Mathf.RoundToInt(designSpeed * ShipPerformance.SpeedMult(this))) : Info.speed);
+    public int Speed => Ionization.SlowSpeed(this, Mathf.Max(1, Mathf.RoundToInt((FromDesign && designSpeed > 0 ? Mathf.Max(1, Mathf.RoundToInt(designSpeed * ShipPerformance.SpeedMult(this))) : Info.speed) * RaceMilitary.Of(owner).speed)));   // 2026-12-15 race military: speed
     /// Sensor reach: a design's sensors, else 0 (the fleet-wide default applies — see PlayerSensorsSee).
     public int SensorRange => designSensor;
 
     public void AddExperience(float xp)
     {
-        experience += Mathf.Max(0f, xp);
+        experience += Mathf.Max(0f, xp) * RaceMilitary.Of(owner).veterancy;   // 2026-12-15 race military: veterancy
     }
 
     public float TravelProgress => travelDuration > 0f ? Mathf.Clamp01(travelElapsed / travelDuration) : 1f;

@@ -412,6 +412,9 @@ public class CombatManager : MonoBehaviour
         // charged only for what a gunner cannot predict (its jinks and breaks, and a share of the rest).
         Vector3 spreadVel = CombatFlight.TryEvasionVel(target, out Vector3 evasive) ? evasive : tVel;
         float spread = Ballistics.DispersionDegrees(w, muzzle, tPos, spreadVel);
+        // 2026-12-15 race military: good gunners tighten the cone, good pilots on the target widen it. Guided rounds
+        // and beams have no cone, so neither skill moves them (the outline's accuracy rule).
+        spread *= RaceMilitary.Of(u).gunnery * RaceMilitary.Of(target).evasion;
         if (spread > 0.0001f)
         {
             Vector3 dir = aim - muzzle;
@@ -787,6 +790,8 @@ public class CombatManager : MonoBehaviour
         // 2026-12-14 synergy: a CATALOGUE ship fights with its race's standard layout's synergies (attack / defence
         // stand-in); a designed ship has its own in its stats already (ShipSynergy.HitMult).
         damage *= ShipSynergy.HitMult(shooter, target);
+        // 2026-12-15 race military: the shooter's race's firepower (RaceMilitary).
+        damage *= RaceMilitary.Of(shooter).firepower;
 
         // ---- THE SHIELD TAKES IT FIRST (Shields.cs has the rules) ----
         //
