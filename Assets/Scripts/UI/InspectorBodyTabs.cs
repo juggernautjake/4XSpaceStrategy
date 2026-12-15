@@ -139,7 +139,9 @@ public partial class InspectorWindow
 
         // TYPE is the one thing a telescope gives you. That a world is frozen, or an ocean, or a gas
         // giant is legible from across a solar system the moment there is something in it to look with.
-        Stat(card, "Type", () => seen ? TitleCase(TerraformDiagnosis.Pretty(b)) : "<color=#7E8B9C>Unknown</color>");
+        // ...and a rare world says what makes it rare (2026-12-15) — "Hot Jupiter", "Captured ice body" —
+        // because that is visible from afar too, and it is the first thing the player should read about it.
+        Stat(card, "Type", () => seen ? TitleCase(TerraformDiagnosis.Pretty(b)) + OddityTag(b) : "<color=#7E8B9C>Unknown</color>");
         if (seen) WorldExplanationPanel.TooltipOnLastRow(card, b);
 
         // EVERYTHING ELSE IS A MEASUREMENT, and a measurement needs a ship on station. Air pressure, who
@@ -426,6 +428,13 @@ public partial class InspectorWindow
     // value standing on its own reads as a name.
     static string TitleCase(string s)
         => string.IsNullOrEmpty(s) ? s : System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(s);
+
+    /// "  · Hot Jupiter" after a rare world's type, or "" for an ordinary one (WorldOddity, 2026-12-15).
+    static string OddityTag(CelestialBody b)
+    {
+        var k = WorldOddity.Of(b);
+        return k == WorldOddityKind.None ? "" : $"  <color=#FFD24D>· {WorldOddity.Title(b, k)}</color>";
+    }
 
     // ---------------- Info ----------------
     // Climate (renamed, 2026-12-13) plus "Why is it like this?", moved here from the Overview. The climate

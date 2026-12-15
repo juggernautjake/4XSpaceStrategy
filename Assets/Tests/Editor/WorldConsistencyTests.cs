@@ -12,7 +12,8 @@
 //   * every starting option, on every difficulty and for every species, lies inside the zone;
 //   * the Terran cradle sits on the Earth ring, and is never a belt rock;
 //   * the Mirfak II case itself is caught and re-derived into a hot world;
-//   * a Pyrothian cradle goes on ring 3, inside its own band (Habitability.CradleZone);
+//   * a Pyrothian cradle goes on ring 2, inside its own band (Habitability.CradleZone) — ring 3 until
+//     2026-12-15, when the one temperature scale (ClimateScale) moved the furnace band in to 0.44-0.80R;
 //   * a runaway greenhouse is hot, dry, sterile, named, explained — and only inside the inner edge.
 //
 // In Assets/Tests/Editor, so it compiles into Assembly-CSharp-Editor and can see the game's code, which
@@ -103,7 +104,9 @@ public class WorldConsistencyTests
                                                          pyro.minAtmospheres, pyro.maxAtmospheres));
         float heat = GalaxyGenerator.CradleHeat(pyro, air / AtmosphereRules.ThicknessReference, GalaxyGenerator.BestTypeFor(pyro));
         int ring = PlacementRings.RingForHeat(star, radii, inner, outer, heat);
-        Assert.AreEqual(2, ring, "a Pyrothian cradle around a G star should be on ring 3 (index 2)");
+        // Ring 2 (index 1) since 2026-12-15: a 450 °C ideal less a tamed 120 °C of venting wants ~215 °C of
+        // starlight, and ring 2 gives 243 °C (ring 3, the old home, gives 120).
+        Assert.AreEqual(1, ring, "a Pyrothian cradle around a G star should be on ring 2 (index 1)");
         Assert.IsTrue(Habitability.InZone(star, pyro, radii[ring]), "the cradle must be inside the species' drawn band");
         Assert.IsTrue(Habitability.InCradleZone(star, pyro, radii[ring]));
 

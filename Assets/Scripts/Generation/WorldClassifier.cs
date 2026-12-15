@@ -136,7 +136,7 @@ public static class WorldClassifier
         SmallMoon,          // 0.5 Earths or less, orbiting a planet
         InnerPlates,        // inside the zone's inner edge, with plates: magma vents -> Volcanic
         InnerNoPlates,      // inside the zone's inner edge, no plates: a baked rock -> Barren
-        ZoneFrozenWater,    // in the zone, below freezing, with real water -> Ice
+        ZoneFrozenWater,    // in the zone, below freezing, with real water -> Barren (frozen rock) since 2026-12-15; was Ice
         ZoneFrozenDry,      // in the zone, below freezing, too little water for an ice world -> Barren
         ZoneOcean,          // in the zone, liquid, 85%+ water -> Ocean
         ZoneTemperate,      // in the zone, liquid, 35-85% water -> Rocky
@@ -145,6 +145,8 @@ public static class WorldClassifier
         ZoneAirless,        // in the zone, but too little air to hold liquid water -> Barren
         OuterIce,           // beyond the zone, with real water -> Ice
         OuterRock,          // beyond the zone, too little water -> Barren (or a Moon)
+        TidallyHeatedMoon,  // a gas giant's moon on a forced eccentric orbit, outside the hot band -> Volcanic (2026-12-15)
+        CapturedIce,        // a planet on a captured body's eccentric orbit, in the zone -> Ice (2026-12-15)
     }
 
     /// The CelestialBodyType a set of attributes amounts to. `rel` is distance / the star's
@@ -174,25 +176,51 @@ public static class WorldClassifier
         BiosphereRules.LiquidRange(b, out float freezeC, out float boilC);
         bool warmEnoughForLiquid = c >= freezeC && c <= boilC;
 
+        // ---- THE BAND DECIDES WHAT MAY FORM; THE ATTRIBUTES DECIDE WHICH (2026-12-15) ------------
+        //
+        // "We probably shouldn't have ice planets or big water planets next to the sun(s) of the system
+        // unless there is some really weird special condition that is met."
+        //
+        // The band is InsolationRules.BandOf — the orbit AND the starlight actually received, so a black
+        // hole's inner worlds (lit by nothing) are cold, not "hot because rel is small". Ice forms only
+        // in the cold band now; inside the zone a frozen wet world is frozen ROCK (Mars), not an ice
+        // world — the green band means liquid water is possible, and it should not be full of ice
+        // worlds. The two rolled exceptions are recognised from their orbits (WorldOddity), so a world
+        // that is moved and re-derived stays the special case it was generated as.
+        var band = InsolationRules.BandOf(rel, b.terrainParams.heat);
+
         // --- Scorching / hot: right by the star ---
         // Tectonic activity vents magma to the surface — that is what makes a hot world VOLCANIC rather
         // than merely a baked rock. Without plates a hot world is barren, however close it sits.
-        if (rel < HotRel)
+        if (band == InsolationRules.ClimateBand.Hot)
         {
             if (b.hasTectonics) { cause = ClassCause.InnerPlates; return CelestialBodyType.VolcanicPlanet; }
             cause = ClassCause.InnerNoPlates;
             return CelestialBodyType.BarrenPlanet;
         }
 
-        // --- Temperate: the habitable band, the only place worlds can be alive ---
-        if (rel <= TemperateRelMax)
+        // --- Io: a giant's moon kneaded hot by its tides, wherever its planet orbits ---
+        if (isMoon && WorldOddity.IsTidallyHeatedOrbit(b))
         {
+            cause = ClassCause.TidallyHeatedMoon;
+            return CelestialBodyType.VolcanicPlanet;
+        }
+
+        // --- Temperate: the habitable band, the only place worlds can be alive ---
+        if (band == InsolationRules.ClimateBand.Temperate)
+        {
+            // A captured ice body on its stretched orbit keeps its ice through the brief close summers.
+            if (!isMoon && WorldOddity.IsCapturedOrbit(b))
+            {
+                cause = ClassCause.CapturedIce;
+                return CelestialBodyType.IcePlanet;
+            }
+
             // Frozen despite sitting in the band — a thin-aired world here still runs cold, and its
-            // water is ice. Needs real water to be an ICE world rather than a bare cold rock.
+            // water is ice. Frozen ROCK, not an ice world: ice worlds belong beyond the zone.
             if (c < freezeC)
             {
-                if (water >= LandWater) { cause = ClassCause.ZoneFrozenWater; return CelestialBodyType.IcePlanet; }
-                cause = ClassCause.ZoneFrozenDry;
+                cause = water >= LandWater ? ClassCause.ZoneFrozenWater : ClassCause.ZoneFrozenDry;
                 return CelestialBodyType.BarrenPlanet;
             }
 

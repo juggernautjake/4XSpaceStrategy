@@ -78,7 +78,8 @@ public class StarInfoPanel : MonoBehaviour
 
         suppress = true;
         zoneToggle.isOn = SystemContext.Zone != null && SystemContext.Zone.IsVisible;
-        zoneToggle.interactable = star.hasHabitableZone;
+        // The race's own band is drawn even round an O/B giant with no liquid-water zone (2026-12-15).
+        zoneToggle.interactable = star.hasHabitableZone || (!star.isBlackHole && SpeciesManager.Current != null);
         suppress = false;
 
         root.SetActive(true);

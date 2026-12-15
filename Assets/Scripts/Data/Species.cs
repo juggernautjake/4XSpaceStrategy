@@ -20,8 +20,17 @@ public class Species
     public int iq, longevity, fertility, durability, adaptability;
 
     // Environmental preference.
+    // idealTemp is a point on ClimateScale (2026-12-15), the one 0..1 -> °C curve every system reads:
+    // 0.16 = -160 °C, 0.5 = 22 °C, 0.85 = 450 °C. tolerance widens the comfortable band around it, as a
+    // fraction of absolute temperature (ClimateScale.HalfWidthC) — and so the species' zone around a star.
     public float idealTemp;       // 0 = frigid, 0.5 = temperate, 1 = scorching
     public float tolerance;       // habitable-zone width multiplier (durable/adaptable = wider)
+
+    /// The kinds of sun this species' home system may form around (2026-12-15) — GalaxyGenerator
+    /// .RollHomeCluster draws each home sun from it (a solHomeStar species' PRIMARY is still a G). Every
+    /// class here has a habitable zone, and the species' own band is the same multiple of the star's
+    /// Earth-warmth distance around any of them, so this is flavour, never a constraint on the cradle.
+    public StarType[] homeStarTypes = { StarType.G, StarType.K };
 
     // The band of atmospheric pressure this species can live in unaided, in ATMOSPHERES (1 = Earth).
     // Terrans want 1..4; the silicate Pyrothians want the crushing 5..9 that would kill a Terran.
@@ -188,7 +197,9 @@ public static class SpeciesDatabase
             // A shade heavier than Earth: more water to hold, and more gravity holding it.
             cradleMass = 1.2f,
             // They build underwater, and their homeworld is an ocean world.
-            aquatic = true
+            aquatic = true,
+            // A steady G or a mild K: cool seas, a long calm.
+            homeStarTypes = new[] { StarType.G, StarType.K }
         };
         SetAff(aquarii, rocky: 0.6f, ocean: 1.0f, ice: 0.7f, volcanic: 0.2f, barren: 0.2f, gas: 0.1f, moon: 0.4f, ast: 0.15f);
 
@@ -212,7 +223,9 @@ public static class SpeciesDatabase
             // while being a band worlds can actually reach.
             minAtmospheres = 4f, maxAtmospheres = 7f,
             // A heavy world: silicate bodies under a crushing sky need the gravity to keep it there.
-            cradleMass = 3.5f
+            cradleMass = 3.5f,
+            // A bright F or G sun: furnace worlds in close.
+            homeStarTypes = new[] { StarType.F, StarType.G }
         };
         SetAff(pyrothians, rocky: 0.5f, ocean: 0.15f, ice: 0.1f, volcanic: 1.0f, barren: 0.8f, gas: 0.2f, moon: 0.55f, ast: 0.45f);
 
@@ -234,7 +247,9 @@ public static class SpeciesDatabase
             // liquid, but they are the only species comfortable below Earth-normal.
             minAtmospheres = 0.8f, maxAtmospheres = 3.5f,
             // A small, cold world out on the edge of its system.
-            cradleMass = 0.9f
+            cradleMass = 0.9f,
+            // A dim, long-lived K or M dwarf — a sun that outlives every other, for the longest-lived minds.
+            homeStarTypes = new[] { StarType.K, StarType.M }
         };
         SetAff(cryithn, rocky: 0.5f, ocean: 0.4f, ice: 1.0f, volcanic: 0.1f, barren: 0.7f, gas: 0.2f, moon: 0.6f, ast: 0.4f);
 
@@ -252,7 +267,9 @@ public static class SpeciesDatabase
             // Photosynthetic and famously adaptable — the widest band of anyone.
             minAtmospheres = 0.9f, maxAtmospheres = 5f,
             // A big garden world: deep air, long days, and room for a forest to cover it.
-            cradleMass = 1.8f
+            cradleMass = 1.8f,
+            // Photosynthesis wants light: a G or a bright F.
+            homeStarTypes = new[] { StarType.G, StarType.F }
         };
         SetAff(sylvans, rocky: 0.9f, ocean: 0.9f, ice: 0.5f, volcanic: 0.4f, barren: 0.5f, gas: 0.3f, moon: 0.55f, ast: 0.3f);
 

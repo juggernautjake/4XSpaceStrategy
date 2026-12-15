@@ -63,17 +63,29 @@ public static class GalaxyGenerator
     //
     // Only the PRIMARY is pinned. A Terran binary's second sun is rolled as before, so the rare
     // multiple-star home still reads as two different suns rather than two identical ones.
+    //
+    // EACH SPECIES ITS OWN KIND OF SUN (2026-12-15). The species' zone is the same interval of R around
+    // every star (Habitability.ZoneRel), so any star with light can host any cradle — which makes the
+    // home star a statement about the species rather than a constraint on it. Species.homeStarTypes:
+    // Pyrothians under a bright F or G, Sylvans under a G or F (photosynthesis wants light), Aquarii under a
+    // G or K, Cryithn under a long-lived K or M (ancient minds, a dim sun that outlives every other), and
+    // Terrans a G primary as before. Same one draw per sun as the old G/K coin flip.
+    static readonly StarType[] DefaultHomeStars = { StarType.G, StarType.K };
+
     static List<StarData> RollHomeCluster()
     {
         float c = Random.value;
         int count = c < 0.04f ? 3 : (c < 0.14f ? 2 : 1);   // ~4% trinary, ~10% binary, ~86% single
-        bool solLike = SpeciesManager.Current != null && SpeciesManager.Current.solHomeStar;
+        var species = SpeciesManager.Current;
+        bool solLike = species != null && species.solHomeStar;
+        var pool = species != null && species.homeStarTypes != null && species.homeStarTypes.Length > 0
+            ? species.homeStarTypes : DefaultHomeStars;
 
         var list = new List<StarData>(count);
         for (int i = 0; i < count; i++)
         {
             bool pinned = solLike && i == 0;
-            list.Add(StarDatabase.Get(pinned ? StarType.G : (Random.value < 0.5f ? StarType.G : StarType.K)));
+            list.Add(StarDatabase.Get(pinned ? StarType.G : pool[Random.Range(0, pool.Length)]));
         }
         return list;
     }
@@ -497,6 +509,9 @@ public static class GalaxyGenerator
 
         planet.beltId = 0;   // the all-belts fallback above may have promoted a rock; it is a world now
         planet.type = cradleType;
+        // A home is born on an ordinary orbit (2026-12-15): an eccentric one is the marker of a captured
+        // body (WorldOddity), and the cradle may have been a captured world before it was chosen.
+        planet.eccentricity = Mathf.Min(planet.eccentricity, WorldOddity.OrdinaryEccentricityMax);
 
         // THE CRADLE'S MASS IS THE SPECIES' OWN, AND FOR TERRANS IT IS EXACTLY ONE.
         //
@@ -823,6 +838,9 @@ public static class GalaxyGenerator
     {
         bool isMoon = b.parentBody != null;
         b.type = BestTypeFor(species);
+        // An ordinary orbit, as the cradle's (2026-12-15) — eccentricity marks a captured body or a
+        // tidally heated moon (WorldOddity), and a starting world is neither.
+        b.eccentricity = Mathf.Min(b.eccentricity, WorldOddity.OrdinaryEccentricityMax);
         // Big enough to stand on and to hold air: a moon is lifted to at least 0.4, a planet kept in
         // the terrestrial band.
         b.mass = isMoon ? Mathf.Max(Mathf.Round(b.mass * 10f) / 10f, 0.4f)
@@ -1061,9 +1079,10 @@ public static class GalaxyGenerator
     /// The temperature a species' cradle is aimed at, in °C — shared with TerraformVisuals so that
     /// terraforming a world toward this species' ideal converges on the SAME climate the cradle was
     /// built with, rather than on a second, greenhouse-blind one that drifts away from it.
-    public static float CradleTargetCelsius(Species species)
-        => Mathf.Lerp(BiosphereRules.MinLiquidC + 5f, BiosphereRules.MaxLiquidC - 8f,
-                      Mathf.Clamp01(species != null ? species.idealTemp : 0.5f));
+    ///
+    /// ClimateScale's, since 2026-12-15 — the one 0..1 -> °C curve, which for liquid-water life is held
+    /// inside the same 5..42 °C window this used to lerp across, so every cradle stays alive.
+    public static float CradleTargetCelsius(Species species) => ClimateScale.IdealCelsius(species);
 
     // The body type the species is happiest on (highest affinity).
     /// Public because "what kind of world is this species' cradle" is a question terraforming asks too
