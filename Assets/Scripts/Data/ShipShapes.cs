@@ -535,6 +535,85 @@ public static class ShipShapes
         return best;
     }
 
+    // ---- surface-aware mounting (2026-12-14 rotate any part) ------------------------------------------
+    /// The outward direction of a shape's cut faces in its own frame (the mean of its drawn plane normals; zero
+    /// for a cube). Cached per shape.
+    static readonly Dictionary<byte, Vector3> cutNormal = new Dictionary<byte, Vector3>();
+
+    public static Vector3 CutNormal(byte s)
+    {
+        lock (gate)
+        {
+            if (cutNormal.TryGetValue(s, out var v)) return v;
+            v = Vector3.zero;
+            var info = Info(s);
+            if (info != null && info.parts != null)
+                foreach (var part in info.parts)
+                    foreach (var pl in part)
+                        if (!pl.inner) v += pl.n;
+            if (v.sqrMagnitude > 1e-6f) v.Normalize();
+            cutNormal[s] = v;
+            return v;
+        }
+    }
+
+    /// The face of cell (x, y, z) a SYSTEM's fitting should stand on, as a direction index (Dirs order), or -1 when
+    /// every face has a neighbour. Only faces with no neighbour qualify; among them the one most in line with
+    /// the local hull surface's outward normal: the cut faces of neighbouring shaped plates (a sensor beside a
+    /// slope leans the slope's way) and, weakly, away from the mass of the 26 cells around it, snapped to an
+    /// axis. The open top is favoured (then the belly), so a flat one-layer ship mounts on top as it always did.
+    /// `at` maps ShipDesign.CellKey to parts.
+    public static int MountDir(Dictionary<int, ShipDesignPart> at, int x, int y, int z)
+    {
+        Vector3 surf = Vector3.zero;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++)
+                {
+                    if (dx == 0 && dy == 0 && dz == 0) continue;
+                    if (!at.TryGetValue(ShipDesign.CellKey(x + dx, y + dy, z + dz), out var n) || n == null) continue;
+                    surf -= 0.15f * new Vector3(dx, dy, dz).normalized;
+                    if (n.shape != 0 && Known(n.shape))
+                    {
+                        var c = ShipComponents.Get(n.id);
+                        if (c == null || ShipDesign.IsArmour(c))
+                        {
+                            Vector3 cn = CutNormal(n.shape);
+                            Basis(n.rot, out var r, out var u, out var f);
+                            surf += r * cn.x + u * cn.y + f * cn.z;
+                        }
+                    }
+                }
+        int best = -1;
+        float bestScore = float.MinValue;
+        for (int d = 0; d < 6; d++)
+        {
+            var v = Dirs[d];
+            if (at.ContainsKey(ShipDesign.CellKey(x + v.x, y + v.y, z + v.z))) continue;
+            float score = Vector3.Dot(surf, (Vector3)v) + (d == 0 ? 0.6f : d == 1 ? 0.3f : 0f);
+            if (score > bestScore + 1e-4f) { bestScore = score; best = d; }
+        }
+        return best;
+    }
+
+    /// The unflagged rot (codes 0..127) whose Up is Dirs[up] and whose Forward is `fwd` when that is perpendicular to
+    /// it (else ahead, else up). The lowest such code, so "up, ahead" is 0.
+    public static byte RotWithUp(int up, Vector3Int fwd)
+    {
+        Vector3Int u = Dirs[up];
+        Vector3Int[] tries = { fwd, new Vector3Int(1, 0, 0), new Vector3Int(0, 0, 1) };
+        foreach (var f in tries)
+        {
+            if (f == Vector3Int.zero || f == u || f == -u) continue;
+            for (int r = 0; r <= ShipDesign.RotMax; r++)
+            {
+                if (ShipDesign.RotFlip(r)) continue;
+                if (ShipPieces.Up(r) == u && ShipPieces.Forward(r) == f) return (byte)r;
+            }
+        }
+        return 0;
+    }
+
     /// The corner shape that closes a box bevelled with `edge` (slope -> corner, bevel -> bevel tip, curved
     /// slope -> dome); 0 = none.
     public static byte CornerFor(byte edge)

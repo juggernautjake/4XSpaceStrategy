@@ -516,7 +516,13 @@ public partial class ShipDesign
         if (c == null) return false;
         if (c.kind == ComponentKind.Thruster) return true;
         if (c.structure) return true;   // 2026-12-14 designer pieces: struts, spines, wings and fins always turn
-        return IsArmour(c) && p != null && p.shape != 0;
+        // 2026-12-14 (Jacob: "rotate and flip building parts ... so we can place them in different parts and places
+        // on the different geometries of the ship"): every SYSTEM turns too (its fitting stands on the face its up
+        // points out of: a side wall, the belly, beside a slope), except a spinal mount, which always runs along the
+        // keel. A plain armour / frame cube has nothing to turn. Unturned systems stay rot 0, so old layouts are
+        // byte-for-byte the same.
+        if (!IsArmour(c)) return !c.spinal;
+        return p != null && p.shape != 0;
     }
 
     /// Plain helpers for the rot codes: yaw 0..3 (bits 0-1), pitch 0..3 (bits 2-3), and (2026-12-14 designer

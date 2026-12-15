@@ -312,6 +312,7 @@ public partial class ShipDesignerWindow
                 l3Starts.Add(gm.v.Count); l3Tints.Add(Color.clear); l3Muls.Add(0.9f);
                 ShipPieceKit.EmitCell(gm, mc, CellCentre(m.x, m.y, m.z), pf, 0, null);
             }
+        L5Gizmo(gm, c, CellCentre(hover.x, hover.y, hover.z), rot, fdeg);   // 2026-12-14 rotate any part: forward / up / right arrows
         l3Starts.Add(gm.v.Count);
         L3Upload(l3PreviewMesh, gm, civ);
     }
@@ -321,7 +322,8 @@ public partial class ShipDesignerWindow
     byte BrushRotFor(ComponentDef c)
     {
         if (c == null) return 0;
-        bool turns = c.kind == ComponentKind.Thruster || c.structure || (ShipDesign.IsArmour(c) && BrushShapeFor(c) != 0);
+        // 2026-12-14 rotate any part: every system turns too (not a spinal mount; not a plain cube).
+        bool turns = c.kind == ComponentKind.Thruster || c.structure || (ShipDesign.IsArmour(c) ? BrushShapeFor(c) != 0 : !c.spinal);
         return turns ? brushRot : (byte)0;
     }
 
@@ -333,7 +335,11 @@ public partial class ShipDesignerWindow
     {
         if (c == null || !ShipDesign.HasArc(c) || c.spinal) return 0;
         int yaw = ShipDesign.RotYaw(brushRot);
-        return yaw == 0 ? working.AutoFacing(cell.x, cell.y, cell.z) : yaw * 90;
+        if (yaw != 0) return yaw * 90;
+        // 2026-12-14 rotate any part: a gun standing on a side wall fires out of that wall by default.
+        var u = ShipPieces.Up(BrushRotAt(c, cell));
+        if (u.z == 0) return DegOfDir(u);
+        return working.AutoFacing(cell.x, cell.y, cell.z);
     }
 
     /// After a successful paint: give the tile at `cell` the brush's rot / shape / facing, reflected by `mask`.
@@ -352,6 +358,8 @@ public partial class ShipDesignerWindow
         int yaw = ShipDesign.RotYaw(brushRot);
         if (p.primary && ShipDesign.HasArc(c) && !c.spinal && yaw != 0)
             p.facing = ShipPieces.MirrorFacing(yaw * 2 + 1, mask);
+        else if (p.primary && ShipDesign.HasArc(c) && !c.spinal && p.rot != 0 && ShipPieces.Up(p.rot).z == 0)
+            p.facing = DegOfDir(ShipPieces.Up(p.rot)) / 45 + 1;   // 2026-12-14 rotate any part: a side-wall gun fires out of its wall
     }
 
     void RotateBrush(bool pitch)
@@ -363,13 +371,12 @@ public partial class ShipDesignerWindow
                          : ShipDesign.MakeRot(ShipDesign.RotYaw(brushRot) + 1, ShipDesign.RotPitch(brushRot), roll, flip);
         var c = ShipComponents.Get(selectedComponent);
         string what;
-        if (c != null && ShipDesign.HasArc(c) && !c.spinal)
+        if (c != null && ShipDesign.HasArc(c) && !c.spinal && (brushRot & ~3) == 0)
             what = ShipDesign.RotYaw(brushRot) == 0 ? "new guns face out of their open side (auto)" : $"new guns face {ShipDesign.FacingName(ShipDesign.RotYaw(brushRot) * 90)}";
+        else if (c != null && !ShipDesign.IsArmour(c) && !c.structure && c.kind != ComponentKind.Thruster)
+            what = $"new parts {PartOrientText(c, brushRot, ShipDesign.RotYaw(brushRot) * 90)}";
         else
-        {
-            var f = ShipPieces.Forward(brushRot);
             what = $"new pieces {OrientText(brushRot)} (yaw {ShipDesign.RotYaw(brushRot) * 90}°, pitch {ShipDesign.RotPitch(brushRot) * 90}°)";
-        }
         SetStatus("Brush turned: " + what + ".", true);
         l3PreviewKey = long.MinValue;
     }

@@ -54,17 +54,13 @@ public partial class ShipDesignerWindow
     /// cell (or auto-orient is off), then the brush's.
     byte BrushRotAt(ComponentDef c, Vector3Int cell)
     {
+        // 2026-12-14 rotate any part: an upright system brush stands on the hull's open face (ShipDesignerWindow.Orient.cs).
+        if (working != null && cell != l5ManualCell && SysAutoApplies(c)) return SystemRotAt(c, cell);
         if (!AutoApplies(c) || cell == l5ManualCell || working == null) return BrushRotFor(c);
         byte shape = BrushShapeFor(c);
         Vector3 hint = cell == hover ? L5CursorLean() : Vector3.zero;
         // The preview asks every frame: re-score only when the design, cell, lean, shape or brush changed.
-        if (l5At == null || !ReferenceEquals(l5AtSig, l3GeoSig) || stroke != Stroke.None)
-        {
-            l5At = new Dictionary<int, ShipDesignPart>(working.parts.Count);
-            foreach (var p in working.parts) l5At[ShipDesign.CellKey(p.x, p.y, p.z)] = p;
-            l5AtSig = stroke != Stroke.None ? null : l3GeoSig;
-            l5AutoKey = long.MinValue;
-        }
+        L5Cells();
         int hx = Mathf.RoundToInt(hint.x * 2f) + 1, hy = Mathf.RoundToInt(hint.y * 2f) + 1, hz = Mathf.RoundToInt(hint.z * 2f) + 1;
         long key = cell.x + 64L * (cell.y + 64L * (cell.z + 32L));
         key = (key * 27 + hx * 9 + hy * 3 + hz) * 256 + shape;
@@ -113,6 +109,7 @@ public partial class ShipDesignerWindow
         if (Input.GetKeyDown(KeyCode.LeftBracket)) CycleShape(-1);
         else if (Input.GetKeyDown(KeyCode.RightBracket)) CycleShape(1);
         if (Input.GetKeyDown(KeyCode.K)) SetAutoOrient(!autoOrient);
+        if (Input.GetKeyDown(KeyCode.M)) FlipAtCursor();   // 2026-12-14 rotate any part: flip (ShipDesignerWindow.Orient.cs)
     }
 
     void SetAutoOrient(bool on)
@@ -159,20 +156,23 @@ public partial class ShipDesignerWindow
         {
             PushUndo();
             p.rot = ShipDesign.WithRoll(p.rot, ShipDesign.RotRoll(p.rot) + 1);
+            if (p.shape > 16 && ShipShapes.Known(p.shape) && !c.structure) p.rot = ShipShapes.Canonical(p.shape, p.rot);
             if (AnyMirror)
                 foreach (var kv in MirrorCopies(hover))
                 {
                     var tw = working.At(kv.Value.x, kv.Value.y, kv.Value.z);
                     if (tw != null && tw.id == p.id && ShipDesign.IsDirectional(c, tw)) tw.rot = ShipPieces.MirrorPieceRot(c, tw.shape, p.rot, kv.Key);
                 }
-            SetStatus($"{c.name}: {OrientText(p.rot)}.", true);
+            SetStatus($"{c.name}: {PartOrientText(c, p.rot, FacingAt(p))}.", true);
             RefreshEdit();
             return;
         }
+        if (p != null && c != null) { SetStatus($"{c.name} does not turn (a plain cube or a spinal mount).", false); return; }
         TakeBrushFromAuto();
         brushRot = ShipDesign.WithRoll(brushRot, ShipDesign.RotRoll(brushRot) + 1);
         l3PreviewKey = long.MinValue;
-        SetStatus($"Brush rolled: new pieces {OrientText(brushRot)}.", true);
+        var bc = ShipComponents.Get(selectedComponent);
+        SetStatus($"Brush rolled: new parts {PartOrientText(bc, brushRot, ShipDesign.RotYaw(brushRot) * 90)}.", true);
     }
 
     /// Before R / Shift+R / Alt+R turn the brush over an empty cell: start from what auto-orient shows there, and
@@ -180,7 +180,7 @@ public partial class ShipDesignerWindow
     void TakeBrushFromAuto()
     {
         var c = ShipComponents.Get(selectedComponent);
-        if (!AutoApplies(c) || !IsCell(hover) || working.At(hover.x, hover.y, hover.z) != null) return;
+        if (!(AutoApplies(c) || SysAutoApplies(c)) || !IsCell(hover) || working.At(hover.x, hover.y, hover.z) != null) return;
         if (hover != l5ManualCell) brushRot = BrushRotAt(c, hover);
         l5ManualCell = hover;
     }

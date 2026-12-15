@@ -212,6 +212,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         mirrorButton = Btn(row2, "Mirror", ToggleMirror, 60f);
         UIFactory.Tooltip(mirrorButton.gameObject, "Symmetry: paint or erase on one side of the ship's long axis (the green Y plane) and the other side follows. " +
             "The plane is set through the middle of the ship when you turn this on. The slice bar adds the fore-aft (X, red) and dorsal-ventral (Z, blue) planes.");
+        BuildOrientButtons(row2);   // 2026-12-14 rotate any part: Roll / Flip / Upright (ShipDesignerWindow.Orient.cs)
         var fitButton = Btn(row2, "Fit", FitView, 40f);
         UIFactory.Tooltip(fitButton.gameObject, "Frame the ship on the canvas. Middle-drag pans; the mouse wheel zooms (over a weapon it turns its arc instead).");
         // 2026-12-14 (outline §9 "Construct Recenter"): move the whole design to the middle of the canvas, so

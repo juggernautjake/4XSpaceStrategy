@@ -150,6 +150,9 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A+M] "Bevel edges" on a box hull: every outer edge becomes the chosen edge shape (Slope / Bevel / Curved slope) and every outer corner its corner (Corner / Bevel tip / Dome), all flush; one Ctrl+Z restores the cubes.
 - [ ] [A] Stats: a shaped armour plate costs, weighs and holds hull by its volume (Slope 50%) and armours by volume × (1 + slope bonus), never above a cube; designs without shapes give exactly the old numbers.
 - [ ] [A] Old saves load unchanged (shape codes 0..20 and rot 0..15 mean what they did); a design with shapes 21..45 or rolled pieces round-trips through save / load and the built ship's layout (not "outdated").
+- [ ] [A+M] Turn / roll / flip any part (2026-12-14): select a sensor, shield or laser; over empty space Alt+R rolls the brush (top -> side -> belly -> other side), M flips it, R / Shift+R turn it; the preview shows the part on that face plus the gizmo (gold forward, cyan up, magenta right that swaps sides when flipped); over a placed part the same keys (and the Roll / Flip tool-row buttons) turn that part and its mirror twins; Upright resets the brush; the status line reads e.g. "Laser: stands on the starboard side, fires to starboard, rolled 90°".
+- [ ] [A+M] Surface-aware: with auto-orient on and the brush upright, a system on a flat one-layer ship still mounts on top (old look); one painted into a hull side wall stands on the wall, one under a covered top on the belly, one beside a chine slope leans to the slope's side; a side-wall gun fires out of its wall; arcs stay horizontal (documented limit).
+- [ ] [A] Turned systems render the same in the designer, View 3D, thumbnails and the built ship (all ShipPieceKit); old designs (systems rot 0) look exactly as before; a mirror twin of a turned system is its mirror image on the other side.
 
 ## 10. Races (each of the 5)
 For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:

@@ -214,6 +214,13 @@ public static class ShipPieceKit
             return DirIndex(new Vector3Int(-f.x, -f.y, -f.z));
         }
         if (c.arch == PieceArch.SpinalRail || c.arch == PieceArch.SpinalLance || c.arch == PieceArch.Cracker) return Bow;
+        // 2026-12-14 rotate any part: a system turned by hand (rot != 0) stands on the face its up points out of,
+        // when nothing sits against that face; else the auto rule below (as for every unturned system).
+        if (c.rot != 0 && !ShipPieces.IsHullBlock(c.arch) && FrameKind(c.arch) != Frame.Centre)
+        {
+            int d = DirIndex(ShipPieces.Up(c.rot));
+            if (!Has(c.occ, d)) return d;
+        }
         int faceSide = SideOfFacing(c.facing);
         bool door = c.arch == PieceArch.Hangar || c.arch == PieceArch.HeavyDeck || c.arch == PieceArch.Brood;
         if (door)
@@ -258,7 +265,7 @@ public static class ShipPieceKit
 
         var fit = Fitting(c.arch, ProfileIndex(pf), pf, lod, c.primary, c.pal);
         FrameOf(c, centre, out Rot3 R, out Vector3 t);
-        if (FrameKind(c.arch) == Frame.Mount && (c.mount != Up && c.mount != Down))
+        if (FrameKind(c.arch) == Frame.Mount && (c.mount != Up && c.mount != Down) && !TurnedMount(c, out _, out _))
         {
             // A side mount: a short bracket out of the wall to a sponson the fitting stands on.
             Vector3 n = ModelDir(c.mount);
@@ -322,18 +329,48 @@ public static class ShipPieceKit
         return new Vector3(Mathf.Sin(r), 0f, Mathf.Cos(r));
     }
 
+    /// 2026-12-14 rotate any part: is this system turned by hand and standing on the face its rot's up points out
+    /// of (MountOf honoured it)? Then `n` is that face's outward normal and `f` the fitting's forward (model
+    /// space): a gun's firing facing laid into the face, anything else its rot's forward. A gun on a side wall
+    /// that fires straight out of that wall keeps the sponson (false: upright on a bracket, as before).
+    static bool TurnedMount(PieceCell c, out Vector3 n, out Vector3 f)
+    {
+        n = f = Vector3.zero;
+        if (c.rot == 0 || ShipPieces.IsHullBlock(c.arch) || ShipPieces.IsEngineArch(c.arch)) return false;
+        if (c.mount != DirIndex(ShipPieces.Up(c.rot))) return false;
+        n = ModelDir(c.mount);
+        if (ShipPieces.IsWeaponArch(c.arch))
+        {
+            Vector3 fd = FacingDir(c.facing);
+            f = fd - n * Vector3.Dot(fd, n);
+            if (f.sqrMagnitude < 0.25f) return false;
+            f.Normalize();
+            return true;
+        }
+        f = ModelDir(ShipPieces.Forward(c.rot));
+        return true;
+    }
+
+    /// Negate a frame's local x (the reflection flag: the fitting is drawn as its mirror image; Stamp re-winds).
+    static Rot3 FlipX(Rot3 R) { R.m00 = -R.m00; R.m10 = -R.m10; R.m20 = -R.m20; return R; }
+
     static void FrameOf(PieceCell c, Vector3 centre, out Rot3 R, out Vector3 t)
     {
+        bool flip = ShipDesign.RotFlip(c.rot);
         switch (FrameKind(c.arch))
         {
             case Frame.Exhaust:
             {
                 Vector3 e = ModelDir(c.mount);
                 Vector3 up = Mathf.Abs(e.y) > 0.5f ? Vector3.forward : Vector3.up;
-                R = Basis(up, e); t = centre + e * 0.5f; return;
+                // 2026-12-14 rotate any part: a ROLLED drive turns its nozzle about the thrust axis by its rot's up
+                // (unrolled drives keep the old frame, so old ships look the same); a flagged one is mirrored.
+                if (ShipDesign.RotRoll(c.rot) != 0) up = ModelDir(ShipPieces.Up(c.rot));
+                R = Basis(up, e); if (flip) R = FlipX(R); t = centre + e * 0.5f; return;
             }
             case Frame.Door:
             {
+                if (TurnedMount(c, out Vector3 tn, out Vector3 tf)) { R = Basis(tn, tf); if (flip) R = FlipX(R); t = centre + tn * 0.5f; return; }
                 Vector3 n = ModelDir(c.mount);
                 Vector3 f = Mathf.Abs(n.y) > 0.5f ? Vector3.forward : Vector3.up;
                 R = Basis(n, f); t = centre + n * 0.5f; return;
@@ -344,6 +381,8 @@ public static class ShipPieceKit
                 t = centre; return;
             default:
             {
+                // 2026-12-14 rotate any part: a turned system stands on its chosen face, rolled and flipped as set.
+                if (TurnedMount(c, out Vector3 tn, out Vector3 tf)) { R = Basis(tn, tf); if (flip) R = FlipX(R); t = centre + tn * 0.5f; return; }
                 Vector3 fd = FacingDir(c.facing);
                 if (c.mount == Up) { R = Basis(Vector3.up, fd); t = centre + Vector3.up * 0.5f; return; }
                 if (c.mount == Down) { R = Basis(Vector3.down, fd); t = centre + Vector3.down * 0.5f; return; }
@@ -841,6 +880,15 @@ public static class ShipPieceKit
     static int Seg(PieceProfile pf, int lod) => Mathf.Max(4, pf.segs >> lod);
 
     static void Bx(GenMesh m, Vector3 c, float sx, float sy, float sz, int paint) => GenPrim.Box(m, new Xf(c), sx, sy, sz, paint, true);
+
+    /// 2026-12-14 rotate any part: an arrow from a to b (shaft and cone, HULL slot) — the designer's orientation
+    /// gizmo on the placement preview.
+    public static void Arrow(GenMesh m, Vector3 a, Vector3 b, float r)
+    {
+        Vector3 s = a + (b - a) * 0.7f;
+        Rod(m, a, s, r, r, 6, HULL);
+        Rod(m, s, b, r * 2.6f, 0.002f, 8, HULL);
+    }
 
     /// A capped cylinder from a to b.
     static void Rod(GenMesh m, Vector3 a, Vector3 b, float r0, float r1, int seg, int paint)
@@ -1476,6 +1524,17 @@ public static class ShipPieceKit
     /// Small detail on a non-primary machinery cell's open top (glow vents, nodes, antennas).
     static void MinorFitting(GenMesh m, PieceCell c, Vector3 centre, PieceProfile pf)
     {
+        // 2026-12-14 rotate any part: a turned system's small fitting is built upright at the origin and stamped
+        // onto the face it stands on (rolled / flipped with it).
+        if (c.mount != Up && TurnedMount(c, out _, out _))
+        {
+            var local = new GenMesh();
+            var up = c; up.mount = Up; up.rot = 0;
+            MinorFitting(local, up, new Vector3(0f, -0.5f, 0f), pf);
+            FrameOf(c, centre, out Rot3 R, out Vector3 tt);
+            Stamp(m, local, R, tt);
+            return;
+        }
         if (c.mount != Up) return;
         Vector3 t = centre + Vector3.up * 0.5f;
         switch (c.arch)

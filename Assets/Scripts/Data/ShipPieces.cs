@@ -192,6 +192,11 @@ public static class ShipPieces
     /// the piece is keel-symmetric so saves stay clean).
     public static byte MirrorPieceRot(ComponentDef c, byte shape, int rot, int mask)
     {
+        // 2026-12-14 rotate any part: an UNTURNED system's twin stays unturned (its fitting mounts by the auto rule
+        // and its arc mirrors through MirrorFacing), exactly as before systems could turn. A turned one mirrors
+        // exactly, flag kept (a fitting need not be symmetric).
+        if (c != null && !c.structure && c.kind != ComponentKind.Thruster && !ShipDesign.IsArmour(c))
+            return rot == 0 ? (byte)0 : MirrorRot(rot, mask);
         byte r = MirrorRot(rot, mask);
         if (shape > 16 && ShipShapes.Known(shape) && (c == null || !c.structure)) return ShipShapes.Canonical(shape, r);
         if (KeelSymmetric(c, shape)) r = (byte)(r & ~ShipDesign.RotFlipBit);
