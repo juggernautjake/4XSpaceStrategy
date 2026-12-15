@@ -667,4 +667,5 @@ public class ShipmentDTO
     public int cityX, cityY;      // the city the cargo unloads into if its job is gone
     public float metal, energy, water, food;
     public float elapsed, duration;
+    public bool surplus;          // a full city's overflow (unloads capped); false in older saves
 }

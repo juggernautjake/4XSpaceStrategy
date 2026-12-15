@@ -338,6 +338,8 @@ public static class CityFreight
         float speed = Mathf.Max(0.05f, SpeedMult);
         for (int i = 0; i < s.at.Count; i++) s.at[i] /= speed;
         s.loadDays = s.CargoSum / Mathf.Max(1f, bal.freightLoadRate * CapacityMult);
+        // Loading never takes more than half the capped trip, so a huge load still visibly drives.
+        s.loadDays = Mathf.Min(s.loadDays, bal.freightMaxDays * 0.5f);
         s.duration = Mathf.Min(bal.freightMaxDays, s.loadDays + travel / speed);
         // A capped trip is squeezed rather than cut short, so the truck still reaches the end of its road.
         float tr = s.duration - s.loadDays, raw = travel / speed;
@@ -487,6 +489,15 @@ public static class CityFreight
         return d;
     }
 
+    /// The job is finished without waiting (Dev Mode's instant build): its trucks' cargo IS its materials,
+    /// so they are taken off the road rather than left to unload into a city a second time.
+    public static void ConsumeJob(SurfaceBuildJob job)
+    {
+        if (job == null) return;
+        int n = all.RemoveAll(s => s.job == job);
+        if (n > 0) OnChanged?.Invoke();
+    }
+
     public static int PendingCount(SurfaceBuildJob job)
     {
         int n = 0;
@@ -567,7 +578,7 @@ public static class CityFreight
                 cityX = s.toCity.x, cityY = s.toCity.y,
                 metal = s.cargo[(int)ResourceType.Metal], energy = s.cargo[(int)ResourceType.Energy],
                 water = s.cargo[(int)ResourceType.Water], food = s.cargo[(int)ResourceType.Food],
-                elapsed = s.elapsed, duration = s.duration
+                elapsed = s.elapsed, duration = s.duration, surplus = s.surplus
             });
         }
         return list;
@@ -586,7 +597,7 @@ public static class CityFreight
                 var s = new Shipment
                 {
                     body = b, fromCity = new Vector2Int(d.fromX, d.fromY), to = new Vector2Int(d.toX, d.toY),
-                    toCity = new Vector2Int(d.cityX, d.cityY)
+                    toCity = new Vector2Int(d.cityX, d.cityY), surplus = d.surplus
                 };
                 s.cargo[(int)ResourceType.Metal] = d.metal; s.cargo[(int)ResourceType.Energy] = d.energy;
                 s.cargo[(int)ResourceType.Water] = d.water; s.cargo[(int)ResourceType.Food] = d.food;

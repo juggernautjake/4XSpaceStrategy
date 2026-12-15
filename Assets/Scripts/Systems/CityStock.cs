@@ -85,6 +85,7 @@ public static class CityStock
         all.Clear(); index.Clear(); reserve = null;
         for (int k = 0; k < Kinds; k++) totals[k] = 0f;
         maintainedFrame = -1;
+        capitalFrame = -1; capitalWorld = null;   // never answer with the replaced galaxy's capital
     }
 
     static void Change(Ledger l, int k, float d)
@@ -312,7 +313,12 @@ public static class CityStock
         if (at.HasValue)
         {
             var a = at.Value;
-            cities.Sort((p, q) => Distance(b, p, a).CompareTo(Distance(b, q, a)));
+            // Same tie-break as NearestCity (the seat wins), so the site's "own" city is drawn from first.
+            cities.Sort((p, q) =>
+            {
+                int byDist = Distance(b, p, a).CompareTo(Distance(b, q, a));
+                return byDist != 0 ? byDist : q.isCapital.CompareTo(p.isCapital);
+            });
         }
         else
         {

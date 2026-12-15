@@ -571,6 +571,7 @@ public static class SurfaceBuildQueue
         foreach (var job in due)
         {
             if (!list.Remove(job)) continue;   // a completion before it may have changed the queue
+            CityFreight.ConsumeJob(job);       // 2026-12-14: its trucks' cargo is used here, not unloaded later
             job.elapsed = job.duration;
             Complete(b, job);
         }
