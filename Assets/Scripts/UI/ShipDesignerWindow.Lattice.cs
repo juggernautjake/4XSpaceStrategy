@@ -99,6 +99,7 @@ public partial class ShipDesignerWindow
         if (l3Dirty) { l3Dirty = false; L3Rebuild(); }
         L3PlaceCursors();   // every frame: cheap, and the mesh is only rebuilt when the design / slice changes
         L3PlaceMirrors();
+        L4Tick();           // blueprint box, lattice fade + valid dots, arcs, forward arrow
         L3Render();
     }
 
@@ -124,6 +125,7 @@ public partial class ShipDesignerWindow
             l3Rt = null;
         }
         if (l3Stage != null) { Destroy(l3Stage.gameObject); l3Stage = null; l3Cam = null; }
+        CloseBlueprint();
         if (l3SolidMesh != null) { Destroy(l3SolidMesh); l3SolidMesh = null; }
         if (l3GhostMesh != null) { Destroy(l3GhostMesh); l3GhostMesh = null; }
         if (l3GridMesh != null) { Destroy(l3GridMesh); l3GridMesh = null; }
@@ -197,6 +199,7 @@ public partial class ShipDesignerWindow
         UIFactory.Tooltip(l3MirY.gameObject, "Mirror PORT-STARBOARD (green plane along the keel) — the classic ship symmetry. Same as the tool row's Mirror.");
         l3MirZ = Btn(bar.transform, "Z", () => ToggleMirrorAxis(4), 30f);
         UIFactory.Tooltip(l3MirZ.gameObject, "Mirror DORSAL-VENTRAL (blue horizontal plane): build the top and the belly follows.");
+        L4BarButtons(bar.transform);   // P4: Lattice, Snap (ShipDesignerWindow.Blueprint.cs)
         L3RefreshBar();
     }
 
@@ -212,6 +215,7 @@ public partial class ShipDesignerWindow
         if (l3MirX != null) l3MirX.GetComponent<Image>().color = mirrorX ? Shade(MirrorColX, 0.6f) : UITheme.ButtonBg;
         if (l3MirY != null) l3MirY.GetComponent<Image>().color = mirror ? Shade(MirrorColY, 0.5f) : UITheme.ButtonBg;
         if (l3MirZ != null) l3MirZ.GetComponent<Image>().color = mirrorZ ? Shade(MirrorColZ, 0.6f) : UITheme.ButtonBg;
+        L4RefreshBar();
         if (l3SliceLabel != null)
         {
             if (!l3On || sliceAxis == SliceAxis.Z) l3SliceLabel.text = $"<color=#9FB4C8>Layer</color> {layerZ:+0;-0;0}";
@@ -311,7 +315,7 @@ public partial class ShipDesignerWindow
         if (button == PointerEventData.InputButton.Left && L3HitTab(out int axis)) { L3BeginTabDrag(axis); return; }
         if (!L3PointerCell(out Vector3Int cell)) return;
         l3LastCell = cell;
-        PressCell(cell, button);
+        PressCell(button == PointerEventData.InputButton.Left ? L4Snap(cell) : cell, button);
     }
 
     void L3Scroll(float delta)
@@ -332,7 +336,7 @@ public partial class ShipDesignerWindow
         if (!L3PointerCell(out Vector3Int cell)) return;
         if (cell == l3LastCell) return;
         l3LastCell = cell;
-        PointerOver(cell);
+        PointerOver(L4Snap(cell));   // P4 magnetic snap (hover / press only, never mid-stroke)
     }
 
     void L3Orbit()

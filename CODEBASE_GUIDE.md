@@ -1403,6 +1403,15 @@ civ's style; class art is the fallback (setting off, empty design, or an excepti
   cursors on the active layer. 3D: translucent plane quads + 4 corner tabs each (`L3PlaceMirrors`); a left press on a
   tab (`L3HitTab`, 14 UI px) drags the plane along its normal in half-cell steps (`L3TabDrag`, measured against one
   cell's on-screen length); a cursor cube per copy.
+- **Designer 3D aids** (2026-12-14, P4; `UI/ShipDesignerWindow.Blueprint.cs`, partial, driven by `L4Tick` from
+  `TickLattice`). Blueprint Box: white double-line orthographic outlines of the placed cells on all six inner faces of
+  the lattice box (plan top/bottom, profile port/starboard, section bow/stern) + the box frame, rebuilt only when
+  `CellSignature()` (positions + ids) changes. Lattice toggle (slice bar "Lattice"): slice grid alpha fades to a whisper
+  after 1.5 s idle; while placing, green dots on every valid brush point of the slice (`L4RefreshValid` → `l3Valid`,
+  via `PaintVerdict`, recomputed only when cells / slice / brush change). Snap (Off / Weak 1 / Strong 2 cells,
+  PlayerPrefs `ShipDesigner.Snap`): `L4Snap` pulls hover / left-press to the nearest valid point. Forward arrow (gold,
+  ahead of the bow; ships only; the tool row toggle). Firing arcs: flat vertex-coloured fans (Sprites/Default) at the
+  mount's layer, hovered system or all with "Arcs".
 - **Designer View 3D** (`UI/ShipDesignerWindow.View3D.cs`, partial): tool-row "View 3D" / V; the working design's
   model in the player's civ style + livery on an isolated stage (disabled camera → RenderTexture → RawImage);
   layout polled every 0.25 s, 0.2 s debounce, stages 1–6 on a `Task`; auto-rotate, drag orbit, wheel zoom,
