@@ -182,10 +182,13 @@ public static class Habitability
     // "Habitable" = in the species' orbital band AND a body type the species can actually live on. This
     // is what the green habitable ring means, so it no longer flags worlds a species couldn't settle.
     ///
-    /// Inside the STAR'S band — the green band the map draws — not the species' own, so the "Habitable"
-    /// label and the green ring round a world can never disagree.
+    /// Inside the STAR'S band — the green band the map draws — or, since 2026-12-15, the species' own band,
+    /// which the map now draws beside it (HabitableZoneVisualizer), so the "Habitable" label and the ring
+    /// round a world still never disagree — and a Cryithn ice world out past the frost line, squarely in
+    /// its people's band, is no longer labelled uninhabitable for sitting outside the liquid-water zone.
     public static bool IsHabitable(StarData star, Species species, CelestialBodyType type, float distanceFromStar)
-        => StarDatabase.InZone(star, distanceFromStar) && species != null && species.Affinity(type) >= HabitableAffinity;
+        => species != null && species.Affinity(type) >= HabitableAffinity &&
+           (StarDatabase.InZone(star, distanceFromStar) || InZone(star, species, distanceFromStar));
 
     // 0..100 for the given species.
     public static float Rate(StarData star, Species species, CelestialBodyType type, float distanceFromStar)
