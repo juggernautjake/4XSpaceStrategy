@@ -32,8 +32,14 @@ using UnityEngine;
 //                not its starlight, is why it reads 300-750 °C); at or beyond the edge it is a problem
 //                and the world is re-derived from its orbit. (2026-10-10)
 //
+//   THE BAND    (2026-12-15) a world's KIND must be one its temperature band can form — no ice or ocean
+//                world in the hot band, no ice world inside the zone, no volcanic world in the cold band
+//                — unless a named special case explains it (WorldOddity: a captured ice body, a tidally
+//                heated moon, a migrated giant). Checked for natural worlds only: a cradle or starting
+//                option was chosen for its species and placed in that species' own band.
+//
 // And for the home system: every starting option must lie inside the star's habitable zone — or, for a
-// species whose climate is hotter than the zone gives, inside Habitability.CradleZone (2026-10-10).
+// species whose climate is hotter or colder than the zone gives, inside Habitability.CradleZone (2026-10-10).
 //
 // REPAIR, THEN LOG. A natural world that breaks a rule is re-derived from its orbit
 // (SolarSystemGenerator.ReconcileClimate); a forced one — the cradle, a second starting option — has its
@@ -66,6 +72,13 @@ public static class WorldConsistency
         {
             InsolationRules.HeatBand(rel, out float lo, out float hi);
             return $"starlight heat {heat:0.00} is outside what its orbit gives ({lo:0.00}-{hi:0.00} at {rel:0.00}x the Earth-warmth distance)";
+        }
+
+        // THE BAND (2026-12-15): the spawn rules, for worlds nobody chose. See the header.
+        if (!b.habitabilityLocked && !HomeworldOnboarding.IsOption(b))
+        {
+            string wrongKind = WorldOddity.BandViolation(b);
+            if (wrongKind != null) return wrongKind;
         }
 
         if (!star.hasHabitableZone) return null;

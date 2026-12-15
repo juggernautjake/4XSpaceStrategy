@@ -299,6 +299,17 @@ public class SolarSystemGenerator : MonoBehaviour
                 body.distanceFromStar = currentRadius;
                 body.orbitRadius = currentRadius;
 
+                // A CAPTURED ICE BODY (2026-12-15) — the one way an ice world turns up inside the zone. A
+                // rare temperate lane holds a world captured from the outer system instead of one that
+                // formed there; its stretched orbit is set BEFORE the pipeline because it is what the
+                // classifier and the water roll recognise it by (WorldOddity.IsCapturedOrbit). Never the
+                // habitable ring: that one is the system's promised liveable world.
+                bool captured = kind == LaneKind.Terrestrial && ring != habitableRing && !isBlackHole
+                                && rel >= StarDatabase.HzInnerRel && rel <= StarDatabase.HzOuterRel
+                                && Random.value < WorldOddity.CapturedIceChance;
+                if (captured)
+                    body.eccentricity = Random.Range(WorldOddity.CapturedEccentricityMin, WorldOddity.CapturedEccentricityMax);
+
                 if (kind == LaneKind.GasGiant)
                 {
                     // Reserve a tenth for its moons before rolling, so a giant that eats the entire
@@ -344,7 +355,8 @@ public class SolarSystemGenerator : MonoBehaviour
                 // RotationRules.RollDirection for why the independent roll is gone.
                 body.rotationDirection = body.orbitDirection;
                 body.inclination = RollInclination(isMoon: false, ref inclinedAlready);
-                body.eccentricity = Random.Range(0f, 0.14f);
+                // A captured body keeps the stretched orbit it was recognised by (see above).
+                if (!captured) body.eccentricity = Random.Range(0f, WorldOddity.OrdinaryEccentricityMax);
 
                 ApplyHabitability(body);
                 POIGenerator.Populate(body);
@@ -400,6 +412,14 @@ public class SolarSystemGenerator : MonoBehaviour
                     CelestialBody moon = new(CelestialBodyType.Moon) { id = _idCounter++ };
                     moon.name = NameGenerator.MoonName(body.name, m);
                     moon.mass = moonMass;
+                    // A TIDALLY HEATED MOON (2026-12-15) — Io. A world-sized moon of a giant is sometimes
+                    // held on a forced eccentric orbit, and the giant's tides knead it volcanic however far
+                    // out it is. Set before the pipeline: the orbit is what the classifier reads
+                    // (WorldOddity.IsTidallyHeatedOrbit).
+                    bool tidallyHeated = giantHost && moonMass > WorldClassifier.AsteroidMassCeil
+                                         && Random.value < WorldOddity.TidalHeatChance;
+                    if (tidallyHeated)
+                        moon.eccentricity = Random.Range(WorldOddity.TidalHeatEccentricityMin, WorldOddity.TidalHeatEccentricityMax);
                     moonPot -= moonMass;
                     budget -= moonMass;
                     moon.distanceFromStar = body.distanceFromStar;   // shares the planet's solar distance
@@ -436,7 +456,7 @@ public class SolarSystemGenerator : MonoBehaviour
                     moon.orbitDirection = Random.value < 0.85f ? body.rotationDirection : -body.rotationDirection;
                     moon.rotationDirection = moon.orbitDirection;
                     moon.inclination = RollInclination(isMoon: true, ref inclinedAlready);
-                    moon.eccentricity = Random.Range(0f, 0.2f);
+                    if (!tidallyHeated) moon.eccentricity = Random.Range(0f, 0.2f);
                     ApplyHabitability(moon);
                     POIGenerator.Populate(moon);
                     yield return null;
@@ -742,6 +762,8 @@ public class SolarSystemGenerator : MonoBehaviour
         best.mass = MassRules.QuantizeTerrestrial(Random.Range(0.9f, 2.6f));
         best.surfaceSize = MassRules.SurfaceSize(best.mass);
         best.beltId = 0;                                       // no longer one rock among several
+        // A native orbit (2026-12-15): a captured body's stretched one would classify it back to ice.
+        best.eccentricity = Mathf.Min(best.eccentricity, WorldOddity.OrdinaryEccentricityMax);
 
         // The guarantees a liveable world cannot be allowed to lose on a coin flip: a magnetic field (or
         // its atmosphere halves away under the 0.6 floor and it sterilises) and tectonics rolled fresh
@@ -1035,6 +1057,8 @@ public class SolarSystemGenerator : MonoBehaviour
         p.seaLevel = rel < WorldClassifier.HotRel
             ? Random.Range(0.02f, 0.15f)     // scorched inner: near-dry
             : Random.Range(0.10f, 1.00f);    // temperate & cold: the whole range of coverage
+        // A captured ice body is mostly ice by what it is, not by where it now orbits (2026-12-15).
+        if (WorldOddity.IsCapturedOrbit(body)) p.seaLevel = Mathf.Max(p.seaLevel, 0.6f);
         body.terrainParams = p;
     }
 

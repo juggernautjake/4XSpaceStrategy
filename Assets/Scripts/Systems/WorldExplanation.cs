@@ -141,6 +141,12 @@ public static class WorldExplanation
         sb.Append(Why(b, star, rel, cause));
         if (isMoon) sb.Append(' ').Append(MoonNote(b));
         if (IsHomeworld(b)) sb.Append(' ').Append(HomeNote(b, star));
+        // THE RARE CASES SAY SO (2026-12-15): a hot Jupiter, a captured ice body, a tidally heated moon,
+        // an eyeball world, a buried ocean — named with their cause, so a world that breaks the spawn
+        // rules reads as a discovery rather than a bug. Basic is what a telescope tells you, and every
+        // one of these is visible from afar (an orbit, a giant, a lit face and a dark one).
+        string odd = WorldOddity.Line(b);
+        if (odd.Length > 0) sb.Append("\n").Append(odd);
         return sb.ToString().Trim();
     }
 
@@ -220,6 +226,8 @@ public static class WorldExplanation
 
             case CelestialBodyType.VolcanicPlanet:
             {
+                if (cause == WorldClassifier.ClassCause.TidallyHeatedMoon)
+                    return $"{orbit}, too far out for its star to warm it — yet it is volcanic: the tides of the giant it orbits squeeze it every orbit, and that kneading melts its interior.";
                 bool molten = PlanetTemperature.BodyAverageCelsius(b) >= WorldClassifier.MagmaMinC;
                 string heat = molten
                     ? "Heat from inside, as much as its star, has melted its surface into fields of lava."
@@ -233,6 +241,8 @@ public static class WorldExplanation
             {
                 const string albedo = " Bright ice reflects sunlight, which keeps it colder still.";
                 if (star != null && star.isBlackHole) return orbit + ", so its water is frozen solid." + albedo;
+                if (cause == WorldClassifier.ClassCause.CapturedIce)
+                    return $"{orbit} — somewhere an ice world does not form. It was captured from the outer system onto a long, stretched orbit, and spends most of its year far from its star." + albedo;
                 if (rel >= StarDatabase.HzInnerRel && rel <= StarDatabase.HzOuterRel)
                 {
                     string air = b.atmospheres < AtmosphereRules.LifeFloor ? $"its air is thin ({ThinAirWhy(b)})" : "its air";
@@ -267,6 +277,12 @@ public static class WorldExplanation
                     case WorldClassifier.ClassCause.ZoneAirless:
                         return $"{orbit}, warm enough for liquid water — but {ThinAirWhy(b)}, and air that thin cannot keep " +
                                "water liquid, so its water escaped to space.";
+                    case WorldClassifier.ClassCause.ZoneFrozenWater:
+                    {
+                        string air = b.atmospheres < AtmosphereRules.LifeFloor ? $"its air is thin ({ThinAirWhy(b)})" : "its air is too thin a blanket";
+                        return $"{orbit}, but {air}, so it runs below freezing: its water lies frozen in caps and buried ice, " +
+                               "a cold desert like Mars rather than an ice world. Thicker air would thaw it.";
+                    }
                     case WorldClassifier.ClassCause.ZoneFrozenDry:
                     case WorldClassifier.ClassCause.OuterRock:
                         return $"{orbit}, so it is frozen — and it has too little water to be called an ice world.";
@@ -343,7 +359,9 @@ public static class WorldExplanation
         var host = b.parentBody;
         if (host == null) return "";
         if (host.type == CelestialBodyType.GasGiant)
-            return $"As a moon of the gas giant {host.name}, it gets the same starlight as its planet; the giant's tides do not heat its surface noticeably.";
+            return WorldOddity.IsTidallyHeatedOrbit(b)
+                ? $"As a moon of the gas giant {host.name}, it gets the same starlight as its planet — but its forced, eccentric orbit lets the giant's tides heat it from inside."
+                : $"As a moon of the gas giant {host.name}, it gets the same starlight as its planet; the giant's tides do not heat its surface noticeably.";
         return $"As a moon of {host.name}, it gets the same starlight as its planet.";
     }
 
@@ -677,6 +695,8 @@ public static class WorldExplanation
             h = h * 31 + b.terrainSeed.GetHashCode();
             h = h * 31 + b.spinSpeed.GetHashCode();
             h = h * 31 + b.distanceFromStar.GetHashCode();
+            h = h * 31 + b.eccentricity.GetHashCode();                      // WorldOddity reads it (2026-12-15)
+            h = h * 31 + (b.parentBody != null ? (int)b.parentBody.type : -1);
             h = h * 31 + b.worldModifierFlags;
             h = h * 31 + (b.biosphereActive ? 1 : 0) + (b.hasTectonics ? 2 : 0) + (b.tidallyLocked ? 4 : 0)
                        + (b.hasMagneticField ? 8 : 0) + (b.habitabilityLocked ? 16 : 0) + (b.birthrightClaim ? 32 : 0);
