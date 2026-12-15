@@ -56,6 +56,10 @@ public static class RivalFleets
         SurfaceBuildingType.ResearchOutpost, SurfaceBuildingType.Factory,
     };
 
+    static readonly PerfSection PerfSeat = PerfProbe.Section("Rival.SeatSearch");
+    static readonly PerfSection PerfBuild = PerfProbe.Section("Rival.BuildSearch");
+    static readonly PerfSection PerfGarrison = PerfProbe.Section("Rival.Garrison");
+
     static void Develop(float dtDays)
     {
         foreach (var b in SystemContext.AllBodies())
@@ -71,9 +75,19 @@ public static class RivalFleets
             var built = SurfaceBuildManager.On(b);
             if (!CapitalRange.HasSeat(b))
             {
-                // Near a lake or coast when the world has one (2026-12-09) — cities are founded by water.
-                if (SurfaceBuildManager.FindSeatSpot(b, SurfaceBuildingType.PlanetCapitol, out int cx, out int cy))
-                    SurfaceBuildManager.ForcePlace(b, SurfaceBuildingType.PlanetCapitol, cx, cy, 0);
+                // A world with no ground for a capitol failed the same ~50 ms whole-map search every cycle
+                // (2026-12-14 agent play-test: Helymir II, a steady 53 ms hitch). Like fullAt below: once it
+                // fails, wait until the world's buildings change before searching again.
+                long seatKey = -1 - built.Count;
+                if (fullAt.TryGetValue(b, out long seatWas) && seatWas == seatKey) continue;
+                using (PerfSeat.Measure())
+                {
+                    // Near a lake or coast when the world has one (2026-12-09) — cities are founded by water.
+                    if (SurfaceBuildManager.FindSeatSpot(b, SurfaceBuildingType.PlanetCapitol, out int cx, out int cy)
+                        && SurfaceBuildManager.ForcePlace(b, SurfaceBuildingType.PlanetCapitol, cx, cy, 0))
+                        fullAt.Remove(b);
+                    else fullAt[b] = seatKey;
+                }
                 continue;
             }
             int cap = Mathf.Min(14, 3 + b.population / 15);
@@ -86,6 +100,7 @@ public static class RivalFleets
             if (fullAt.TryGetValue(b, out long was) && was == fullKey) continue;
             int start = Mathf.Max(0, built.Count - 1) % DevOrder.Length;
             bool placed = false;
+            using var perfBuild = PerfBuild.Measure();
             for (int k = 0; k < DevOrder.Length; k++)
             {
                 var type = DevOrder[(start + k) % DevOrder.Length];
@@ -128,7 +143,8 @@ public static class RivalFleets
 
             var type = Pick(f);
             var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
-            var rivalShip = um.CreateUnit(type, f, at);
+            Unit rivalShip;
+            using (PerfGarrison.Measure()) rivalShip = um.CreateUnit(type, f, at);
             // Heard only if you are looking at that yard (SimpleAudio.PlayShipLaunched gates rivals on Audibility).
             { var rivalAudio = SimpleAudio.Instance; if (rivalAudio != null) rivalAudio.PlayShipLaunched(rivalShip); }
             // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
