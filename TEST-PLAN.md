@@ -1,0 +1,203 @@
+# Test Plan — everything to test in 4X Space Strategy
+
+The master checklist, built from every system in `Assets/Scripts` (351 scripts). Each line says what to do and what should happen.
+
+**Who runs it**
+- **[A]** Claude runs it automatically through the Unity CLI (`AgentScripts/PlayTest.cs`, `BattleSim.cs`, `TechAudit.cs`, screenshots).
+- **[M]** Needs a human hand: feel, mouse and keyboard, readability (Jacob or Raptok).
+- **[A+M]** Claude stages it and takes screenshots; a human confirms it feels right.
+
+**Every test pass checks:** 0 console errors · no frame over 100 ms after load (`[Perf] slow frame`) · screenshots saved to `Screenshots/` · results logged in `PROJECT-LOG.md`.
+
+Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not run yet.
+
+---
+
+## 0. Build and health
+- [ ] [A] The project compiles in Unity 6000.2.7f2 with 0 errors and 0 new warnings.
+- [ ] [A] `tools/Check-Scripts.ps1` is clean (the 4 CS0136 hits in CapitalRange.LinkNodes are known false positives).
+- [ ] [A] Entering Play Mode in `SampleScene` shows the start menu with 0 console errors.
+- [ ] [A] A standalone Windows player builds and launches. *(Pass D)*
+- [ ] [M] Raptok's clean pull compiles and runs.
+
+## 1. Start menu and new game
+- [ ] [A+M] The title screen looks finished at 720p, 1080p and 1440p, with an animated backdrop and button hover feedback.
+- [ ] [A] Every button works: New Game, Load, Sandbox, Options, Exit (Exit is not run in the Editor).
+- [ ] [A] The New Game wizard shows each of the 5 species; the summary updates; the name field accepts spaces.
+- [ ] [A] Empire colours and mark, starting weapon and starting FTL are all selectable and saved into the game.
+- [ ] [A] Galaxy size slider at min, default and max: generation finishes and the system count matches.
+- [ ] [A] Every difficulty (Easy/Medium/Hard): the cradle meets its habitability floor (95/80/70) and second options appear only on Easy/Medium.
+- [ ] [A] New Game started from a running game's Escape menu: the old galaxy is fully cleared (no leftover ships or caches).
+- [ ] [A] Clicking New Game twice quickly does not start two generations.
+
+## 2. Galaxy and planet generation
+- [ ] [A] Generation time for the default galaxy is ≤ 20 s (GenProfiler). Check small and max galaxies too.
+- [ ] [A] Generation is deterministic: the same seed gives the same galaxy.
+- [ ] [A+M] The creation cinematic plays, stays smooth (no frame over 100 ms), hides the HUD, and Skip works at any moment.
+- [ ] [A+M] Planets look lit and textured during creation and in system view; unsurveyed bodies have a deliberate "unexplored" look.
+- [ ] [A] Exceptions are handled: a thrown error mid-generation still gives a playable game (loading screen closes, camera released, onboarding starts).
+- [ ] [A] Every world class appears across 20 galaxies (WorldClassifier counts), with no impossible combinations (WorldConsistency).
+- [ ] [A+M] Planet surfaces are varied and plausible per class: biomes, polar caps, oceans, gas giant bands, storms, atmosphere glow.
+- [ ] [A] Systems and bodies:
+  - Moons, asteroid belts, comets, derelicts and POIs generate and can be clicked.
+  - Hyperlanes connect every system.
+  - Black holes and star clusters render.
+- [ ] [A] Resources, ores, tectonics, geothermal and the survey index layers generate for every surface body.
+- [ ] [A] Names are unique and readable (NameGenerator); renaming a world renames its moons.
+
+## 3. Opening (homeworld onboarding)
+- [ ] [A] ChooseWorld: the game is paused; only the options have green rings; clicking opens the surface preview; "Keep looking" goes back.
+- [ ] [A] Claim gives a level-2 survey, sets the cradle moons, and starts the starting stock and fleet; time runs at x1.
+- [ ] [A] PlaceCapitol: the capitol is free, must follow the water rule (Terrans) or water placement (Aquarii), and settles the world.
+- [ ] [A] Steps Farm → Water → Combustion → Mine → Housing ×2 → Shipyard advance as each job is queued; the "!" markers follow along.
+- [ ] [A] Saving is refused before the capitol is placed and allowed after.
+- [ ] [A] The opening works for all 5 species, including a species that doesn't drink (the Water step is skipped).
+
+## 4. Planet view and building
+- [ ] [A+M] The planet view opens at all resolutions and its tabs work (Overview/Build/Survey/Orbit/Transform).
+- [ ] [M] Map controls: pan, zoom, paint brush, rotate (R), undo/redo, demolish, right-click cancel.
+- [ ] [A] Every SurfaceBuildingType can be placed on valid ground and is refused on invalid ground, with a reason shown.
+- [ ] [A] City limits (CapitalRange):
+  - Inside the limits: full output.
+  - 1–4 tiles outside: 80/50/10/0% output.
+  - 0% asks for confirmation.
+  - FindSpot only searches inside the limits.
+- [ ] [A] Build queue and labour: jobs progress, cost is paid, cancelling refunds, the queue reorders by drag.
+- [ ] [A] Power grid: nodes, transmission range, techs SO_CIVIC1–4 extend the limits; overload and brownout behaviour.
+- [ ] [A] Water supply, satisfaction, population growth, city growth into a City Center.
+- [ ] [A] Surface synergy, support buildings, facility power, building upgrades and demolition.
+- [ ] [A+M] Index overlays and icons (IndexIconBar), the layers line in the Inspector, survey scans.
+- [ ] [A] Earthquakes damage buildings and Seismic tech reduces it; planet health; bombardment.
+
+## 5. Economy, logistics and transport (pass 2)
+- [ ] [A] PlayerEconomy and per-city ledgers (CityStock) balance: SpendAt / AddFrom / RefundAt never go negative or lose resources.
+- [ ] [A] A city lacking resources gets them shipped (CityFreight) from nearby cities, by road, at 50/100/150% speed.
+- [ ] [A] Interstate building and SO_INTERSTATE / SO_FREIGHT1 / SO_FREIGHT2 visibly speed up freight and raise its capacity.
+- [ ] [A] Material delivery, roads connecting buildings, surface traffic visuals.
+- [ ] [A] Trade routes between systems; industry; world economy numbers match the HUD.
+- [ ] [A] Saves with `stockVersion` 1 load; older saves without stock load with sensible ledgers.
+
+## 6. Research and tech
+- [ ] [A] Tech data: no broken prerequisites, cycles, level inversions or techs without effect (`TechAudit.Run`). ✅ 12-14
+- [ ] [A] Every tech's effect is measurable after granting it (a before/after number for each effect field).
+- [ ] [A+M] The research window: radial tree readable at 720p/1080p, pan and zoom, recentre, the selected-tech panel, queue, focus, plan path.
+- [ ] [A] Queue: add, remove, reorder, pause all, clear with refund; capacity matches research centres.
+- [ ] [A] Hidden and mystery techs reveal on their conditions; ancient schematics gate the Ancients branch.
+- [ ] [A] Species techs: only the right species can research them and each works (see §10).
+- [ ] [A] Rival factions research (FactionResearch) and their techs affect their ships.
+- [ ] [A] Tech discovery, insights (e.g. the HID_CRYSTAL debris crystal at 6%), empire tech level gates.
+
+## 7. Ships, fleets and movement
+- [ ] [A] Every UnitType can be built at a shipyard of the right level, with cost and time correct.
+- [ ] [M] Selection: click, box select, control groups, double-click to select a class; the Fleet window; the roster.
+- [ ] [A] Movement: in system, between systems by hyperlane, jump, warp, wormhole and fling; FTL charge and FtlRules.
+- [ ] [A] Orbits and parking, orbit safety, formations, patrol tool, follow camera.
+- [ ] [A] Survey ships survey bodies (levels 1 and 2); colony ships found colonies (ColonyLanding).
+- [ ] [A] Construction ships build orbital structures and stations; miners mine.
+- [ ] [A] Fleet logistics: support capacity, support reach and efficiency techs.
+- [ ] [A] Ship upgrades and refits; magazines and ammo resupply.
+
+## 8. Combat
+- [ ] [A] Mirror match (same ships, no tech) is roughly 50/50 over 10 runs. (`BattleSim.Fight`)
+- [ ] [A] Each combat tech alone gives a measurable edge in kills, time and hp lost:
+  - Lasers: PH_LASER2/3, HID_LUMEN
+  - Kinetics: EN_KINETIC2/3
+  - Explosives: EN_WARHEAD2, W5
+  - Armour: EN_ARMOR_HARD1/2
+  - Reactor: PH_PWR_CONTAIN
+  - Repair: W6
+  - Point defence: PH_PD
+  - Shields: PH_SHIELD1–3
+  - Component techs on designed ships
+- [ ] [A] Tech tier 1 vs tier 3 fleets: tier 3 wins decisively at equal size and loses to about 2× numbers (tune target).
+- [ ] [A] Class matchups make sense:
+  - fighters vs frigates vs cruisers vs carriers vs dreadnoughts vs battle stations
+  - point defence vs missiles and strike craft
+  - shields vs energy, armour vs kinetic
+- [ ] [A] Designed ships vs catalogue ships at equal cost.
+- [ ] [A] Already-built ships benefit from new research (or the refit path is clear to the player).
+- [ ] [A] Hostility: player vs enemy, ally on the player's side, neutral stays out, enemy vs enemy (decide whether they fight).
+- [ ] [A] Firing arcs, range, dispersion and misses, point-defence interception, graze/size/cover multipliers, evasion applies.
+- [ ] [A] Squadron protocols: Withdraw If Hurt at 35%, Hold Fire; combat orders.
+- [ ] [A+M] Visuals:
+  - Each weapon class has its own projectile (beam, rail, plasma, tracer, missile, torpedo, bolt).
+  - Race tints; impacts differ by weapon class.
+  - Shield ripple and collapse; staged death explosion scaled by hull; wrecks and debris fields.
+- [ ] [A+M] Tech visuals: higher weapon tiers look stronger; shield tier shows on the bubble; armour tier shows on the hull.
+- [ ] [A+M] Damage looks match the health bands (>75 / 75–50 / 50–25 / <25%) and clear as health is repaired.
+- [ ] [A] Repair:
+  - None in combat.
+  - Rates in owned systems, at a station and at a shipyard.
+  - W6 field repair.
+  - Cost charged if any.
+  - "Repairing" status and ETA shown.
+- [ ] [A] Combat audio and the music battle layer rise during fights and fall afterwards.
+- [ ] [A] Perf: a 20 v 20 fight keeps frames under 33 ms; a 60-ship fight stays under 100 ms.
+
+## 9. Ship designer
+- [ ] [A+M] Opens readable at 720p/1080p; Plan, 3D and Blueprint views; snap; lattice dots; mirror planes X/Y/Z.
+- [ ] [A] Every part and hull from every tech appears in the palette under the right category; locked parts show their unlocking tech.
+- [ ] [A] Place, rotate (R / Shift+R), move, shift and recentre, undo/redo (with mirror on), arrow-key nudge, layers z −6..+6.
+- [ ] [A] Validation: power budget, interior space, SpinalMinSize, drive needed, control rooms; stats panel numbers match ShipPerformance.
+- [ ] [A] Save, copy, delete, New Design, random name; Military/Civilian/Station sections.
+- [ ] [A+M] Race shape variants for every part type (5 races).
+- [ ] [A+M] The built ship in game and its thumbnail match the design, including Z layers.
+- [ ] [A] Old saved designs (before the lattice, `hullScale` marker) load and upgrade correctly (formatVersion 5).
+
+## 10. Races (each of the 5)
+For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
+- [ ] [A] A new game as this race works end to end (generation → choose world → capitol → first steps). ✅ 12-14 (all 5)
+- [ ] [A] The race's signature mechanic works: Intelligence / Fertility / Durability / Longevity / Adaptability.
+- [ ] [A] Species costs and economy rules apply (SpeciesCosts, SpeciesEconomy); water rules; aquatic building (Aquarii); Sylvan ways.
+- [ ] [A] All of the race's species techs can be researched and each has a measurable effect.
+- [ ] [A+M] Visuals are distinct: ship palette and shapes, weapon and engine tints, building art (BuildingArtSpecies), HUD accent, emblem and livery.
+- [ ] [A] Rival AI of this race uses the race's look and plays to its strengths.
+- [ ] [M] Vibe check: the race feels like its description.
+
+## 11. Rivals and AI
+- [ ] [A] Rivals expand, settle, develop (RivalFleets.Develop), research and build garrisons up to their target.
+- [ ] [A] Rival worlds that are full or have no seat do not re-search every cycle. ✅ 12-14 (cc885a2)
+- [ ] [A] Faction AI profiles per difficulty; enemies arm and warn the player; ally behaviour.
+- [ ] [A] Fog of war: SystemFog, owner rings, fog ghosts, visibility and detection rings, cloaking (Phase Cloaking, Silent Running).
+
+## 12. Exploration and lore
+- [ ] [A] Survey progress, the survey veil and scan FX; the Codex records ores.
+- [ ] [A] Ancient clues and lore unlock in order; the anomaly window; derelicts and POIs give rewards.
+- [ ] [A] Debris fields, comets (CometManager), ionisation.
+
+## 13. Terraforming
+- [ ] [A] Terraform projects progress; ceiling and speed techs apply; climate changes the terrain and its repaint.
+- [ ] [A] The X-series techs (atmosphere, hydrosphere, desiccation, moon and stellar engineering) each do what they say.
+
+## 14. Orbital and FTL structures
+- [ ] [A] Orbital placement tool, stations and station effects, wormhole gates, fling beacons, the hyperlane route UI.
+
+## 15. Time, saves, settings
+- [ ] [A] Time: pause/resume (Space, not while typing), speed slider, calendar dates, every speed step.
+- [ ] [A] Save → load round trip equals the same state for: economy, buildings, queues, units (hp), designs, research, rivals, freight, terraforming, calendar.
+- [ ] [A] Old saves (each formatVersion/stockVersion) load; DesignBalance upgrades v7 (range) and v8 (hulls) apply.
+- [ ] [A] Save while generating or before the capitol is refused cleanly.
+- [ ] [A] Settings tabs: volume and mute persist, music player, graphics options, keybinds, zoom resistance slider.
+- [ ] [M] The Escape menu, dragging and resizing windows, window fit at small resolutions.
+
+## 16. Camera and UI
+- [ ] [M] Camera pan, zoom (soft zoom resistance 1.5 s bank window), follow, focus, galaxy and system views, LOD transitions.
+- [ ] [A] The camera doesn't pan while the designer or a menu is open or while typing.
+- [ ] [A+M] The HUD: resource bar, notifications, tooltips everywhere, inspector tabs, nameplates and labels don't overlap.
+- [ ] [A] UISanity: no window opens off-screen or overlapping at 720p.
+
+## 17. Audio and music
+- [ ] [A] Music contexts: the title theme on the menu, the creation cue during generation, the gameplay shuffle, the battle layer.
+- [ ] [A] Volume, mute, pause and manual track choice are respected; no audio clicks during crossfades.
+- [ ] [A] SFX: UI hover/click, ship voices, launches, explosions, notifications; the ambient drone.
+
+## 18. Performance (soak)
+- [ ] [A] 30 min at x1 and 10 min at max speed on a default galaxy: no frame over 100 ms after load; GC stable.
+- [ ] [A] Late game (many colonies, 200+ ships): frame-time budget per system (PerfOverlay sections).
+- [ ] [A] The first ship-thumbnail render (2.7 s once) is spread across frames or done during loading.
+- [ ] [A] Load time of a large save (Load.Apply sections).
+- [ ] [M] Raptok's machine: the same soak, with the `[Perf]` log attached.
+
+## 19. Sandbox and dev tools
+- [ ] [A] Sandbox mode: the sandbox window, terrain editor, sliders (zoom resistance), view editor, tile catalogue.
+- [ ] [A] Dev cheats and reset, SystemTester (Ctrl+Shift+R), the perf overlay and slow-frame logger.

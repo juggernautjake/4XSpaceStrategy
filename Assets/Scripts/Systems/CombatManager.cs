@@ -691,6 +691,28 @@ public class CombatManager : MonoBehaviour
 
     /// `from` is where the round came from (the muzzle, or the start of the segment it swept on its
     /// last frame) — the direction a shield ripple and a spark spray need.
+    /// ARMOUR AS A SHARE, NOT A SUBTRACTION (2026-12-14).
+    ///
+    /// Armour used to be subtracted from every round (`max(raw×0.1, raw − armour/pen)`). Per-round damage
+    /// is attack × share × cooldown, so rapid-fire mounts carry 1–6 points a round — and against armour
+    /// 6–35 every pulse laser, beam laser and autocannon hit the 10% floor against EVERY target, fighters
+    /// included. The agent battle sims measured it: a 6 v 6 frigate mirror was still unfinished after
+    /// 150 s, fighters could barely scratch each other, lasers (a starting weapon) did ~0.4 a round to
+    /// anything, and +15% laser research moved a number that was already the floor.
+    ///
+    /// Now armour removes a SHARE of the round: armour / (armour + ArmourK × penetration). Heavy rounds
+    /// still go through better (higher penetration), a dreadnought still shrugs off most of a swarm's
+    /// light fire (armour 35 vs a pulse laser: −69%), but every weapon does real damage and every
+    /// weapon/armour research step changes the outcome.
+    public const float ArmourK = 16f;
+    public static float ArmouredDamage(float raw, float armour, float penetration)
+    {
+        if (raw <= 0f) return 0f;
+        float a = Mathf.Max(0f, armour);
+        float reduction = a / (a + ArmourK * Mathf.Max(0.05f, penetration));
+        return raw * (1f - reduction);
+    }
+
     public void ResolveHit(Unit shooter, Unit target, WeaponInfo w, float damage, Vector3 at, Vector3 from)
     {
         if (target == null || target.IsDestroyed || w == null) return;
@@ -703,9 +725,8 @@ public class CombatManager : MonoBehaviour
         // damage, into the armour sum below.
         float raw = Shields.Absorb(target, w, damage, out float absorbed, out bool collapsed, shooter);
 
-        // Armour subtracts, penetration divides what it subtracts. So a heavy round shrugs off armour
-        // that stops a light one entirely — which is why a swarm of pulse fighters cannot chew through
-        // a dreadnought and one railgun cruiser can.
+        // Armour removes a share of each round and penetration shrinks that share (ArmouredDamage) — a
+        // railgun cruiser still goes through a dreadnought's plate far better than a pulse fighter does.
         float dealt = 0f;
         if (raw > 0.001f)
         {
@@ -715,12 +736,13 @@ public class CombatManager : MonoBehaviour
             // Design performance (2026-12-10, ShipPerformance): evasion against the mount's own tracking
             // whenever a design is on either side, the shooter's role vs bigger / smaller hulls, and the
             // armour on the face the round arrives on.
-            evadeMult = ShipPerformance.GrazeMult(shooter, target, w);
+            // 2026-12-14 (agent battle sims): this line used to ASSIGN, which threw away the design's own
+            // evasion from DesignDefence above. Both apply now.
+            evadeMult *= ShipPerformance.GrazeMult(shooter, target, w);
             raw *= evadeMult * ShipPerformance.SizeMult(shooter, target);
             if (target.FromDesign && mounts.TryGetValue(target, out var tm) && tm != null && tm.headed)
                 armourMult *= ShipPerformance.CoverMult(target, ShipPerformance.FaceOf(tm.bow, tm.starboard, PosOf(target), from));
-            float armour = target.Armor * armourMult * TechHooks.ArmourMult(target) / Mathf.Max(0.05f, w.penetration);
-            dealt = Mathf.Max(raw * 0.1f, raw - armour);   // never fully absorbed; a hit is a hit
+            dealt = ArmouredDamage(raw, target.Armor * armourMult * TechHooks.ArmourMult(target), w.penetration);
             target.Health -= dealt;
             ShipDamage.OnHit(target, from, at);   // blocks knocked out as the hull is hurt (drives, guns, shields)
         }
