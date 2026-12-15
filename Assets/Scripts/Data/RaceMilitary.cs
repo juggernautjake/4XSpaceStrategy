@@ -28,6 +28,8 @@ using UnityEngine;
 // FIREPOWER is the strongest lever of all: +20% made the same Cryithn win all 8 by ~50% (second pass).
 // GUNNERY counts most for races whose guns are unguided slug-throwers (the Cryithn's railgun lines hit ~79% at
 // a x0.75 cone and still won all 8 at +8% firepower, third pass); beams and missiles ignore the cone.
+// FINAL (passes 4-6): a single fight swings ~+-25 strength points, so the sheet is tuned to the average of the
+// last passes with exact equal budgets (fractional hulls): every race within ~+-80 over its 8 fights. Play-test next.
 //
 // BALANCE RULE: at EQUAL SPENDING a race's fleet should be as strong as anyone's. A Lanchester estimate
 // (fleet strength ~ hits landed x damage x toughness / cost^2) prices each sheet near 1; the agent battle
@@ -128,7 +130,7 @@ public sealed class RaceMilitary
         all[TechContentSpecies.Cryithn] = new RaceMilitary
         {
             title = "Ancient Gunners", motto = "centuries-old marksmen who hit hard, in fewer, dearer, slow-built ships",
-            hull = 0.92f, firepower = 1.05f, gunnery = 0.88f, speed = 0.9f, veterancy = 1.5f, cost = 1.15f, buildTime = 1.3f,
+            hull = 0.95f, firepower = 1.05f, gunnery = 0.88f, speed = 0.9f, veterancy = 1.5f, cost = 1.15f, buildTime = 1.3f,
         };
         all[TechContentSpecies.Sylvans] = new RaceMilitary
         {
