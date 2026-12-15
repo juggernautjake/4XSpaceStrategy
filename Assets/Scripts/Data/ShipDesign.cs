@@ -512,6 +512,7 @@ public partial class ShipDesign
     {
         if (c == null) return false;
         if (c.kind == ComponentKind.Thruster) return true;
+        if (c.structure) return true;   // 2026-12-14 designer pieces: struts, spines, wings and fins always turn
         return IsArmour(c) && p != null && p.shape != 0;
     }
 
@@ -1042,6 +1043,8 @@ public partial class ShipDesign
         var b = DesignBalance.Current;
         if (c == null) return 0f;
         if (c.id == FrameId) return b.frameTileMass;
+        // 2026-12-14 designer pieces: structure (struts, wings, fins, heavy frames) is frame-light x its massMult.
+        if (c.structure) return b.frameTileMass * Mathf.Max(0.1f, c.massMult);
         // x the block's own mass multiplier (2026-12-10, B5: Slag Plating 1.3; 1 for everything else).
         return (IsArmour(c) ? b.armourTileMass : b.componentTileMass) * Mathf.Max(0.1f, c.massMult);
     }
@@ -1408,7 +1411,15 @@ public partial class ShipDesignStats
                 s.repairMult = Mathf.Max(s.repairMult, c.repairMult); s.selfRepair += c.selfRepair;
                 s.squadronRegrow = Mathf.Max(s.squadronRegrow, c.squadronRegrow); s.energyAccuracy += c.energyAccuracy;
                 if (c.kind == ComponentKind.Command) s.fleetTracking += c.tracking;
-                if (c.kind != ComponentKind.Thruster || facing) { thrust += c.thrust; evasionAdd += c.evasion; }
+                if (c.kind != ComponentKind.Thruster) evasionAdd += c.evasion;
+                else if (facing)
+                {
+                    // 2026-12-14 (designer pieces): a drive's ROTATION is real. Facing the bow (rot 0, every drive
+                    // before the lattice) it pushes along the keel exactly as before; turned sideways or vertical
+                    // it is a manoeuvring thruster (no push, evasion x1.5); reversed it only keeps its evasion.
+                    thrust += c.thrust * ShipPieces.AxialThrust(p.rot);
+                    evasionAdd += c.evasion * (ShipPieces.LateralDrive(p.rot) ? ShipPieces.LateralEvasionMult : 1f);
+                }
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;

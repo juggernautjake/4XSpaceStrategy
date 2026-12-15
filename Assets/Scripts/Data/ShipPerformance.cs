@@ -211,7 +211,11 @@ public static class ShipLayout
         {
             var c = ShipComponents.Get(sys[0].id);
             if (c == null || c.kind != ComponentKind.Thruster || c.thrust <= 0f || !d.SystemExposed(sys)) continue;
-            foreach (var p in sys) { ty += c.thrust * (p.y + 0.5f); tz += c.thrust * p.z; tw += c.thrust; }
+            foreach (var p in sys)
+            {
+                float push = c.thrust * ShipPieces.AxialThrust(p.rot);   // 2026-12-14: a turned drive pushes nothing along the keel
+                ty += push * (p.y + 0.5f); tz += push * p.z; tw += push;
+            }
         }
         if (tw > 0f)
         {

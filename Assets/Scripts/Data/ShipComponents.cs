@@ -86,6 +86,10 @@ public class ComponentDef
     public float squadronRegrow = 1f;
     /// Accuracy added to the ship's ENERGY weapons (Crystal Lens Array 0.02) — for ShipDesignStats.
     public float energyAccuracy;
+    /// 2026-12-14 (designer pieces): a STRUCTURAL piece (struts, spines, bulkheads, wings, fins): armour-class
+    /// (no interior space), no armour value, frame-light mass x massMult (ShipDesign.TileMass), and always
+    /// directional (ShipDesign.IsDirectional: R turns it). Its look is ShipPieces.ArchOf.
+    public bool structure;
 
     public bool IsWeapon => kind == ComponentKind.Weapon;
     public DamageKind Damage => family == WeaponFamily.Energy ? DamageKind.Energy
@@ -410,6 +414,20 @@ public static class ShipComponents
         var bark = Arm("arm_sy_bark", "Grown Hull Plating", "SY_BARK", 16, 4, 9f, 30f, 1f, 1f, 1f, "Sylvan living bark: grows back between fights, slower than Living Armor.");
         bark.mark = 2; bark.species = 4; bark.selfRepair = 0.02f;
 
+        // ---- Structure, wings and fins (2026-12-14, designer pieces) ----
+        // Shapes the silhouette: no interior space, frame-light (massMult x the frame's mass), directional (R turns
+        // them). Struts / spines / bulkheads add hull; wings and fins add a little evasion (ShipDesignStats.Of sums
+        // c.evasion for every non-drive tile, divided by the root of the ship's mass like a drive's). The heavy
+        // frames are what the hull techs bring to the palette (EN_HULL3 / 5 / 6 / 7).
+        Str("hull_strut", "Truss Strut", "", 2, 0, 2f, 0f, 0.6f, "An open lattice girder: joins pods and booms to the hull for almost no mass.");
+        Str("hull_spine", "Keel Spine", "EN_HULL3", 6, 0, 8f, 0f, 1.2f, "A solid structural beam: a long keel or boom that adds hull strength.");
+        Str("hull_bulkhead", "Capital Bulkhead", "EN_HULL5", 14, 2, 18f, 0f, 2f, "Battleship-grade frame: heavy, and much stronger than bare frame.");
+        Str("hull_keel_dread", "Dreadnought Keel", "EN_HULL6", 20, 4, 28f, 0f, 2.5f, "The spine of a dreadnought: a girder deck that takes a beating.");
+        Str("hull_titan_frame", "Titan Superstructure", "EN_HULL7", 28, 6, 40f, 0f, 3f, "Fortress framing for titans: the strongest structure there is.");
+        Str("wing_swept", "Swept Wing", "EN_HULL2", 6, 0, 3f, 0.010f, 0.8f, "A thin swept wing: carries sensors and hardpoints visually, and a little evasion (vanes and trim surfaces).");
+        Str("wing_delta", "Delta Wing", "EN_HULL3", 8, 1, 5f, 0.012f, 1f, "A broad triangular wing: build arrowheads and deltas; a little evasion.");
+        Str("wing_fin", "Stabiliser Fin", "", 3, 0, 1f, 0.006f, 0.6f, "A blade fin (dorsal, ventral or a tail fin when turned): a touch of evasion.");
+
         // ---- Shields ----
         var sh = C("shield_gen", "Shield Generator", ComponentKind.Shield, "PH_SHIELD1", 20, 15, 3f, "Absorbs incoming fire.");
         sh.shield = 40f; sh.shieldRegen = 2f;
@@ -540,6 +558,14 @@ public static class ShipComponents
     {
         var c = C(id, name, ComponentKind.Thruster, tech, metal, energy, power, blurb);
         c.thrust = thrust; c.evasion = evasion; c.supply = supply;
+        return c;
+    }
+
+    /// A structural piece (2026-12-14): armour-class, no armour, frame-light mass x massMult.
+    static ComponentDef Str(string id, string name, string tech, int metal, int energy, float hp, float evasion, float massMult, string blurb)
+    {
+        var c = C(id, name, ComponentKind.Armor, tech, metal, energy, 0f, blurb);
+        c.structure = true; c.hp = hp; c.evasion = evasion; c.massMult = massMult;
         return c;
     }
 
