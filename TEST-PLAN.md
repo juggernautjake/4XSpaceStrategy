@@ -143,6 +143,11 @@ Mark results inline: `✅ 12-14` pass · `❌ 12-14 <what>` fail · `—` not ru
 - [ ] [A+M] Race shape variants for every part type (5 races).
 - [ ] [A+M] The built ship in game and its thumbnail match the design, including Z layers.
 - [ ] [A] Old saved designs (before the lattice, `hullScale` marker) load and upgrade correctly (formatVersion 5).
+- [ ] [A+M] Parts browser (2026-12-14): typing in the search box filters as you type (try "shield", "missile", "power", "engine", a race name); Esc clears it and the designer stays open; Sort cycles Default / Name / Power / Cost / Size; chips filter one category and show available/total; categories collapse; "Show locked (N)" lists locked parts with the research each needs; ★ adds and removes Favourites; Recent fills as you pick parts; both survive a restart.
+- [ ] [A+M] Part info card: hovering a row shows the card beside the list; moving onto it keeps it; Pin / X work; stat differences against the brush are green when better and red when worse (cost, power, mass: lower is better); resting on a placed piece in the 3D view shows the card at the top right after about half a second, never while painting; the Controls switch turns that off; "More details" shows the full old tooltip.
+- [ ] [A+M] Help: no help paragraphs on the build view; the hint line changes with the tool, the hover and the paint verdict; "? Controls" lists Build / Camera / Mirror / Pieces and the current tool's text; nothing from the old help is missing.
+- [ ] [A+M] Stats column: warnings at the top (red for Problems, amber for warnings, green when clean); sections collapse and show their summary; Performance hover tooltips still work; nothing is missing compared with before.
+- [ ] [A+M] Design list: search filters by name, hull or role; sections fold; thumbnails show; the bench design is highlighted. Everything is laid out correctly at 1920x1080 and 1280x720, full screen and windowed, and after resizing.
 
 ## 10. Races (each of the 5)
 For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:

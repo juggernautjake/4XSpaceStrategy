@@ -250,14 +250,16 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         Flex(statusText.gameObject);
 
         // ---- left: categories over the hull's designs ----
-        var palBox = Region(content, 0f, 0.21f, 0.40f, 1f, TopBar, 0f);   // 2026-12-14 P5: the list's three sections get more room
-        UIFactory.ScrollView(palBox, out paletteHolder);
+        // 2026-12-14 designer browser: the parts browser (search, sort, chips, favourites / recent, categories)
+        // gets 64% of the column; the design list below is compact now (ShipDesignerWindow.Browser.cs, .Sections.cs).
+        var palBox = Region(content, 0f, 0.21f, 0.36f, 1f, TopBar, 0f);
+        BuildBrowserFrame(palBox);   // 2026-12-14 designer browser hook: header + the scroll list (paletteHolder)
         var pv = paletteHolder.GetComponent<VerticalLayoutGroup>();
         pv.spacing = 2; pv.padding = new RectOffset(4, 4, 4, 4);
 
-        var listBox = Region(content, 0f, 0.21f, 0f, 0.40f, 4f, 0f);
+        var listBox = Region(content, 0f, 0.21f, 0f, 0.36f, 4f, 0f);
         UIFactory.VerticalLayout(listBox, 2, new RectOffset(2, 2, 2, 2));
-        UIFactory.Label(listBox, "DESIGNS", UITheme.SmallSize, UITheme.Accent, 16);
+        BuildDesignListHeader(listBox);   // 2026-12-14 designer browser hook: "DESIGNS" + its search box (Sections.cs)
         // 2026-12-14 P5 (outline §9): the list is three sections (Military / Civilian / Stations), each with its
         // own big "+ New Design" (ShipDesignerWindow.Sections.cs).
         var listHold = UIFactory.NewUI(listBox, "ListBox");
@@ -268,7 +270,8 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         lockHint.raycastTarget = true;   // UIFactory text ignores the pointer; this one carries a hover tooltip
 
         // ---- middle: grid, hint line, interior space ----
-        gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 76f);
+        // 2026-12-14 designer browser: 52 (was 76) — the two-line help paragraph under the view is a one-line hint strip.
+        gridHolder = Region(content, 0.215f, 0.70f, 0f, 1f, TopBar, 52f);
         gridHolder.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.05f, 0.08f, 0.9f);
         gridHolder.gameObject.AddComponent<UIWheelOwner>();   // the wheel turns facings / zooms here; the camera must not zoom too
         gridHolder.gameObject.AddComponent<RectMask2D>();     // the board pans and zooms under it
@@ -277,11 +280,9 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         viewEvents.onDown = button => { if (button == PointerEventData.InputButton.Middle) BeginPan(); };
         viewEvents.onScroll = delta => ZoomAt(delta);
 
-        hintText = UIFactory.Text(content, "", UITheme.SmallSize, UITheme.SubText, TextAlignmentOptions.Left);
-        var hrt = hintText.rectTransform;
-        hrt.anchorMin = new Vector2(0.215f, 0f); hrt.anchorMax = new Vector2(0.70f, 0f); hrt.pivot = new Vector2(0.5f, 0f);
-        hrt.offsetMin = new Vector2(0f, 27f); hrt.offsetMax = new Vector2(0f, 74f);
-        hintText.enableAutoSizing = true; hintText.fontSizeMin = 9; hintText.fontSizeMax = UITheme.SmallSize;
+        // 2026-12-14 designer browser hook: the one-line contextual hint strip (hintText), its "? Controls" button
+        // and the Controls panel the old help paragraphs moved into (ShipDesignerWindow.HelpPanel.cs).
+        BuildHintStrip(content);
 
         var spaceBg = UIFactory.Panel(content, "InteriorSpace", UITheme.TrackBg);
         var srt = spaceBg.rectTransform;
@@ -298,16 +299,11 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         UIFactory.ScrollView(right, out RectTransform statsCol);
         var sv = statsCol.GetComponent<VerticalLayoutGroup>();
         sv.spacing = 4; sv.padding = new RectOffset(8, 8, 6, 6);
-        powerText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
-        var powerBg = UIFactory.Panel(statsCol, "PowerBar", UITheme.TrackBg);
-        UIFactory.AddLayout(powerBg.gameObject, 8, 8);
-        powerFillImg = UIFactory.Panel(powerBg.transform, "Fill", UITheme.Good);
-        powerFill = powerFillImg.rectTransform;
-        powerFill.anchorMin = Vector2.zero; powerFill.anchorMax = new Vector2(0f, 1f); powerFill.offsetMin = powerFill.offsetMax = Vector2.zero;
-        statsText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
-        BuildPerformanceText(statsCol);   // derived performance with "why" tooltips (ShipDesignerWindow.Performance.cs)
-        hoverText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Text);
-        problemsText = UIFactory.WrapText(statsCol, "", UITheme.SmallSize, UITheme.Warn);
+        // 2026-12-14 designer browser hook: warnings at the top, then collapsible Overview / Defence / Offence /
+        // Mobility / Logistics / Performance (+ an empty Synergies slot) and Selected & hovered
+        // (ShipDesignerWindow.StatsPanel.cs). It assigns powerText, the power bar, problemsText, statsText, hoverText.
+        BuildStatsColumn(statsCol);
+        BuildInfoCard(content);   // 2026-12-14 designer browser hook: the part info card (ShipDesignerWindow.InfoCard.cs), built last = on top
 
         try { showForward = PlayerPrefs.GetInt(ForwardPrefKey, 1) != 0; } catch { showForward = true; }
         GameMode.OnChanged += OnDevChanged;
@@ -341,6 +337,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         UpdatePerformanceHover();
         if (root == null || !root.activeSelf || working == null || gridHolder == null) return;
         TickLattice();   // the 3D build view (ShipDesignerWindow.Lattice.cs)
+        TickDesignerBrowser();   // 2026-12-14 designer browser hook: search Esc, info card, hint strip (HelpPanel.cs)
         ShipBlockArt.SetDisplaySize(cellSize * zoom);   // crisp when near size, smooth when zoomed far out
         // The window can be resized by its grip: keep the board in view when the area really changes,
         // and frame a newly loaded design once the viewport has its real size.
@@ -679,14 +676,16 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
             forwardButton.interactable = shipHull;
         }
         if (forwardArrow != null) forwardArrow.SetActive(showForward && shipHull);
-        if (hintText != null)
-            hintText.text = paintMode
+        // 2026-12-14 designer browser: this paragraph now lives in the Controls panel ("Current tool"); the strip
+        // under the build view (hintText) is a one-line contextual hint (ContextHint, HelpPanel.cs).
+        toolHelpText = paintMode
                 ? "PAINT on the active slice of the 3D lattice (layers by default; X / Y on the slice bar build upright frames and profiles; PageUp / PageDown step it; Plan = the active layer top-down). The ship is what you paint (one piece). Drag from an empty tile for a NEW system, from inside one to grow it; right-drag erases; Ctrl+click picks a tile's component. " +
                   "Weapons, point defence and drives must touch open space directly (armour can't cover a muzzle); reactors, shields, bridges may be buried. " +
                   "Every ship but a fighter or bomber squadron needs a Control Room (Control). " +
                   "Armour and Hull Frame use no interior but add mass. Middle-drag pans; wheel zooms (over a weapon: turns its arc). Arrow keys nudge the whole design; Center recentres it. Ctrl+Z / Ctrl+Shift+Z undo / redo."
                 : "MOVE: drag a system's main tile (turret, nozzle, core) onto another tile of the same system. " +
                   "A weapon's, point defence's or drive's main tile must touch open space. Wheel over a weapon turns its arc; elsewhere it zooms. Middle-drag pans. Right-drag erases.";
+        RefreshControlsText();
     }
 
     // ---- hull / role / size ----
@@ -1009,13 +1008,13 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
     {
         for (int i = paletteHolder.childCount - 1; i >= 0; i--) Destroy(paletteHolder.GetChild(i).gameObject);
         var hull = working.Hull;
-        // 2026-12-14 designer pieces: category tabs (All + the nine piece categories), EVERY component listed
-        // (locked ones greyed with the research that unlocks them), and the plate shape picker for armour
-        // (ShipDesignerWindow.Pieces.cs). The old per-ComponentKind grouping (CatKinds) is no longer drawn.
-        BuildPaletteTabs();
-        BuildShapePicker();
-        foreach (var cat in ShipPieces.Categories)
-            if (paletteTab < 0 || paletteTab == (int)cat) BuildPaletteCategory(cat, hull);
+        // 2026-12-14 designer pieces: EVERY component listed (locked ones with the research that unlocks them) and
+        // the plate shape picker for armour (ShipDesignerWindow.Pieces.cs). The old per-ComponentKind grouping
+        // (CatKinds) is no longer drawn.
+        // 2026-12-14 designer browser: the category tabs moved into the browser's fixed header (chips with counts);
+        // the rows are the browser's (search, favourites / recent, sort, purpose line, info card on hover).
+        BuildShapePicker();          // the shape row: the hull-shapes pass's (Pieces.cs)
+        BuildPartsBrowser(hull);     // ShipDesignerWindow.Browser.cs
     }
 
     /// `lockWhy` non-empty (2026-12-14): a greyed row that can't be picked, its reason in the tooltip.
@@ -1754,64 +1753,63 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         powerFill.anchorMax = new Vector2(ratio, 1f);
         powerFillImg.color = powered ? UITheme.Good : UITheme.Bad;
 
-        var sb = new System.Text.StringBuilder();
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Hull), "Total Health")}<b>{s.hp:0}</b>\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Armor), "Armour")}<b>{s.armor:0}</b>\n");
-        sb.Append($"<size=10><color=#9FB4C8>  vs kinetic ×{s.vsKinetic:0.##} · energy ×{s.vsEnergy:0.##} · explosive ×{s.vsExplosive:0.##}</color></size>\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Shield), "Shields")}<b>{s.shield:0}</b> (+{s.shieldRegen:0.#}/day)\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Speed")}{s.speed:0.#}\n");
-        // 2026-12-14: hull mass reads the weighted size (Master Outline hull sizes), as ShipDesignStats.Of does.
-        sb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.WeightedSize * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
-        sb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
-        sb.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
+        // 2026-12-14 designer browser: the same lines as before, sorted into the stats column's collapsible
+        // sections (ShipDesignerWindow.StatsPanel.cs): Overview (headline numbers), Defence, Offence, Mobility,
+        // Logistics & roles. Problems and the performance warnings go to the warnings box at the top.
+        var ov = new System.Text.StringBuilder();   // Overview
+        var df = new System.Text.StringBuilder();   // Defence
+        var of = new System.Text.StringBuilder();   // Offence
+        var mb = new System.Text.StringBuilder();   // Mobility
+        var lg = new System.Text.StringBuilder();   // Logistics & roles
+        ov.Append($"{L(ResourceIcons.Tag(StatIcon.Hull), "Total Health")}<b>{s.hp:0}</b>\n");
+        ov.Append($"{L(ResourceIcons.Tag(StatIcon.Shield), "Shields")}<b>{s.shield:0}</b> (+{s.shieldRegen:0.#}/day)\n");
+        ov.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
+        ov.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Speed")}<b>{s.speed:0.#}</b>\n");
+        ov.Append($"{L("Cost")}{ResourceIcons.Price(s.metal, s.energy, CostKind.Ship)}\n");
+        ov.Append($"{L("Interior")}{working.InteriorUsed} / {working.InteriorBudget}  <size=10><color=#9FB4C8>(armour & frame use none)</color></size>\n");
         // Control (2026-12-09): Control Rooms give capacity, systems use it; squadrons need none.
         if (!s.needsControl)
-            sb.Append($"{L("Control")}<color=#9FB4C8>flown by its pilots — no Control Room needed</color>\n");
+            ov.Append($"{L("Control")}<color=#9FB4C8>flown by its pilots — no Control Room needed</color>\n");
         else if (s.controlRooms == 0)
-            sb.Append($"{L("Control")}<color=#FF6659>{s.controlUsed:0} needed, no Control Room</color>\n");
+            ov.Append($"{L("Control")}<color=#FF6659>{s.controlUsed:0} needed, no Control Room</color>\n");
         else
         {
             string cc = s.controlUsed <= s.controlCap ? "4DFF6E" : "FFB070";
-            sb.Append($"{L("Control")}<color=#{cc}>{s.controlUsed:0} / {s.controlCap:0}</color>  <size=10><color=#9FB4C8>({s.controlRooms} room{(s.controlRooms == 1 ? "" : "s")} × {DesignBalance.Current.controlPerRoom}; 1 per system)</color></size>\n");
+            ov.Append($"{L("Control")}<color=#{cc}>{s.controlUsed:0} / {s.controlCap:0}</color>  <size=10><color=#9FB4C8>({s.controlRooms} room{(s.controlRooms == 1 ? "" : "s")} × {DesignBalance.Current.controlPerRoom}; 1 per system)</color></size>\n");
             if (s.controlPenalty > 0f)
-                sb.Append($"<size=10><color=#FFB070>  over capacity: weapons -{s.controlPenalty * 100f:0}% accuracy and fire rate</color></size>\n");
+                ov.Append($"<size=10><color=#FFB070>  over capacity: weapons -{s.controlPenalty * 100f:0}% accuracy and fire rate</color></size>\n");
         }
-        sb.Append($"{L("FTL")}{FtlRules.DesignLine(working, s)}\n");   // 2026-12-10: jumps between stars under current research?
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Evasion), "Evasion")}{s.evasion * 100f:0}%\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
-        sb.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");
-        string support = h == null ? "—"
-                       : h.flagship ? $"leads {ShipDesignLibrary.SupportCapacity(working)} ships"
-                       : ShipDesignLibrary.CanSupport(h) ? "can serve as support"
-                       : $"not yet{(string.IsNullOrEmpty(h.supportTech) ? "" : $" (needs {TechDatabase.Get(h.supportTech)?.name})")}";
-        sb.Append($"{L("Support Command")}{support}\n");
-        sb.Append($"{L("Cost")}{ResourceIcons.Price(s.metal, s.energy, CostKind.Ship)}\n");
         s.ToUnit(out int uHp, out int uArmor, out int uAttack, out int uSpeed, out _);
-        sb.Append($"<size=10><color=#9FB4C8>As a built ship: {ResourceIcons.Tag(StatIcon.Hull)}HP {uHp} · {ResourceIcons.Tag(StatIcon.Armor)}armour {uArmor} · {ResourceIcons.Tag(StatIcon.Attack)}attack {uAttack} · {ResourceIcons.Tag(StatIcon.Speed)}speed {uSpeed}</color></size>\n");
+        ov.Append($"<size=10><color=#9FB4C8>As a built ship: {ResourceIcons.Tag(StatIcon.Hull)}HP {uHp} · {ResourceIcons.Tag(StatIcon.Armor)}armour {uArmor} · {ResourceIcons.Tag(StatIcon.Attack)}attack {uAttack} · {ResourceIcons.Tag(StatIcon.Speed)}speed {uSpeed}</color></size>\n");
 
-        sb.Append("\n<b>Weapon systems</b>\n");
-        if (s.weapons.Count == 0) sb.Append("<color=#9FB4C8>none</color>\n");
-        foreach (var w in s.weapons)
-        {
-            var wc = ShipComponents.Get(w.id);
-            string hex = wc != null ? ShipComponentArt.Hex(wc) : "FFFFFF";
-            sb.Append($"{ResourceIcons.Tag(ResourceIcons.For(wc))}<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
-            if (!w.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
-            sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(w.facing, w.arc)}</color></size>\n");
-        }
+        df.Append($"{L(ResourceIcons.Tag(StatIcon.Armor), "Armour")}<b>{s.armor:0}</b>\n");
+        df.Append($"<size=10><color=#9FB4C8>  vs kinetic ×{s.vsKinetic:0.##} · energy ×{s.vsEnergy:0.##} · explosive ×{s.vsExplosive:0.##}</color></size>\n");
+        df.Append($"{L(ResourceIcons.Tag(StatIcon.Shield), "Shields")}<b>{s.shield:0}</b> (+{s.shieldRegen:0.#}/day)\n");
+        df.Append($"{L(ResourceIcons.Tag(StatIcon.PointDefense), "Point Defense")}{s.pdTracking + s.pdFlak + s.pdPdc:0}  <size=10><color=#9FB4C8>(track {s.pdTracking:0} · flak {s.pdFlak:0} · PDC {s.pdPdc:0})</color></size>\n");
+        df.Append($"{L(ResourceIcons.Tag(StatIcon.Evasion), "Evasion")}{s.evasion * 100f:0}%\n");
         if (s.pdSystems.Count > 0)
         {
-            sb.Append("<b>Point-defence systems</b>\n");
+            df.Append("<b>Point-defence systems</b>\n");
             foreach (var pd in s.pdSystems)
             {
                 var pc0 = ShipComponents.Get(pd.id);
                 string hex = pc0 != null ? ShipComponentArt.Hex(pc0) : "FFFFFF";
-                sb.Append($"{ResourceIcons.Tag(StatIcon.PointDefense)}<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
-                if (!pd.exposed) sb.Append(" <color=#FF6659>(enclosed: no open space)</color>");
-                sb.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(pd.facing, pd.arc)}</color></size>\n");
+                df.Append($"{ResourceIcons.Tag(StatIcon.PointDefense)}<color=#{hex}>{pd.name}</color> × {pd.count}<pos=60%>{pd.value:0}");
+                if (!pd.exposed) df.Append(" <color=#FF6659>(enclosed: no open space)</color>");
+                df.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(pd.facing, pd.arc)}</color></size>\n");
             }
+        }
+
+        of.Append($"{L(ResourceIcons.Tag(StatIcon.Attack), "Damage/Day")}<b>{s.damagePerDay:0}</b>\n");
+        of.Append("<b>Weapon systems</b>\n");
+        if (s.weapons.Count == 0) of.Append("<color=#9FB4C8>none</color>\n");
+        foreach (var w in s.weapons)
+        {
+            var wc = ShipComponents.Get(w.id);
+            string hex = wc != null ? ShipComponentArt.Hex(wc) : "FFFFFF";
+            of.Append($"{ResourceIcons.Tag(ResourceIcons.For(wc))}<color=#{hex}>{w.name}</color> × {w.count}<pos=60%>{w.perDay:0}/day");
+            if (!w.exposed) of.Append(" <color=#FF6659>(enclosed: no open space)</color>");
+            of.Append($"\n<size=10><color=#9FB4C8>   arc {ArcText(w.facing, w.arc)}</color></size>\n");
         }
         // Arc coverage: the ship-to-ship damage per day that can bear dead ahead, abeam and astern.
         if (s.damagePerDay > 0.5f)
@@ -1822,9 +1820,23 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
                 foreach (var w in s.weapons) if (ShipDesign.InArc(bearing, w.facing, w.arc)) sum += w.perDay;
                 return sum;
             }
-            sb.Append($"<size=10><color=#9FB4C8>Bears per day: ahead {Bears(0f):0} · port {Bears(270f):0} · starboard {Bears(90f):0} · astern {Bears(180f):0}</color></size>\n");
+            of.Append($"<size=10><color=#9FB4C8>Bears per day: ahead {Bears(0f):0} · port {Bears(270f):0} · starboard {Bears(90f):0} · astern {Bears(180f):0}</color></size>\n");
         }
-        if (s.roleBonuses.Count > 0) sb.Append("\n<b>Role bonuses</b>\n").Append(string.Join("\n", s.roleBonuses)).Append('\n');
+
+        mb.Append($"{L(ResourceIcons.Tag(StatIcon.Speed), "Speed")}{s.speed:0.#}\n");
+        // 2026-12-14: hull mass reads the weighted size (Master Outline hull sizes), as ShipDesignStats.Of does.
+        mb.Append($"{L("Mass")}{s.mass:0.#}  <size=10><color=#9FB4C8>(hull {working.WeightedSize * DesignBalance.Current.hullMassPerSize:0.#} + tiles; armour heaviest)</color></size>\n");
+        mb.Append($"{L("Acceleration")}{s.acceleration:0.##}  <size=10><color=#9FB4C8>(thrust {s.thrust:0.#} / mass)</color></size>\n");
+        mb.Append($"{L("FTL")}{FtlRules.DesignLine(working, s)}\n");   // 2026-12-10: jumps between stars under current research?
+
+        lg.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");
+        string support = h == null ? "—"
+                       : h.flagship ? $"leads {ShipDesignLibrary.SupportCapacity(working)} ships"
+                       : ShipDesignLibrary.CanSupport(h) ? "can serve as support"
+                       : $"not yet{(string.IsNullOrEmpty(h.supportTech) ? "" : $" (needs {TechDatabase.Get(h.supportTech)?.name})")}";
+        lg.Append($"{L("Support Command")}{support}\n");
+        lg.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
+        if (s.roleBonuses.Count > 0) lg.Append("<b>Role bonuses</b>\n").Append(string.Join("\n", s.roleBonuses)).Append('\n');
         var extras = new System.Text.StringBuilder();
         if (s.labor > 0) extras.Append($"Labor +{s.labor:0.#} (construction)\n");
         if (s.survey > 0 || s.anomaly > 0) extras.Append($"Survey speed +{s.survey * 100f:0}% · anomaly discovery +{s.anomaly * 100f:0}%\n");
@@ -1841,7 +1853,7 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         if (s.squadronRegrow > 1.001f) extras.Append($"Strike craft re-grown x{s.squadronRegrow:0.#} faster\n");
         if (s.energyAccuracy > 0f) extras.Append($"Energy weapons +{s.energyAccuracy * 100f:0}% accuracy\n");
         if (s.vsShields > 1.001f) extras.Append($"Guns x{s.vsShields:0.##} against shields\n");
-        if (extras.Length > 0) sb.Append("\n<b>Role extras</b>\n").Append(extras.ToString());
+        if (extras.Length > 0) lg.Append("<b>Role extras</b>\n").Append(extras.ToString());
         // What the built ship can DO comes from the class it flies as (2026-12-09: civilian hulls).
         if (UnitManager.DesignModelType(working, out UnitType flies))
         {
@@ -1852,27 +1864,26 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
             if (fi.supplyBonus > 0f) can.Add($"parked at a colony, runs a supply route (+{fi.supplyBonus * Mathf.Clamp(s.cargo / ShipBays.CargoBaysForFull, 0f, ShipBays.CargoFactorCap):0.##} metal & energy/s)");
             if (fi.mineBonus > 0f) can.Add("mines the world it anchors over");
             if (s.labor > 0f) can.Add($"lends +{s.labor:0.#} Labor to the world it docks at");
-            if (can.Count > 0) sb.Append($"\n<b>As a ship</b>\n<color=#9FB4C8>Flies as a {fi.name}:</color> {string.Join("; ", can)}\n");
+            if (can.Count > 0) lg.Append($"<b>As a ship</b>\n<color=#9FB4C8>Flies as a {fi.name}:</color> {string.Join("; ", can)}\n");
         }
-        statsText.text = sb.ToString();
+        string Trim(System.Text.StringBuilder b) => b.ToString().TrimEnd('\n');
+        SetStatSection("overview", Trim(ov), "");
+        SetStatSection("defence", Trim(df), $"armour {s.armor:0} · shields {s.shield:0} · PD {s.pdTracking + s.pdFlak + s.pdPdc:0}");
+        SetStatSection("offence", Trim(of), $"{s.damagePerDay:0}/day · {s.weapons.Count} system{(s.weapons.Count == 1 ? "" : "s")}");
+        SetStatSection("mobility", Trim(mb), $"speed {s.speed:0.#} · accel {s.acceleration:0.##}");
+        SetStatSection("logistics", Trim(lg), $"upkeep {s.supply:0.##}/day · sensors {s.sensor:0}");
         BuildPerformance(s);
+        TrimPerformanceHeading();   // 2026-12-14: the Performance section has its own header now
 
         var problems = working.Problems();
         // Another race's exclusive blocks (designed in Dev Mode): fine in Dev Mode, unbuildable outside it.
         string foreignBlocks = ShipComponents.ForeignBlocksProblem(working, null);
         if (foreignBlocks != null) problems.Add($"This design {foreignBlocks}: the shipyard won't build it");
-        if (problems.Count > 0)
-        {
-            var pb = new System.Text.StringBuilder("<b>Problems</b>\n");
-            foreach (var p in problems) pb.Append("- ").Append(p).Append('\n');
-            problemsText.text = pb.ToString();
-        }
-        else problemsText.text = "<color=#4DFF6E>No problems — ready to save.</color>";
         // A design from before the 2026-12-09 gates can sit on a role not researched yet (Carrier): it saves,
         // but the shipyard won't build it until then.
-        if (!ShipDesignLibrary.DesignUnlocked(working, out string lockedBy))
-            problemsText.text += $"\n<color=#FFB070>Needs {ShipDesignLibrary.TechName(lockedBy)} research before the shipyard will build it.</color>";
-
+        string lockLine = ShipDesignLibrary.DesignUnlocked(working, out string lockedBy) ? null
+                        : $"<color=#FFB070>Needs {ShipDesignLibrary.TechName(lockedBy)} research before the shipyard will build it.</color>";
+        FillWarnings(problems, lockLine);   // 2026-12-14: the warnings box at the top of the column (StatsPanel.cs)
         // The top bar's cost, and the interior-space bar under the grid.
         costText.text = $"<color=#9FB4C8>Cost</color> <b>{ResourceIcons.Price(s.metal, s.energy, CostKind.Ship)}</b>   <color=#9FB4C8>Upkeep</color> {ResourceIcons.Tag(StatIcon.Supply)}{s.supply:0.##}/day";
         int used = working.InteriorUsed, limit = working.InteriorBudget;
@@ -1899,9 +1910,13 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         var sb = new System.Text.StringBuilder();
         if (!working.InGrid(hover.x, hover.y, hover.z))
         {
+            // 2026-12-14 designer browser: the full ComponentTip moved to the part info card ("More details"); here
+            // a short line on the brush, and the button under this text pins its card.
             var sel = ShipComponents.Get(selectedComponent);
-            sb.Append("<b>SELECTED COMPONENT</b>\n");
-            if (sel != null) sb.Append(ComponentTip(sel));
+            sb.Append("<b>YOUR BRUSH</b>\n");
+            if (sel != null)
+                sb.Append($"{ResourceIcons.Tag(ResourceIcons.For(sel))}<color=#{ShipComponentArt.Hex(sel)}><b>{sel.name}</b></color> — {PartPurpose(sel)}\n" +
+                          "<size=10><color=#9FB4C8>Hover a part in the list, or rest on a placed piece, for its full card.</color></size>");
             sb.Append("\n\n<color=#9FB4C8>Hover a tile for its system and tile details.</color>");
             return sb.ToString();
         }
