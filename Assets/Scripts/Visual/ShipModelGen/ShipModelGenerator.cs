@@ -160,6 +160,8 @@ public static class ShipModelGen
     public static ShipGenResult BuildData(ShipBlueprint bp, CivShipStyle st)
     {
         if (bp == null || st == null || bp.tiles <= 0) return null;
+        // 2026-12-14 designer pieces: lattice designs are drawn piece by piece in 3D (ShipPieceModel).
+        if (bp.usePieces) return ShipPieceModel.Build(bp, st);
         Budget(bp.hull, out int bh, out int bm, out int bl);
 
         // Hull detail levels (ShipHullLevels): 0 full bevels, 1 one segment, 2 stepped blocks, 3 flat slab.
@@ -251,7 +253,7 @@ public static class ShipModelGen
 
     /// Recentre, resolve uvs (explicit hull uvs kept; palette verts → their palette texel; the rest box-
     /// projected at 0.25 per tile).
-    static GenMeshData Pack(GenMesh m, Vector3 centre)
+    internal static GenMeshData Pack(GenMesh m, Vector3 centre)
     {
         int n = m.v.Count;
         var d = new GenMeshData { v = new Vector3[n], n = new Vector3[n], uv = new Vector2[n], tris = new int[GenMesh.Slots][] };

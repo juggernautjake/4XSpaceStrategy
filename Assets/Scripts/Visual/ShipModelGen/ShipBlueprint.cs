@@ -50,6 +50,10 @@ public sealed class ShipBlueprint
     public ModuleVariant[] variant;
     public int[] system;                  // per cell: index into systems, −1
     public readonly List<BlueprintSystem> systems = new List<BlueprintSystem>();
+    /// 2026-12-14 designer pieces: a lattice design (or every design, by preference) is meshed piece by piece
+    /// in 3D (ShipPieceModel) from these cells, read from the FULL design (not its plan view). Null otherwise.
+    public PieceCell[] pieces;
+    public bool usePieces;
 
     /// Main thread only (reads ShipDesign / ShipComponents). Null for an empty design.
     public static ShipBlueprint From(ShipDesign d, int civ, string layoutKey)
@@ -57,9 +61,17 @@ public sealed class ShipBlueprint
         // 2026-12-14 (3D lattice designer): a LAYERED design is meshed from its plan projection (per column the
         // topmost tile, ShipDesign.PlanView) until the generator builds real decks; a flat design is passed
         // through untouched (PlanView returns the design itself), so its model and cache key are unchanged.
+        // 2026-12-14 designer pieces: ...unless the piece mesher draws it (ShipPieceModel.Wants): then the full
+        // lattice is kept in bp.pieces and the plan arrays below only feed tiles / mirrored / seed.
+        var full = d;
         if (d != null) d = d.PlanView();
         if (d == null || !d.Bounds(out int x0, out int y0, out int x1, out int y1)) return null;
         var bp = new ShipBlueprint { hull = d.hull ?? "", civ = civ };
+        if (ShipPieceModel.Wants(full))
+        {
+            bp.usePieces = true;
+            bp.pieces = ShipPieceKit.Cells(full);
+        }
         int w = x1 - x0 + 1, h = y1 - y0 + 1;
         bp.W = w; bp.H = h;
         int n = w * h;
@@ -90,7 +102,7 @@ public sealed class ShipBlueprint
                 int k = py * w + px;
                 if (!bp.filled[k] && !d.Outside(x0 + px, y0 + py)) bp.pocket[k] = true;
             }
-        bp.tiles = d.parts.Count;
+        bp.tiles = bp.usePieces ? full.parts.Count : d.parts.Count;
 
         var sysList = d.Systems();
         for (int si = 0; si < sysList.Count; si++)
