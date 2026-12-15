@@ -241,12 +241,16 @@ public static class SurfaceIndex
     /// that is drawn is a value that yields.
     public static float DrawFloor(SurfaceIndexKind k) => Floor(k);
 
-    /// How many 10% bands sit between this index's floor and 100: three for minerals, six for the rest.
-    public static int Steps(SurfaceIndexKind k)
-        => Mathf.Max(1, Mathf.RoundToInt((1f - Floor(k)) / BandStep));
+    /// How many bands the overlay draws between this index's floor and 100.
+    ///
+    /// 2026-12-14 Index 2.0: ELEVEN for every index, one per multiplier step (x0.75, x0.80 .. x1.25 —
+    /// Index2). It used to be one band per 10 points of score above the floor (three for minerals, six
+    /// for the rest), which no longer matches anything the player is told: a band now IS a multiplier, so
+    /// the contour the eye follows on the map is the number the building will get.
+    public static int Steps(SurfaceIndexKind k) => Index2.StepCount;
 
-    /// The usable band is read in steps of this, so a glance at the map sorts good ground from very good
-    /// ground without reading a single number. See Band / Highlight.
+    /// The old score band width (10 points). Kept for reference; since Index 2.0 (2026-12-14) the overlay
+    /// bands are the multiplier steps (Steps / Band) instead.
     public const float BandStep = 0.10f;
 
     /// The raw score, before consolidation: what the terrain here would be worth if every tile counted.
@@ -462,15 +466,12 @@ public static class SurfaceIndex
     /// rather than a small one.
     public static float Productive(SurfaceIndexKind k, float indexValue) => indexValue < Floor(k) ? 0f : indexValue;
 
-    /// Which 10% band a value sits in, 0 (the floor) .. 1 (the top band). Only meaningful at or above
-    /// the floor.
+    /// Which band a value sits in, 0 (the floor) .. 1 (the top band). Only meaningful at or above the
+    /// floor. 2026-12-14 Index 2.0: the band is the tile's multiplier step (x0.75 -> 0, x1.25 -> 1).
     public static float Band(SurfaceIndexKind k, float v)
     {
-        float floor = Floor(k);
-        if (v < floor) return 0f;
-        int steps = Steps(k);
-        int i = Mathf.Clamp(Mathf.FloorToInt((v - floor) / BandStep + 0.0001f), 0, steps - 1);
-        return steps > 1 ? i / (float)(steps - 1) : 1f;
+        if (v < Floor(k)) return 0f;
+        return Index2.BandT(Index2.Mult(k, v));
     }
 
     // ============================================================================================
@@ -1575,6 +1576,9 @@ public static class SurfaceIndex
             if (grids.TryGetValue((b, k), out var g)) g.surface = null;
         }
         DataVersion++;
+        // Index 2.0 (2026-12-14): the buildings standing on this world are re-read from the changed ground
+        // (Index2.Recheck, on the economy step) — "re-checked against active terraforming".
+        Index2.MarkDirty(b);
         waterFields.Remove(b);
         // ...and the drinking-water siting field (WaterSupply), built from the same wet tiles.
         WaterSupply.Invalidate(b);

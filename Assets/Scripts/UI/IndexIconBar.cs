@@ -113,10 +113,49 @@ public static class IndexToggles
         return Survey.RevealOf(b, k).started;
     }
 
+    // ============================================================================================
+    // THE TECTONIC PLATES OVERLAY (2026-12-14, Index 2.0)
+    //
+    // Outline §7: "Tectonic plates: separate Voronoi-style overlay with pressure/shear." The plate lines
+    // and push arrows used to come up only with the Geothermal index, drawn over its ramp. They still do;
+    // this is the SEPARATE view on top of that — every plate washed in its own tint (the Voronoi cells the
+    // plate map is grown from) and every boundary coloured by what it does: red where the plates are driven
+    // together (pressure), blue where they pull apart (a rift), violet where they slide past (shear). Not
+    // a SurfaceIndexKind: it is no building's index, it has no multiplier and no survey of its own, so it is
+    // a plain per-world switch beside the index set and reuses OnChanged so every open map repaints.
+    // ============================================================================================
+    static readonly HashSet<CelestialBody> plates = new HashSet<CelestialBody>();
+
+    public static bool PlatesOn(CelestialBody b) => b != null && plates.Contains(b);
+
+    /// Can this world show plates: it has them, and the survey has started reading its crust (the
+    /// Geothermal index — the plate map IS what that survey reveals), or Dev Mode.
+    public static bool PlatesAvailable(CelestialBody b)
+        => b?.surface != null && TectonicsMap.Active(b)
+           && (GameMode.DevMode || (b.Surveyed && Survey.RevealOf(b, SurfaceIndexKind.Geothermal).started));
+
+    /// The planet and its moons together, keyed off the planet, like ToggleSystem.
+    public static void TogglePlatesSystem(CelestialBody host)
+    {
+        if (host == null) return;
+        bool next = !PlatesOn(host);
+        SetPlates(host, next);
+        if (host.moons != null)
+            foreach (var m in host.moons) if (m != null) SetPlates(m, next);
+        Version++;
+        OnChanged?.Invoke();
+    }
+
+    static void SetPlates(CelestialBody b, bool state)
+    {
+        if (state) plates.Add(b); else plates.Remove(b);
+    }
+
     /// Forget everything. Called when a galaxy is replaced — the keys are bodies about to stop
     /// existing, and this dictionary would otherwise hold them alive.
     public static void ResetAll()
     {
+        plates.Clear();
         on.Clear();
         Version++;
         OnChanged?.Invoke();
@@ -173,8 +212,14 @@ public class IndexIconBar : MonoBehaviour
         public SurfaceIndexKind kind;
         public int group;
         public bool parent;
+        public bool plates;    // the Tectonic Plates toggle (2026-12-14), not an index
         public Image frame, plate;
     }
+
+    /// The Tectonic Plates button's bit in the offered mask, and its entry in the column (2026-12-14).
+    const int PlatesBit = 1 << 20;
+    const int PlatesEntry = int.MinValue;
+    static readonly Color PlatesFrame = new Color(1.00f, 0.42f, 0.30f, 1f);
 
     readonly List<Built> built = new List<Built>();
     readonly List<RectTransform> rows = new List<RectTransform>();   // open child rows, for the hover mask
@@ -273,10 +318,9 @@ public class IndexIconBar : MonoBehaviour
             foreach (var m in body.moons) if (m != null) yield return m;
     }
 
-    /// Does this world have any ground the index actually highlights?
-    public static bool Has(CelestialBody b, SurfaceIndexKind k)
-        => b != null && b.surface != null && SurfaceIndex.Present(b, k)
-           && SurfaceIndex.Best(b, k) >= SurfaceIndex.Floor(k);
+    /// Does this world have any ground the index actually highlights? 2026-12-14: the one Index 2.0 test
+    /// (Index2.Exists), shared with the build menu — a toggle appears only if the index currently exists.
+    public static bool Has(CelestialBody b, SurfaceIndexKind k) => Index2.Exists(b, k);
 
     bool Offered(SurfaceIndexKind k)
     {
@@ -298,6 +342,9 @@ public class IndexIconBar : MonoBehaviour
         if (body == null) return 0;
         foreach (var k in SurfaceIndex.All)
             if (Offered(k)) mask |= 1 << (int)k;
+        // The plates overlay is offered when any open world has plates its survey has reached (2026-12-14).
+        foreach (var w in Group())
+            if (IndexToggles.PlatesAvailable(w)) { mask |= PlatesBit; break; }
         return mask;
     }
 
@@ -338,6 +385,8 @@ public class IndexIconBar : MonoBehaviour
             if (g == NoGroup) column.Add(-(1 + (int)k));
             else if (!groupAdded[g]) { groupAdded[g] = true; column.Add(g); }
         }
+        // ...and the Tectonic Plates view last, its own button (outline §7: "a separate ... overlay").
+        if ((builtMask & PlatesBit) != 0) column.Add(PlatesEntry);
 
         // A COLUMN, not a row. "The index toggle buttons should stack vertically, not horizontally."
         // Six icons across the top of the map is a strip of furniture over the ground you are reading;
@@ -350,6 +399,7 @@ public class IndexIconBar : MonoBehaviour
         {
             var at = new Vector2(0f, -i * (IconPx + GapPx));
             int entry = column[i];
+            if (entry == PlatesEntry) { BuildPlatesButton(bar, top, at); continue; }
             if (entry < 0)
             {
                 BuildIndexButton(bar, top, at, (SurfaceIndexKind)(-entry - 1), NoGroup);
@@ -470,6 +520,70 @@ public class IndexIconBar : MonoBehaviour
         UIFactory.Tooltip(cell.gameObject, $"<b>{GroupNames[g]}</b>\n{names}\n<color=#9FB4C8>Click to {(groupOpen[g] ? "hide" : "show")} these overlays' toggles.</color>");
     }
 
+    /// The Tectonic Plates toggle (2026-12-14): a tiny Voronoi of plates with red margins as its icon.
+    void BuildPlatesButton(RectTransform parent, Vector2 anchor, Vector2 pos)
+    {
+        var cell = MakeCell(parent, "Plates", anchor, pos, out var plate, out var frame);
+        built.Add(new Built { kind = SurfaceIndexKind.None, group = NoGroup, parent = false, plates = true, frame = frame, plate = plate });
+
+        var icon = UIFactory.NewUI(cell, "Icon").AddComponent<RawImage>();
+        icon.raycastTarget = false;
+        icon.texture = PlatesIcon();
+        var irt = icon.rectTransform;
+        irt.anchorMin = Vector2.zero; irt.anchorMax = Vector2.one;
+        irt.offsetMin = new Vector2(3, 3); irt.offsetMax = new Vector2(-3, -3);
+
+        var btn = cell.gameObject.AddComponent<Button>();
+        btn.targetGraphic = plate;
+        btn.onClick.AddListener(() => IndexToggles.TogglePlatesSystem(body));
+
+        UIFactory.Tooltip(cell.gameObject,
+            "<b>Tectonic Plates</b>\nEach plate in its own tint; arrows show which way it pushes.\n" +
+            "<color=#FF5A48>Red</color> margins: plates driven together (pressure). " +
+            "<color=#5AA8FF>Blue</color>: pulled apart (a rift). <color=#C878FF>Violet</color>: sliding past (shear).\n" +
+            "<color=#9FB4C8>The brighter the margin, the harder it works — and the hotter its Geothermal ground.</color>");
+    }
+
+    static Texture2D platesIcon;
+
+    /// 16x16, drawn once: five plate cells (nearest-site Voronoi) in muted tints, their margins red.
+    static Texture2D PlatesIcon()
+    {
+        if (platesIcon != null) return platesIcon;
+        const int N = 16;
+        var sites = new[] { new Vector2(3f, 4f), new Vector2(12f, 3f), new Vector2(8f, 9f), new Vector2(2f, 13f), new Vector2(13f, 13f) };
+        var tints = new[]
+        {
+            new Color32(120, 150, 190, 255), new Color32(170, 150, 110, 255), new Color32(110, 170, 140, 255),
+            new Color32(160, 120, 170, 255), new Color32(150, 160, 120, 255),
+        };
+        var own = new int[N * N];
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                int best = 0; float bd = float.MaxValue;
+                for (int s = 0; s < sites.Length; s++)
+                {
+                    float d = (sites[s] - new Vector2(x + 0.5f, y + 0.5f)).sqrMagnitude;
+                    if (d < bd) { bd = d; best = s; }
+                }
+                own[y * N + x] = best;
+            }
+        var px = new Color32[N * N];
+        var margin = new Color32(255, 70, 50, 255);
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+            {
+                int i = y * N + x, me = own[i];
+                bool edge = (x + 1 < N && own[i + 1] != me) || (y + 1 < N && own[i + N] != me);
+                px[i] = edge ? margin : tints[me];
+            }
+        platesIcon = new Texture2D(N, N, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+        platesIcon.SetPixels32(px);
+        platesIcon.Apply();
+        return platesIcon;
+    }
+
     static void CornerBadge(RectTransform cell, Sprite sprite)
     {
         var badge = UIFactory.NewUI(cell, "Yields").AddComponent<Image>();
@@ -519,6 +633,19 @@ public class IndexIconBar : MonoBehaviour
             var b = built[i];
             if (b.frame == null) continue;
             // A parent is lit by its first child that is on (2026-12-14), offered children only.
+            if (b.plates)
+            {
+                // The Tectonic Plates toggle (2026-12-14): its own fixed frame colour, the margins' red.
+                bool platesOn = IndexToggles.PlatesOn(body);
+                var pWant = platesOn ? PlatesFrame : new Color(0, 0, 0, 0);
+                if (b.frame.color != pWant) b.frame.color = pWant;
+                if (b.plate != null)
+                {
+                    var pPlate = platesOn ? PlateOn : PlateIdle;
+                    if (b.plate.color != pPlate) b.plate.color = pPlate;
+                }
+                continue;
+            }
             SurfaceIndexKind lit = SurfaceIndexKind.None;
             if (!b.parent) { if (GroupOn(b.kind)) lit = b.kind; }
             else

@@ -482,7 +482,9 @@ public static class SurfaceBuildQueue
                 SurfaceLabor.Invalidate();
                 NotificationManager.Instance?.Push($"{name} extended",
                     $"{job.Tiles} tiles added on {b.name} — now {absorbed.TileCount} tiles, " +
-                    $"{absorbed.efficiency * 100f:F0}% sited.", null, NotifKind.Info);
+                    (absorbed.Info.index == SurfaceIndexKind.None ? "full output."   // 2026-12-14 Index 2.0: the multiplier
+                        : $"{SurfaceIndex.ShortName(absorbed.Info.index)} {Index2.Format(Index2.Mult(absorbed.Info.index, absorbed.efficiency))}."),
+                    null, NotifKind.Info);
                 return;
             }
         }

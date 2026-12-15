@@ -307,6 +307,10 @@ public class BuildingGridPopup : MonoBehaviour
                       (om <= 0f ? "output 0% — non-functional here." : $"output {om * 100f:0}%.") +
                       " A linked Power Node whose circle reaches it brings it back inside.</color></size>");
         }
+        // ITS INDEX MULTIPLIER (2026-12-14, Index 2.0) — "Mineral x1.15 (best spot)", already inside every
+        // figure above, and re-read as terraforming changes the ground. Then the race's ground, its own line.
+        if (info != null && info.index != SurfaceIndexKind.None)
+            sb.Append("\n<size=12>").Append(Index2.Sited(sel)).Append(" <color=#9FB4C8>— ×1.00 is base output</color></size>");
         // THE GROUND UNDER IT, FOR ITS RACE (2026-12-14, RaceResources) — already inside every figure above.
         string ground = RaceResources.GroundNote(b, sel);
         if (ground != null) sb.Append("\n<size=12>").Append(ground).Append("</size>");

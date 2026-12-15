@@ -731,10 +731,7 @@ public partial class InspectorWindow
                 {
                     var info = cap.Info;
                     string hex = ColorUtility.ToHtmlStringRGB(info.color);
-                    string eff = info.index == SurfaceIndexKind.None
-                        ? "<color=#9FB4C8>full output</color>"
-                        : $"<color=#{ColorUtility.ToHtmlStringRGB(SurfaceBuildManager.EfficiencyColor(cap.efficiency))}>" +
-                          $"{cap.efficiency * 100f:F0}% sited</color>";
+                    string eff = Index2.Sited(cap);   // 2026-12-14 Index 2.0: "Mineral x1.15 (best spot)"
                     return $"<color=#{hex}>•</color> <b>{info.name}</b> <size=10><color=#9FB4C8>Lv{cap.level} · ({cap.x},{cap.y})</color> · {eff}</size>";
                 });
             }

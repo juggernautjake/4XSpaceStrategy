@@ -133,6 +133,24 @@ Enum `OreType` (None + 14 ores from Ferralite → Xenocryst).
   line, a race-coloured edge and band on every card.
 - **Race resources (2026-12-14)** — which ground, ores and worlds each race values, the live ground yield,
   ore study costs, rival colonisation scoring and the UI tags: see "Race resources" under Systems (RaceResources.cs).
+- **`Data/Index2.cs`** (2026-12-14, Master Outline §7 "Index 2.0") — every ground index read as a MULTIPLIER
+  ×0.75–×1.25 in 0.05 steps, ×1.00 = base output. `SurfaceIndex.Get` still gives the 0..1 score (world
+  generation is unchanged). `Index2.Mult(kind, score)` maps the index's floor..1 linearly onto ×0.75..×1.25 and
+  snaps it (a footprint averages its scores first, then snaps). `BaseYield` = the middle of the old usable band
+  (Mineral 0.85, Solar 0.60, the rest 0.70) × `DesignBalance.index2YieldScale`, so mid-band ground makes what it
+  always did. `PlacedBuilding.OutputMult` uses `Index2.SitingYield(index, efficiency)`. `efficiency` still stores
+  the footprint's average score, so the save format is unchanged. `Exists(b, k)` (Present and best ≥ floor) is the
+  one "does this world have this index" test: IndexIconBar.Has, `SurfaceBuildManager.CanPlaceType` (an absent
+  index's buildings come off the menu, with `AbsentText`) and `Reread`, where a lost index produces 0.
+  Re-checked against terraforming: `SurfaceIndex.InvalidateStats` → `MarkDirty`, and a world stamp (air,
+  biosphere, lock, modifiers, surface) → `Recheck(b)`, run from ColonyManager's 1 s step for every world (3 s per
+  world, one world per frame). UI helpers: `Format` ("×1.15"), `ColorOf`/`HexOf` (white at 1, greener above,
+  yellow → orange → red below), `Rich`, `Label`, `Sited(p)`, `SiteText` (the placement lines: index ×, then the
+  RaceResources ground as a SEPARATE line, then both multiplied; the race factor still applies at the consumers,
+  never inside OutputMult). The overlay bands are the 11 steps (`SurfaceIndex.Steps/Band`). While a building is
+  held, its `BestSpot` tiles (≥ `index2BestSpot`, ×1.15) are ringed green (PlanetViewWindow `bestSpotKind`). The
+  Tectonic Plates view is `IndexToggles.PlatesOn/TogglePlatesSystem` + `PlanetViewWindow.PaintPlatesInto`: a
+  per-plate tint, and boundaries red/blue/violet for pressure/rift/shear from `TectonicsMap.Sample`.
 - **`Data/RacePalette.cs`** (2026-12-14) — THE per-race colour table: `RacePalette.For(species)` →
   `RaceColours { hull, accent, emissive, station, panel, ui, uiDim }` (no allocation; -1 = neutral). Read by
   CivShipStyle's defaults (generated hulls), OrbitalStructureVisuals (station hull + panels per race, rivals by

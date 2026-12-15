@@ -86,7 +86,9 @@ public partial class PlanetViewWindow
             if (!SurfaceIndex.Present(b, k)) continue;
             if (ground.Length > 0) ground.Append(" · ");
             ground.Append(SurfaceIndex.ShortName(k));
-            if (SurfaceIndex.Unlocked(b, k)) ground.Append($" {SurfaceIndex.Best(b, k) * 100f:F0}%");   // Best is a 0..1 fraction
+            // 2026-12-14 Index 2.0: the best MULTIPLIER on the world ("best ×1.20"), or "absent".
+            if (SurfaceIndex.Unlocked(b, k))
+                ground.Append(Index2.Exists(b, k) ? $" best {Index2.Rich(Index2.BestMult(b, k))}" : " <color=#9FB4C8>absent</color>");
             else anyHidden = true;
         }
         Note(card, $"<color=#9FB4C8>Ground:</color> {(ground.Length > 0 ? ground.ToString() : "nothing of note")}");
