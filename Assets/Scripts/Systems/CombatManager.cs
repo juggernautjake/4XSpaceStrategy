@@ -421,7 +421,7 @@ public class CombatManager : MonoBehaviour
         }
 
         CombatTally.Add(u, CombatTally.Shots, 1f);
-        CombatSpace.NoteShot(w, muzzle, tPos, target);   // 2026-12-14 flight model: why rounds miss (agent tests)
+        CombatSpace.NoteShot(w, muzzle, tPos, target, u);   // 2026-12-14 flight model: why rounds miss (agent tests)
         ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.
@@ -512,6 +512,10 @@ public class CombatManager : MonoBehaviour
                 if (m != null && m.target == o) aiming--;   // its own last pick is not an ally's
                 score += focus * FocusPerAlly * aiming;
             }
+            // 2026-12-14 flight tune: a ship a pilot is flying prefers what it can HIT. Focus fire (+3 a score per
+            // ally) used to pull the whole fleet onto a target up to a missile's 40 away, and the pilots chased
+            // it while the guns fired from far outside their accurate range (CombatSpace.AccurateRange).
+            if (CombatFlight.IsFlying(self)) score -= CombatSpace.OutOfBandPenalty(self, d);
             if (headed && !AnyMountBears(m, FiringArcs.Bearing(hBow, hStarboard, PosOf(o) - p), d)) score -= 100000f;
             if (score > bestScore) { bestScore = score; best = o; }
         }

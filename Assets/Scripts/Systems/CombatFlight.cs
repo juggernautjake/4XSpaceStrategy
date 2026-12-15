@@ -588,7 +588,7 @@ public class CombatFlight : MonoBehaviour
         // Under way the slot offset it was drawn at melts away; docked or parked it keeps it.
         if (traveling) p.anchorOffset *= 1f - Damp(0.35f, dt);
         p.anchor = marker + p.anchorOffset;
-        if ((p.anchor - p.pos).sqrMagnitude > 80f * 80f) { Release(p, 1.5f); return; }
+        if ((p.anchor - p.pos).sqrMagnitude > 85f * 85f) { Release(p, 1.5f); return; }
         if (traveling != p.wasTraveling) { p.wasTraveling = traveling; p.manAge = RechooseEvery; p.decideIn = 0f; }
 
         // ---- in the fight, lingering, or going home ----
@@ -671,17 +671,24 @@ public class CombatFlight : MonoBehaviour
         if (p.hitHeat >= 1f && p.breakCool <= 0f && p.breakT <= 0f
             && p.man != Manoeuvre.Hold && p.man != Manoeuvre.Lurk && p.man != Manoeuvre.Formation)
         {
-            float chance = (0.3f + 0.55f * p.env.rcs) * p.style.jink;
+            // 2026-12-14 tune pass: under focus fire every hit was a chance to break, and each break threw a
+            // weak-retro hull 3+ units sideways at full speed — the mirror's shots averaged 16-17 out against an
+            // accurate range of 12. Breaks are now rarer, shorter and slower, and a hull already outside its
+            // band breaks INWARD (a pilot dodges toward the fight, not out of it).
+            float chance = (0.15f + 0.3f * p.env.rcs) * p.style.jink;
             if (Random.value < chance)
             {
                 Vector3 line = p.target != null ? p.tPos - p.pos : BowOf(p.yaw);
                 line.y = 0f;
-                Vector3 side = line.sqrMagnitude > 1e-4f ? new Vector3(line.z, 0f, -line.x).normalized : StbdOf(p.yaw);
+                float lineLen = line.magnitude;
+                Vector3 side = lineLen > 1e-2f ? new Vector3(line.z, 0f, -line.x) / lineLen : StbdOf(p.yaw);
                 p.breakDir = side * (Random.value < 0.5f ? -1f : 1f);
-                if (p.env.liftUp > p.env.accel * 0.1f) p.breakDir += Vector3.up * Random.Range(-0.6f, 0.6f);
+                float band = BandOf(p);
+                if (p.target != null && band > 0f && lineLen > band) p.breakDir += line / lineLen * 0.8f;
+                if (p.env.liftUp > p.env.accel * 0.1f) p.breakDir += Vector3.up * Random.Range(-0.5f, 0.5f);
                 p.breakDir.Normalize();
-                p.breakT = Mathf.Lerp(0.7f, 1.4f, p.env.rcs);
-                p.breakCool = Random.Range(3f, 5.5f);
+                p.breakT = Mathf.Lerp(0.45f, 0.9f, p.env.rcs);
+                p.breakCool = Random.Range(5f, 8f);
                 p.hitHeat = 0f;
             }
         }
@@ -800,10 +807,12 @@ public class CombatFlight : MonoBehaviour
         float t = Mathf.Clamp(p.maxReach * 0.85f + 4f, 12f, 40f);
         if (p.target != null)
         {
+            // Tune pass: enough to reach the BAND (where the guns hit), not just the effective reach (0.6 x a
+            // missile's 40 = 24 left a frigate pinned 20+ out when a fight drifted off its station).
             Vector3 d = p.tPos - p.anchor; d.y = 0f;
-            t = Mathf.Max(t, d.magnitude - Mathf.Max(3f, p.effReach * 0.6f) + 2f);
+            t = Mathf.Max(t, d.magnitude - Mathf.Max(3f, BandOf(p) * 0.8f) + 2f);
         }
-        return Mathf.Min(t, 60f);
+        return Mathf.Min(t, 70f);
     }
 
     /// HOLD: which face to turn to the enemy — the one with guns that bear and fresh, thick armour. Hysteresis
@@ -859,6 +868,9 @@ public class CombatFlight : MonoBehaviour
             }
         }
     }
+
+    /// The range its guns hit from (CombatSpace.AccurateRange; the effective reach if that is unknown).
+    static float BandOf(Pilot p) => p.accReach > 0f ? p.accReach : Mathf.Max(3f, p.effReach * 0.7f);
 
     /// Does this wingman keep station on its lead (a disciplined race, the same manoeuvre)?
     static bool Follows(Pilot p, Manoeuvre m, int maxWing)
@@ -1046,8 +1058,16 @@ public class CombatFlight : MonoBehaviour
         // what the jets on that heading can give; out of reach, it turns and burns to close.
         if (hasT && p.faceSet && man != Manoeuvre.AttackRun && man != Manoeuvre.Transit)
         {
-            if (dist <= p.maxReach) p.facePri = Mathf.Max(p.facePri, 0.97f);
-            else if (dist > p.maxReach * 1.15f) p.facePri = Mathf.Min(p.facePri, 0.4f);
+            // Tune pass: "in reach" means where the guns HIT (the band), not the longest gun's reach. Out past
+            // the band the pilot may swing the nose toward the burn and closes at full speed; on the band the
+            // guns stay on.
+            float band = BandOf(p);
+            if (dist <= band * 1.2f) p.facePri = Mathf.Max(p.facePri, 0.97f);
+            else
+            {
+                p.facePri = Mathf.Min(p.facePri, dist <= p.maxReach ? 0.6f : 0.4f);
+                if (man != Manoeuvre.Kite && man != Manoeuvre.Lurk && man != Manoeuvre.Hold) p.speedCap = Mathf.Max(p.speedCap, e.top);
+            }
         }
         p.evadeCmd = Vector3.zero;
 
@@ -1079,9 +1099,9 @@ public class CombatFlight : MonoBehaviour
         if (p.breakT > 0f)
         {
             p.breakT -= dt;
-            p.goal += p.breakDir * 2.5f;
-            p.goalVel += p.breakDir * (e.top * 0.9f);
-            p.evadeCmd += p.breakDir * (e.top * 0.9f);
+            p.goal += p.breakDir * 1.5f;
+            p.goalVel += p.breakDir * (e.top * 0.6f);
+            p.evadeCmd += p.breakDir * (e.top * 0.6f);
             p.facePri *= 0.5f;
             p.speedCap = Mathf.Max(p.speedCap, e.top);
         }

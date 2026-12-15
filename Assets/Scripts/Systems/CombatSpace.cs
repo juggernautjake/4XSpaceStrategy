@@ -206,11 +206,21 @@ public static class CombatSpace
     // chance of a hit with and without each term — set against the actual hit rate in CombatTally, the gap
     // is what the cone does not model (lead error against a manoeuvring hull, seekers losing lock).
     // ============================================================================================
-    static double logShots, logDist, logBase, logRange, logJink, logMotion, logP, logPNoMotion, logPNoRange;
+    static double logShots, logDist, logBase, logRange, logJink, logMotion, logP, logPNoMotion, logPNoRange, logInBand;
 
-    public static void ResetGunnery() { logShots = logDist = logBase = logRange = logJink = logMotion = logP = logPNoMotion = logPNoRange = 0; }
+    public static void ResetGunnery() { logShots = logDist = logBase = logRange = logJink = logMotion = logP = logPNoMotion = logPNoRange = logInBand = 0; }
 
-    public static void NoteShot(WeaponInfo w, Vector3 from, Vector3 to, Unit target)
+    /// 2026-12-14 flight tune: target-choice penalty for a target beyond where this ship's guns hit — 1.5 score
+    /// per unit past 1.1 x AccurateRange (CombatManager's distance term is 0.35 a unit, focus +3 an ally).
+    public static float OutOfBandPenalty(Unit self, float d)
+    {
+        float acc = AccurateRange(self);
+        if (acc <= 0f) return 0f;
+        float over = d - acc * 1.1f;
+        return over > 0f ? over * 1.5f : 0f;
+    }
+
+    public static void NoteShot(WeaponInfo w, Vector3 from, Vector3 to, Unit target, Unit shooter = null)
     {
         if (w == null) return;
         Vector3 d = to - from;
@@ -223,6 +233,8 @@ public static class CombatSpace
         float motionX = (motionV - los * Vector3.Dot(motionV, los)).magnitude * w.spreadCrossFactor;
         float rangeX = w.spreadDeg * w.spreadRangeFactor * Mathf.Clamp01(dist / Mathf.Max(0.01f, w.range));
         float baseX = w.spreadDeg;
+        float acc = shooter != null ? AccurateRange(shooter) : 0f;
+        if (acc > 0f && dist <= acc * 1.1f) logInBand++;
         logShots++; logDist += dist; logBase += baseX; logRange += rangeX; logJink += jinkX; logMotion += motionX;
         logP += P(w, dist, baseX + rangeX + jinkX + motionX);
         logPNoMotion += P(w, dist, baseX + rangeX);
@@ -240,7 +252,7 @@ public static class CombatSpace
     {
         if (logShots <= 0) return "gunnery: no shots logged";
         double n = logShots;
-        return $"gunnery over {n:0} shots: mean range {logDist / n:0.0}; cone deg base {logBase / n:0.00} + range {logRange / n:0.00} " +
+        return $"gunnery over {n:0} shots: mean range {logDist / n:0.0} (in band {logInBand / n:P0}); cone deg base {logBase / n:0.00} + range {logRange / n:0.00} " +
                $"+ jink {logJink / n:0.00} + motion {logMotion / n:0.00}; predicted hit {logP / n:P0} " +
                $"(without jink+motion {logPNoMotion / n:P0}, without range term {logPNoRange / n:P0})";
     }
