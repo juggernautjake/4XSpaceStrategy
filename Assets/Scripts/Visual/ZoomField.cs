@@ -191,6 +191,11 @@ public class ZoomFieldRenderer : MonoBehaviour
     // the rim carries the shape, so the planet in the middle is the thing you see.
     const float NearRatio = 0.30f, FarRatio = 0.04f;
     const float FarInfill = 0.35f, FarRim = 0.65f;
+    // CLOSE IN IT STAYS A WHISPER TOO (2026-12-14, play-test screenshots): at full strength near the
+    // camera, the infill turned every close look at a planet — a fight in orbit, the planet itself — into
+    // a bright cyan cage filling the screen. Close in, the camera is INSIDE the well, so the grid is
+    // background, never the subject: it tops out at NearInfill of its colour.
+    const float NearInfill = 0.28f;
 
     void LateUpdate()
     {
@@ -236,7 +241,7 @@ public class ZoomFieldRenderer : MonoBehaviour
             Color c = ZoomFieldRules.ColorOf(b);
             // The well the camera is riding (local gravity) is drawn brighter — the cheap, in-world half
             // of the "Local Gravity" indicator (the HUD label is MapPickerDriver's).
-            if (b == lgPlanet) c.a = Mathf.Min(1f, c.a * 1.5f + 0.1f);
+            if (b == lgPlanet) c.a = Mathf.Min(1f, c.a * 1.25f + 0.05f);
             float near = 1f;
             if (cam != null)
             {
@@ -244,7 +249,7 @@ public class ZoomFieldRenderer : MonoBehaviour
                 near = Mathf.InverseLerp(FarRatio, NearRatio, r / Mathf.Max(0.001f, d));
             }
             float baseA = c.a;
-            c.a = baseA * Mathf.Lerp(FarInfill, 1f, near);
+            c.a = baseA * Mathf.Lerp(FarInfill, NearInfill, near);
             f.mat.color = c;
             f.rim.startColor = f.rim.endColor =
                 new Color(c.r, c.g, c.b, Mathf.Clamp01(baseA * 0.8f + 0.12f) * Mathf.Lerp(FarRim, 1f, near));
