@@ -822,8 +822,8 @@ public partial class ShipDesignerWindow
             if (l3Rt != null) { l3Cam.targetTexture = null; l3Rt.Release(); Destroy(l3Rt); }
             l3Rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "ShipDesignerLatticeRT", antiAliasing = 1, hideFlags = HideFlags.DontSave };
             l3Rt.Create();
-            l3Image.texture = l3Rt;
         }
+        if (l3Image.texture != l3Rt) l3Image.texture = l3Rt;   // also after EnsureGrid(true) rebuilt the panel
         // Orbit the lattice centre (the outline's "camera focused on the grid centre"), at the active layer's height.
         Vector3 centre = l3Stage.position + Vector3.up * (sliceAxis == SliceAxis.Z ? layerZ : 0f);
         Quaternion orbit = Quaternion.Euler(l3Pitch, l3Yaw + 180f, 0f);
