@@ -67,6 +67,15 @@ public static class FactionResearch
             personality = (AIPersonality)((f.id * 7 + 3) % 4),
             preferredRole = Roles[(f.id * 5 + 1) % Roles.Length],
         };
+        // Its RACE decides how it makes war (RaceDoctrine, 2026-12-14): the research personality and the
+        // ship role follow the race's doctrine, with a little variety in the role between two rivals of one race.
+        var doc = RaceDoctrine.For(f);
+        if (doc != null)
+        {
+            s.personality = doc.personality;
+            if (doc.roles != null && doc.roles.Length > 0)
+                s.preferredRole = doc.roles[(f.id * 3) % Mathf.Min(2, doc.roles.Length)];
+        }
         // Everyone starts with the outline's basics, like the player.
         foreach (var t in TechDatabase.All) if (t.starting) s.researched.Add(t.id);
         s.researched.Add(s.personality == AIPersonality.Energy ? "PH_LASER" : s.personality == AIPersonality.Kinetic ? "EN_AUTOCANNON" : "EN_MISSILE");
@@ -112,6 +121,7 @@ public static class FactionResearch
 
     static void Choose(FactionResearchState s, Faction f, int worlds)
     {
+        var doc = RaceDoctrine.For(f);
         // ---- needs, per pool ----
         float eng = 1f + Mathf.Max(0, 4 - Count(s, TechBranch.Hulls)) * 0.3f + Mathf.Max(0, 3 - Count(s, TechBranch.Weapons)) * 0.3f;
         float soc = 1f + Mathf.Max(0, 6 - worlds) * 0.15f + Mathf.Max(0, 2 - Count(s, TechBranch.Logistics)) * 0.25f;
@@ -154,6 +164,8 @@ public static class FactionResearch
                 if (!ok || t.reqSchematics > 0) continue;
                 // Its own species' civ techs (TechContentSpecies) are what make it that species: preferred.
                 float score = Match(s.personality, t) * (t.species >= 0 ? CivPreference : 1f) / Mathf.Max(20f, t.cost);
+                // ...and toward the techs its race's way of war is built on (RaceDoctrine.techLean).
+                if (doc != null && doc.Leans(t.id)) score *= RaceDoctrine.TechLeanMult;
                 if (score > bestScore) { bestScore = score; best = t; }
             }
             if (best != null) { chosen = pool; break; }
@@ -235,7 +247,9 @@ public static class FactionResearch
     {
         if (f == null || !states.TryGetValue(f.id, out var s)) return "no research yet";
         var cur = TechDatabase.Get(s.current);
-        return $"{s.personality}, prefers {s.preferredRole} ships · {s.researched.Count} techs · " +
+        var doc = RaceDoctrine.For(f);
+        return (doc != null ? doc.Line(f) + " · " : "") +
+               $"{s.personality}, prefers {s.preferredRole} ships · {s.researched.Count} techs · " +
                $"PHY {s.pools[0]:0} SOC {s.pools[1]:0} ENG {s.pools[2]:0} · studying {(cur != null ? cur.name : "nothing")}" +
                (string.IsNullOrEmpty(s.lastReason) ? "" : $" ({s.lastReason})");
     }

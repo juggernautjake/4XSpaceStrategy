@@ -23,6 +23,7 @@ public static class CoreSystems
         FactionResearch.Reset();
         AnomalyResurvey.Reset();
         RivalFleets.Reset();
+        RivalTactics.Reset();         // race doctrines' posts and war-bands (2026-12-14); runtime only
         TradeRoutes.Reset();
         FogOwnerRings.Reset();
         OrbitalStructures.Reset();    // placed structures and construction sites (2026-12-10)
@@ -66,6 +67,7 @@ public static class CoreSystems
         FactionResearch.Reset();
         AnomalyResurvey.Reset();
         RivalFleets.Reset();
+        RivalTactics.Reset();         // race doctrines' posts and war-bands (2026-12-14); runtime only
         TradeRoutes.Reset();
         // Placed structures / construction sites (2026-12-10). Absent in older saves: nothing placed, and
         // every existing station stays docked where it was.
@@ -255,6 +257,7 @@ public class CoreSystemsTicker : MonoBehaviour
         using (PDebris.Measure()) DebrisManager.Tick(dt);
         using (PResearch.Measure()) FactionResearch.Tick(dt);
         using (PRivalFleets.Measure()) RivalFleets.Tick(dt);
+        using (PRivalRaids.Measure()) RivalTactics.TickDays(dt);
         using (PTrade.Measure()) TradeRoutes.Tick(dt);
         using (PLanes.Measure()) Hyperlanes.Tick(dt);
         using (PResurvey.Measure()) AnomalyResurvey.Tick(dt);
@@ -270,6 +273,7 @@ public class CoreSystemsTicker : MonoBehaviour
     static readonly PerfSection PDebris = PerfProbe.Section("Core.Debris");
     static readonly PerfSection PResearch = PerfProbe.Section("Core.FactionResearch");
     static readonly PerfSection PRivalFleets = PerfProbe.Section("Core.RivalFleets");
+    static readonly PerfSection PRivalRaids = PerfProbe.Section("Core.RivalRaids");
     static readonly PerfSection PTrade = PerfProbe.Section("Core.TradeRoutes");
     static readonly PerfSection PLanes = PerfProbe.Section("Core.Hyperlanes");
     static readonly PerfSection PResurvey = PerfProbe.Section("Core.AnomalyResurvey");

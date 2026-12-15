@@ -124,6 +124,18 @@ public class CombatManager : MonoBehaviour
     }
 
     readonly Dictionary<Unit, Mounts> mounts = new Dictionary<Unit, Mounts>();
+    /// (shooter's faction id, target) -> how many of that faction's ships were aiming at it last frame.
+    readonly Dictionary<(int, Unit), int> aimCount = new Dictionary<(int, Unit), int>();
+
+    /// COORDINATED FIRE (2026-12-14, agent battle sims). Targeting was "the most dangerous, then the
+    /// nearest" per ship, with ties going to whichever hostile came first in the list. So which side
+    /// FOCUSED its fire came down to where the ships happened to be parked: in 6 v 6 frigate mirrors the
+    /// side spawned second won 9 of 10, firing as many shots at the same hit rate, because its ships
+    /// shared one nearest enemy while the other side's each had a different one. Now each ship leans
+    /// toward what its own side is already shooting — every side focuses, so geometry no longer decides
+    /// the fight — and a race's doctrine (RaceDoctrine.Focus) sharpens or loosens it.
+    public const float DefaultFocus = 0.5f;
+    const float FocusPerAlly = 6f;
     readonly List<Unit> scratch = new List<Unit>();
 
     // ============================================================================================
@@ -174,6 +186,7 @@ public class CombatManager : MonoBehaviour
     {
         if (Instance == null) return;
         Instance.mounts.Clear();
+        Instance.aimCount.Clear();
         engaged.Clear();
         engagedNext.Clear();
         Magazines.ResetAll();
@@ -212,6 +225,17 @@ public class CombatManager : MonoBehaviour
         Shields.Tick(dt, scratch);
 
         engagedNext.Clear();
+
+        // Who each side is already shooting (last frame's picks), for coordinated targeting (PickTarget).
+        aimCount.Clear();
+        foreach (var kv in mounts)
+        {
+            var t = kv.Value.target;
+            if (t == null || t.IsDestroyed || kv.Key == null || kv.Key.IsDestroyed || kv.Key.owner == null) continue;
+            var key = (kv.Key.owner.id, t);
+            aimCount.TryGetValue(key, out int c);
+            aimCount[key] = c + 1;
+        }
 
         for (int i = 0; i < scratch.Count; i++)
         {
@@ -264,6 +288,8 @@ public class CombatManager : MonoBehaviour
             // is choosing to be hit. Ships outside a squadron are unaffected and fight on the ordinary
             // proximity rule, which is what everything did before squadrons existed.
             if (Squadrons.HoldingFire(u)) { m.target = null; continue; }
+            // A race lying in ambush (RivalTactics: the Long Watch before it has long guns) also waits.
+            if (RivalTactics.HoldingFire(u)) continue;
 
             if (m.target == null) continue;
 
@@ -388,6 +414,7 @@ public class CombatManager : MonoBehaviour
                 aim = muzzle + Ballistics.ApplyDispersion(dir / reach, spread) * reach;
         }
 
+        CombatTally.Add(u, CombatTally.Shots, 1f);
         ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.
@@ -442,6 +469,8 @@ public class CombatManager : MonoBehaviour
         Unit best = null;
         float bestScore = float.NegativeInfinity;
         Vector3 p = PosOf(self);
+        var doc = RaceDoctrine.For(self);
+        float focus = doc != null ? doc.Focus(self.owner) : DefaultFocus;
         bool headed = m != null && m.headed;
         Vector3 hBow = headed ? m.bow : Vector3.zero, hStarboard = headed ? m.starboard : Vector3.zero;
 
@@ -458,6 +487,22 @@ public class CombatManager : MonoBehaviour
             // scores above zero so a transport alone in space is not ignored forever.
             float threat = o.EffectiveAttack * 1.0f + o.EffectiveHealth * 0.05f + 1f;
             float score = threat - d * 0.35f;
+            // The race's habit (RaceDoctrine): the Forge-Host goes for the biggest hull, the Shoal for the
+            // weakest, the Grove for whatever is nearest; Threat is the default above.
+            if (doc != null)
+            {
+                switch (doc.habit)
+                {
+                    case TargetHabit.Biggest: score += o.EffectiveHealth * 0.12f; break;
+                    case TargetHabit.Weakest: score += (1f - o.HealthFraction) * 40f - o.Health * 0.03f; break;
+                    case TargetHabit.Nearest: score -= d * 0.7f; break;
+                }
+            }
+            if (self.owner != null && aimCount.TryGetValue((self.owner.id, o), out int aiming))
+            {
+                if (m != null && m.target == o) aiming--;   // its own last pick is not an ally's
+                score += focus * FocusPerAlly * aiming;
+            }
             if (headed && !AnyMountBears(m, FiringArcs.Bearing(hBow, hStarboard, PosOf(o) - p), d)) score -= 100000f;
             if (score > bestScore) { bestScore = score; best = o; }
         }
@@ -724,6 +769,8 @@ public class CombatManager : MonoBehaviour
         // Whatever the screen holds never reaches the hull. Whatever it cannot hold carries on, as raw
         // damage, into the armour sum below.
         float raw = Shields.Absorb(target, w, damage, out float absorbed, out bool collapsed, shooter);
+        CombatTally.Add(shooter, CombatTally.Hits, 1f);
+        CombatTally.Add(shooter, CombatTally.Absorbed, absorbed);
 
         // Armour removes a share of each round and penetration shrinks that share (ArmouredDamage) — a
         // railgun cruiser still goes through a dreadnought's plate far better than a pulse fighter does.
@@ -744,6 +791,8 @@ public class CombatManager : MonoBehaviour
                 armourMult *= ShipPerformance.CoverMult(target, ShipPerformance.FaceOf(tm.bow, tm.starboard, PosOf(target), from));
             dealt = ArmouredDamage(raw, target.Armor * armourMult * TechHooks.ArmourMult(target), w.penetration);
             target.Health -= dealt;
+            CombatTally.Add(shooter, CombatTally.Dealt, dealt);
+            CombatTally.Add(shooter, CombatTally.Graze, 1f - evadeMult);
             ShipDamage.OnHit(target, from, at);   // blocks knocked out as the hull is hurt (drives, guns, shields)
         }
 
@@ -799,7 +848,7 @@ public class CombatManager : MonoBehaviour
 
     /// A dumb-fire round reached where it was aimed and the target had moved. Nothing happens — this
     /// exists so the renderer has somewhere to say so, and so a future accuracy statistic has a hook.
-    public void ReportMiss(Unit shooter) { }
+    public void ReportMiss(Unit shooter) { CombatTally.Add(shooter, CombatTally.Misses, 1f); }
 
     /// A ship dies: it explodes, it is heard, it is removed, and whoever killed it is credited.
     void Destroy(Unit victim, Unit killer)
@@ -867,6 +916,9 @@ public class CombatManager : MonoBehaviour
     // ============================================================================================
     // HELPERS
     // ============================================================================================
+
+    /// The longest reach of this ship's guns (RivalTactics: how far a race likes to stand off).
+    public float ReachOf(Unit u) => u == null ? 0f : Weaponry.MaxRange(MountsFor(u).loadout);
 
     Mounts MountsFor(Unit u)
     {

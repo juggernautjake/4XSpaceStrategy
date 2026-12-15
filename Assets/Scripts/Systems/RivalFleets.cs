@@ -139,7 +139,11 @@ public static class RivalFleets
             int have = 0;
             // Warships only: a rival's Wormhole Gate / Fling Beacon (OrbitalStructures) is not garrison.
             foreach (var u in um.Units) if (u != null && u.owner == f && !u.IsDestroyed && !u.Info.isStation) have++;
-            if (have >= Target(worlds.Count)) continue;
+            // The race's doctrine scales the garrison (a shoal keeps more, the Long Watch fewer but heavier).
+            var doc = RaceDoctrine.For(f);
+            int want = Target(worlds.Count);
+            if (doc != null) want = Mathf.Clamp(Mathf.RoundToInt(want * doc.GarrisonMult(f)), 2, Mathf.RoundToInt(MaxPerFaction * 1.5f));
+            if (have >= want) continue;
 
             var type = Pick(f);
             var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
@@ -163,6 +167,13 @@ public static class RivalFleets
         if (FactionResearch.Has(f, "EN_HULL4")) options.Add(UnitType.Cruiser);
         if (FactionResearch.Has(f, "EN_HULL5")) options.Add(UnitType.Carrier);
         if (FactionResearch.Has(f, "EN_HULL6")) options.Add(UnitType.Dreadnought);
+
+        // Its race's hull habit first (RaceDoctrine.hullBias): the Forge-Host and the Long Watch field the
+        // heaviest hull they can build, the Shoal the smallest two.
+        var doc = RaceDoctrine.For(f);
+        if (doc != null && doc.hullBias > 0 && Random.value < 0.65f) return options[options.Count - 1];
+        if (doc != null && doc.hullBias < 0 && Random.value < 0.75f)
+            return options[options.Count > 1 && Random.value < 0.5f ? 1 : 0];
 
         string role = FactionResearch.PreferredRole(f);
         bool bigShips = role == "Carrier" || role == "Firepower" || role == "LineCombatant" || role == "Saturation";

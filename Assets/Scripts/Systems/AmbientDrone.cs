@@ -174,6 +174,9 @@ public class AmbientDrone : MonoBehaviour
         masterGain = Mathf.MoveTowards(masterGain, BaseGain * target, Time.unscaledDeltaTime * 0.09f);
 
         if (TickSwitch()) return;   // mid-swap: don't also change chord under it
+        // No engine yet (built in Begin) or already torn down: a play-mode exit logged this NRE ~250 times
+        // a second for 8 s (2026-12-14 agent play-test, AmbientDrone.cs:185).
+        if (engine == null) return;
 
         // Unscaled: the music must not speed up when the player speeds up the simulation, and must not
         // stop when they pause.

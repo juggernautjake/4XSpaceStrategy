@@ -60,11 +60,16 @@ Each pass ends the same way: compile in Unity → play-test every area it touche
 | 8 | Review graphics in game for all races | 🔧 | 25 screenshots (5 races × 5 views) in `Screenshots/` (local) |
 | 9 | Review the tech trees; make them look really good | 🔧 | data audit clean; window too small at 720p (⚠️) |
 | 10 | Simulate battles at different tech levels; outcomes, lasers and animations make sense; techs really affect battles, with visuals | 🔧 | battle simulator `AgentScripts/BattleSim.cs`; combat map findings below |
-| 11 | Explosion animations; ships look damaged; ships can be repaired | 🔧 | branch `combat-fx-2026-12-14` (agent) |
-| 12 | Each race's techs and mechanics fit its vibe; race-specific visuals | 🔧 | branch `race-identity-2026-12-14` (agent) |
-| 13 | Home menu, galaxy generation, planet generation look cool; music fits | 🔧 | branch `menu-genesis-2026-12-14` (agent) |
-| 14 | Ship designer: lattice, every tech/part/hull/wing/gun/engine represented, race-varied visuals | 🔧 | branch `designer-pieces-2026-12-14` (agent) |
+| 11 | Explosion animations; ships look damaged; ships can be repaired | ✅ | merged (58f9311); verified in close-ups at 1080p |
+| 12 | Each race's techs and mechanics fit its vibe; race-specific visuals | ✅ | merged (4201b15) |
+| 13 | Home menu, galaxy generation, planet generation look cool; music fits | ✅ | merged (ea14352, 62f512d); genesis film draw-order fix 1e721a2 |
+| 14 | Ship designer: lattice, every tech/part/hull/wing/gun/engine represented, race-varied visuals | ✅ | merged (e868f28); showcase captured for all races |
 | 15 | Keep a complete log of objectives and completed work | ✅ | this file |
+| 16 | Plan multiple passes for more testing and improvement | ✅ | Roadmap above |
+| 17 | A complete testing list | ✅ | `TEST-PLAN.md` |
+| 18 | Push everything so Raptok can pull (GitHub Desktop) | ✅ | main fast-forwarded to 1cd03fe; old main tagged `before-pass2-2026-12-14`; instructions in `dev-requests/planning/raptok-test-instructions-2026-12-14.txt` |
+| 19 | Enemy tactics vary by race (stealthy, tactical, brash, aggressive, defensive); flight patterns and fighting styles; tied to their techs and development | 🔧 | `RaceDoctrine.cs`, `RivalTactics.cs` (Claude); see "Race doctrines" below |
+| 20 | Resources matter differently per race; how that shapes play style, development and the UI | 🔧 | branch `race-resources-2026-12-14` (agent) |
 
 ### Decisions Jacob made today
 - D6: the designer becomes a true 3D lattice.
@@ -148,6 +153,20 @@ Setup: the Editor is driven by `AgentScripts/PlayTest.cs` (start a game as any s
 - 77fa0b3 — gravity-well grid faint close in
 - 1e721a2 — genesis film draw order; grid fades inside the well; ring width ceiling
 - Merges: 4201b15, 58f9311, ea14352, e868f28, 62f512d
+
+### Race doctrines — how each race makes war (objective 19)
+
+| Race | Doctrine | Stance (and what techs change) | Targets | Withdraws | Raids | Research lean | Fleet | Flight look |
+|---|---|---|---|---|---|---|---|---|
+| Terrans | Combined Arms | ENGAGE at 75% of reach | most dangerous; strong focus fire (sharper with Sensors II / Fleet Doctrine) | 35% | sometimes, only when stronger | sensors, PD, shields, fleet, railguns, hulls | balanced | standard 2:3 wander |
+| Aquarii | The Shoal | ENCIRCLE from every side (CHARGE until hangars/broods/swarm) | weakest, spread fire | never | often | missiles, swarm, hangars, torpedoes, drives, AQ_ | ×1.5 garrison (+broods), small hulls | wide circles, swimming bob |
+| Pyrothians | The Forge-Host | CHARGE to 35% of reach (drives chase further) | biggest hull | 10% (lower with Thermal Carapace) | very often, regardless of odds | armour, plasma, torpedoes, warheads, drives, PY_ | biggest hulls | short, hard, jagged shudder |
+| Cryithn | The Long Watch | KITE at 95% of reach with long guns; AMBUSH (hold fire until close; much closer with cloaks) before | most dangerous, focus | 50% | rarely, only when stronger | sensors, lasers, railgun/gauss, cloaking, shields, CR_ | ×0.75 garrison, big hulls | slow figure-eight glide |
+| Sylvans | The Rooted Grove | HOLD at their worlds; meet only what attacks their post | nearest | 30% (lower with Grown Hulls) | almost never | shields, PD, hangars, society, SY_ | ×1.25 garrison, carriers | small slow sway, with a lift |
+
+- Flight looks keep radius × rate (and the pattern's peak speed) equal, so evasion is the same for every race; only the shape differs.
+- **Raids:** factions at war, from day 120. A war-band of 50–70% of the ready garrison sails for the player's nearest world. The player gets a Danger notice naming the race and its doctrine. The band goes home when the world changes hands or after 12 quiet days there.
+- **Mirror-bias fix that came with it:** coordinated fire for every ship (`CombatManager.DefaultFocus`). Each ship leans toward what its side is already shooting, so parking geometry no longer decides which side focuses.
 
 ### In flight (parallel worktrees; each merges after Claude compiles and play-tests it)
 - `combat-fx-2026-12-14`: staged ship explosions, damage looks by health, coherent repair with visuals.

@@ -27,7 +27,8 @@ public static class GameBootstrap
         Safe("CometManager", () => CometManager.Create());              // comets that sweep through systems; study/catch them for salvage or lore
         Safe("EarthquakeManager", () => EarthquakeManager.Create());         // fault-line quakes damage infrastructure on tectonic worlds
         Safe("ControlGroupInput", () => ControlGroupInput.Create());         // Ctrl+1..9 to bind fleets, 1..9 to recall them
-        Safe("SquadronAI", () => SquadronAI.Create());                // standing orders: intercept, evade-and-report, escort, patrol
+        Safe("SquadronAI", () => SquadronAI.Create());
+        Safe("RivalTactics", () => RivalTactics.Create());          // rival warships fly and fight by their race's doctrine                // standing orders: intercept, evade-and-report, escort, patrol
         Safe("PatrolTool", () => PatrolTool.Create());                // click out a patrol route
         Safe("RallyTool", () => RallyTool.Create());                 // click a squadron's fall-back point
         Safe("OrbitalPlacementTool", () => OrbitalPlacementTool.Create());   // place an orbital structure: between planets or on an orbit line (2026-12-10)

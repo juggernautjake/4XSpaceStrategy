@@ -1,0 +1,75 @@
+==================== MESSAGE 1 of 6 ====================
+
+Hey! Big update is on **main** now 🚀 Everything's merged, so you pull it the same way as always in **GitHub Desktop**:
+
+1. **Close Unity first** (pulling while it's open can make it re-import halfway).
+2. Open GitHub Desktop and check the top bar says **Current repository: 4XSpaceStrategy** and **Current branch: main**.
+   • If it shows another branch, click **Current branch** and pick **main**.
+3. Click **Fetch origin**, then **Pull origin** when it appears.
+   • If it asks about **local changes**, choose **"Stash changes and continue"** (your edits are parked under the Stashed Changes tab, not lost). Or tell me what you changed first.
+4. Check: the **History** tab should show **"Project log: today's merges, verified visuals, battle findings"** (1cd03fe) or something newer at the top. I may push more fixes on top; newer is fine.
+5. Open the project in Unity again.
+
+**Want the old version back?** In GitHub Desktop, open the **History** tab, right-click the commit **"Fix recurring 0.5-1.8 s stall..."** and choose **Checkout commit**. Switch back to the **main** branch afterward to return. (That old version also has the tag `before-pass2-2026-12-14`.)
+
+✅ This time it HAS been compiled and play-tested in Unity: 0 errors, new games with all 5 races, battles, the designer, the menus.
+
+
+==================== MESSAGE 2 of 6 ====================
+
+**STEP 1: Does it open cleanly?**
+1. Open the project in Unity **6000.2.7f2** and wait for the import/compile (new scripts, so it may take a bit).
+2. Console has **red errors**? Copy them, or send the log: `%LOCALAPPDATA%\Unity\Editor\Editor.log`. Then stop and send them to me.
+3. Clean? Press Play 🎉
+
+**STEP 2: Lag test.** New Game, place the capitol, back out to system view, run at **x1** for 3–5 min, then send the whole console log as a .txt. `[Perf] spike:` and `[Perf] slow frame` lines help most. Is the half-second freeze every 10–20 s gone?
+
+**Old saves:** they should load and convert, but a **New Game** is the cleanest test.
+
+
+==================== MESSAGE 3 of 6 ====================
+
+**NEW STUFF TO LOOK AT: menus and the start of a game**
+☐ **New title screen** with its own music ("Starfall Overture") and animated space backdrop.
+☐ **New Game wizard** in 3 columns: species / galaxy / options.
+☐ **The creation film:** when a galaxy generates you watch your star system FORM: a glowing nebula collapses, the star ignites, a disc spreads out and planets accrete from it. (This was invisible before; it's fixed now.) Does it feel good every time? Too long, too short?
+☐ The gameplay music starts right after the film.
+☐ Each race has its own colours: HUD accent stripe, species cards, stations.
+☐ Notifications now stack top-right, max 3; repeated kills merge into one "×N" card.
+
+
+==================== MESSAGE 4 of 6 ====================
+
+**NEW STUFF: battles**
+☐ **Armour works differently:** it now blocks a SHARE of each hit instead of a flat amount, so rapid-fire guns aren't useless against armour anymore and fights actually end (25–90 s for small fleets).
+☐ **Explosions scale with hull size:** fighters pop, capital ships break apart in stages. Hits look different per weapon type.
+☐ **Damaged ships LOOK damaged:** scorched plates and sparks under 75%, glowing breaches, engine misfires under 25%.
+☐ **Repairs:** a damaged ship heals over days. Drydock is fastest (15%/day, costs metal), then a station (8%), your own world (4%), your claimed systems (1.5%). Nothing in combat or for 4 days after being hit. You'll see welding/drones.
+☐ Close-ups are cleaner: the blue grid fades when you zoom in and orbit lines stay thin.
+Do fight outcomes make sense? Did anything win or lose when it shouldn't have?
+
+
+==================== MESSAGE 5 of 6 ====================
+
+**NEW STUFF: Ship Designer and races**
+☐ **Designer parts palette** in 9 tabs (Hull, Wings, Guns, Defence, Drives, Power, Sensors, Bays, Control). Locked parts are greyed and tell you which tech unlocks them.
+☐ New pieces: struts, keels, bulkheads, superstructure, swept/delta wings, fins. Plate shapes: Slope, Half, Corner, Inner corner.
+☐ **R / Shift+R** rotates the piece under the cursor. Drives' facing changes their thrust direction.
+☐ Each race's parts have their own shape language and colours.
+☐ **Races play differently:** each has its own economy strengths and renamed buildings/techs (Aquarii, Pyrothians, Cryithn, Sylvans, Terrans). Does each race feel like itself?
+☐ From before (still worth testing): city range penalty, per-city stockpiles + trucks, Interstate highway, BR paint brush, zoom resistance, Settings tabs.
+
+
+==================== MESSAGE 6 of 6 ====================
+
+**Questions for you**
+1. Did it open with no red errors?
+2. Is the 10–20 second freeze gone at x1? Any new stutters (designer, loading a save, zooming onto a planet)?
+3. How does the creation film feel?
+4. Do battles feel fair and readable? Do damaged/repairing ships look right?
+5. How does the designer feel with the new parts and rotation? Anything awkward?
+6. Does each race feel different enough? Any race that feels too strong/weak?
+7. Do old saves and designs still load?
+8. Anything broken or ugly? Paste any red errors / yellow warnings.
+
+Screenshots or short clips of anything weird help a lot. Thanks!! 🙏

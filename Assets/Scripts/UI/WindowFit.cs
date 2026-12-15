@@ -7,6 +7,11 @@ public class WindowFit : MonoBehaviour
 {
     RectTransform rt;
     Vector2 lastCanvas;
+    // The size the window was built at, and the size this component last set. If the window still
+    // has exactly the size we gave it, the player hasn't resized it, so it may grow back toward its
+    // authored size when the screen gets bigger (2026-12-14: windows built while the screen was small,
+    // e.g. a game started windowed then maximised, stayed shrunken for the rest of the session).
+    Vector2 authored = -Vector2.one, fitted = -Vector2.one;
 
     void Awake() { rt = GetComponent<RectTransform>(); }
 
@@ -51,12 +56,17 @@ public class WindowFit : MonoBehaviour
 
         lastCanvas = canvasSize;
 
-        // Only ever SHRINK to fit the screen (never fight a user's manual resize by growing).
+        // Shrink to fit the screen. Grow back only toward the size the window was built at, and only if
+        // the player hasn't resized it since we last fitted it (never fight a manual resize).
         Vector2 max = canvasSize - new Vector2(Margin * 2f, Margin * 2f);
         Vector2 s = rt.sizeDelta;
+        if (authored.x < 0f) authored = s;
+        else if (fitted.x >= 0f && (s - fitted).sqrMagnitude < 0.25f) s = authored;
+        else authored = s;   // resized by hand (or by its owner): that is the size to come back to now
         s.x = Mathf.Min(s.x, Mathf.Max(64f, max.x));
         s.y = Mathf.Min(s.y, Mathf.Max(64f, max.y));
         rt.sizeDelta = s;
+        fitted = s;
 
         ClampOnScreen(cr);
     }

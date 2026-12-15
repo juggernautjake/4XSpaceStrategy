@@ -1598,19 +1598,34 @@ public class UnitModelRenderer : MonoBehaviour
         if (radius <= 0.001f) { m.evadeVel = Vector3.zero; return Vector3.zero; }
 
         float omega = Mathf.Lerp(WeaveSlow, WeaveFast, agility);
+
+        // EACH RACE FLIES ITS OWN WAY (RaceDoctrine, 2026-12-14): the Shoal circles wide and slow with a
+        // swimmer's rise and fall, the Forge-Host shudders short and hard, the Long Watch glides a slow
+        // figure-eight, the Grove sways. Radius x rate is held at 1 by every doctrine, so the crossing speed
+        // the gunnery model charges a shooter — the evasion — is the same for every race; only the shape is.
+        float ra = 2f, rb = 3f, vert = 0f;
+        var style = RaceDoctrine.FlightOf(u);
+        if (style != null)
+        {
+            radius *= style.weaveRadius; omega *= style.weaveRate;
+            ra = style.weaveA; rb = style.weaveB; vert = style.weaveVertical;
+            // Keep the peak crossing speed equal: a faster ratio would otherwise cross faster.
+            float norm = Mathf.Sqrt(13f) / Mathf.Sqrt(ra * ra + rb * rb);
+            omega *= norm;
+        }
         m.weavePhase += omega * dt;
 
         // A LISSAJOUS rather than a circle. A circle is periodic in a way a gunner — and a player —
         // reads immediately, and a target on a predictable circle is a target you simply lead. The
         // 2:3 ratio never closes on itself over any span the eye follows, so the path stays a genuine
-        // wander while remaining perfectly bounded.
+        // wander while remaining perfectly bounded. (A race's 1:1 is a circle on purpose — see above.)
         float t = m.weavePhase + m.phase;      // per-ship offset, so a squadron does not weave in unison
-        Vector3 offset = new Vector3(Mathf.Sin(t * 2f), 0f, Mathf.Sin(t * 3f + 1.3f)) * radius;
+        Vector3 offset = new Vector3(Mathf.Sin(t * ra), Mathf.Sin(t * 1.5f) * vert, Mathf.Sin(t * rb + 1.3f)) * radius;
 
         // The VELOCITY is the part that matters — it is what the dispersion cone is computed against.
         // Differentiated analytically rather than from the frame-to-frame delta, which would be noisy
         // at low frame rates and would make evasion quietly better on a slower machine.
-        m.evadeVel = new Vector3(Mathf.Cos(t * 2f) * 2f, 0f, Mathf.Cos(t * 3f + 1.3f) * 3f) * (radius * omega);
+        m.evadeVel = new Vector3(Mathf.Cos(t * ra) * ra, Mathf.Cos(t * 1.5f) * 1.5f * vert, Mathf.Cos(t * rb + 1.3f) * rb) * (radius * omega);
 
         return offset;
     }
