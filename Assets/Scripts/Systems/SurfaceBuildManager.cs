@@ -1106,23 +1106,41 @@ public static class SurfaceBuildManager
         // 6: wider than any fixed footprint (2026-12-14: was softBand + 6; the soft band is gone).
         const float skipBeyond = 6f;
 
+        // EACH CELL IS JUDGED ONCE (2026-12-15). A footprint of n cells overlaps n candidate anchors, so the
+        // per-cell rules (terrain, index ground, occupancy, the limits' circles) ran n times per cell, on a
+        // fresh footprint list each time — a rival world's failing searches still cost 80-1000 ms in the
+        // second play-test's [Perf] log (Rival.BuildSearch). Cache the verdict per cell: 0 unknown, 1 ok, 2 no.
+        var shape = SurfaceBuildingDatabase.CellsOf(t, 0);
+        var verdict = new byte[w * h];
+        var cells = new List<Vector2Int>(shape.Length);
         for (int r = 0; r < rMax; r++)
             for (int dy = -r; dy <= r; dy++)
                 for (int dx = -r; dx <= r; dx++)
                 {
                     if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;   // ring only
                     int x = cx + dx, y = cy + dy;
+                    if (boxed) x = ((x % w) + w) % w;   // a box may cross the east-west seam (CapitalRange.LimitsBounds)
                     if (x < 0 || y < 0 || x >= w || y >= h) continue;
                     if (limited && CapitalRange.Excess(b, x, y) > skipBeyond) continue;
                     bool ok = true;
-                    var cells = SurfaceBuildingDatabase.Footprint(t, x, y, 0);
-                    foreach (var c in cells)
+                    cells.Clear();
+                    foreach (var o in shape)
                     {
-                        if (!CellBuildable(b, info, c.x, c.y, out _) || occupied.Contains(c)) { ok = false; break; }
-                        // INSIDE THE LIMITS ONLY (2026-12-14). The player may now build past them at a penalty,
-                        // so CellBuildable no longer refuses there; the game's own placements (rivals, founding
-                        // facilities, a seat's search) must not build at a penalty, so they ask here per cell.
-                        if (limited && !CapitalRange.InsideLimits(b, info, c.x, c.y)) { ok = false; break; }
+                        int cxx = x + o.x, cyy = y + o.y;
+                        if (cxx < 0 || cyy < 0 || cxx >= w || cyy >= h) { ok = false; break; }
+                        int i = cyy * w + cxx;
+                        if (verdict[i] == 0)
+                        {
+                            var c = new Vector2Int(cxx, cyy);
+                            bool cellOk = CellBuildable(b, info, cxx, cyy, out _) && !occupied.Contains(c)
+                                // INSIDE THE LIMITS ONLY (2026-12-14). The player may now build past them at a penalty,
+                                // so CellBuildable no longer refuses there; the game's own placements (rivals, founding
+                                // facilities, a seat's search) must not build at a penalty, so they ask here per cell.
+                                && (!limited || CapitalRange.InsideLimits(b, info, cxx, cyy));
+                            verdict[i] = cellOk ? (byte)1 : (byte)2;
+                        }
+                        if (verdict[i] != 1) { ok = false; break; }
+                        cells.Add(new Vector2Int(cxx, cyy));
                     }
                     if (ok && rule == SpotRule.SiteRules && !GameMode.DevMode && !WaterSupply.SiteOk(b, t, cells, false, out _)) ok = false;
                     if (ok && rule == SpotRule.NearWater && WaterSupply.IsSeat(t) && !WaterSupply.SeatNearWater(b, cells)) ok = false;

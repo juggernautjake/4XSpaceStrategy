@@ -554,8 +554,9 @@ public static class CapitalRange
     public static float Excess(CelestialBody b, int x, int y) => SignedDistance(b, x + 0.5f, y + 0.5f);
 
     /// The cell rectangle that holds every circle of the city limits (plus a one-tile margin),
-    /// for searches that would otherwise scan the whole map (SurfaceBuildManager.FindSpot). False when
-    /// there is no seat, or the limits cross the map's east-west seam — search everything then.
+    /// for searches that would otherwise scan the whole map (SurfaceBuildManager.FindSpot). Its x range may
+    /// cross the map's east-west seam (x < 0 or past the width): wrap x when reading it. False when there
+    /// is no seat, or the limits span the whole width — search everything then.
     public static bool LimitsBounds(CelestialBody b, out RectInt box)
     {
         box = default;
@@ -572,7 +573,10 @@ public static class CapitalRange
             y0 = Mathf.Min(y0, a.cy - a.radius - pad); y1 = Mathf.Max(y1, a.cy + a.radius + pad);
         }
         int ix0 = Mathf.FloorToInt(x0), ix1 = Mathf.CeilToInt(x1);
-        if (ix0 < 0 || ix1 >= b.surface.width) return false;   // wraps the seam
+        // ACROSS THE SEAM (2026-12-15): the box may now run past x = 0 or x = width; the caller wraps x.
+        // Refusing here sent a seam city's every search over the WHOLE map (~43,000 anchors on a 293-wide
+        // world, per building type): the 200 ms-1 s Rival.BuildSearch spikes in the second play-test log.
+        if (ix1 - ix0 + 1 >= b.surface.width) return false;   // the circles span the whole width
         int iy0 = Mathf.Max(0, Mathf.FloorToInt(y0)), iy1 = Mathf.Min(b.surface.height - 1, Mathf.CeilToInt(y1));
         if (iy1 < iy0) return false;
         box = new RectInt(ix0, iy0, ix1 - ix0 + 1, iy1 - iy0 + 1);

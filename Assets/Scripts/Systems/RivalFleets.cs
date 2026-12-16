@@ -27,7 +27,7 @@ public static class RivalFleets
     static readonly Dictionary<int, float> clock = new Dictionary<int, float>();
     static readonly HashSet<int> warned = new HashSet<int>();
 
-    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); fullAt.Clear(); }
+    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); fullAt.Clear(); failedTypes.Clear(); deferred.Clear(); warmBody = null; }
 
     public static int Target(int worlds) => Mathf.Clamp(2 + worlds, 2, MaxPerFaction);
 
@@ -47,6 +47,14 @@ public static class RivalFleets
     static readonly Dictionary<CelestialBody, float> devClock = new Dictionary<CelestialBody, float>();
     // Worlds where the last development pass found room for nothing, and their building count then.
     static readonly Dictionary<CelestialBody, long> fullAt = new Dictionary<CelestialBody, long>();
+    // TYPES THAT FOUND NO GROUND (2026-12-15). fullAt only remembers a world where EVERY type failed; a world
+    // whose third or seventh choice fits still ran each failing search before it, every 18 days (the second
+    // play-test's 80-1000 ms Rival.BuildSearch spikes). Building more only takes ground, so a type that found
+    // none stays skipped until the limits change, a structure is lost, or a few cycles pass (water and index
+    // rules can change in other ways; the expiry keeps that from sticking).
+    class Failed { public long limits; public int count; public int cycles; public readonly HashSet<SurfaceBuildingType> types = new HashSet<SurfaceBuildingType>(); }
+    static readonly Dictionary<CelestialBody, Failed> failedTypes = new Dictionary<CelestialBody, Failed>();
+    const int FailedExpiryCycles = 5;
     static readonly SurfaceBuildingType[] DevOrder =
     {
         SurfaceBuildingType.Farm, SurfaceBuildingType.CombustionPlant, SurfaceBuildingType.Mine,
@@ -59,6 +67,7 @@ public static class RivalFleets
     static readonly PerfSection PerfSeat = PerfProbe.Section("Rival.SeatSearch");
     static readonly PerfSection PerfBuild = PerfProbe.Section("Rival.BuildSearch");
     static readonly PerfSection PerfGarrison = PerfProbe.Section("Rival.Garrison");
+    static readonly PerfSection PerfWarm = PerfProbe.Section("Rival.IndexWarm");
     static readonly PerfSection PerfSynergy = PerfProbe.Section("Rival.SynergyWarm");   // 2026-12-14: its own line, so a first-time race layout shows up by name
 
     static void Develop(float dtDays)
@@ -91,6 +100,23 @@ public static class RivalFleets
                 }
                 continue;
             }
+            // ITS MAPS FIRST (2026-12-15). Every DevOrder class reads an index; a grid's first bake is a
+            // 40-200 ms pass over the world, and asking for it here paid that in one frame — the recurring
+            // Rival.BuildSearch spikes of the second play-test. WarmIndexes bakes them a slice per frame;
+            // the world stays due and develops on the first frame they are all ready.
+            // A cap on the wait: a world whose inputs keep moving (an orbit migration) never reads as baked.
+            if (!IndexesReady(b))
+            {
+                deferred.TryGetValue(b, out int waits);
+                if (waits < MaxDeferFrames)
+                {
+                    deferred[b] = waits + 1;
+                    devClock[b] = DevelopDays;
+                    if (warmBody == null) { warmBody = b; warmKind = 0; }
+                    continue;
+                }
+            }
+            deferred.Remove(b);
             int cap = Mathf.Min(14, 3 + b.population / 15);
             // 2026-12-14 auto-roads: its roads (AutoRoads) are not development, so they never use up the cap.
             int devCount = AutoRoads.CountNonRoad(built);
@@ -103,19 +129,88 @@ public static class RivalFleets
             if (fullAt.TryGetValue(b, out long was) && was == fullKey) continue;
             int start = Mathf.Max(0, devCount - 1) % DevOrder.Length;
             bool placed = false;
+            long limitsSig = CapitalRange.LimitsSignature(b);
+            if (!failedTypes.TryGetValue(b, out var failed)) failedTypes[b] = failed = new Failed { limits = limitsSig, count = built.Count };
+            if (failed.limits != limitsSig || built.Count < failed.count || ++failed.cycles > FailedExpiryCycles)
+            { failed.types.Clear(); failed.limits = limitsSig; failed.cycles = 0; }
+            failed.count = built.Count;
             using var perfBuild = PerfBuild.Measure();
             for (int k = 0; k < DevOrder.Length; k++)
             {
                 var type = DevOrder[(start + k) % DevOrder.Length];
+                if (failed.types.Contains(type)) continue;
                 // Don't spiral the whole map for ground this world doesn't have anywhere.
                 var info = SurfaceBuildingDatabase.Get(type);
                 if (info != null && info.index != SurfaceIndexKind.None
                     && SurfaceIndex.Best(b, info.index) < SurfaceIndex.Floor(info.index)) continue;
                 if (SurfaceBuildManager.FindSpot(b, type, out int x, out int y)
-                    && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) { placed = true; break; }
+                    && SurfaceBuildManager.ForcePlace(b, type, x, y, 0)) { placed = true; failed.count = SurfaceBuildManager.On(b).Count; break; }
+                failed.types.Add(type);
             }
             if (placed) fullAt.Remove(b);
             else fullAt[b] = fullKey;
+        }
+    }
+
+    // ---- Warming rival worlds' index grids (2026-12-15) ----
+    // The distinct indexes DevOrder reads, and the world/index being baked now (SurfaceIndex.BakeStep).
+    static readonly Dictionary<CelestialBody, int> deferred = new Dictionary<CelestialBody, int>();
+    const int MaxDeferFrames = 900;   // ~15 s at 60 fps
+    static SurfaceIndexKind[] devKinds;
+    static CelestialBody warmBody;
+    static int warmKind;
+    static float warmScanIn;
+    const double WarmBudgetMs = 1.5;
+
+    static SurfaceIndexKind[] DevKinds()
+    {
+        if (devKinds != null) return devKinds;
+        var list = new List<SurfaceIndexKind>();
+        foreach (var t in DevOrder)
+        {
+            var info = SurfaceBuildingDatabase.Get(t);
+            if (info != null && info.index != SurfaceIndexKind.None && !list.Contains(info.index)) list.Add(info.index);
+        }
+        return devKinds = list.ToArray();
+    }
+
+    static bool IndexesReady(CelestialBody b)
+    {
+        if (GameMode.DevMode) return true;   // Dev Mode builds ignore the index ground
+        foreach (var k in DevKinds()) if (!SurfaceIndex.IsBaked(b, k)) return false;
+        return true;
+    }
+
+    static bool IsRivalWorld(CelestialBody b)
+        => b != null && b.surface != null && b.settled && b.owner != null
+        && b.owner != FactionManager.Player && FactionAI.ProfileFor(b.owner) != null;
+
+    /// Spend up to WarmBudgetMs of this frame baking a rival world's index grids, ahead of Develop.
+    static void WarmIndexes()
+    {
+        if (warmBody == null || !IsRivalWorld(warmBody))
+        {
+            warmBody = null;
+            // Look for work twice a second, not every frame: almost always every grid is baked already.
+            warmScanIn -= Time.unscaledDeltaTime;
+            if (warmScanIn > 0f) return;
+            warmScanIn = 0.5f;
+            foreach (var b in SystemContext.AllBodies())
+                if (IsRivalWorld(b) && !IndexesReady(b)) { warmBody = b; warmKind = 0; break; }
+            if (warmBody == null) return;
+        }
+        long deadline = System.Diagnostics.Stopwatch.GetTimestamp()
+                        + (long)(WarmBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+        using (PerfWarm.Measure())
+        {
+            var kinds = DevKinds();
+            while (warmKind < kinds.Length)
+            {
+                if (!SurfaceIndex.BakeStep(warmBody, kinds[warmKind], deadline)) return;   // out of time (or restarted)
+                warmKind++;
+                if (System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) return;
+            }
+            warmBody = null;   // this world is ready; the next scan finds the next one
         }
     }
 
@@ -123,6 +218,7 @@ public static class RivalFleets
     {
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null || dtDays <= 0f) return;
+        WarmIndexes();
         Develop(dtDays);
 
         foreach (var f in FactionManager.All)

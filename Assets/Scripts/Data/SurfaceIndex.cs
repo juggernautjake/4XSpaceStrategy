@@ -432,6 +432,64 @@ public static class SurfaceIndex
         g.bakedAt = Time.unscaledTime;
     }
 
+    // ============================================================================================
+    // BAKING A GRID A FEW ROWS AT A TIME (2026-12-15)
+    //
+    // A grid's first bake is one pass of Raw over every tile: 40-200 ms on a big world, per index. The
+    // player's worlds bake when the player opens them, which is fine, but a rival world bakes when
+    // RivalFleets.Develop first asks it for a farm, a mine, a solar field... — a fresh index each time,
+    // on a fresh colony, all game long: the second play-test's recurring 80-1000 ms Rival.BuildSearch
+    // spikes. BakeStep does the same pass in slices against a deadline, so RivalFleets can warm a rival
+    // world's grids over a second or two of frames before it develops there. Same numbers as Values: the
+    // raws are the same, the finish is BakeValues' finish.
+    // ============================================================================================
+    sealed class Warming { public float[] raw; public int row; public ValueGrid start; }
+    static readonly Dictionary<(CelestialBody, SurfaceIndexKind), Warming> warming
+        = new Dictionary<(CelestialBody, SurfaceIndexKind), Warming>();
+
+    /// Is this world's grid for this index baked and current (Values would answer without baking)?
+    public static bool IsBaked(CelestialBody b, SurfaceIndexKind kind)
+    {
+        if (b?.surface == null || kind == SurfaceIndexKind.None) return true;
+        return grids.TryGetValue((b, kind), out var g) && g.v != null && ReferenceEquals(g.surface, b.surface) && g.Matches(b);
+    }
+
+    /// Bake rows of this grid until the Stopwatch timestamp `deadline`. True once the grid is ready.
+    public static bool BakeStep(CelestialBody b, SurfaceIndexKind kind, long deadline)
+    {
+        if (IsBaked(b, kind)) { warming.Remove((b, kind)); return true; }
+        var key = (b, kind);
+        int w = b.surface.width, h = b.surface.height, n = w * h;
+        if (!warming.TryGetValue(key, out var wm) || wm.raw.Length != n || !wm.start.Matches(b))
+        {
+            wm = new Warming { raw = new float[n], start = new ValueGrid() };
+            wm.start.Stamp(b);
+            wm.start.v = wm.raw;   // Matches asks for a grid; this one is the work in progress
+            warming[key] = wm;
+        }
+        var v = wm.raw;
+        while (wm.row < h)
+        {
+            int y = wm.row, i = y * w;
+            for (int x = 0; x < w; x++) v[i + x] = Raw(b, kind, x, y);
+            wm.row++;
+            if (System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) break;
+        }
+        if (wm.row < h) return false;
+        warming.Remove(key);
+        if (!wm.start.Matches(b)) return false;   // the world changed under the slices: start again next time
+
+        if (IsAbsolute(kind)) { for (int j = 0; j < n; j++) v[j] = Mathf.Clamp01(v[j]); }
+        else { var fld = FieldFor(b, kind, v); for (int j = 0; j < n; j++) v[j] = Consolidate(fld, kind, v[j]); }
+        if (!grids.TryGetValue(key, out var g)) { g = new ValueGrid(); grids[key] = g; }
+        g.v = v;
+        g.Stamp(b);
+        g.checkedFrame = Time.frameCount;
+        g.bakedAt = Time.unscaledTime;
+        DataVersion++;
+        return true;
+    }
+
     /// The consolidation of one raw score into the world's usable band — what Get returned for a
     /// non-absolute index, factored out so the grid bake runs it over raws it already has.
     static float Consolidate(IndexBand fld, SurfaceIndexKind kind, float raw)
@@ -1574,6 +1632,7 @@ public static class SurfaceIndex
             // The value grid is marked stale rather than dropped, so a terraform step re-bakes into the
             // same array instead of allocating a new one per index per step.
             if (grids.TryGetValue((b, k), out var g)) g.surface = null;
+            warming.Remove((b, k));   // half-baked from the old ground
         }
         DataVersion++;
         // Index 2.0 (2026-12-14): the buildings standing on this world are re-read from the changed ground
@@ -1607,6 +1666,7 @@ public static class SurfaceIndex
         PlanetTerrainGenerator.DropTerraformFields();   // new game / load: the cached geology goes too
         statsCache.Clear();
         grids.Clear();
+        warming.Clear();
         DataVersion++;
         waterFields.Clear();
         WaterSupply.InvalidateAll();
