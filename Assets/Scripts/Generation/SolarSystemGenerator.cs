@@ -522,6 +522,10 @@ public class SolarSystemGenerator : MonoBehaviour
         if (!OrbitSafety.Validate(system, out string problem))
             Debug.LogWarning($"[OrbitSafety] {currentSystemName}: {problem}");
 
+        // PLANETARY RINGS (2026-12-17), now that every orbit is final. Rolled from each body's own hash
+        // (not the shared Random stream) and fitted into the room the layout leaves: nothing moves.
+        RingRules.RollSystem(system, currentStar);
+
         lastSystem = system;
     }
 
