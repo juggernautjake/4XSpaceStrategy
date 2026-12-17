@@ -258,5 +258,5 @@ Shader "Planet/Surface"
             ENDHLSL
         }
     }
-    FallBack "Universal Render Pipeline/Lit"
+    FallBack Off
 }
