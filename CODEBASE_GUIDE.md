@@ -38,6 +38,12 @@ The core runtime model for a planet/moon/star-body.
 - **`beltId`** — which asteroid belt this body shares an orbital lane with, 0 for none. See `OrbitSafety`.
 - `CelestialBody(type)` — ctor, sets defaults.
 
+### PlanetRing.cs  *(a planet's ring, 2026-12-17 — docs/rings-and-scale.md)*
+`CelestialBody.ring` (null = none; `showRing` is the ORBIT LINE, unrelated). Inner/outer in PLANET RADII, density,
+tilt + node, colour, seed, style (Faint / Saturn / Wide). `Profile(u)` = banding + gaps + soft edges, `Tint(u)`.
+`DebrisHash` — the one integer hash for rings, belts and every rock (ported in `tools/ring-scale-check.mjs`).
+Saved as `BodyDTO.hasRing` + `ring*` (old saves: no ring).
+
 ### TerrainTile.cs  *(note: lives in Scripts root — see below)*
 One surface cell. Beyond `type / occupied / ore / oreRichness / shade` it now carries:
 - **`ground`** — the biome UNDER any water, sea ice, snow or glacier. Those are COVERS, not biomes:
@@ -183,6 +189,15 @@ anything at or under 0.5 not orbiting a planet is an asteroid. `SurfaceSize = ma
 - **`VisualDiameter`** is a CUBE root now, not a square root: mass is a volume, and the square root put a
   40-mass giant far enough across that OrbitSafety pushed every outer orbit off the screen.
 - Measured distributions and per-star-class system census are recorded in the file.
+
+### RingRules.cs  *(who gets a ring, how big, how much room — 2026-12-17)*
+`Roll` (giants 70%, blue "ice" giants 35%, rocky 5%; from the body's hash, never `Random`), `RollSystem` (after
+`OrbitSafety.EnforceSystem`), **`Fit`** — trims each ring into the room the layout already leaves (a share of the
+free gap to each neighbour; rings are NOT in `SystemReach`, so they never move an orbit), `FitAll` on load.
+`DensityAt(body, r)` = profile × density × `MoonClear` (every moon clears a gap over its whole radial excursion).
+`DockClear` (no rocks in the docking orbits), `BeltHalfWidth` / `BeltDensity` / `BeltSeed` for star belts.
+**`GasGiantDiameterScale` is 1.7 since 2026-12-17** (MassRules) and moons are capped at `MoonMaxOfHost` (0.3) of
+their host's diameter in `OrbitSafety.Scale`.
 
 ### PlacementRings.cs  *(where a system is allowed to put things)*
 Nine fixed radii per star, quoted as multiples of `StarDatabase.ReferenceDistance`, and the generator's
@@ -863,6 +878,16 @@ baked with a radial falloff (clear inside ~0.2 of the radius where the planet si
 at the edge; antialiased lines at 110 not 200) and a soft inner glow at the rim; the infill alpha falls to 35% and the
 rim to 65% as the field shrinks on screen (radius / camera distance, `NearRatio`/`FarRatio`). PerfProbe
 `ZoomFieldRenderer.LateUpdate`.
+
+### RingVisual.cs + DebrisRenderer.cs + Systems/RockField.cs  *(rings and belt debris, 2026-12-17)*
+`RockField` — every ring and star belt as a ZONE (centre, tilt, spin; belts turn with their asteroids); rocks per
+3-u cell from `DebrisHash`: COVER rocks (fixed, block and repel) and DUST (drawn only, × `GraphicsQuality.beltDensity`).
+**`Blocks(from, to, out hit)`** (CombatManager.FireOne: an unguided round / beam that meets a cover rock is fired at
+the rock with no target → miss + glint) and **`Nearest(pos, within, …)`** (CombatFlight.AvoidRocks). PerfProbe
+`RockField.Blocks/Nearest/Frame`; `Enabled` switch. `RingVisual` — the far annulus (own GameObject, not a planet
+child), `Resources/Shaders/PlanetRing.shader` (star-lit, planet shadow, no shadow of its own, fades out near the
+camera). `DebrisRenderer` — the near 3D rocks, `Graphics.RenderMeshInstanced`, window 18 × `lodDistance`, scale-fade
+in. Built by `SystemVisualizer.RenderSystem` → `RingVisual.AttachAll`; `GameBootstrap` creates `DebrisRenderer`.
 
 ### SystemGridVisual.cs  *(the solar-system grid, 2026-10-11)*
 One per system, child of `sys.pivot` (built beside `DetectionRingVisual` in `VisualizeGalaxyStepped`): a faint

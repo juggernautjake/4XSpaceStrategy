@@ -272,3 +272,21 @@ For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
 ## 19. Sandbox and dev tools
 - [ ] [A] Sandbox mode: the sandbox window, terrain editor, sliders (zoom resistance), view editor, tile catalogue.
 - [ ] [A] Dev cheats and reset, SystemTester (Ctrl+Shift+R), the perf overlay and slow-frame logger.
+
+## 20. Rings, belts and scale (sphere-surface stage 3, 2026-12-17 — docs/rings-and-scale.md)
+- [ ] [A] Compiles with 0 errors next to `Systems/GraphicsQuality.cs` (the branch needs it; it was uncommitted in the main checkout).
+- [ ] [A] New game: the console prints `[Rings] N ringed planet(s), M belt field(s) in the galaxy`. Over a few seeds, roughly 2/3 of gas giants carry a ring (see `node tools/ring-scale-check.mjs`).
+- [ ] [A] Same galaxy seed twice: the same planets get the same rings (deterministic). Rolling rings never touches the shared random stream or any orbit (only the bigger giant discs can change a layout, see the next line).
+- [ ] [A] `OrbitSafety.Validate` warnings are no more frequent than before (bigger giants: the port measured 0.079 vs 0.077 pushes per G system).
+- [ ] [A+M] System view, a ringed giant: a flat banded annulus, lit on the sun side, the planet's shadow across the far side, a darker gap at each moon's orbit, no square shadow anywhere, no z-fighting with the planet. Look edge-on and from below (two-sided).
+- [ ] [A+M] Variety in one galaxy: thin faint rings, Saturn-like rings with a Cassini-style gap, and at least one very wide dense ring. Ice giants (blue) have dark grey rings.
+- [ ] [M] Fly the camera into a wide ring: the sheet dissolves into 3D rocks with no pop; rocks grow in at the edge of the window; the planet's dock lane (just above the surface) has no rocks but keeps its sheet.
+- [ ] [A] Settings → graphics presets Low / Medium / High / Ultra while inside a ring: the dust count and the window change live; the PerfProbe section `DebrisRenderer.LateUpdate` stays under ~1 ms on Medium (record Low/Ultra too) and `DebrisRenderer.LastDrawn` stays under the cap (2,400 / 6,000 / 9,000 / 12,000).
+- [ ] [A+M] A star asteroid belt: a faint dust band along the lane; up close, rocks that move WITH the belt's asteroids (no sliding).
+- [ ] [A] Dev battle (Ctrl+Shift+E) at a planet with a wide ring: some laser / autocannon rounds stop on rocks (a glint on the stone, `RockField.BlockedPerSecond` > 0); missiles and torpedoes are never stopped. Record `BlockedPerSecond / BlocksPerSecond` (expect ~10–35% in dense debris).
+- [ ] [A] Same battle: PerfProbe `RockField.Blocks` + `RockField.Nearest` together under ~0.5 ms/frame with 20 v 20 ships.
+- [ ] [M] Pilots visibly weave round the big rocks instead of flying through them; nobody gets stuck circling a rock.
+- [ ] [A] Mirror battle in a ring and away from rings (`BattleSim`): both still ~50/50 (cover is symmetric).
+- [ ] [A] Save and load a game with rings: the same rings come back (style, size, tilt, colour). Load a save from BEFORE this branch: no rings, no errors, and a giant whose innermost moon now clips its bigger disc has its moons re-spaced (one `Validate` → `EnforceSystem` pass), nothing else moves.
+- [ ] [A+M] Sizes: gas giants read clearly bigger than rocky worlds (an ice giant ~3.7 Earths across, the biggest ~5.8); moons small beside their planet. The camera dive, ZoomField wells and the click target still frame a giant properly (the lead's camera work — flag anything that now starts too close).
+- [ ] [A] The gravity well (ZoomField) of a ringed planet contains its ring; neighbouring giants' wells do not overlap more than before.
