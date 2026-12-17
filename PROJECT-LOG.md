@@ -44,6 +44,18 @@ Each pass ends the same way: compile in Unity → play-test every area it touche
 
 ---
 
+## 2026-12-17
+
+### Sphere surface, LOD and realistic scale (spec docs/sphere-surface-spec.md) — 🔧 most stages built
+- ✅ Stages 1–2: the spherical grid (polar caps, split cells) and terrain from 3D sphere noise. Biome shares are within about 2 points of the old generator.
+- ✅ Stages 5–8: dive from orbit onto the globe. The surface camera pans, turns, tilts and leaves. The grid and terrain are drawn on the globe, with a left-docked tools panel (Build / Lens / World / Terraform). Every old entry point now opens the globe.
+- ✅ Stage 9: placeholder 3D blocks for buildings and queued jobs, plus a single lens picker. 🔧 Real models are still to come.
+- ✅ Stage 10: Minerals icon is now a crystal cluster. The old 2D window stays behind a switch (decision 23).
+- ✅ Stages 4 and 12: LOD bands and Low/Medium/High/Ultra/Custom graphics, from a parallel pass (docs/lod-and-graphics.md, TEST-PLAN §20).
+- ✅ Stage 3: rings, belts, combat debris and bigger gas giants, from a parallel pass (docs/rings-and-scale.md, TEST-PLAN §21). ❓ Gas giants are now 1.7× wider, which reverses an earlier request to undo the 1.5× change. It is one constant, `MassRules.GasGiantDiameterScale`.
+- ⚠️ Found and fixed in testing: the generated globe mesh was inside-out close up, and the surface shader's URP/Lit fallback caused keyword asserts. After both fixes a clean run showed 0 console errors.
+- 📋 Still open: stage 11 (vehicles and animations), terrain relief, ring shadows on planets, and a moon check. Hand play-test lists are in TEST-PLAN §20–22.
+
 ## 2026-12-14
 
 ### Objectives (from Jacob, in the order asked)

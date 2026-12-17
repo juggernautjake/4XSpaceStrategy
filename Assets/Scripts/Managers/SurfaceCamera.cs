@@ -62,7 +62,8 @@ public class SurfaceCamera : MonoBehaviour
         var cc = CameraController.Instance;
         var host = cc != null ? cc.gameObject : (Camera.main != null ? Camera.main.gameObject : null);
         if (host == null) return;
-        Instance = host.GetComponent<SurfaceCamera>() ?? host.AddComponent<SurfaceCamera>();
+        Instance = host.GetComponent<SurfaceCamera>();
+        if (Instance == null) Instance = host.AddComponent<SurfaceCamera>();
     }
 
     void Awake() { Instance = this; cam = GetComponent<Camera>(); }
@@ -111,7 +112,8 @@ public class SurfaceCamera : MonoBehaviour
         {
             savedReveal = OrbitController.RevealAlpha;
             var clouds = t.Find("Clouds");
-            cloudMat = clouds != null ? clouds.GetComponent<Renderer>()?.material : null;
+            var cloudRend = clouds != null ? clouds.GetComponent<Renderer>() : null;
+            cloudMat = cloudRend != null ? cloudRend.material : null;
             cloudAlpha = cloudMat != null ? cloudMat.color.a : 1f;
         }
         targetAlt = LandAltitude;

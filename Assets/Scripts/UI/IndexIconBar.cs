@@ -474,7 +474,7 @@ public class IndexIconBar : MonoBehaviour
         if (icon.texture == null) icon.color = SurfaceIndex.Outline(kind);
 
         // WHAT IT FINDS (2026-12-09): the resource this index yields, as its ResourceIcons symbol in the
-        // bottom-right corner — the same ingot / bolt / droplet / wheat as the stats strip, the tray
+        // bottom-right corner — the same crystal / bolt / droplet / wheat as the stats strip, the tray
         // cards and the markers this overlay drops on the map (ResourceMapMarkers).
         if (ResourceIcons.ForIndex(kind, out var yields))
             CornerBadge(cell, ResourceIcons.SpriteOf(yields));

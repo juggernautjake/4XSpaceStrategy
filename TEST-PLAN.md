@@ -306,3 +306,22 @@ For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
 - [ ] [A] Save and load a game with rings: the same rings come back (style, size, tilt, colour). Load a save from BEFORE this branch: no rings, no errors, and a giant whose innermost moon now clips its bigger disc has its moons re-spaced (one `Validate` → `EnforceSystem` pass), nothing else moves.
 - [ ] [A+M] Sizes: gas giants read clearly bigger than rocky worlds (an ice giant ~3.7 Earths across, the biggest ~5.8); moons small beside their planet. The camera dive, ZoomField wells and the click target still frame a giant properly (the lead's camera work — flag anything that now starts too close).
 - [ ] [A] The gravity well (ZoomField) of a ringed planet contains its ring; neighbouring giants' wells do not overlap more than before.
+
+## 22. Surface view on the globe (sphere-surface stages 1–2, 5–10, 2026-12-17 — docs/surface-view.md)
+Tested by Claude in the Editor (new game → found capital → land): 0 console errors; ground, coasts and splits
+draw correctly; capitol/farm blocks sit on their cells; lens and placement paths run. Still to play-test by hand:
+1. Dive with the mouse wheel onto your homeworld: it glides down onto the globe (no 2D window). Wheel out far enough
+   and you return to orbit smoothly, with orbit lines and clouds back.
+2. Grid lines appear only when cells are big enough on screen; none on gas giants. Polar caps show hatching and
+   refuse buildings ("too close to the pole").
+3. WASD pans (slower when low), Q/E or middle-drag turns, N faces north; the view tilts toward the horizon low down.
+4. Build tab: pick Farmland, drag-paint tiles on the glowing ground, release → queued (grey pad that grows). Pick a
+   fixed building: green/red ghost follows the mouse, R rotates, click queues it. Right-click/Esc cancels.
+5. Click a building → World tab shows it; Demolish works. Esc with nothing held → back to orbit. Tab hides the panel.
+6. Lens tab: Terrain & height, Resources, Power, City limits each tint the globe; None clears.
+7. Every old entry point (HUD "Surface", notices "Open <world>", founding, landing) arrives on the globe; World →
+   "Classic panel" still opens the old window; the legacy switch makes every entry use it.
+8. Night side: land on a colony on the dark side — still readable.
+9. Old save: loads, terrain looks the same as before (types are saved; splits are derived).
+10. HUD metal/minerals icon is a crystal cluster everywhere (stats strip, costs, map markers).
+

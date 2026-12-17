@@ -879,6 +879,30 @@ at the edge; antialiased lines at 110 not 200) and a soft inner glow at the rim;
 rim to 65% as the field shrinks on screen (radius / camera distance, `NearRatio`/`FarRatio`). PerfProbe
 `ZoomFieldRenderer.LateUpdate`.
 
+### The surface view on the globe  *(sphere-surface spec stages 1–2 and 5–10, 2026-12-17; docs/surface-view.md)*
+The planet surface is drawn and played ON the 3D globe; the 2D `PlanetViewWindow` is legacy behind a switch.
+- **Grid** — `Data/SphereGrid.cs`: the lat/long grid on the sphere (u = lon/2π, v = lat/π + 0.5, `CellDir`, `CellAt`,
+  `CapRows` ≈ 6% polar cap, unbuildable via `SurfaceBuildManager.CellBuildable`). `ComputeSplits` derives each
+  cell's corner-to-corner split (`TerrainTile.split/splitType`, never saved; gameplay reads `type`).
+- **Terrain** — `Generation/SphereNoise.cs`: 3D improved Perlin calibrated to Mathf.PerlinNoise's mean/sd;
+  `PlanetTerrainGenerator.WrapU` samples it on the sphere (`LegacyFlatNoise` for probes only).
+- **Drawing** — `Resources/Shaders/PlanetSurface.shader` + `Visual/GlobeSurface.cs`: cell from the OBJECT-SPACE
+  DIRECTION (Unity's sphere UVs don't match the grid), one texel per cell, split halves, grid lines faded by
+  on-screen cell size, lens tint, marks, hover, polar hatch. `GlobeSurface.Install` (from `PlanetAppearance`) gives
+  the globe a fresh material; LateUpdate swaps sphere meshes by screen size (`SphereMesh`, outward winding) and lifts
+  the night-side fill when landed. `Pick(ray)` is ray–sphere (no collider). `TerrainChanged(b)` after terraform.
+- **Camera** — `Managers/SurfaceCamera.cs`: owns the camera like FreeFly/Genesis (CameraController returns early).
+  Entered from the dive (`CameraController.DiveWheel`) or any `PlanetViewWindow.ShowFor` (redirected by
+  `SurfaceToolsUI.RedirectToGlobe`). Holds look/heading/altitude in the BODY'S frame, so the ground holds still while
+  the world turns. Tilts toward the horizon as you descend; wheel out past `ExitAltitude` returns to orbit.
+- **Tools** — `UI/SurfaceToolsUI.cs`: top-left toggle + left panel (Build / Lens / World / Terraform). Placement goes
+  through the existing `BuildPlacement` (drawn types) and `SurfaceBuildQueue.EnqueueFixed` (fixed footprints);
+  selection → Demolish via `BuildDemolition`. "Classic panel" / legacy switch open the old window.
+- **Lens** — `Systems/SurfaceLens.cs`: Terrain & height, Resources, Power, City limits → a per-cell colour array.
+- **Buildings** — `Visual/SurfaceBuildings3D.cs`: instanced placeholder blocks per footprint cell, colour by
+  category, queued jobs grow with progress. `Shape()` is where real models plug in.
+- **Minerals icon** — `ResourceIcons.MetalRows` is now a crystal cluster.
+
 ### RingVisual.cs + DebrisRenderer.cs + Systems/RockField.cs  *(rings and belt debris, 2026-12-17)*
 `RockField` — every ring and star belt as a ZONE (centre, tilt, spin; belts turn with their asteroids); rocks per
 3-u cell from `DebrisHash`: COVER rocks (fixed, block and repel) and DUST (drawn only, × `GraphicsQuality.beltDensity`).

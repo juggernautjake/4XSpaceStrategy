@@ -42,7 +42,7 @@ public enum StatIcon
 //
 // Each resource has ONE colour (ColorOf / HexOf) and the icon is always drawn in it — the stats strip's
 // headers, the HUD, the tray cards, the map markers and the index buttons all use the same table, so a
-// grey ingot always means metal and a yellow bolt always means energy.
+// grey crystal cluster always means metal (minerals) and a yellow bolt always means energy.
 //
 // STAT AND ACTION SYMBOLS (StatIcon): the same machinery carries a second set — ship stats (attack,
 // hull, armour, shields, speed...), weapon kinds (laser, kinetic, missile, torpedo, fighters...), common
@@ -678,23 +678,24 @@ public static class ResourceIcons
         }
     }
 
-    /// An ingot in three-quarter view: pale top face, steel front, shaded ends.
+    /// Minerals: a cluster of faceted crystals on a rock bed (spec 2026-12-16 §7: "a new simple, recognizable
+    /// symbol" for the primary building material; it was an ingot). Lit faces left, shaded faces right.
     static readonly string[] MetalRows =
     {
         "................",
-        "................",
-        "................",
-        ".....llllll.....",
-        "....lwwlllll....",
-        "...llllllllll...",
-        "...s########s...",
-        "..s##########s..",
-        "..s##########s..",
-        ".s####h#######s.",
-        ".s############s.",
-        "s##############s",
-        "ssssssssssssssss",
-        "................",
+        ".......l#.......",
+        "......lh#s......",
+        ".....lwh##s.....",
+        ".....lhh##s.....",
+        ".l...lhh##s.....",
+        "lhs..lhh##s.....",
+        "lhs..lhh##s..#..",
+        "lhs..lhh##s.##s.",
+        "lhs..lhh##s.##s.",
+        "lhs..lhh##s.##s.",
+        "lhs..lhh##s.##s.",
+        "lhs..lhh##s.##s.",
+        ".qqqqqqqqqqqqqq.",
         "................",
         "................",
     };

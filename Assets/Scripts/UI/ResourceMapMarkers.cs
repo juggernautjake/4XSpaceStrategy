@@ -7,7 +7,7 @@ using UnityEngine.UI;
 // WHERE IS THE METAL? — resource symbols on the map (2026-12-09)
 //
 // While a survey index overlay is up (IndexToggles — the index buttons on the map), the best ground for
-// it is marked with the symbol of the resource that index finds (ResourceIcons.ForIndex): an ingot on
+// it is marked with the symbol of the resource that index finds (ResourceIcons.ForIndex): a crystal cluster on
 // the richest mineral seams, a droplet on the best water, wheat on the most fertile soil, a bolt on the
 // best geothermal / wind / solar sites. The wash says "this region"; the symbols say "this is metal, and
 // here is the best of it" at a glance.
