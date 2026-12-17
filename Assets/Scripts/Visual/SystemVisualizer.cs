@@ -105,6 +105,7 @@ public class SystemVisualizer : MonoBehaviour
         // which is revealed by a direct owner check that needs no lookup.
         SystemContext.Galaxy = galaxy;
         SystemPresence.Invalidate();
+        RockField.MarkDirty();   // rings and belts are rebuilt against the new galaxy
 
         // Central supermassive object.
         if (galaxy.center != null)
@@ -328,6 +329,11 @@ public class SystemVisualizer : MonoBehaviour
                 if (moon.owner != null) moc.SetOwnerHighlight(FactionManager.OwnerColor(moon.owner), true, Claim.IsMine(moon));
             }
         }
+
+        // --- Planetary rings and belt dust (2026-12-17) ---
+        // Their own GameObjects beside the planets (a ring must not inherit a planet's spin or scale); the
+        // 3D rocks near the camera are DebrisRenderer's. See docs/rings-and-scale.md.
+        RingVisual.AttachAll(sys, systemParent);
     }
 
     static void SetStarSystem(GameObject starGo, StarSystemData sys)
