@@ -471,6 +471,8 @@ public static class PlanetTerrainGenerator
                 // a step that leaves a tile's terrain as it was must not un-stamp a building on it.
                 delta.cells.Add(y * width + x);
             }
+        // Sloped corners follow the new grid. Whole-grid is a few ms at most, far below the climate pass.
+        if (delta.cells.Count > 0) SphereGrid.ComputeSplits(live);
     }
 
     // Which modifier a changed tile belongs to — for the report and for consumers that only care about
@@ -658,6 +660,8 @@ public static class PlanetTerrainGenerator
         // because that one is genuinely per-cell work with a neighbourhood scan inside it.
         ApplyWaterAndShores(surface, inland);
         ForestFoothills(body, surface);
+        // Sloped corners for the globe (SphereGrid): derived from the finished grid, never saved.
+        SphereGrid.ComputeSplits(surface);
 
         done?.Invoke(surface);
     }
@@ -2040,23 +2044,27 @@ public static class PlanetTerrainGenerator
 
     static float WrapU(float u, float baseSpanX, float mult, float y, float offX, float offY, int octaves)
     {
+        // ON THE SPHERE (2026-12-17, docs/sphere-surface-spec.md stage 2). The name and signature are kept
+        // so every field above reads exactly as before, but this no longer blends two flat 2D samples
+        // across the date line. It samples 3D noise at the cell's real position on the globe
+        // (SphereNoise.OnSphere): seamless at the date line AND at the poles, with no contrast loss down
+        // the middle meridian. `period` noise units fit around the equator, as before. `y` was always
+        // v x (period / 2), the pole-to-pole half of that circumference, so v comes back out of it here.
         float period = baseSpanX * mult;
+        if (LegacyFlatNoise) return LegacyWrapU(u, period, y, offX, offY, octaves);
+        float v = period > 0f ? y / (period * 0.5f) : 0.5f;
+        return SphereNoise.OnSphere(u, v, period, offX, offY, octaves);
+    }
+
+    /// Probe-only switch back to the pre-sphere flat noise, so the two can be compared world for world
+    /// (AgentScripts/SphereTerrainProbe.cs). Never set in play.
+    public static bool LegacyFlatNoise;
+
+    static float LegacyWrapU(float u, float period, float y, float offX, float offY, int octaves)
+    {
         float x = u * period;
         float a = FBm(x + offX, y + offY, octaves);
         float b = FBm(x - period + offX, y + offY, octaves);
-
-        // VARIANCE-PRESERVING blend, not a plain Lerp.
-        //
-        // A straight Lerp(a, b, u) is seamless but flattens the middle of every map. At u = 0.5 it
-        // averages two independent noise fields, and averaging halves the variance while leaving the mean
-        // at ~0.5 — so a vertical band down the centre meridian of every world gets pushed toward the
-        // middle of the range. That is not a subtle contrast loss: deep ocean and high mountain are
-        // threshold tests on these fields, so that band would systematically grow fewer of both. A
-        // longitude-dependent bias in what terrain exists is far worse than the seam being fixed.
-        //
-        // Weighting each sample by w/sqrt(w1^2 + w2^2) instead of by w keeps the combined deviation
-        // constant across the whole map. The endpoints are untouched — at u = 0 and u = 1 one weight is
-        // 1 and the other 0, so the seam is still exact.
         float w2 = u, w1 = 1f - u;
         float k = Mathf.Sqrt(w1 * w1 + w2 * w2);
         if (k < 0.0001f) return a;

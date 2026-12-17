@@ -66,6 +66,9 @@ public static class SurfaceBuildManager
 
         var tile = b.surface.tiles[x, y];
         if (tile == null) { why = "no ground here"; return false; }
+        // THE POLAR CAPS (SphereGrid): the grid's rows pinch together at each pole, so the cap rows
+        // carry terrain and resources but no construction.
+        if (SphereGrid.InPolarCap(b.surface, y)) { why = "too close to the pole: the polar cap can't be built on"; return false; }
         if (PlanetTerrainGenerator.IsWater(tile.type) && !WaterAllowed(b, info))
         {
             // The two water-reading plants are the ones a player most often tries to drop INTO the sea,

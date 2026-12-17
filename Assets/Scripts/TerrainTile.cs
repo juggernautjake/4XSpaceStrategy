@@ -30,6 +30,13 @@ public class TerrainTile
     public float oreRichness = 0f;         // 0..1, how concentrated the deposit is
     public float shade = 0.5f;             // per-tile brightness jitter for pixel detail
 
+    /// SPLIT CELL (2026-12-17, SphereGrid): which corner of this cell is cut off as a second triangle,
+    /// and the terrain in that triangle. DERIVED from the neighbours by SphereGrid.ComputeSplits whenever
+    /// the grid is built or changes; never saved. Gameplay reads `type`; the globe and the highlights
+    /// draw both halves.
+    public CellSplit split = CellSplit.None;
+    public TerrainType splitType;
+
     public bool HasOre => ore != OreType.None;
 
     /// Is something lying ON this tile rather than being it? True for sea, lake, sea ice, snow and

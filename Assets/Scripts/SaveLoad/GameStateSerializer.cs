@@ -842,6 +842,9 @@ public static class GameStateSerializer
                         // reading of what draining or thawing this tile would uncover.
                         if (!PlanetTerrainGenerator.IsCover(t.type)) t.ground = t.type;
                     }
+            // The saved biomes replaced the generated ones, so the sloped corners are re-derived from
+            // them (SphereGrid). This is also what migrates a pre-sphere save: its grid is kept as saved.
+            SphereGrid.ComputeSplits(b.surface);
         }
 
         // The surface regenerates from its seed, so its `occupied` flags come back cleared. Re-stamp
