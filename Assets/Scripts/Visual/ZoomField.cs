@@ -29,6 +29,12 @@ public static class ZoomFieldRules
     public const float ReachMargin = 1.35f;
     /// ...and never less than this many planet radii, so a moonless world still has room for ships.
     public const float MinPlanetRadii = 5f;
+    /// ...but that floor never more than this far past the surface (2026-12-17): with gas giants drawn
+    /// bigger (MassRules.GasGiantDiameterScale), five radii of a giant grew wider than the gap to a
+    /// neighbouring giant. A rocky world is unaffected (five of its radii are well inside this).
+    public const float MinFloorPastSurface = 8f;
+    /// A ring (CelestialBody.ring) sits inside the field with this margin past its outer edge.
+    public const float RingMargin = 1.06f;
 
     // A cool blue-teal (2026-12-14), was a 50% light grey. With the old bright grid that grey made every
     // well a grey wireframe bubble with a speck of a planet lost inside it — at system zoom the wells,
@@ -45,7 +51,11 @@ public static class ZoomFieldRules
     public static float Radius(CelestialBody b)
     {
         if (b == null) return 0f;
-        float r = Mathf.Max(OrbitSafety.SystemReach(b) * ReachMargin, OrbitSafety.DiscRadius(b) * MinPlanetRadii);
+        float disc = OrbitSafety.DiscRadius(b);
+        float r = Mathf.Max(OrbitSafety.SystemReach(b) * ReachMargin, Mathf.Min(disc * MinPlanetRadii, disc + MinFloorPastSurface));
+        // The planet's ring is part of its local space: ships fight in it, and the camera's local
+        // region should hold it (2026-12-17, docs/rings-and-scale.md).
+        if (b.ring != null) r = Mathf.Max(r, RingRules.OuterWorld(b) * RingMargin);
         return r * Mathf.Clamp(b.zoomFieldScale <= 0f ? 1f : b.zoomFieldScale, 0.5f, 3f);
     }
 

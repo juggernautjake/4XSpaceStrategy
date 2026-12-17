@@ -55,7 +55,11 @@ public static class OrbitSafety
                 ? Mathf.Max(MoonScaleMin, b.surfaceSize * MoonScalePerSize)
                 : Mathf.Max(PlanetScaleMin, b.surfaceSize * PlanetScalePerSize);
 
-        return MassRules.VisualDiameter(b.mass, isMoon);
+        float d = MassRules.VisualDiameter(b.mass, isMoon);
+        // A moon stays small beside its planet (MassRules.MoonMaxOfHost).
+        if (isMoon && b.parentBody != null && b.parentBody != b && b.parentBody.mass > 0.0001f)
+            d = Mathf.Min(d, Mathf.Max(0.10f, Scale(b.parentBody) * MassRules.MoonMaxOfHost));
+        return d;
     }
 
     /// Rendered RADIUS of a body (scale is a diameter — forgetting the halving is an easy way to

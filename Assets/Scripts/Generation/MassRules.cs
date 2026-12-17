@@ -294,7 +294,23 @@ public static class MassRules
     /// 1 since the planet coefficient doubled (2026-10-09): 1.24 x 1 is exactly the old 0.62 x 2, so
     /// giants are back at their original size while rocky worlds double. (They were briefly 1.5x
     /// larger; the follow-up asked for that to be reverted.)
-    public const float GasGiantDiameterScale = 1f;
+    ///
+    /// 1.7 SINCE 2026-12-17 (sphere-surface spec stage 3, "gas giants clearly much bigger than rocky
+    /// worlds"; docs/rings-and-scale.md). With planets at 1.24 x cbrt(mass): an ice giant (10) is 4.5 across
+    /// = 3.7 Earths (Neptune is 3.9), a mid giant (25) 6.2 = 5.0 Earths, the biggest (40) 7.2 = 5.8 Earths
+    /// (Jupiter is 11.2: the giants are compressed to about half true size, rocky worlds are not). Measured
+    /// with tools/ring-scale-check.mjs over 1,500 systems a class: placement rings skipped per system
+    /// unchanged (G 0.05), layouts that need OrbitSafety to push a body 0.071 -> 0.084 per G system — the
+    /// orbits themselves, the travel times and the habitable zones are untouched. Bigger giants are also
+    /// what lets a wide ring reach combat scale (a 4.5..8 radius ring is 14..25 world units out).
+    public const float GasGiantDiameterScale = 1.7f;
+
+    /// A moon is never drawn wider than this share of its host's diameter (2026-12-17: "moons small
+    /// relative to their planet"). The Moon is 0.27 of the Earth. A guard: the moon coefficient above
+    /// already keeps every generated moon near or under it (a terrestrial's biggest legal moon is ~0.22 of
+    /// its host), so today it binds only on hand-edited or Dev-resized bodies. Applied in OrbitSafety.Scale,
+    /// which knows the host.
+    public const float MoonMaxOfHost = 0.3f;
 
     public static float VisualDiameter(float mass, bool isMoon)
     {
