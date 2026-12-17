@@ -1,0 +1,214 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+/// BUILDINGS ON THE GLOBE (2026-12-17, docs/sphere-surface-spec.md §6, stage 7).
+///
+/// Every structure on a world is drawn on its sphere as PLACEHOLDER 3D BLOCKS: one box per footprint
+/// cell, coloured by the building's category (decision 20), standing on the cell's own patch of the
+/// sphere, aligned to the ground's normal and to the cell's north/east. Queued construction sites are
+/// drawn as low, pale slabs that rise with the job's progress.
+///
+/// MODEL SWAP POINT: `Shape(type)` is the one place that says what a building looks like (mesh, height,
+/// inset). Replacing a placeholder with a real model means returning that model's mesh/material
+/// here (or spawning a prefab per building in Rebuild) and nothing else.
+///
+/// LOD: a world's blocks are drawn only while one of its cells covers at least MinCellPx pixels
+/// (scaled by GraphicsQuality lodDistance). Below that they would be sub-pixel specks, and the
+/// globe's own cell colours already say what is there. Drawn with GPU instancing
+/// (Graphics.RenderMeshInstanced), one batch per colour, so a city costs a handful of draw calls.
+/// Per-world instance lists are cached and rebuilt only when that world's buildings or build queue
+/// change. Per frame they are just multiplied by the globe's moving matrix.
+public class SurfaceBuildings3D : MonoBehaviour
+{
+    static SurfaceBuildings3D instance;
+    const float MinCellPx = 3f;
+
+    sealed class WorldSet
+    {
+        public long sig = long.MinValue;
+        public readonly Dictionary<int, List<Matrix4x4>> local = new Dictionary<int, List<Matrix4x4>>();   // per colour key
+    }
+
+    readonly Dictionary<CelestialBody, WorldSet> worlds = new Dictionary<CelestialBody, WorldSet>();
+    readonly Dictionary<int, Material> mats = new Dictionary<int, Material>();
+    readonly List<Matrix4x4> scratch = new List<Matrix4x4>(1024);
+    Mesh cube;
+
+    public static void Ensure()
+    {
+        if (instance != null) return;
+        var go = new GameObject("SurfaceBuildings3D");
+        instance = go.AddComponent<SurfaceBuildings3D>();
+    }
+
+    void Awake()
+    {
+        var tmp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cube = tmp.GetComponent<MeshFilter>().sharedMesh;
+        Destroy(tmp);
+    }
+
+    // ---- what a building looks like (the model swap point) -------------------------------------
+
+    /// Height in cell widths, and the share of the cell the block covers.
+    public static void Shape(SurfaceBuildingInfo info, out float height, out float inset)
+    {
+        height = 0.45f; inset = 0.84f;
+        if (info == null) return;
+        switch (info.category)
+        {
+            case SurfaceBuildingCategory.Civil: height = 0.75f; inset = 0.86f; break;
+            case SurfaceBuildingCategory.Industry: height = 0.6f; inset = 0.9f; break;
+            case SurfaceBuildingCategory.Electrical: height = 0.5f; inset = 0.7f; break;
+            case SurfaceBuildingCategory.Agriculture: height = 0.08f; inset = 0.96f; break;
+            case SurfaceBuildingCategory.Science: height = 0.7f; inset = 0.72f; break;
+            case SurfaceBuildingCategory.Military: height = 0.55f; inset = 0.88f; break;
+        }
+        switch (info.type)
+        {
+            case SurfaceBuildingType.PlanetCapitol: height = 1.6f; inset = 0.9f; break;
+            case SurfaceBuildingType.PowerNode: height = 0.9f; inset = 0.3f; break;
+        }
+        if (info.name != null && info.name.IndexOf("Road", System.StringComparison.OrdinalIgnoreCase) >= 0) { height = 0.03f; inset = 1f; }
+        // Heights above are relative; a cell is a big patch of a world (tens of km), so even a capital
+        // stands low against it. Scaled so the tallest block is about half a cell.
+        height *= 0.32f;
+    }
+
+    /// Decision 20: colour by category.
+    public static Color ColourOf(SurfaceBuildingInfo info)
+    {
+        if (info == null) return Color.grey;
+        switch (info.category)
+        {
+            case SurfaceBuildingCategory.Industry: return new Color(0.95f, 0.55f, 0.20f);
+            case SurfaceBuildingCategory.Electrical: return new Color(1.00f, 0.86f, 0.25f);
+            case SurfaceBuildingCategory.Civil: return new Color(0.40f, 0.62f, 1.00f);
+            case SurfaceBuildingCategory.Science: return new Color(0.70f, 0.45f, 1.00f);
+            case SurfaceBuildingCategory.Military: return new Color(0.95f, 0.30f, 0.28f);
+            case SurfaceBuildingCategory.Agriculture: return new Color(0.45f, 0.85f, 0.35f);
+        }
+        return Color.grey;
+    }
+
+    // ---- per world -------------------------------------------------------------------------------
+
+    static long Signature(CelestialBody b)
+    {
+        long sig = 17;
+        var list = SurfaceBuildManager.On(b);
+        if (list != null)
+            foreach (var p in list) sig = sig * 31 + (p.type * 7919 + p.x * 131 + p.y + p.TileCount * 104729 + p.level);
+        var jobs = SurfaceBuildQueue.Peek(b);
+        if (jobs != null)
+            foreach (var j in jobs) sig = sig * 37 + j.GetHashCode() + Mathf.RoundToInt(JobProgress(j) * 20f);
+        return sig;
+    }
+
+    static float JobProgress(SurfaceBuildJob j)
+    {
+        if (j == null) return 0f;
+        return j.duration > 0f ? Mathf.Clamp01(j.elapsed / j.duration) : 0f;
+    }
+
+    void Rebuild(CelestialBody b, WorldSet ws)
+    {
+        foreach (var l in ws.local.Values) l.Clear();
+        var s = b.surface;
+        var list = SurfaceBuildManager.On(b);
+        if (list != null)
+            foreach (var p in list)
+            {
+                var info = p.Info;
+                Shape(info, out float hgt, out float inset);
+                int key = ColourKey(ColourOf(info), false);
+                foreach (var c in SurfaceBuildingDatabase.Footprint(p)) AddCell(ws, key, s, c, hgt, inset);
+            }
+        var jobs = SurfaceBuildQueue.Peek(b);
+        if (jobs != null)
+            foreach (var j in jobs)
+            {
+                var info = SurfaceBuildingDatabase.Get(j.type);
+                Shape(info, out float hgt, out float inset);
+                float prog = JobProgress(j);
+                int key = ColourKey(Color.Lerp(new Color(0.75f, 0.78f, 0.82f), ColourOf(info), 0.25f), true);
+                foreach (var c in j.cells) AddCell(ws, key, s, c, Mathf.Max(0.04f, hgt * Mathf.Lerp(0.15f, 0.9f, prog)), inset * 0.92f);
+            }
+    }
+
+    void AddCell(WorldSet ws, int key, PlanetSurface s, Vector2Int c, float heightCells, float inset)
+    {
+        if (c.y < 0 || c.y >= s.height) return;
+        int x = ((c.x % s.width) + s.width) % s.width;
+        Vector3 up = SphereGrid.CellDir(s, x, c.y);
+        Vector3 east = Vector3.Cross(up, Vector3.up);
+        if (east.sqrMagnitude < 1e-8f) east = Vector3.right;
+        east.Normalize();
+        Vector3 north = Vector3.Cross(east, up).normalized;
+        // Cell extents on the unit sphere: longitude span shrinks with cos(latitude).
+        float lat = (((float)c.y + 0.5f) / s.height - 0.5f) * Mathf.PI;
+        float we = 2f * Mathf.PI / s.width * Mathf.Cos(lat);
+        float hn = Mathf.PI / s.height;
+        float cellW = Mathf.Min(we, hn);
+        float height = heightCells * cellW;
+        // Local space of the globe mesh is radius 0.5: halve everything.
+        Vector3 centre = up * (1f + height * 0.5f) * 0.5f;
+        var rot = Quaternion.LookRotation(north, up);
+        var scale = new Vector3(we * inset, height, hn * inset) * 0.5f;
+        if (!ws.local.TryGetValue(key, out var l)) ws.local[key] = l = new List<Matrix4x4>();
+        l.Add(Matrix4x4.TRS(centre, rot, scale));
+    }
+
+    int ColourKey(Color c, bool site)
+    {
+        int key = (Mathf.RoundToInt(c.r * 31) << 11) | (Mathf.RoundToInt(c.g * 31) << 6) | (Mathf.RoundToInt(c.b * 31) << 1) | (site ? 1 : 0);
+        if (!mats.ContainsKey(key))
+        {
+            var sh = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            var m = new Material(sh) { enableInstancing = true, name = "SurfaceBlock" };
+            m.color = c;
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
+            if (site && m.HasProperty("_EmissionColor")) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", c * 0.15f); }
+            mats[key] = m;
+        }
+        return key;
+    }
+
+    void LateUpdate()
+    {
+        var cam = Camera.main;
+        if (cam == null || cube == null) return;
+        float lodK = Mathf.Max(0.3f, GraphicsQuality.D.lodDistance);
+        for (int g = 0; g < GlobeSurface.All.Count; g++)
+        {
+            var globe = GlobeSurface.All[g];
+            if (globe == null || globe.Body == null || globe.Body.surface == null) continue;
+            var b = globe.Body;
+            var r = globe.GetComponent<Renderer>();
+            if (r == null || !r.isVisible || !r.enabled) continue;
+            // LOD: only when a cell is big enough on screen to be worth a block.
+            float dist = Mathf.Max(1e-4f, Vector3.Distance(cam.transform.position, globe.transform.position) - globe.transform.lossyScale.x * 0.5f);
+            float pxPerUnit = cam.pixelHeight / (2f * dist * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad));
+            if (globe.CellSizeWorld * pxPerUnit * lodK < MinCellPx) continue;
+            if (SurfaceBuildManager.On(b) == null && SurfaceBuildQueue.Peek(b) == null) continue;
+
+            if (!worlds.TryGetValue(b, out var ws)) worlds[b] = ws = new WorldSet();
+            long sig = Signature(b);
+            if (sig != ws.sig) { ws.sig = sig; Rebuild(b, ws); }
+
+            Matrix4x4 l2w = globe.transform.localToWorldMatrix;
+            foreach (var kv in ws.local)
+            {
+                var list = kv.Value;
+                if (list.Count == 0) continue;
+                scratch.Clear();
+                for (int i = 0; i < list.Count; i++) scratch.Add(l2w * list[i]);
+                var rp = new RenderParams(mats[kv.Key]) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false };
+                for (int start = 0; start < scratch.Count; start += 1023)
+                    Graphics.RenderMeshInstanced(rp, cube, 0, scratch, Mathf.Min(1023, scratch.Count - start), start);
+            }
+        }
+    }
+}

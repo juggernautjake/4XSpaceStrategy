@@ -30,6 +30,7 @@ public static class PlanetAppearance
         m.mainTexture = tex;
         if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
         if (old != null && old != tex) Object.Destroy(old);
+        m = GlobeSurface.Install(body, go, m);   // re-derive the sloped corners for the new grid
     }
 
     public static void Apply(CelestialBody body, GameObject go)
@@ -44,6 +45,9 @@ public static class PlanetAppearance
             tex.wrapMode = TextureWrapMode.Repeat; // wraps cleanly around longitude
             tex.filterMode = FilterMode.Bilinear;  // smooth on the sphere (the 2D map keeps its own crisp point-filtered texture)
             var m = rend.material;
+            // THE GLOBE IS THE MAP (2026-12-17): the surface shader draws the grid, sloped corners, lens,
+            // marks and grid lines on the sphere (GlobeSurface). Stays URP/Lit if the shader is missing.
+            m = GlobeSurface.Install(body, go, m);
             m.mainTexture = tex;
             if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
             m.color = Color.white;

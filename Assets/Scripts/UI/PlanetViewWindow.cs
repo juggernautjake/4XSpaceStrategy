@@ -1210,6 +1210,11 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// the tab that can explain why.
     public void ShowFor(CelestialBody b, Tab? openOn)
     {
+        // THE SURFACE VIEW IS THE GLOBE NOW (2026-12-17, docs/sphere-surface-spec.md §9). Every "open the
+        // planet view" path lands the camera on the world instead and opens the left-docked tools on the
+        // asked-for tab. This window remains as the "Classic panel" (SurfaceToolsUI) for what has not
+        // been carried over yet, and behind the legacy switch.
+        if (SurfaceToolsUI.RedirectToGlobe(b, openOn)) return;
         body = b;
         selected = null; rotation = 0;
         // The cursor has not moved, but the map under it has been replaced. A cell remembered from the

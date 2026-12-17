@@ -318,6 +318,8 @@ public class CameraController : MonoBehaviour
         using var perf = PerfUpdate.Measure();
         // FLY MODE (FreeFlyCamera, G) owns the camera outright too, exactly as the genesis film does below.
         if (FreeFlyCamera.Active) return;
+        // ...and so does the SURFACE VIEW (SurfaceCamera, 2026-12-17) while the camera is down on a world.
+        if (SurfaceCamera.Active) return;
         // THE GENESIS SEQUENCE OWNS THE CAMERA WHILE IT RUNS.
         //
         // Exclusive, not cooperative. Two systems easing the same transform toward different targets is
@@ -463,7 +465,7 @@ public class CameraController : MonoBehaviour
     {
         using var perf = PerfLateUpdate.Measure();
         // See Update: the sequence owns the camera outright while it runs (and so does fly mode).
-        if (GenesisCamera.Active || FreeFlyCamera.Active) return;
+        if (GenesisCamera.Active || FreeFlyCamera.Active || SurfaceCamera.Active) return;
 
         // A followed SHIP's transform is re-resolved every frame — see followUnit. Done before the
         // follow test below so a ship whose token was rebuilt this frame is picked straight back up
@@ -1663,7 +1665,7 @@ public class CameraController : MonoBehaviour
         diveBankTime = Time.unscaledTime;
         diveBank += Mathf.Abs(scroll) / WheelNotch;
         var b = gravityBody;
-        bool canLand = b.surface != null && PlanetViewWindow.Instance != null;
+        bool canLand = b.surface != null && (SurfaceCamera.CanLand(b) || PlanetViewWindow.Instance != null);
         if (!canLand)
         {
             diveHint = "No surface to land on here";
@@ -1674,7 +1676,16 @@ public class CameraController : MonoBehaviour
         {
             diveBank = 0f; diveHintUntil = -10f;
             PlanetClick.Select(b);
-            PlanetViewWindow.Instance.ShowFor(b);
+            // 2026-12-17: land ON the globe (SurfaceCamera), in world space, where the cursor points.
+            // The old full-screen map only if the world has no globe surface (or the legacy switch is on).
+            Vector3? at = null;
+            if (cam != null)
+            {
+                var ray = cam.ScreenPointToRay(Input.mousePosition);
+                var bt = b.visualObject.transform;
+                if (GlobeSurface.RaySphere(ray, bt.position, bt.lossyScale.x * 0.5f, out float hitT)) at = ray.GetPoint(hitT);
+            }
+            if (SurfaceToolsUI.UseLegacyWindow || !SurfaceCamera.Enter(b, at)) PlanetViewWindow.Instance?.ShowFor(b);
             return true;
         }
         int left = Mathf.CeilToInt(DiveNotches - diveBank);

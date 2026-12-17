@@ -78,6 +78,7 @@ public class TerraformRepaint : MonoBehaviour
         // full re-check is cheaper than the list, and the list stops growing.
         if (b.surface != null && g.pending.Count > b.surface.width * b.surface.height) { g.pending.Clear(); g.pendingAll = true; }
 
+        GlobeSurface.TerrainChanged(b);   // the sloped corners follow the new grid
         PlanetViewWindow.Instance?.OnTerrainStep(b, delta);
     }
 
