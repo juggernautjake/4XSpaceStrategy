@@ -36,6 +36,8 @@ public class PostFxController : MonoBehaviour
             bloom.intensity.Override(0.9f);
             bloom.threshold.Override(1.05f);   // only bright things bloom -> keeps contrast
             bloom.scatter.Override(0.6f);
+            bloomFx = bloom;
+            ApplyQuality();
 
             var vignette = profile.Add<Vignette>(true);
             vignette.intensity.Override(0.26f);
@@ -55,6 +57,28 @@ public class PostFxController : MonoBehaviour
         catch (System.Exception e)
         {
             Debug.LogWarning("[PostFX] Post-processing unavailable, continuing without it: " + e.Message);
+        }
+    }
+
+    // ---- Graphics quality (2026-12-17, stage 4) ----
+    // Bloom on/off from GraphicsQuality.D.bloomOff, and its cost from shaderComplexity: Simple blooms at
+    // quarter resolution, Standard at half (URP's default, so Medium is unchanged), Full at half with
+    // high-quality (bicubic) upsampling. Called by GraphicsRuntime whenever a dial changes.
+    static Bloom bloomFx;
+
+    public static void ApplyQuality()
+    {
+        if (bloomFx == null) return;
+        try
+        {
+            var d = GraphicsQuality.D;
+            bloomFx.active = !d.bloomOff;
+            bloomFx.downscale.Override(d.shaderComplexity <= 0 ? BloomDownscaleMode.Quarter : BloomDownscaleMode.Half);
+            bloomFx.highQualityFiltering.Override(d.shaderComplexity >= 2);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning("[PostFX] Could not apply bloom quality: " + e.Message);
         }
     }
 }

@@ -274,7 +274,9 @@ public class ShipMarkers : MonoBehaviour
             raw.u = u;
             raw.pos = new Vector2(sp.x, sp.y);
             raw.hullPx = hullPx;
-            raw.alpha = 1f - Mathf.Clamp01((hullPx / Scale - FadeFromPx) / (FadeToPx - FadeFromPx));
+            // Through the shared LOD band (2026-12-17): the same linear fade, its pixel thresholds eased by
+            // the quality dial (LodBand.SoftPx — unchanged at Medium).
+            raw.alpha = 1f - LodBand.Linear(hullPx / Scale, LodBand.SoftPx(FadeFromPx), LodBand.SoftPx(FadeToPx));
             raw.used = false;
             raws.Add(raw);
 

@@ -42,6 +42,18 @@ public static class GraphicsQuality
         public int shaderComplexity;
         /// Multiplies the background star and nebula counts.
         public float backgroundDetail;
+
+        // ---- Renderer dials (2026-12-17, stage 4). Applied by GraphicsRuntime to the URP asset and to
+        // PostFxController. A field missing from an older saved Custom set reads 0 / false, which Load
+        // replaces with Medium's value (FillMissing), so a pre-existing save keeps today's look.
+        /// MSAA samples: 1 (off), 2, 4 or 8.
+        public int msaa;
+        /// URP render scale (0.5..2). Below 1 renders fewer pixels and upscales; the UI stays sharp.
+        public float renderScale;
+        /// URP shadow distance in world units.
+        public float shadowDistance;
+        /// True turns bloom off (named so that false, the default, is "bloom on").
+        public bool bloomOff;
     }
 
     public static readonly Dials Low = new Dials
@@ -49,24 +61,28 @@ public static class GraphicsQuality
         lodDistance = 0.6f, globeTexelsPerCell = 2, maxGlobeTexture = 1024, sphereSegments = 32,
         surfaceGridDetail = 1, atmosphereQuality = 0, beltDensity = 0.4f, particles = 0.4f,
         shaderComplexity = 0, backgroundDetail = 0.5f,
+        msaa = 1, renderScale = 0.85f, shadowDistance = 25f, bloomOff = false,
     };
     public static readonly Dials Medium = new Dials
     {
         lodDistance = 1f, globeTexelsPerCell = 4, maxGlobeTexture = 2048, sphereSegments = 64,
         surfaceGridDetail = 1, atmosphereQuality = 1, beltDensity = 1f, particles = 1f,
         shaderComplexity = 1, backgroundDetail = 1f,
+        msaa = 1, renderScale = 1f, shadowDistance = 50f, bloomOff = false,
     };
     public static readonly Dials High = new Dials
     {
         lodDistance = 1.4f, globeTexelsPerCell = 6, maxGlobeTexture = 4096, sphereSegments = 128,
         surfaceGridDetail = 2, atmosphereQuality = 2, beltDensity = 1.5f, particles = 1.3f,
         shaderComplexity = 2, backgroundDetail = 1.4f,
+        msaa = 2, renderScale = 1f, shadowDistance = 80f, bloomOff = false,
     };
     public static readonly Dials Ultra = new Dials
     {
         lodDistance = 2f, globeTexelsPerCell = 8, maxGlobeTexture = 8192, sphereSegments = 192,
         surfaceGridDetail = 2, atmosphereQuality = 2, beltDensity = 2.2f, particles = 1.6f,
         shaderComplexity = 2, backgroundDetail = 2f,
+        msaa = 4, renderScale = 1f, shadowDistance = 120f, bloomOff = false,
     };
 
     const string PresetKey = "gfx.preset";
@@ -123,8 +139,37 @@ public static class GraphicsQuality
         d.particles = Mathf.Clamp(d.particles, 0.1f, 2f);
         d.shaderComplexity = Mathf.Clamp(d.shaderComplexity, 0, 2);
         d.backgroundDetail = Mathf.Clamp(d.backgroundDetail, 0.25f, 2.5f);
+        d = FillMissing(d);
+        d.msaa = d.msaa >= 8 ? 8 : d.msaa >= 4 ? 4 : d.msaa >= 2 ? 2 : 1;
+        d.renderScale = Mathf.Clamp(d.renderScale, 0.5f, 2f);
+        d.shadowDistance = Mathf.Clamp(d.shadowDistance, 5f, 300f);
         return d;
     }
+
+    /// A Custom set saved before the renderer dials existed has zeros in them: take Medium's values.
+    static Dials FillMissing(Dials d)
+    {
+        if (d.msaa <= 0) d.msaa = Medium.msaa;
+        if (d.renderScale <= 0f) d.renderScale = Medium.renderScale;
+        if (d.shadowDistance <= 0f) d.shadowDistance = Medium.shadowDistance;
+        return d;
+    }
+
+    // ---- Helpers for the systems that read the dials ----
+
+    /// A particle COUNT scaled by the particles dial (never below `min`). Medium returns `n` unchanged.
+    public static int Particles(int n, int min = 1)
+        => Mathf.Max(Mathf.Min(min, n), Mathf.RoundToInt(n * D.particles));
+
+    /// A background COUNT scaled by the backgroundDetail dial (never below `min`).
+    public static int Background(int n, int min = 1)
+        => Mathf.Max(Mathf.Min(min, n), Mathf.RoundToInt(n * D.backgroundDetail));
+
+    /// Human words for the three-step dials, shared by the Settings readouts and the docs.
+    public static string AtmosphereName(int q) => q <= 0 ? "Glow" : q == 1 ? "Limb" : "Full";
+    public static string ShaderName(int q) => q <= 0 ? "Simple" : q == 1 ? "Standard" : "Full";
+    public static string GridName(int q) => q <= 0 ? "Off" : q == 1 ? "Close" : "Orbit";
+    public static string PresetName(Preset p) => p.ToString();
 
     static bool Same(Dials a, Dials b) => JsonUtility.ToJson(a) == JsonUtility.ToJson(b);
 
