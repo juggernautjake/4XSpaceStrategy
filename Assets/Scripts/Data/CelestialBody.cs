@@ -95,7 +95,13 @@ public class CelestialBody
     /// waiting to happen.
     public int beltId = 0;
 
+    // NOTE: `showRing` is the ORBIT LINE, not a planetary ring. The planetary ring is `ring` below.
     public bool showRing = true;
+
+    /// This planet's RING (2026-12-17), or null for none. Rolled by RingRules, saved on BodyDTO, drawn by
+    /// RingVisual (far) and DebrisRenderer (near), and solid in combat through RockField. Planets only:
+    /// moons and belt rocks never carry one.
+    public PlanetRing ring;
 
     // ---- The planet's zoom field (ZoomField.cs) ----
     /// Multiplier on the derived radius, from the Dev window. 1 = a little past the outermost moon.

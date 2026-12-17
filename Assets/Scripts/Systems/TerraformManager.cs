@@ -714,7 +714,12 @@ public class TerraformManager : MonoBehaviour
         RescoreOrbit(b);
 
         // Re-assert the whole system afterwards: moving one body can only ever have made it tighter.
-        if (siblings != null) OrbitSafety.EnforceSystem(siblings, b.hostStar);
+        if (siblings != null)
+        {
+            OrbitSafety.EnforceSystem(siblings, b.hostStar);
+            RingRules.Fit(siblings, b.hostStar);   // a ring may not reach a world that moved closer (2026-12-17)
+            RockField.MarkDirty();
+        }
     }
 
     static void RefreshSpin(CelestialBody b)

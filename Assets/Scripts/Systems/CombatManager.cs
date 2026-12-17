@@ -425,6 +425,19 @@ public class CombatManager : MonoBehaviour
 
         CombatTally.Add(u, CombatTally.Shots, 1f);
         CombatSpace.NoteShot(w, muzzle, tPos, target, u);   // 2026-12-14 flight model: why rounds miss (agent tests)
+
+        // ---- COVER: RING AND BELT ROCKS STOP ROUNDS (2026-12-17, RockField) ----
+        //
+        // A beam or an unguided round whose line runs into a cover rock ends there: it is fired at the rock
+        // with no target, so it cannot hit, it reports a miss when it gets there, and it sparks on the
+        // stone. Guided rounds (missiles, torpedoes) fly round the rocks and are not checked. Cheap: only
+        // the zones whose bounding sphere the line crosses, and only the cells along it.
+        if (!w.IsGuided && RockField.Blocks(muzzle, aim, out Vector3 rockHit))
+        {
+            ProjectileRenderer.Instance?.Fire(u, null, w, muzzle, rockHit, 0f);
+            if (rig != null) rig.Recoil(aim - muzzle, RecoilFor(w));
+            return;
+        }
         ProjectileRenderer.Instance?.Fire(u, target, w, muzzle, aim, Weaponry.ShotDamage(u, w) * ShipDamage.MountMult(u, w));
 
         // A little kick back through the hull, heaviest for the slug-throwers. Drawing only.

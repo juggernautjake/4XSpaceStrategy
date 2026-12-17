@@ -754,6 +754,10 @@ public static class GalaxyGenerator
 
         if (!OrbitSafety.Validate(home.bodies, out string problem))
             Debug.LogWarning($"[OrbitSafety] home system {home.name}: {problem}");
+
+        // The cradle was re-made above (type, size, moons): roll the home system's rings again and fit
+        // them to the final layout. Same per-body hash, so every other world keeps the ring it had.
+        RingRules.RollSystem(home.bodies, home.combinedStar);
     }
 
     /// Make a second world in the home system's habitable zone a real starting option: another planet

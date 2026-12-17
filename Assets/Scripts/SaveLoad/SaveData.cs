@@ -365,7 +365,14 @@ public class BodyDTO
     /// orbit-safety pass needs it to know that a shared radius is deliberate here.
     public int beltId;
 
-    public bool showRing;
+    public bool showRing;   // the ORBIT LINE (not a planetary ring)
+
+    // The planetary RING (2026-12-17, PlanetRing). hasRing false = none, which is exactly what every save
+    // written before rings existed reads, so old saves load ringless.
+    public bool hasRing;
+    public float ringInner, ringOuter, ringDensity, ringTilt, ringNode;
+    public float ringR, ringG, ringB;
+    public int ringSeed, ringStyle;
 
     // The planet's zoom field Dev settings. An older save loads scale 0 (read as 1) and colourSet false.
     public float zoomFieldScale;

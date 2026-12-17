@@ -71,6 +71,8 @@ public static class DevReset
 
         // Clear the star's current radius (visualScale) and keep every lane collision-free.
         OrbitSafety.EnforceSystem(bodies, star);
+        RingRules.Fit(bodies, star);   // rings trimmed to the new room, never moving an orbit (2026-12-17)
+        RockField.MarkDirty();
 
         foreach (var b in bodies)
         {

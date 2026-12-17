@@ -245,6 +245,16 @@ public static class GameStateSerializer
             hideReason = Persist(b.hideReason), ringHideReason = Persist(b.ringHideReason)
         };
 
+        if (b.ring != null)
+        {
+            var r = b.ring;
+            dto.hasRing = true;
+            dto.ringInner = r.inner; dto.ringOuter = r.outer; dto.ringDensity = r.density;
+            dto.ringTilt = r.tilt; dto.ringNode = r.node;
+            dto.ringR = r.color.r; dto.ringG = r.color.g; dto.ringB = r.color.b;
+            dto.ringSeed = r.seed; dto.ringStyle = r.style;
+        }
+
         if (b.resources != null)
             foreach (var kv in b.resources.resources)
                 dto.resources.Add(new ResourceDTO { type = (int)kv.Key, amount = kv.Value });
@@ -476,6 +486,9 @@ public static class GameStateSerializer
         foreach (var sys in galaxy.systems)
             if (sys != null && !OrbitSafety.Validate(sys.bodies, out _))
                 OrbitSafety.EnforceSystem(sys.bodies, sys.combinedStar);
+        // Rings are stored in planet radii, so a world drawn bigger than when it was saved asks for more
+        // room: trim any ring that would now reach a neighbour (never moves an orbit). 2026-12-17.
+        RingRules.FitAll(galaxy);
 
         using (PerfVisuals.Measure()) GameManager.Instance.LoadGalaxy(galaxy);
         var perfRestore = PerfRestore.Measure();   // ended before the background, below (no early return between)
@@ -648,6 +661,16 @@ public static class GameStateSerializer
         if (!b.settled && (dto.cities > 0 || (dto.buildings != null && dto.buildings.Contains((int)BuildingType.City))))
             b.settled = true;
         if (dto.buildings != null) b.buildings = new List<int>(dto.buildings);
+        // The planetary ring. Absent (hasRing false) in saves from before rings: such worlds stay ringless
+        // rather than being re-rolled, so a game in progress does not sprout rings on load.
+        if (dto.hasRing && dto.ringOuter > dto.ringInner)
+            b.ring = new PlanetRing
+            {
+                inner = dto.ringInner, outer = dto.ringOuter, density = Mathf.Clamp01(dto.ringDensity),
+                tilt = dto.ringTilt, node = dto.ringNode,
+                color = new Color(dto.ringR, dto.ringG, dto.ringB, 1f),
+                seed = dto.ringSeed, style = dto.ringStyle,
+            };
         if (dto.terraformProjects != null) b.terraformProjects = new List<int>(dto.terraformProjects);
         // researchLevel is the truth; `deepSurveyed` is the legacy flag. A save written before the ladder
         // existed carries researchLevel = 0 (JsonUtility's default for an absent field) and the boolean,
