@@ -1,7 +1,7 @@
 # Rings, belts and scale (sphere-surface spec, stage 3)
 
 **Status:** built 2026-12-17 on branch `worktree-agent-a9bf2983ee78237e8`, compiled offline (Unity's Roslyn against
-the project's references, 0 errors). **Not yet run in Unity**: see TEST-PLAN.md §20.
+the project's references, 0 errors). **Not yet run in Unity**: see TEST-PLAN.md §21.
 
 **Spec:** `docs/sphere-surface-spec.md` §2 and §10 item 3: "realistic solar system scale updates (planet/moon
 sizes, distances) plus variable planetary belts/rings sized for in-belt combat".
