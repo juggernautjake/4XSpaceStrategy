@@ -272,3 +272,19 @@ For **Terrans, Aquarii, Pyrothians, Cryithn and Sylvans**:
 ## 19. Sandbox and dev tools
 - [ ] [A] Sandbox mode: the sandbox window, terrain editor, sliders (zoom resistance), view editor, tile catalogue.
 - [ ] [A] Dev cheats and reset, SystemTester (Ctrl+Shift+R), the perf overlay and slow-frame logger.
+
+## 20. LOD and graphics quality (2026-12-17, spec stages 4 + 12; docs/lod-and-graphics.md)
+- [ ] [M] Console after entering play mode: no shader errors for Space/StarSurface, Space/Corona, Space/Starfield or Planet/Atmosphere, and no "[LOD] Shader ... not found" warning. If one is pink or missing, that system keeps its old look (by design). Note which one.
+- [ ] [M] Medium (default, or Settings → Graphics → Medium): the system view looks as before. Planets' atmosphere rims, the ship marker → model handover at the same zoom, bloom the same.
+- [ ] [M] Star close-up: zoom onto a sun until it fills about a fifth of the screen. The surface boils (granulation drifting), the limb is darker and redder, and coronal streamers turn slowly around it. Pull back and it fades smoothly back to the plain glowing ball, with no pop. On Low the plain ball stays at every zoom.
+- [ ] [M] Binary system, plus the Inspector's star editor: retint or rescale a sun and the close-up surface follows. The streamers never reach the first planet's orbit.
+- [ ] [M] Black-hole system: far out it is one warm ring glow. Zoom in and the full accretion disc cross-fades in (beaming still works), then up close a lensed glow with a moving swirl around the horizon (Medium and up). Hide the black hole with the Dev hide tool and nothing stays glowing.
+- [ ] [M] Atmospheres: zoom slowly from system view to one planet. Small worlds show a glow ring that cross-fades into the lit shell at about 6 to 15 px, with no visible jump. On High/Ultra, close up, a soft inner haze and an orange sunset band along the day/night line. On Low, only the glow ring at every distance.
+- [ ] [M] Unexplored system: the large gas-giant silhouette and any fogged world show NO atmosphere and no glow ring. Explore it, and on reveal the atmosphere appears normally.
+- [ ] [M] Inspector Overview globe and the menu showcase planet: atmosphere unchanged (shell, no glow ring) at every preset.
+- [ ] [M] Background: more, finer stars that twinkle (the game paused too), a soft galaxy band with a dark dust lane, nebula clouds. Pan: near stars, mid stars and nebula drift at different rates. Zoom out to the galaxy overview: the band eases back. Deep view: the band is gone and the distant galaxies stay bright.
+- [ ] [M] Settings → Graphics → QUALITY: each preset button lights and the description changes. Show advanced settings: every slider has a readable value. Move one and the preset turns Custom. Click Medium and every slider snaps back. Close and reopen the window, then restart the game: the settings persist.
+- [ ] [M] Background detail slider: release it and about half a second later the sky regenerates once (not on every tick of the drag). Shader detail to Full adds a faint near-layer gas veil.
+- [ ] [M] MSAA 4x and render scale 0.6 visibly apply. Bloom off removes the glow. Stop play mode and check that `Assets/Settings/PC_RPAsset.asset` has NO git diff (originals restored on quit).
+- [ ] [M] Particles 0.4 vs 2.0: visibly fewer/more sparks and chunks in a ship death (Ctrl+Shift+E fight).
+- [ ] [M] Ultra vs Low on the tower with PerfOverlay on: `LodBand.Tick` and `SpaceBackground.LateUpdate` stay well under 0.3 ms. Low on a laptop iGPU stays playable.

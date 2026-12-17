@@ -141,7 +141,7 @@ public class ExplosionRenderer : MonoBehaviour
 
         // Sparks, thrown back the way the round came and outward.
         Vector3 back = inbound.sqrMagnitude > 1e-6f ? -inbound.normalized : Vector3.zero;
-        int sparks = 5 + Mathf.RoundToInt(severity * 10f);
+        int sparks = GraphicsQuality.Particles(5 + Mathf.RoundToInt(severity * 10f));   // x the particles dial (2026-12-17)
         for (int i = 0; i < sparks; i++)
         {
             Vector3 dir = (Random.onUnitSphere + back * 0.8f).normalized;
@@ -220,7 +220,7 @@ public class ExplosionRenderer : MonoBehaviour
                 // The hard white pinpoint (a kinetic hit is all impact, no burn).
                 Glow(at, Vector3.zero, 0.07f, s * 0.3f, s * (rail ? 1.1f : 0.6f), 6f, new Color(2.6f, 2.5f, 2.2f), hot, 1f);
                 // The spark fan: many, fast, thin, mostly back up the shot line.
-                int n = (rail ? 9 : 5) + Mathf.RoundToInt(severity * 8f);
+                int n = GraphicsQuality.Particles((rail ? 9 : 5) + Mathf.RoundToInt(severity * 8f));
                 for (int i = 0; i < n; i++)
                 {
                     Vector3 d = (Random.onUnitSphere * 0.7f + back).normalized;
@@ -435,7 +435,7 @@ public class ExplosionRenderer : MonoBehaviour
         // Debris and sparks, thrown outward ON TOP of the ship's own velocity (so a ship killed at speed
         // throws its wreckage forward along its course). Low drag on chunks: space does not brake them.
         float k = Mathf.InverseLerp(0.35f, 6f, size);
-        int chunks = Mathf.RoundToInt(Mathf.Lerp(3f, 16f, Mathf.Max(k, tier * 0.6f)));
+        int chunks = GraphicsQuality.Particles(Mathf.RoundToInt(Mathf.Lerp(3f, 16f, Mathf.Max(k, tier * 0.6f))));
         for (int i = 0; i < chunks; i++)
         {
             Vector3 dir = Random.onUnitSphere;
@@ -446,7 +446,7 @@ public class ExplosionRenderer : MonoBehaviour
                           1f, false, 0.5f, 0f, false);
             if (p != null) { p.emberEvery = 0.06f; p.emberT = Random.Range(0f, 0.06f); }
         }
-        int sparks = Mathf.RoundToInt(Mathf.Lerp(8f, 26f, Mathf.Max(k, tier * 0.6f)));
+        int sparks = GraphicsQuality.Particles(Mathf.RoundToInt(Mathf.Lerp(8f, 26f, Mathf.Max(k, tier * 0.6f))));
         for (int i = 0; i < sparks; i++)
             Spark(at, vel + Random.onUnitSphere * Random.Range(5f, 12f) * Mathf.Lerp(0.8f, 1.5f, k),
                   new Color(1f, 0.75f, 0.35f), Random.Range(0.3f, 0.6f), size * 0.08f);
@@ -486,7 +486,7 @@ public class ExplosionRenderer : MonoBehaviour
 
         // 3. DEBRIS — tumbling chunks thrown outward, each shedding embers as it goes.
         float k = Mathf.InverseLerp(0.35f, 6f, size);
-        int chunks = Mathf.RoundToInt(Mathf.Lerp(6f, 16f, k));
+        int chunks = GraphicsQuality.Particles(Mathf.RoundToInt(Mathf.Lerp(6f, 16f, k)));
         for (int i = 0; i < chunks; i++)
         {
             Vector3 dir = Random.onUnitSphere;
@@ -497,7 +497,7 @@ public class ExplosionRenderer : MonoBehaviour
             if (p != null) { p.emberEvery = 0.06f; p.emberT = Random.Range(0f, 0.06f); }
         }
         // ...and a spray of fast sparks.
-        int sparks = Mathf.RoundToInt(Mathf.Lerp(10f, 26f, k));
+        int sparks = GraphicsQuality.Particles(Mathf.RoundToInt(Mathf.Lerp(10f, 26f, k)));
         for (int i = 0; i < sparks; i++)
             Spark(at, Random.onUnitSphere * Random.Range(5f, 12f) * Mathf.Lerp(0.8f, 1.5f, k),
                   new Color(1f, 0.75f, 0.35f), Random.Range(0.3f, 0.6f), size * 0.08f);

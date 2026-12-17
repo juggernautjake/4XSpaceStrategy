@@ -14,6 +14,12 @@
 // Blend SrcAlpha One for colour (additive: it only ever brightens), One One for alpha so the halo also
 // survives a camera that clears to a TRANSPARENT target (the start menu's showcase planet).
 // Loaded from Resources/Shaders, so it ships without an "Always Included Shaders" entry.
+//
+// LOD (2026-12-17, stage 4 — AtmosphereLod): three extra inputs, all defaulting to "off", so the BodyFog
+// rim, previews and a Medium-quality world draw exactly as before.
+//   _Fade         multiplies the whole result (the cross-fade with the far glow ring).
+//   _InnerHaze    a broad soft gradient over the disc toward the limb (atmosphereQuality 2, close up).
+//   _TermStrength a warm scattering band along the day/night terminator, in _TermColor (quality 2).
 Shader "Planet/Atmosphere"
 {
     Properties
@@ -28,6 +34,10 @@ Shader "Planet/Atmosphere"
         _EdgeSoft ("Edge Softness", Range(0.01, 0.6)) = 0.16
         _SunPos ("Sun Position (w = 1 to use)", Vector) = (0, 0, 0, 0)
         _NightFloor ("Night-side Floor", Range(0, 1)) = 0.22
+        _Fade ("LOD Fade", Range(0, 1)) = 1
+        _InnerHaze ("Inner Haze", Range(0, 1)) = 0
+        _TermColor ("Terminator Tint", Color) = (1, 0.55, 0.3, 1)
+        _TermStrength ("Terminator Strength", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -61,6 +71,10 @@ Shader "Planet/Atmosphere"
                 float _EdgeSoft;
                 float4 _SunPos;
                 float _NightFloor;
+                float _Fade;
+                float _InnerHaze;
+                half4 _TermColor;
+                float _TermStrength;
             CBUFFER_END
 
             Varyings vert(Attributes v)
@@ -79,18 +93,27 @@ Shader "Planet/Atmosphere"
                 float ndv = saturate(dot(n, toCam));
 
                 // Brightest just inside the shell's edge, nothing AT the edge, little over the disc.
-                float rim = pow(1.0 - ndv, _Power) * smoothstep(0.0, _EdgeSoft, ndv);
+                float edge = smoothstep(0.0, _EdgeSoft, ndv);
+                float rim = pow(1.0 - ndv, _Power) * edge;
                 float glow = (rim + _Haze) * _Intensity;
+                // Inner haze: a wide, soft ramp toward the limb (much lower power than the rim).
+                glow += pow(1.0 - ndv, 1.4) * _InnerHaze * _Intensity * edge;
+                half3 col = _Color.rgb;
 
                 if (_SunPos.w > 0.5)
                 {
                     float3 l = normalize(_SunPos.xyz - i.positionWS);
+                    float nl = dot(n, l);
                     // Wrapped a little past the terminator: air scatters light round the limb.
-                    float day = saturate(dot(n, l) * 0.6 + 0.45);
+                    float day = saturate(nl * 0.6 + 0.45);
                     glow *= lerp(_NightFloor, 1.0, day);
+                    // Sunset band: light crossing the most air reddens. Zero when _TermStrength is 0.
+                    float band = exp(-nl * nl * 18.0) * _TermStrength;
+                    col = lerp(col, _TermColor.rgb, saturate(band));
+                    glow += band * 0.3 * _Intensity * edge;
                 }
 
-                return half4(_Color.rgb, saturate(glow * _Color.a));
+                return half4(col, saturate(glow * _Color.a * _Fade));
             }
             ENDHLSL
         }

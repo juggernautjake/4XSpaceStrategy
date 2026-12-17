@@ -51,6 +51,7 @@ public static class GameBootstrap
         Safe("GenesisSequence", () => GenesisSequence.Create());           // ...and this is the story it films
         Safe("SpaceBackground", () => SpaceBackground.Create());
         Safe("PostFxController", () => PostFxController.Create());
+        Safe("GraphicsRuntime", () => GraphicsRuntime.Create());           // 2026-12-17: quality dials -> URP + LOD tick (docs/lod-and-graphics.md)
 
         var _ = TooltipManager.Instance; // ensure tooltip exists
 

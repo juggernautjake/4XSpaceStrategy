@@ -373,6 +373,9 @@ public static class PlanetAppearance
         mr.material = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
+
+        // LOD (2026-12-17, stage 4): a cheap glow ring when small, haze + terminator up close (AtmosphereLod).
+        AtmosphereLod.Bind(body, go, shell, mr.sharedMaterial, thickness);
     }
 }
 

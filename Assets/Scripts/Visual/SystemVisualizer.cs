@@ -406,6 +406,9 @@ public class SystemVisualizer : MonoBehaviour
         // are built.
         s.visualObject = star;
 
+        // Close-up surface + coronal streamers, cross-faded in by screen size (2026-12-17, stage 4).
+        StarLod.Attach(star, s);
+
         var lightGo = new GameObject("StarLight");
         lightGo.transform.SetParent(star.transform, false);
         var light = lightGo.AddComponent<Light>();
@@ -440,6 +443,9 @@ public class SystemVisualizer : MonoBehaviour
         // concealment handle comes from — the ROOT, not the horizon, so hiding it takes the disc, the
         // photon ring and the halo with it rather than leaving a glowing hole where it used to be.
         combined.visualObject = root;
+
+        // Far: one billboard instead of the whole disc; near: a lensed glow (2026-12-17, stage 4).
+        BlackHoleLod.Attach(root, scale);
 
         var horizon = root.transform.Find("EventHorizon");
         if (horizon == null) return;

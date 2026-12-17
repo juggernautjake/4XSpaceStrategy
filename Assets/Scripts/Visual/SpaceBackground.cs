@@ -7,6 +7,20 @@ using UnityEngine;
 //
 // Two modes: SPACE (the procedural sky) or SOLID (a flat colour from the RGB sliders). Turning the
 // space background OFF simply shows the solid colour — the colour sliders always apply.
+//
+// STAGE 12 (2026-12-17, docs/lod-and-graphics.md): "a beautiful background galaxy with its own LOD".
+//   * LAYERED STAR FIELDS: the near and mid layers are now one mesh each (Space/Starfield: hundreds of
+//     stars in a draw call, twinkle done on the GPU) on top of the baked far field; the three layers keep
+//     their own parallax. The 90 per-quad TwinkleStars remain only as the fallback if the shader is missing.
+//   * A GALAXY BAND: our own galaxy's disc seen from inside it — a soft band of light with dark dust lanes
+//     and a dense speckle of stars across the far layer.
+//   * NEBULAE AT backgroundDetail: nebula resolution (256..768), gas-cloud, distant-galaxy and star counts
+//     all follow GraphicsQuality.D.backgroundDetail; Full shaders add a faint foreground veil of gas.
+//   * DETAIL SWAPS WITH ZOOM (GalaxyLOD's continuous fades): in system view everything is up; as the
+//     galaxy overview comes in the near stars thin out; in the deep view — outside the galaxy, looking at
+//     it — the band fades away (you can't be inside the disc you are looking at) and the distant galaxies
+//     stay bright, since they are now the sky.
+//   * Rebuilt (debounced) when backgroundDetail or shaderComplexity change. PerfProbe on LateUpdate.
 public class SpaceBackground : MonoBehaviour
 {
     public static SpaceBackground Instance;
@@ -40,6 +54,23 @@ public class SpaceBackground : MonoBehaviour
     {
         Instance = this;
         cam = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
+        GraphicsQuality.Changed += OnQualityChanged;
+    }
+
+    // ---- Graphics quality (stage 12) ----
+    // A slider drag fires Changed many times a second; the sky rebuilds once, half a second after it stops.
+    int builtQualityKey = int.MinValue;
+    float rebuildAt = -1f;
+
+    static int QualityKey()
+    {
+        var d = GraphicsQuality.D;
+        return Mathf.RoundToInt(d.backgroundDetail * 100f) * 10 + d.shaderComplexity;
+    }
+
+    void OnQualityChanged()
+    {
+        if (QualityKey() != builtQualityKey) rebuildAt = Time.unscaledTime + 0.5f;
     }
 
     void Start()
@@ -116,6 +147,11 @@ public class SpaceBackground : MonoBehaviour
 
         foreach (Transform c in transform) Destroy(c.gameObject);
         twinkles.Clear();
+        starfieldMats.Clear();
+        builtQualityKey = QualityKey();
+        rebuildAt = -1f;
+        float detail = GraphicsQuality.D.backgroundDetail;
+        int complexity = GraphicsQuality.D.shaderComplexity;
         // The dim targets point at renderers about to be destroyed, and hold their authored alphas.
         // Re-collected at the end of this method once the new quads exist.
         dimTargets.Clear();
@@ -128,7 +164,10 @@ public class SpaceBackground : MonoBehaviour
 
         var rng = new System.Random(Seed);
 
-        var nebula = Track(GenerateNebula(Seed, rng));
+        // Capped at 768: the nebula is generated on the main thread at ~16 noise samples a texel, and 1024
+        // would be a second-long hitch on every rebuild for detail nobody sees behind the 950-unit quad.
+        int nebulaRes = detail < 0.75f ? 256 : detail < 1.2f ? 512 : 768;
+        var nebula = Track(GenerateNebula(Seed, rng, nebulaRes));
         var starsFar = Track(GenerateStars(Seed + 7, rng, 0.5f));
         var starsMid = Track(GenerateStars(Seed + 31, rng, 0.75f));
         _galaxyRound = Track(GenerateGalaxyRound(Seed + 91));
@@ -145,7 +184,7 @@ public class SpaceBackground : MonoBehaviour
         MakeQuad(rootMid, "StarsMid", dMid, FovSize(dMid), starsMid, Color.white);
 
         // Extra faint gas clouds scattered around (background depth, low alpha).
-        int clouds = 7;
+        int clouds = GraphicsQuality.Background(7, 2);
         for (int i = 0; i < clouds; i++)
         {
             float cs = FovSize(dFar) * (0.14f + (float)rng.NextDouble() * 0.14f);
@@ -164,7 +203,7 @@ public class SpaceBackground : MonoBehaviour
         // They are also foreshortened: a real galaxy is a disc seen at a random angle, so most of them
         // present as ellipses rather than face-on circles. That single non-uniform scale does more for the
         // illusion of distance than any amount of extra texture detail.
-        int galaxies = 9;
+        int galaxies = GraphicsQuality.Background(9, 3);
         for (int i = 0; i < galaxies; i++)
         {
             bool spiral = rng.NextDouble() < 0.62;
@@ -187,8 +226,23 @@ public class SpaceBackground : MonoBehaviour
             g.transform.localScale = new Vector3(sc.x, sc.y * squash, 1f);
         }
 
-        // Many small, sparkling stars on the near layer.
-        int twinkleCount = 90;
+        // The new layers (stage 12) roll from their OWN stream, so adding them leaves every roll above —
+        // the nebula hues, clouds and galaxies of a given seed — exactly where it was.
+        var rng2 = new System.Random(Seed ^ 0x5bd1e995);
+        BuildGalaxyBand(rng2, dFar, detail);
+        if (complexity >= 2 && detail >= 1.2f) BuildVeil(rng2, dNear, detail);
+
+        // Many small, sparkling stars on the near and mid layers: one mesh each (Space/Starfield).
+        bool meshStars = SpaceShaders.Starfield != null;
+        if (meshStars)
+        {
+            BuildStarLayer(rootMid, "MidStars", rng2, GraphicsQuality.Background(420, 60), dMid,
+                           0.0009f, 0.0024f, 0.35f, 0.85f);
+            BuildStarLayer(rootNear, "NearStars", rng2, GraphicsQuality.Background(240, 40), dNear,
+                           0.0012f, 0.0042f, 1f, 1f);
+        }
+        // Fallback: the original per-quad twinkles (also what a missing shader leaves you with).
+        int twinkleCount = meshStars ? 0 : 90;
         for (int i = 0; i < twinkleCount; i++)
         {
             float s = FovSize(dNear) * (0.0016f + (float)rng.NextDouble() * 0.0026f); // small
@@ -217,8 +271,12 @@ public class SpaceBackground : MonoBehaviour
             (float)(rng.NextDouble() * 2 - 1) * span, 0);
     }
 
+    static readonly PerfSection PerfLate = PerfProbe.Section("SpaceBackground.LateUpdate");
+
     void LateUpdate()
     {
+        using var perf = PerfLate.Measure();
+        if (rebuildAt > 0f && Time.unscaledTime >= rebuildAt) Rebuild();
         if (cam == null || !SpaceEnabled) { if (cam != null) lastCamPos = cam.transform.position; return; }
 
         Vector3 delta = cam.transform.position - lastCamPos;
@@ -291,6 +349,14 @@ public class SpaceBackground : MonoBehaviour
 
     float appliedDim = 1f;
 
+    // How each kind of backdrop object follows the zoom (stage 12). `k` is the general dim above.
+    //   band      — our galaxy seen from inside: eases back in the overview, gone in the deep view.
+    //   galaxies  — the other galaxies: only a light dim; in the deep view they ARE the sky.
+    //   near mesh — the closest stars thin out as you leave the system, more in the deep view.
+    static float BandDim(float k) => (1f - 0.45f * GalaxyLOD.ProxyAlpha) * (1f - GalaxyLOD.DeepAlpha);
+    static float GalaxyDim(float k) => Mathf.Lerp(1f, 0.85f, GalaxyLOD.ProxyAlpha);
+    static float NearStarDim(float k) => k * (1f - 0.5f * GalaxyLOD.DeepAlpha);
+
     // One dimmable backdrop quad, with its AUTHORED alpha captured once so repeated dimming can never
     // compound into permanent invisibility.
     //
@@ -303,6 +369,7 @@ public class SpaceBackground : MonoBehaviour
         public Material mat;
         public TwinkleStar twinkle;   // non-null: dim via its multiplier, it owns its own alpha
         public float baseAlpha;
+        public int kind;              // 0 = general, 1 = the galaxy band, 2 = a distant galaxy
     }
 
     readonly List<DimTarget> dimTargets = new List<DimTarget>();
@@ -323,6 +390,8 @@ public class SpaceBackground : MonoBehaviour
             // A shooting star fades on its own timer and destroys itself, so it is never a dim target —
             // dimming would fight its fade, and it is spawned after this runs anyway.
             if (mr.GetComponent<ShootingStar>() != null) continue;
+            // Star meshes have no _Color to dim; their _Dim is driven from starfieldMats instead.
+            if (mr.sharedMaterial != null && mr.sharedMaterial.shader == SpaceShaders.Starfield) continue;
             var tw = mr.GetComponent<TwinkleStar>();
             // sharedMaterial, NOT material. Every quad here was already given its own material by
             // MakeMat, which tracked it for release — but the `.material` getter instantiates ANOTHER
@@ -334,23 +403,177 @@ public class SpaceBackground : MonoBehaviour
                 rend = mr,
                 mat = m,
                 twinkle = tw,
-                baseAlpha = m != null ? m.color.a : 1f
+                baseAlpha = m != null ? m.color.a : 1f,
+                kind = mr.name == BandName ? 1 : (mr.name == "Spiral" || mr.name == "Galaxy") ? 2 : 0
             });
         }
     }
 
     void ApplyDim(float k)
     {
+        float band = BandDim(k), gal = GalaxyDim(k), near = NearStarDim(k);
         for (int i = 0; i < dimTargets.Count; i++)
         {
             var d = dimTargets[i];
             if (d.rend == null) continue;
             if (d.twinkle != null) { d.twinkle.dim = k; continue; }
             if (d.mat == null) continue;
+            float kk = d.kind == 1 ? band : d.kind == 2 ? gal : k;
             var c = d.mat.color;
-            c.a = Mathf.Clamp01(d.baseAlpha * k);
+            c.a = Mathf.Clamp01(d.baseAlpha * kk);
             d.mat.color = c;
         }
+        for (int i = 0; i < starfieldMats.Count; i++)
+        {
+            var sf = starfieldMats[i];
+            if (sf.mat != null) sf.mat.SetFloat(DimId, sf.near ? near : k);
+        }
+    }
+
+    // ============================================================================================
+    // STAGE 12 LAYERS
+    // ============================================================================================
+    const string BandName = "GalaxyBand";
+    static readonly int DimId = Shader.PropertyToID("_Dim");
+
+    struct StarfieldMat { public Material mat; public bool near; }
+    readonly List<StarfieldMat> starfieldMats = new List<StarfieldMat>();
+    readonly List<Mesh> meshes = new List<Mesh>();
+
+    /// One layer of stars as a single mesh: `count` small quads laid out in the layer's own plane at
+    /// `distance` (the plane faces the camera — the backdrop is parented to it), sized `minSize..maxSize`
+    /// of the layer's field, coloured from the same blackbody ramp as the suns.
+    void BuildStarLayer(Transform parent, string name, System.Random rng, int count, float distance,
+                        float minSize, float maxSize, float twinkle, float gain)
+    {
+        var shader = SpaceShaders.Starfield;
+        if (shader == null || parent == null || count <= 0) return;
+        float field = FovSize(distance);
+        float span = field * 0.46f;
+        var verts = new Vector3[count * 4];
+        var uvs = new Vector2[count * 4];
+        var tw = new Vector2[count * 4];
+        var cols = new Color[count * 4];
+        var tris = new int[count * 6];
+        for (int i = 0; i < count; i++)
+        {
+            float x = (float)(rng.NextDouble() * 2 - 1) * span;
+            float y = (float)(rng.NextDouble() * 2 - 1) * span;
+            // Mostly small, a few large: a real sky is a power law, not a uniform spread.
+            float rr = (float)rng.NextDouble();
+            float half = field * Mathf.Lerp(minSize, maxSize, rr * rr * rr) * 0.5f;
+            var tint = StarTint(rng, out float lum);
+            tint.a = lum * (0.6f + (float)rng.NextDouble() * 0.4f);
+            float phase = (float)(rng.NextDouble() * 6.283);
+            float speed = 1.0f + (float)rng.NextDouble() * 2.4f;
+            int v = i * 4;
+            verts[v + 0] = new Vector3(x - half, y - half, distance);
+            verts[v + 1] = new Vector3(x - half, y + half, distance);
+            verts[v + 2] = new Vector3(x + half, y + half, distance);
+            verts[v + 3] = new Vector3(x + half, y - half, distance);
+            uvs[v + 0] = new Vector2(-1, -1); uvs[v + 1] = new Vector2(-1, 1);
+            uvs[v + 2] = new Vector2(1, 1); uvs[v + 3] = new Vector2(1, -1);
+            for (int k = 0; k < 4; k++) { tw[v + k] = new Vector2(phase, speed); cols[v + k] = tint; }
+            int t = i * 6;
+            tris[t + 0] = v; tris[t + 1] = v + 1; tris[t + 2] = v + 2;
+            tris[t + 3] = v; tris[t + 4] = v + 2; tris[t + 5] = v + 3;
+        }
+        var mesh = new Mesh { name = name };
+        if (verts.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+        mesh.vertices = verts;
+        mesh.uv = uvs;
+        mesh.uv2 = tw;
+        mesh.colors = cols;
+        mesh.triangles = tris;
+        // Generous bounds: the layer drifts and scales with parallax and must never be frustum-culled.
+        mesh.bounds = new Bounds(new Vector3(0, 0, distance), new Vector3(field * 2f, field * 2f, 10f));
+        meshes.Add(mesh);
+
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var mr = go.AddComponent<MeshRenderer>();
+        var mat = new Material(shader) { name = name };
+        mat.SetFloat("_Twinkle", twinkle);
+        mat.SetFloat("_Gain", gain);
+        materials.Add(mat);
+        mr.sharedMaterial = mat;
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        mr.receiveShadows = false;
+        starfieldMats.Add(new StarfieldMat { mat = mat, near = parent == rootNear });
+    }
+
+    /// Our galaxy's disc seen edge-on from inside it: a long soft band across the far layer.
+    void BuildGalaxyBand(System.Random rng, float dFar, float detail)
+    {
+        int w = detail < 0.75f ? 256 : 512;
+        var tex = Track(GenerateBand(rng, w, w / 4));
+        float field = FovSize(dFar);
+        var tint = Color.Lerp(new Color(0.85f, 0.88f, 1f), new Color(1f, 0.9f, 0.8f), (float)rng.NextDouble());
+        tint.a = 0.55f;
+        var band = MakeQuad(rootFar, BandName, dFar - 6f, field, tex, tint);
+        band.transform.localScale = new Vector3(field * 1.5f, field * 0.36f, 1f);
+        band.transform.localPosition += new Vector3((float)(rng.NextDouble() * 2 - 1) * field * 0.08f,
+                                                    (float)(rng.NextDouble() * 2 - 1) * field * 0.12f, 0f);
+        band.transform.localRotation = Quaternion.Euler(0f, 0f, (float)(rng.NextDouble() * 180.0));
+    }
+
+    /// Full shaders, high detail: a few very faint gas clouds on the NEAR layer, so nebula drifts past at
+    /// a different parallax from the far field — the cheapest real depth cue there is.
+    void BuildVeil(System.Random rng, float dNear, float detail)
+    {
+        int n = Mathf.RoundToInt(2f * detail);
+        for (int i = 0; i < n; i++)
+        {
+            float cs = FovSize(dNear) * (0.22f + (float)rng.NextDouble() * 0.2f);
+            var tint = RandomNebulaHue(rng); tint.a = 0.05f + (float)rng.NextDouble() * 0.04f;
+            var g = MakeQuad(rootNear, "Veil", dNear + 10f, cs, _cloud, tint);
+            Scatter(g, rng, FovSize(dNear) * 0.42f);
+        }
+    }
+
+    // The band: a gaussian profile across, clumped brightness along (FBm), a ridged dark dust lane down
+    // the middle, and a dense speckle of baked stars that follows the band's brightness.
+    Texture2D GenerateBand(System.Random rng, int w, int h)
+    {
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = BandName };
+        var px = new Color[w * h];
+        float so = (float)rng.NextDouble() * 100f;
+        Color warm = new Color(1f, 0.86f, 0.7f), cool = new Color(0.72f, 0.8f, 1f);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                float u = x / (float)(w - 1), v = y / (float)(h - 1);
+                float across = (v - 0.5f) * 2f;                                   // -1..1
+                float wobble = (FBm(u * 3f + so, 0.5f, 3) - 0.5f) * 0.35f;        // the band meanders
+                float a2 = across - wobble;
+                float profile = Mathf.Exp(-a2 * a2 * 5f);
+                float ends = Mathf.Sin(u * Mathf.PI);                              // fades out at the ends
+                float clumps = FBm(u * 9f + so, v * 2.5f + so, 4);
+                float lane = FBm(u * 6f + so + 30f, v * 3f + so + 30f, 4);
+                lane = 1f - Mathf.Abs(lane * 2f - 1f);
+                lane = Mathf.Pow(Mathf.Clamp01(lane), 3f) * Mathf.Exp(-a2 * a2 * 14f);
+                float a = profile * ends * Mathf.Lerp(0.45f, 1.15f, clumps) * (1f - 0.75f * lane);
+                Color c = Color.Lerp(cool, warm, Mathf.Exp(-a2 * a2 * 9f) * clumps);
+                c.a = Mathf.Clamp01(a * 0.6f);
+                px[y * w + x] = c;
+            }
+        // Speckle: unresolved stars, densest where the band is bright.
+        int specks = w * h / 10;
+        for (int i = 0; i < specks; i++)
+        {
+            int x = rng.Next(w), y = rng.Next(h);
+            float u = x / (float)(w - 1), v = y / (float)(h - 1);
+            float across = (v - 0.5f) * 2f;
+            float keep = Mathf.Exp(-across * across * 4f) * Mathf.Sin(u * Mathf.PI);
+            if (rng.NextDouble() > keep) continue;
+            var p = px[y * w + x];
+            float b = 0.5f + (float)rng.NextDouble() * 0.5f;
+            px[y * w + x] = new Color(Mathf.Max(p.r, b), Mathf.Max(p.g, b), Mathf.Max(p.b, b), Mathf.Clamp01(p.a + 0.35f * b));
+        }
+        tex.SetPixels(px);
+        tex.Apply();
+        return tex;
     }
 
     void Drift(Transform t, float dr, float du, float factor, float clamp)
@@ -411,9 +634,9 @@ public class SpaceBackground : MonoBehaviour
     }
 
     // ---- Texture generation ----
-    Texture2D GenerateNebula(int seed, System.Random rng)
+    Texture2D GenerateNebula(int seed, System.Random rng, int res = 512)
     {
-        int w = 512, h = 512;
+        int w = res, h = res;
         var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
         var px = new Color[w * h];
         Color baseCol = new Color(0.012f, 0.016f, 0.032f);
@@ -445,7 +668,8 @@ public class SpaceBackground : MonoBehaviour
                 px[y * w + x] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
             }
         // Faint baked background stars (small/dim; the sparkle comes from the near-layer sprites).
-        for (int i = 0; i < 700; i++)
+        int baked = Mathf.RoundToInt(700f * (w * h) / (512f * 512f));   // same density at every resolution
+        for (int i = 0; i < baked; i++)
         {
             int x = rng.Next(w), y = rng.Next(h);
             float b = 0.3f + (float)rng.NextDouble() * 0.45f;
@@ -590,9 +814,17 @@ public class SpaceBackground : MonoBehaviour
         for (int i = 0; i < materials.Count; i++)
             if (materials[i] != null) Destroy(materials[i]);
         materials.Clear();
+
+        for (int i = 0; i < meshes.Count; i++)
+            if (meshes[i] != null) Destroy(meshes[i]);
+        meshes.Clear();
     }
 
-    void OnDestroy() { ReleaseGenerated(); }
+    void OnDestroy()
+    {
+        GraphicsQuality.Changed -= OnQualityChanged;
+        ReleaseGenerated();
+    }
 
     static Texture2D NewTex(int s) => new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
 

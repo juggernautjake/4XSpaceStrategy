@@ -106,6 +106,7 @@ public class SettingsWindow : MonoBehaviour
 
         // ================= GRAPHICS =================
         col = cols[(int)Tab.Graphics];
+        BuildQualitySection(col);   // 2026-12-17: presets + Advanced dials (GraphicsQuality)
         UIFactory.Label(col, "BACKGROUND / VIEW", UITheme.SmallSize, UITheme.Accent, 18);
         spaceT = UIFactory.Toggle(col, "Show space background", true, on => { if (!suppress) SpaceBackground.Instance?.SetEnabled(on); });
         // The background's own controls sit with its switch (they used to come after the SHIPS section,
@@ -186,6 +187,179 @@ public class SettingsWindow : MonoBehaviour
             tabButtons[i].colors = c;
         }
     }
+
+    // ---- Graphics quality (2026-12-17, docs/sphere-surface-spec.md §3 stage 4) ----
+    // A preset row (Low / Medium / High / Ultra) and an Advanced foldout with one control per
+    // GraphicsQuality dial. Every control writes through GraphicsQuality.SetPreset / SetDials, which save
+    // and fire Changed (GraphicsRuntime, the sky, the LOD components and the globe builders listen). A dial
+    // moved by hand turns the preset into Custom unless the set still matches a preset exactly.
+    static readonly GraphicsQuality.Preset[] PresetOrder =
+        { GraphicsQuality.Preset.Low, GraphicsQuality.Preset.Medium, GraphicsQuality.Preset.High, GraphicsQuality.Preset.Ultra };
+    Button[] presetBtns;
+    TMPro.TMP_Text presetNote;
+    GameObject advancedBox;
+    TMPro.TMP_Text advancedLabel;
+    bool advancedOpen;
+    Toggle bloomT;
+    readonly System.Collections.Generic.List<System.Action> dialSyncs = new System.Collections.Generic.List<System.Action>();
+
+    void BuildQualitySection(Transform col)
+    {
+        UIFactory.Label(col, "QUALITY", UITheme.SmallSize, UITheme.Accent, 18);
+        var row = UIFactory.NewUI(col, "Presets");
+        UIFactory.AddLayout(row, 28);
+        var h = row.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 4;
+        h.childControlWidth = true; h.childControlHeight = true;
+        h.childForceExpandWidth = true; h.childForceExpandHeight = true;
+        presetBtns = new Button[PresetOrder.Length];
+        for (int i = 0; i < PresetOrder.Length; i++)
+        {
+            var p = PresetOrder[i];   // captured per iteration
+            presetBtns[i] = UIFactory.Button(row.transform, GraphicsQuality.PresetName(p), () =>
+            {
+                if (suppress) return;
+                GraphicsQuality.SetPreset(p);
+                SyncQuality(true);
+            }, 26);
+        }
+        presetNote = UIFactory.Label(col, "", UITheme.SmallSize, UITheme.SubText, 30);
+
+        var adv = UIFactory.Button(col, "Show advanced settings", () =>
+        {
+            advancedOpen = !advancedOpen;
+            if (advancedBox != null) advancedBox.SetActive(advancedOpen);
+            if (advancedLabel != null) advancedLabel.text = advancedOpen ? "Hide advanced settings" : "Show advanced settings";
+        }, 26);
+        advancedLabel = adv.GetComponentInChildren<TMPro.TMP_Text>();
+
+        advancedBox = UIFactory.NewUI(col, "Advanced");
+        UIFactory.VerticalLayout(advancedBox.GetComponent<RectTransform>(), 6f, new RectOffset(0, 0, 0, 0));
+        var box = advancedBox.transform;
+
+        UIFactory.Label(box, "<size=10><color=#7C8CA0>Moving any of these switches the preset to Custom.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 18);
+        DialSlider(box, "Detail distance (LOD)", 0.3f, 3f, false,
+            d => d.lodDistance, (d, v) => { d.lodDistance = v; return d; }, v => "x" + v.ToString("F2"),
+            "How far out full detail is kept: ship models, star surfaces, atmospheres. Bigger = more detail, slower.");
+        DialSlider(box, "Shader detail", 0, 2, true,
+            d => d.shaderComplexity, (d, v) => { d.shaderComplexity = Mathf.RoundToInt(v); return d; },
+            v => GraphicsQuality.ShaderName(Mathf.RoundToInt(v)),
+            "Simple: no animated star surfaces, cheaper bloom. Standard: star surfaces up close. Full: coronal streamers, extra nebula, best bloom.");
+        DialSlider(box, "Atmospheres", 0, 2, true,
+            d => d.atmosphereQuality, (d, v) => { d.atmosphereQuality = Mathf.RoundToInt(v); return d; },
+            v => GraphicsQuality.AtmosphereName(Mathf.RoundToInt(v)),
+            "Glow: a flat glow ring. Limb: the lit atmosphere shell. Full: shell plus inner haze and a sunset band at the terminator.");
+        DialSlider(box, "Background detail", 0.25f, 2.5f, false,
+            d => d.backgroundDetail, (d, v) => { d.backgroundDetail = v; return d; }, v => "x" + v.ToString("F2"),
+            "How many background stars, nebula clouds and distant galaxies, and the nebula's resolution.");
+        DialSlider(box, "Particles", 0.1f, 2f, false,
+            d => d.particles, (d, v) => { d.particles = v; return d; }, v => "x" + v.ToString("F2"),
+            "Sparks, debris and smoke in explosions and impacts.");
+        DialSlider(box, "Belt and ring debris", 0.1f, 3f, false,
+            d => d.beltDensity, (d, v) => { d.beltDensity = v; return d; }, v => "x" + v.ToString("F2"),
+            "How many rocks a planetary ring or asteroid belt draws near the camera.");
+        DialSlider(box, "Surface grid lines", 0, 2, true,
+            d => d.surfaceGridDetail, (d, v) => { d.surfaceGridDetail = Mathf.RoundToInt(v); return d; },
+            v => GraphicsQuality.GridName(Mathf.RoundToInt(v)),
+            "Off: no grid on the globe. Close: grid lines only near the surface. Orbit: lines fade in from orbit too.");
+        DialSlider(box, "Globe texels per cell", 1, 12, true,
+            d => d.globeTexelsPerCell, (d, v) => { d.globeTexelsPerCell = Mathf.RoundToInt(v); return d; },
+            v => Mathf.RoundToInt(v).ToString(),
+            "Sharpness of a planet's terrain texture. Applies as worlds are redrawn.");
+        DialSlider(box, "Max globe texture", 9, 13, true,
+            d => Mathf.Round(Mathf.Log(Mathf.Max(512, d.maxGlobeTexture), 2f)), (d, v) => { d.maxGlobeTexture = 1 << Mathf.RoundToInt(v); return d; },
+            v => (1 << Mathf.RoundToInt(v)).ToString(),
+            "The largest terrain texture one globe may use (texels). Applies as worlds are redrawn.");
+        DialSlider(box, "Sphere segments", 16, 256, true,
+            d => d.sphereSegments, (d, v) => { d.sphereSegments = Mathf.RoundToInt(v); return d; },
+            v => Mathf.RoundToInt(v).ToString(),
+            "Roundness of a planet up close (mesh segments around the equator).");
+
+        UIFactory.Label(box, "RENDERER", UITheme.SmallSize, UITheme.Accent, 18);
+        DialSlider(box, "Anti-aliasing (MSAA)", 0, 3, true,
+            d => d.msaa >= 8 ? 3 : d.msaa >= 4 ? 2 : d.msaa >= 2 ? 1 : 0, (d, v) => { d.msaa = 1 << Mathf.RoundToInt(v); return d; },
+            v => Mathf.RoundToInt(v) == 0 ? "Off" : (1 << Mathf.RoundToInt(v)) + "x",
+            "Smooths the edges of planets, rings and hulls. Costs GPU time and memory.");
+        DialSlider(box, "Render scale", 0.5f, 1.5f, false,
+            d => d.renderScale, (d, v) => { d.renderScale = v; return d; }, v => "x" + v.ToString("F2"),
+            "Below 1 draws the world at a lower resolution (faster); above 1 supersamples. The interface stays sharp.");
+        DialSlider(box, "Shadow distance", 5, 300, true,
+            d => d.shadowDistance, (d, v) => { d.shadowDistance = v; return d; }, v => Mathf.RoundToInt(v).ToString(),
+            "How far from the camera shadows are drawn.");
+        bloomT = UIFactory.Toggle(box, "Bloom (glow around bright things)", !GraphicsQuality.D.bloomOff, on =>
+        {
+            if (suppress) return;
+            var d = GraphicsQuality.D; d.bloomOff = !on;
+            GraphicsQuality.SetDials(d);
+            SyncQuality(false);
+        });
+
+        advancedBox.SetActive(false);
+        SyncQuality(true);
+    }
+
+    /// One dial: a labelled slider whose readout shows the dial's own words, writing through SetDials.
+    void DialSlider(Transform parent, string label, float min, float max, bool whole,
+                    System.Func<GraphicsQuality.Dials, float> get,
+                    System.Func<GraphicsQuality.Dials, float, GraphicsQuality.Dials> set,
+                    System.Func<float, string> format, string tip)
+    {
+        TMPro.TMP_Text readout = null;
+        var slider = UIFactory.LabeledSlider(parent, label, min, max, get(GraphicsQuality.D), v =>
+        {
+            if (readout != null) readout.text = format(v);
+            if (suppress) return;
+            GraphicsQuality.SetDials(set(GraphicsQuality.D, v));
+            SyncQuality(false);
+        }, "F2");
+        slider.wholeNumbers = whole;
+        // LabeledSlider writes a numeric readout first; take it over (its right-aligned text).
+        var group = slider.transform.parent;
+        foreach (var t in group.GetComponentsInChildren<TMPro.TMP_Text>(true))
+            if (t.alignment == TMPro.TextAlignmentOptions.TopRight) { readout = t; break; }
+        if (readout != null) readout.text = format(slider.value);
+        if (!string.IsNullOrEmpty(tip)) UIFactory.Tooltip(group.gameObject, tip);
+        dialSyncs.Add(() =>
+        {
+            slider.value = get(GraphicsQuality.D);
+            if (readout != null) readout.text = format(slider.value);
+        });
+    }
+
+    /// Mark the current preset; with `sliders`, also move every dial control to the saved values.
+    void SyncQuality(bool sliders)
+    {
+        var cur = GraphicsQuality.Current;
+        if (presetBtns != null)
+            for (int i = 0; i < presetBtns.Length && i < PresetOrder.Length; i++)
+            {
+                if (presetBtns[i] == null) continue;
+                bool on = PresetOrder[i] == cur;   // ColorBlock, not the Image: see SyncDroneStyle
+                var c = presetBtns[i].colors;
+                c.normalColor = on ? UITheme.ButtonActive : UITheme.ButtonBg;
+                c.highlightedColor = c.normalColor;
+                c.selectedColor = c.normalColor;
+                presetBtns[i].colors = c;
+            }
+        if (presetNote != null)
+            presetNote.text = "<size=10><color=#7C8CA0>" + PresetBlurb(cur) + "</color></size>";
+        if (!sliders) return;
+        bool was = suppress;
+        suppress = true;
+        for (int i = 0; i < dialSyncs.Count; i++) dialSyncs[i]();
+        if (bloomT != null) bloomT.isOn = !GraphicsQuality.D.bloomOff;
+        suppress = was;
+    }
+
+    static string PresetBlurb(GraphicsQuality.Preset p) => p switch
+    {
+        GraphicsQuality.Preset.Low => "Low: for laptops and integrated graphics. Fewer stars and particles, simple shaders, glow-ring atmospheres, 85% render scale.",
+        GraphicsQuality.Preset.Medium => "Medium: the game's standard look.",
+        GraphicsQuality.Preset.High => "High: detail kept further out, full atmospheres and star surfaces, richer sky, 2x anti-aliasing.",
+        GraphicsQuality.Preset.Ultra => "Ultra: everything at its best, 4x anti-aliasing. For a strong graphics card.",
+        _ => "Custom: set by the advanced settings below.",
+    };
 
     // ---- The three hums ----
     // Three little buttons under the hum slider. Each is a different METHOD of synthesising the bed, not
@@ -372,6 +546,7 @@ public class SettingsWindow : MonoBehaviour
         SyncCombatFx();
         if (genLooksT != null) genLooksT.isOn = ShipModelGen.Generated;
         if (perfT != null) perfT.isOn = PerfOverlay.On;
+        SyncQuality(true);
         var bg = SpaceBackground.Instance;
         if (bg != null)
         {

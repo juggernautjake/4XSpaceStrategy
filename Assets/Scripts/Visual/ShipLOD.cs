@@ -45,6 +45,9 @@ public static class ShipLOD
     //     camera height 4      94 px    0.087                 mid
     //     camera height 40      9 px    0.008                 low
     //
+    // GRAPHICS QUALITY (2026-12-17): these are LodBand's unit (screen fraction), and the lodDistance dial
+    // reaches them through QualitySettings.lodBias (GraphicsRuntime: shipped bias x dial), which every
+    // LODGroup reads live — so changing the setting re-levels the whole fleet without rebuilding a hull.
     /// Above this fraction of screen height, the high-detail mesh.
     const float HighAbove = 0.18f;
 

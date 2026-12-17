@@ -357,11 +357,10 @@ public class GalaxyLOD : MonoBehaviour
     }
 
     /// 0 below the boundary, 1 above it, smoothly across the blend band.
-    static float Blend(float h, float boundary)
-    {
-        float band = Mathf.Max(1f, boundary * BlendFrac);
-        return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(boundary - band, boundary + band, h));
-    }
+    // The shared LOD band's height blend (2026-12-17, LodBand.BandBlend — the same maths as before). The
+    // tier BOUNDARIES are deliberately not scaled by the quality dial: they decide what the map picker
+    // and the camera treat as "system view", which is interaction, not detail.
+    static float Blend(float h, float boundary) => LodBand.BandBlend(h, boundary, BlendFrac);
 
     static readonly PerfSection PerfUpdate = PerfProbe.Section("GalaxyLOD.Update");   // PerfOverlay / Unity Profiler
     void Update()
