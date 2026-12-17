@@ -262,7 +262,9 @@ public class ProjectileRenderer : MonoBehaviour
         s.willHit = alive && Vector3.Distance(aimPoint, hullPos) <= w.hitRadius;
         // A miss carries past the aim point: a beam that stops dead in empty space level with its target
         // reads as a hit that failed to register.
-        s.end = s.willHit ? hullPos : from + (aimPoint - from) * 1.12f;
+        // A round fired with NO target was stopped by a rock (CombatManager.FireOne + RockField): it ends AT
+        // the rock rather than carrying past it.
+        s.end = s.willHit ? hullPos : s.target == null ? aimPoint : from + (aimPoint - from) * 1.12f;
 
         bool rail = s.style == Style.Rail;
         s.charge = rail ? 0.10f : 0.06f;
@@ -439,6 +441,8 @@ public class ProjectileRenderer : MonoBehaviour
 
         // The scorch: a hot spark spray and a glint where the beam bites.
         var er = ExplosionRenderer.Instance;
+        if (er != null && !s.willHit && s.target == null)
+            er.Glint(s.end, s.colour, 0.22f, 0.10f);   // a beam biting into a ring rock (RockField)
         if (er != null && s.willHit)
         {
             Vector3 back = (s.pos - s.end).normalized;
@@ -506,6 +510,8 @@ public class ProjectileRenderer : MonoBehaviour
         {
             var cm = CombatManager.Instance;
             if (cm != null) cm.ReportMiss(s.shooter);
+            // Fired at a rock (no target: RockField stopped it) — it strikes stone, not empty space.
+            if (s.target == null && !s.hidden && FxKit.SystemView) ExplosionRenderer.Instance?.Glint(s.aimPoint, s.colour, 0.2f, 0.1f);
             return false;
         }
 

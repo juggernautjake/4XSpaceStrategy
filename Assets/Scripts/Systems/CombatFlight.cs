@@ -1136,6 +1136,9 @@ public class CombatFlight : MonoBehaviour
         // ---- and never through the world it is fighting over ----
         var body = p.u.location != null ? p.u.location : (hasT ? p.target.location : null);
         if (body != null && body.visualObject != null) AvoidBody(p, body.visualObject.transform);
+
+        // ---- ...nor through a ring's rocks (2026-12-17, RockField) ----
+        AvoidRocks(p);
     }
 
     void CommandRun(Pilot p, float dt, Vector3 tp, float dist, Vector3 dirT, Vector3 perp, float yawT, Vector3 tVel)
@@ -1216,6 +1219,22 @@ public class CombatFlight : MonoBehaviour
                 break;
             }
         }
+    }
+
+    // ROCKS (2026-12-17). Inside a ring or belt the pilot steers round the cover rocks (RockField, the same
+    // ones that stop rounds): within RockClear of a rock's surface the goal is pushed out of it and the
+    // pilot is given a velocity away from it, harder the closer it is, at up to the hull's top speed.
+    // One RockField.Nearest a pilot a frame, over the handful of cells round the hull.
+    const float RockClear = 1.1f;
+
+    static void AvoidRocks(Pilot p)
+    {
+        if (!RockField.Nearest(p.pos, RockClear, out Vector3 away, out float surface)) return;
+        float k = 1f - Mathf.Clamp01(surface / RockClear);   // 0 at the edge of the margin, 1 at the surface
+        p.goalVel += away * (p.env.top * 0.9f * k);
+        // A goal parked inside (or against) the rock is moved off it along the same line.
+        if (RockField.Nearest(p.goal, 0.35f, out Vector3 gAway, out float gSurf))
+            p.goal += gAway * (0.35f - gSurf);
     }
 
     static void AvoidBody(Pilot p, Transform host)
