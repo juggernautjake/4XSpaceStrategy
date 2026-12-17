@@ -244,6 +244,8 @@ public class GlobeSurface : MonoBehaviour
 
     // ---- per frame: light, LOD ------------------------------------------------------------------
 
+    static readonly int AmbientId = Shader.PropertyToID("_Ambient");
+
     void LateUpdate()
     {
         if (rend == null || Body == null) return;
@@ -256,6 +258,10 @@ public class GlobeSurface : MonoBehaviour
         if (m == null || m.shader != shader) return;
 
         PlanetAppearance.SetRimSun(m, Body, transform);
+        // Landed on the surface the player is building, not admiring a terminator: lift the night side
+        // enough to read terrain and buildings. From orbit the planet keeps its real day/night look.
+        float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : 0.16f;
+        m.SetFloat(AmbientId, fill);
         m.SetFloat("_Time2", Time.unscaledTime);
 
         // How big the world and one of its cells are on screen.
@@ -314,9 +320,11 @@ public class GlobeSurface : MonoBehaviour
             for (int s = 0; s < segments; s++)
             {
                 int a = r * (segments + 1) + s, b = a + segments + 1;
-                // Outward-facing for Unity's clockwise winding with this lon/lat orientation.
-                tris[t++] = a; tris[t++] = a + 1; tris[t++] = b;
-                tris[t++] = a + 1; tris[t++] = b + 1; tris[t++] = b;
+                // Outward-facing: Unity treats Cross(v1 - v0, v2 - v0) as the front normal. Longitude runs
+                // toward +z and latitude toward +y here, so (a, b, a+1) points out. The reverse order
+                // draws the inside of the far hemisphere, with the near side culled.
+                tris[t++] = a; tris[t++] = b; tris[t++] = a + 1;
+                tris[t++] = a + 1; tris[t++] = b; tris[t++] = b + 1;
             }
         var mesh = new Mesh { name = "GlobeSphere" + segments };
         if (verts.Length > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
