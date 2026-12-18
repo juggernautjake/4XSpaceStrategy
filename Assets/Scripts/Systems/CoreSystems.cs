@@ -268,6 +268,7 @@ public class CoreSystemsTicker : MonoBehaviour
         using (PLanes.Measure()) Hyperlanes.Tick(dt);
         using (PResurvey.Measure()) AnomalyResurvey.Tick(dt);
         using (PRepair.Measure()) ShipRepair.Tick(dt);
+        using (PGround.Measure()) GroundWar.Tick(dt);   // 2026-12-18 ground warfare G1: battles, garrisons, conquest
         using (PFogRings.Measure()) FogOwnerRings.Tick();
         AutoRoads.Tick(dt);   // 2026-12-14 auto-roads: measures itself (PerfProbe "Core.AutoRoads" / ".Plan")
     }
@@ -285,6 +286,7 @@ public class CoreSystemsTicker : MonoBehaviour
     static readonly PerfSection PLanes = PerfProbe.Section("Core.Hyperlanes");
     static readonly PerfSection PResurvey = PerfProbe.Section("Core.AnomalyResurvey");
     static readonly PerfSection PRepair = PerfProbe.Section("Core.ShipRepair");
+    static readonly PerfSection PGround = PerfProbe.Section("Core.GroundWar");
     static readonly PerfSection PFogRings = PerfProbe.Section("Core.FogOwnerRings");
 }
 

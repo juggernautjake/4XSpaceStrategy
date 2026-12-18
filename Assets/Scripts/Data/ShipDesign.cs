@@ -1356,6 +1356,7 @@ public partial class ShipDesignStats
     public float pdTracking, pdFlak, pdPdc;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
+    public float troops;         // Troop Bay slots (2026-12-18 ground warfare G1, Invasion.Capacity)
     public float ftlDrive;       // FTL Drive rating, every drive (2026-12-10, FtlRules)
     /// Per method (FtlRules.DesignRating): Hyper Drive, Jump Drive, Warp Coil tiles, and legacy universal drives
     /// (counted for every method); warpCore = tiles in the largest connected Warp Coil system.
@@ -1462,6 +1463,7 @@ public partial class ShipDesignStats
                 s.sensor += c.sensor;
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
+                s.troops += c.troops;   // 2026-12-18 ground warfare G1
                 s.ftlDrive += c.ftlDrive;
                 if (c.ftlDrive > 0f)
                 {

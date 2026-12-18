@@ -170,6 +170,7 @@ public class GameManager : MonoBehaviour
         TectonicsMap.InvalidateAll();
         EarthquakeManager.ResetAll();   // ...and the quake clock, which is keyed on bodies too
         CombatManager.ResetAll();       // ...and every ship's firing state, plus whatever is in the air
+        GroundWar.Reset();              // 2026-12-18 ground warfare G1: divisions, garrisons, regions, battles
         ShipRepair.Reset();             // 2026-12-14: ...and the repair cache keyed on the old ships
         IndexToggles.ResetAll();        // ...and which index overlays were up, which is keyed on bodies
 
@@ -495,6 +496,7 @@ public class GameManager : MonoBehaviour
         TectonicsMap.InvalidateAll();
         EarthquakeManager.ResetAll();   // ...and the quake clock, which is keyed on bodies too
         CombatManager.ResetAll();       // ...and every ship's firing state, plus whatever is in the air
+        GroundWar.Reset();              // 2026-12-18 ground warfare G1: divisions, garrisons, regions, battles
         ShipRepair.Reset();             // 2026-12-14: ...and the repair cache keyed on the old ships
         IndexToggles.ResetAll();        // ...and which index overlays were up, which is keyed on bodies
         HomeworldOnboarding.Reset();

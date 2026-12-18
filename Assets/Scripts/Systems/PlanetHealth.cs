@@ -285,7 +285,8 @@ public static class Bombardment
     static readonly Dictionary<CelestialBody, (float days, float bomb, float crack)> pending =
         new Dictionary<CelestialBody, (float, float, float)>();
 
-    static (float bombard, float crack) WeaponsOf(Unit u)
+    // Public since 2026-12-18: ground battles read a fleet's bombardment support (GroundWar.BombardSupport).
+    public static (float bombard, float crack) WeaponsOf(Unit u)
     {
         if (Time.unscaledTime - cachedAt > 1f) { perDesign.Clear(); cachedAt = Time.unscaledTime; }
         string key = string.IsNullOrEmpty(u.designLayout) ? "name:" + u.designName : u.designLayout;

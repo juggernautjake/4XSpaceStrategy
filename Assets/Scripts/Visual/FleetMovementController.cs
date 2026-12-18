@@ -543,6 +543,7 @@ public class FleetMovementController : MonoBehaviour
             if (canResearch) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(ResourceKind.Research)}{verb}: deep survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Research, body, queue)));
             if (canColonize) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Colonize)}{verb}: colonize {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Colonize, body, queue)));
             if (canTerraform) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Terraform)}{verb}: terraform {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Terraform, body, queue)));
+            GroundWarMenu.AddOptions(options, group, body);   // 2026-12-18 ground warfare G1: raise / embark / Invade
             options.Add(new ContextMenu.Option("Cancel", () => TargetIndicator.Instance?.Hide()));
             ContextMenu.Instance?.Show(mp, options);
         }
@@ -713,6 +714,7 @@ public class FleetMovementController : MonoBehaviour
             // Planet View. Both the info and the build/survey context options now open that one window.
             opts.Add(new ContextMenu.Option($"Planet View — {b.name}",
                 () => PlanetViewWindow.Instance?.ShowFor(b)));
+            GroundWarMenu.AddDevOptions(opts, b);   // 2026-12-18 ground warfare G1: Dev invade test
             // No "Claim" here any more (2026-12-13): the player takes a world by settling it with a colony
             // ship, an order given with ships selected (HandleRightClickMove's colonize option).
         }

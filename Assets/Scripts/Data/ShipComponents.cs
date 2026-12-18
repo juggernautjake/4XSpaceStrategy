@@ -46,6 +46,8 @@ public class ComponentDef
     public float thrust, evasion, sensor;
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // cargo holds: a designed Cargo Ship's supply run scales with them (ShipBays.CargoFactor)
+    /// 2026-12-18 ground warfare G1: Troop Bay slots per tile (Invasion.Capacity). Cargo / Construction hulls only.
+    public float troops;
     public bool flagshipOnly;    // fleet-command components
     /// 2026-12-09: how many Control Rooms one tile counts as (Control Room, Command Bridge: 1). Each gives
     /// DesignBalance.controlPerRoom control points; > 0 = it satisfies the "needs a Control Room" rule.
@@ -249,6 +251,8 @@ public static class ShipComponents
         if (c == null || h == null) { why = "unknown"; return false; }
         if (c.hangarOnly && !h.hangarAllowed) { why = "hangar bays fit capital and carrier hulls only"; return false; }
         if (c.flagshipOnly && !h.flagship) { why = "fleet-command components fit flagship hulls only"; return false; }
+        // 2026-12-18 ground warfare G1: troop transports are Cargo / Construction hulls (design §2.1).
+        if (c.troops > 0f && h.id != "Cargo" && h.id != "Construction") { why = "troop bays fit Cargo and Construction hulls only"; return false; }
         // 2026-12-14 Master Outline sizes: Destroyer (8) and up, as 6 was on the old table (DesignBalance.SpinalMinSize).
         if (c.spinal && h.size < DesignBalance.SpinalMinSize) { why = $"a spinal mount needs a hull of size {DesignBalance.SpinalMinSize} or more"; return false; }
         if (c.ftlDrive > 0f && h.squadron) { why = "a squadron has no room for an FTL drive (squadrons cross between stars at sublight, or by gates and beacons)"; return false; }
@@ -499,6 +503,11 @@ public static class ShipComponents
         coreDrill.mining = 2f; coreDrill.mark = 2;
         var container = C("bay_container", "Container Hold", ComponentKind.Bay, "SO_TRADE", 28, 6, 0.5f, "Standard trade containers: half again a Cargo Bay's haul.");
         container.cargo = 1.5f; container.mark = 2;
+        // 2026-12-18 ground warfare G1 (docs/ground-warfare-design.md §2.1): "Cargo and Construction hulls get a
+        // Troop Bay component, which holds formations by size." 2 bay slots a tile (Militia 1, Infantry 2,
+        // Armoured 3). No tech gate yet: invasion is part of the basic game loop (Invasion.cs).
+        var troopBay = C("bay_troop", "Troop Bay", ComponentKind.Bay, "", 30, 8, 0.5f, "Bunks, drop racks and vehicle cradles: carries ground divisions for invasions (2 bay slots a tile). Cargo and Construction hulls only.");
+        troopBay.troops = 2f;
 
         // ---- Control (2026-12-09) ----
         // Every hull but the Fighter / Bomber squadrons needs one: it is what runs the ship's systems. Always

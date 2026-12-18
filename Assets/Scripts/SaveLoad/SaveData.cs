@@ -142,6 +142,9 @@ public class SaveGame
     public SecretDiscoveryDTO secretDiscovery = new SecretDiscoveryDTO();
     /// 2026-12-18 Sandbox Mode (SandboxMode): everything unlocked, no research tree. An older save reads false.
     public bool sandbox;
+    /// 2026-12-18 ground warfare G1 (Ground/GroundWarSave.cs): divisions, garrisons, regions, ground battles,
+    /// occupations. An older save reads present == false: no troops, garrisons computed fresh.
+    public GroundWarDTO ground = new GroundWarDTO();
 
     // Space background settings (kept constant per map).
     public int bgSeed = 12345;

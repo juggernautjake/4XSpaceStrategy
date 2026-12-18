@@ -350,6 +350,7 @@ public static class ShipPieces
             case "science_lab": return PieceArch.Scope;
             case "scope_drone": return PieceArch.DroneBay;
             case "bay_cargo": return PieceArch.CargoBay;
+            case "bay_troop": return PieceArch.CargoBay;   // 2026-12-18 ground warfare G1: a hold full of troops
             case "bay_container": return PieceArch.ContainerHold;
             case "bay_construction": return PieceArch.ConstructionBay;
             case "bay_mining": return PieceArch.MiningBay;

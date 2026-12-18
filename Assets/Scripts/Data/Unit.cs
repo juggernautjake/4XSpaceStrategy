@@ -151,6 +151,10 @@ public class Unit
     // world with a research centre to have them analysed).
     public List<int> samples = new List<int>();
 
+    /// 2026-12-18 ground warfare G1 (Ground/Invasion.cs): the divisions aboard this ship's Troop Bays.
+    /// Saved through GroundWarDTO (each division names its carrier's id), not UnitDTO.
+    public List<Division> troops = new List<Division>();
+
     static readonly float[] RankXp = { 0f, 60f, 180f, 400f, 800f };
 
     public UnitInfo Info => UnitDatabase.Get(type);

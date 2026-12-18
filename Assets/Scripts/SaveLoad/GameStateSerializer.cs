@@ -88,6 +88,7 @@ public static class GameStateSerializer
         game.secretDiscovery = TechDiscovery.Export();   // secret-tech discovery stages (tech tree v2 A5)
         game.core = CoreSystems.Capture();     // 2026-12-08 core systems (see CoreSystems.cs)
         game.sandbox = SandboxMode.On;         // 2026-12-18 Sandbox Mode
+        game.ground = GroundWar.Export();      // 2026-12-18 ground warfare G1
 
         int bodyCount = 0;
         if (galaxy != null)
@@ -578,6 +579,7 @@ public static class GameStateSerializer
         ControlGroups.Import(game.controlGroups);   // after the fleet exists, so members resolve
         Squadrons.Import(game.squadronOrders);      // ...and their standing orders alongside them
         Fleets.Import(game.fleets);                 // ...and which fleet each squadron belongs to
+        GroundWar.Import(game.ground);              // 2026-12-18 ground warfare G1: after the ships its troops ride in
 
         // The game underneath Dev Mode has just been swapped out. Re-baseline against what was loaded,
         // so leaving Dev Mode restores THIS save rather than whatever was on screen before it. Last,
