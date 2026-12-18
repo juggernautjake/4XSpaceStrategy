@@ -61,7 +61,10 @@ public class RingVisual : MonoBehaviour
         go.transform.SetParent(parent, false);
         var rv = go.AddComponent<RingVisual>();
         rv.planet = planet; rv.sys = sys; rv.beltId = beltId;
+        if (planet == null) rv.speck = BeltSpeckle.Attach(go.transform);   // Q9: rocks through the whole belt
     }
+
+    BeltSpeckle speck;
 
     void Awake()
     {
@@ -83,13 +86,20 @@ public class RingVisual : MonoBehaviour
 
     void LateUpdate()
     {
-        if (planet != null && planet.ring == null) { mr.enabled = false; return; }   // dropped by a refit
+        bool on = Draw();
+        if (speck != null) speck.Tick(on ? zone : null, sys);
+    }
+
+    /// The ring/band itself; false when it is off this frame (the belt's specks follow it).
+    bool Draw()
+    {
+        if (planet != null && planet.ring == null) { mr.enabled = false; return false; }   // dropped by a refit
         if (zone == null || (planet != null ? zone.planet != planet : zone.beltId != beltId) || !Alive(zone))
             zone = planet != null ? RockField.ZoneFor(planet) : RockField.ZoneForBelt(sys, beltId);
-        if (zone == null) { mr.enabled = false; return; }
+        if (zone == null) { mr.enabled = false; return false; }
         RockField.EnsureFrame(late: true);
-        if (!zone.live || !zone.Visible()) { mr.enabled = false; return; }
-        if (!EnsureMaterial()) { mr.enabled = false; return; }
+        if (!zone.live || !zone.Visible()) { mr.enabled = false; return false; }
+        if (!EnsureMaterial()) { mr.enabled = false; return false; }
 
         int moons = planet?.moons != null ? planet.moons.Count : 0;
         if (mf.sharedMesh == null || Mathf.Abs(builtInner - zone.inner) > 1e-3f || Mathf.Abs(builtOuter - zone.outer) > 1e-3f || moons != builtMoons)
@@ -107,6 +117,7 @@ public class RingVisual : MonoBehaviour
             : new Vector4(-2f, -1f, 0f, 0f));
         mat.SetFloat(DockRId, planet != null ? zone.planetRadius + RingRules.DockLaneOuter : 0f);
         mr.enabled = true;
+        return true;
     }
 
     static bool Alive(DebrisZone z)
