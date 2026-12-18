@@ -634,7 +634,11 @@ public class SurfaceToolsUI : MonoBehaviour
     void Hop(CelestialBody target)
     {
         CancelHeld(); ClearSelection();
-        if (SurfaceCamera.Enter(target)) { body = target; dirty = true; }
+        if (!SurfaceCamera.Enter(target)) return;
+        body = target; dirty = true;
+        // A terraforming console left open for the world we hopped from follows us to the new one.
+        var tw = TerraformWindow.Instance;
+        if (tw != null && tw.OpenForOther(target)) tw.ShowFor(target);
     }
 
     void TerraformTab()

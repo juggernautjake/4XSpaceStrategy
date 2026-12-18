@@ -99,6 +99,9 @@ public class TerraformWindow : MonoBehaviour
         if (root != null) root.SetActive(false);
     }
 
+    /// Open and showing a world other than `b` (the surface view hopped to a moon or back).
+    public bool OpenForOther(CelestialBody b) => root != null && root.activeSelf && body != null && body != b;
+
     public void ShowFor(CelestialBody b)
     {
         body = b; lastSig = null;
