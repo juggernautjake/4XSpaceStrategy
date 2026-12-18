@@ -18,8 +18,9 @@ using UnityEngine;
 ///   - SetHover(cell, valid): the cell under the cursor.
 ///   - Pick(ray): which world and which cell a screen ray hits.
 ///
-/// All per-cell textures are one texel per cell in SphereGrid's layout: x = longitude, y = latitude
-/// from the south.
+/// All per-cell textures are one texel per cell in SphereGrid's layout: on lat/long x = longitude,
+/// y = latitude from the south; on a cube-sphere the 3 x 2 face atlas. The shader is told which
+/// (_GridLayout) and works the cell out from the direction either way.
 [DisallowMultipleComponent]
 public class GlobeSurface : MonoBehaviour
 {
@@ -91,7 +92,9 @@ public class GlobeSurface : MonoBehaviour
         if (resized)
         {
             Free();
-            splitTex = NewTex("GlobeSplits", TextureFormat.R8);
+            // rgb = the cut corner's colour, a = the code. sRGB like _BaseMap (BuildGrid's texture), so the
+            // corner comes out the same colour as a whole cell of that terrain; alpha is never converted.
+            splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false);
             lensTex = NewTex("GlobeLens", TextureFormat.RGBA32);
             markTex = NewTex("GlobeMarks", TextureFormat.RGBA32);
             markPx = new Color32[w * h];
@@ -102,15 +105,17 @@ public class GlobeSurface : MonoBehaviour
         m.SetTexture("_SplitTex", splitTex);
         m.SetTexture("_OverlayTex", lensTex);
         m.SetTexture("_MarkTex", markTex);
-        m.SetVector("_GridSize", new Vector4(w, h, SphereGrid.CapRows(h), 0));
+        m.SetVector("_GridSize", new Vector4(w, h, SphereGrid.CapRows(s), 0));   // no caps on a cube
+        m.SetFloat("_GridLayout", SphereGrid.IsCube(w, h) ? 1f : 0f);
+        m.SetFloat("_Splits", 1f);
         m.SetFloat("_GridAlpha", 0f);
         m.SetVector("_Hover", Vector4.zero);
         if (body.type == CelestialBodyType.OceanPlanet) m.SetFloat("_Smoothness", 0.5f);
         meshLevel = -1;
     }
 
-    Texture2D NewTex(string name, TextureFormat fmt)
-        => new Texture2D(w, h, fmt, false, true)
+    Texture2D NewTex(string name, TextureFormat fmt, bool linear = true)
+        => new Texture2D(w, h, fmt, false, linear)
         {
             name = name,
             filterMode = FilterMode.Point,
@@ -148,14 +153,24 @@ public class GlobeSurface : MonoBehaviour
         splitsDirty = false;
         var s = Body != null ? Body.surface : null;
         if (s == null || splitTex == null || s.width != w || s.height != h) return;
-        var px = new byte[w * h];
+        // RGB = the colour the cut corner shows, A = the split code. The corner takes the colour of the
+        // neighbour across the cut (north for the north corners, south for the south), found through
+        // SphereGrid.Step so a cell on a cube seam reads the right cell on the next face. The shader
+        // used to read that neighbour itself at cell + (0, +/-1), which is wrong across a seam.
+        var px = new Color32[w * h];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
                 var t = s.tiles[x, y];
-                px[y * w + x] = t != null ? (byte)((int)t.split * 50) : (byte)0;
+                if (t == null || t.split == CellSplit.None) continue;
+                int k = t.split == CellSplit.NE || t.split == CellSplit.NW ? 1 : 3;
+                Color32 c = SphereGrid.Step(s, x, y, k, out int nx, out int ny)
+                    ? SurfaceTextureRenderer.GridColor32(Body, s.tiles[nx, ny], nx, ny)
+                    : SurfaceTextureRenderer.GridColor32(Body, t, x, y);
+                c.a = (byte)((int)t.split * 50);
+                px[y * w + x] = c;
             }
-        splitTex.SetPixelData(px, 0);
+        splitTex.SetPixels32(px);
         splitTex.Apply(false);
     }
 
@@ -180,7 +195,8 @@ public class GlobeSurface : MonoBehaviour
     public void Mark(int x, int y, Color32 c)
     {
         if (markPx == null || y < 0 || y >= h) return;
-        x = ((x % w) + w) % w;
+        x = SphereGrid.WrapX(w, h, x);   // lat/long wraps; a cube cell off the atlas is just dropped
+        if (x < 0 || x >= w) return;
         markPx[y * w + x] = c;
         marksDirty = true;
     }
@@ -239,8 +255,30 @@ public class GlobeSurface : MonoBehaviour
     /// World-space up (surface normal) at a cell.
     public Vector3 CellUp(int x, int y) => transform.rotation * SphereGrid.CellDir(Body.surface, x, y);
 
-    /// World-space size of one cell at the equator.
-    public float CellSizeWorld => w > 0 ? Mathf.PI * transform.lossyScale.x / w : 0f;
+    /// World-space size of one cell: at the equator on lat/long (pi D / W), across a face's middle on a
+    /// cube (pi D / 4N). Radius / cells-per-radian either way.
+    public float CellSizeWorld => w > 0 ? transform.lossyScale.x * 0.5f / SphereGrid.CellsPerRadian(w, h) : 0f;
+
+    /// A cell's local frame on the globe (body-local, unit vectors): up = the ground normal, east and
+    /// north = the cell's own +x and +y (on a cube its face's U and V axes, on lat/long true east and
+    /// north). Shared by everything that stands or steers on a cell (buildings, the surface camera).
+    public static void CellFrame(int w, int h, int x, int y, out Vector3 up, out Vector3 east, out Vector3 north)
+    {
+        up = SphereGrid.CellDir(w, h, x, y);
+        if (SphereGrid.IsCube(w, h))
+        {
+            // The direction the cell's +x runs, from its west edge to its east edge midpoint.
+            Vector3 e = SphereGrid.PointDir(w, h, x + 1f, y + 0.5f, x, y) - SphereGrid.PointDir(w, h, x, y + 0.5f, x, y);
+            east = (e - up * Vector3.Dot(e, up)).normalized;
+        }
+        else
+        {
+            east = Vector3.Cross(up, Vector3.up);
+            if (east.sqrMagnitude < 1e-8f) east = Vector3.right;
+            east.Normalize();
+        }
+        north = Vector3.Cross(east, up).normalized;
+    }
 
     // ---- per frame: light, LOD ------------------------------------------------------------------
 
@@ -263,6 +301,8 @@ public class GlobeSurface : MonoBehaviour
         float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : 0.16f;
         m.SetFloat(AmbientId, fill);
         m.SetFloat("_Time2", Time.unscaledTime);
+        // While the genesis morph owns _BaseMap its colours are not the grid's: no split corners.
+        m.SetFloat("_Splits", GetComponent<TerrainMorph>() != null ? 0f : 1f);
 
         // How big the world and one of its cells are on screen.
         float diameter = transform.lossyScale.x;

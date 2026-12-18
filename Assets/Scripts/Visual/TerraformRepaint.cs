@@ -135,6 +135,16 @@ public class TerraformRepaint : MonoBehaviour
         int w = b.surface.width, h = b.surface.height, n = w * h;
         var m = rend.material;
 
+        // A cube-sphere globe NOT on the surface shader (it is missing) wears a lat/long picture, not the
+        // per-cell atlas this patches: redraw it whole instead (rare; no fade).
+        if (SphereGrid.IsCube(w, h) && !PlanetAppearance.OnGlobeShader(m))
+        {
+            g.pending.Clear(); g.pendingAll = false; g.fading.Clear();
+            g.tex = null;   // RefreshTexture frees the texture on the material, whoever made it
+            PlanetAppearance.RefreshTexture(b, b.visualObject);
+            return;
+        }
+
         // Our texture must be the one on the globe, the right size; anything else (first step, the
         // appearance re-applied by a remodel, a resize) means start from a full paint.
         if (g.tex == null || g.w != w || g.h != h || m.mainTexture != g.tex)

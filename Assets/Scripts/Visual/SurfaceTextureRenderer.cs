@@ -66,6 +66,70 @@ public static class SurfaceTextureRenderer
                 pixels[y * w + x] = GridColor32(body, body.surface.tiles[x, y], x, y);
     }
 
+    // ============================================================================================
+    // A CUBE-SPHERE GRID AS A LAT/LONG PICTURE (2026-12-18, docs/cube-sphere-plan.md)
+    //
+    // The globe shader reads a grid texture in whatever layout the grid is (GlobeSurface). Anything else
+    // that wraps a texture round a plain UV sphere (URP/Lit when the surface shader is missing) needs an
+    // equirectangular map. On a lat/long grid that IS the grid texture; on a cube each texel (u, v) is
+    // looked up through SphereNoise.Dir -> SphereGrid.CellAt. The texel -> cell table is the costly part
+    // (trig per texel), so it is built once per grid size and kept.
+    // ============================================================================================
+
+    static int llW = -1, llH = -1, llTw, llTh;
+    static int[] llIndex;
+
+    /// Texel -> cell index (y * W + x) table for a W x H cube grid drawn as a tw x th lat/long map.
+    public static int[] LatLongIndex(int w, int h, out int tw, out int th)
+    {
+        int n = SphereGrid.FaceN(w);
+        if (llIndex == null || llW != w || llH != h)
+        {
+            llTw = 4 * n; llTh = 2 * n;   // the cube's own equatorial resolution
+            var idx = new int[llTw * llTh];
+            for (int y = 0; y < llTh; y++)
+                for (int x = 0; x < llTw; x++)
+                {
+                    var c = SphereGrid.CellAt(w, h, SphereNoise.Dir((x + 0.5f) / llTw, (y + 0.5f) / llTh));
+                    idx[y * llTw + x] = c.y * w + c.x;
+                }
+            llIndex = idx; llW = w; llH = h;
+        }
+        tw = llTw; th = llTh;
+        return llIndex;
+    }
+
+    /// A grid's per-cell colours (W x H, row-major) as an equirectangular texture. Lat/long grids are
+    /// already one, so they come back as a straight copy.
+    public static Texture2D LatLongTexture(Color32[] cells, int w, int h)
+    {
+        if (cells == null || cells.Length != w * h) return null;
+        Color32[] px = cells; int tw = w, th = h;
+        if (SphereGrid.IsCube(w, h))
+        {
+            var idx = LatLongIndex(w, h, out tw, out th);
+            px = new Color32[tw * th];
+            for (int i = 0; i < px.Length; i++) px[i] = cells[idx[i]];
+        }
+        var tex = new Texture2D(tw, th, TextureFormat.RGBA32, false)
+        {
+            name = "SurfaceLatLong", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Repeat
+        };
+        tex.SetPixels32(px);
+        tex.Apply();
+        return tex;
+    }
+
+    /// BuildGrid's picture as a lat/long (equirectangular) texture, for a plain UV-mapped sphere.
+    public static Texture2D BuildLatLong(CelestialBody body)
+    {
+        if (body?.surface == null) return null;
+        int w = body.surface.width, h = body.surface.height;
+        var cells = new Color32[w * h];
+        FillGrid(body, cells);
+        return LatLongTexture(cells, w, h);
+    }
+
     /// One cell's colour on the one-texel-per-cell grid render (globe, thumbnails, moon panes).
     /// Without coordinates there is no per-cell variation (kept for callers that have none).
     public static Color32 GridColor32(CelestialBody body, TerrainTile tile) => GridColor32(body, tile, -1, -1);
@@ -295,11 +359,9 @@ public static class SurfaceTextureRenderer
         int depth = scale >= 8 ? 2 : 1;
         for (int dir = 0; dir < 4; dir++)
         {
-            int nx = x, ny = y;
-            if (dir == 0) nx = x == 0 ? gw - 1 : x - 1;          // west (longitude wraps)
-            else if (dir == 1) nx = x + 1 == gw ? 0 : x + 1;     // east
-            else if (dir == 2) { if (y == 0) continue; ny = y - 1; }        // south (the poles border nothing)
-            else { if (y + 1 >= gh) continue; ny = y + 1; }                  // north
+            // West, east, south, north in the cell's own frame (SphereGrid: 2, 0, 3, 1). Step wraps the
+            // longitude, stops at a pole, and crosses cube seams onto the right cell of the next face.
+            if (!SphereGrid.Step(gw, gh, x, y, DitherStep[dir], out int nx, out int ny)) continue;
             var nt = tiles[nx, ny];
             if (nt == null || nt.type == tile.type) continue;
 
@@ -333,6 +395,9 @@ public static class SurfaceTextureRenderer
             }
         }
     }
+
+    /// FillCell's edge order (west, east, south, north) as SphereGrid.Step directions.
+    static readonly int[] DitherStep = { 2, 0, 3, 1 };
 
     /// 4x4 ordered-dither thresholds, 0..15/16.
     static readonly float[] Bayer4 =
@@ -369,8 +434,15 @@ public static class SurfaceTextureRenderer
 
         if (body.type == CelestialBodyType.GasGiant)
         {
-            float v = (y + 0.5f) / h;
-            float lat = Mathf.Abs(v - 0.5f) * 2f;                 // 0 equator .. 1 pole
+            // 0 equator .. 1 pole, linear in latitude. On a cube the row is not a latitude: ask the grid.
+            float lat;
+            if (SphereGrid.IsCube(w, h))
+                lat = Mathf.Abs(Mathf.Asin(Mathf.Clamp(SphereGrid.CellSinLat(w, h, x, y), -1f, 1f))) / (Mathf.PI * 0.5f);
+            else
+            {
+                float v = (y + 0.5f) / h;
+                lat = Mathf.Abs(v - 0.5f) * 2f;
+            }
             float phase = Mathf.Repeat(body.terrainSeed * 0.6180339f, 1f);
             float freq = 7f + phase * 6f;                         // fine stripes per hemisphere
             float wob = (tile.elevation - 0.5f) * 0.10f;          // the deck's own turbulence
@@ -404,6 +476,8 @@ public static class SurfaceTextureRenderer
     public sealed class MacroNoise
     {
         int w, h, seed;
+        bool cube;   // a cube atlas is sampled at each cell's lat/long position (SphereGrid.CellUV)
+        float[] cubeAt;   // ...worked out once per cell (CellUV is trig), filled on first use
         CelestialBody owner;
         int p1, q1, p2, q2;
         float[] l1, l2;
@@ -421,10 +495,15 @@ public static class SurfaceTextureRenderer
         MacroNoise(CelestialBody body, int w, int h, int seed)
         {
             owner = body; this.w = Mathf.Max(1, w); this.h = Mathf.Max(1, h); this.seed = seed;
-            p1 = Mathf.Max(3, Mathf.RoundToInt(this.w / 28f));   // ~28 cells a blob
+            cube = SphereGrid.IsCube(w, h);
+            // ~28 cells a blob. A cube's equator is 4N cells round (a lat/long one W), and its lat/long
+            // map is twice as wide as it is tall.
+            int round = cube ? this.w / 3 * 4 : this.w;
+            float aspect = cube ? 0.5f : this.h / (float)this.w;
+            p1 = Mathf.Max(3, Mathf.RoundToInt(round / 28f));
             p2 = p1 * 3;
-            q1 = Mathf.CeilToInt(this.h * p1 / (float)this.w) + 2;
-            q2 = Mathf.CeilToInt(this.h * p2 / (float)this.w) + 2;
+            q1 = Mathf.CeilToInt(aspect * p1) + 2;
+            q2 = Mathf.CeilToInt(aspect * p2) + 2;
             l1 = Fill(p1, q1, seed);
             l2 = Fill(p2, q2, seed + 7919);
         }
@@ -461,9 +540,25 @@ public static class SurfaceTextureRenderer
         /// 0..1 at a cell. x wraps (the map is a cylinder); y does not.
         public float At(int x, int y)
         {
-            float u = (x + 0.5f) / w, vy = (y + 0.5f) / w;   // both over WIDTH, so blobs come out round
-            return 0.7f * Sample(l1, p1, q1, u * p1, vy * p1) + 0.3f * Sample(l2, p2, q2, u * p2, vy * p2);
+            if (cube)
+            {
+                if (cubeAt == null)
+                {
+                    cubeAt = new float[w * h];
+                    for (int j = 0; j < h; j++)
+                        for (int i = 0; i < w; i++)
+                        {
+                            var uv = SphereGrid.CellUV(w, h, i, j);
+                            cubeAt[j * w + i] = Eval(uv.x, uv.y * 0.5f);   // the lat/long map's (u, v * H/W)
+                        }
+                }
+                return (uint)x < (uint)w && (uint)y < (uint)h ? cubeAt[y * w + x] : 0.5f;
+            }
+            return Eval((x + 0.5f) / w, (y + 0.5f) / w);   // both over WIDTH, so blobs come out round
         }
+
+        float Eval(float u, float vy)
+            => 0.7f * Sample(l1, p1, q1, u * p1, vy * p1) + 0.3f * Sample(l2, p2, q2, u * p2, vy * p2);
     }
 
     // What a cell's texels depend on that terraforming can move: its type, and its elevation-shade band
@@ -541,10 +636,8 @@ public static class SurfaceTextureRenderer
             for (int k = 0; k < n0; k++)
             {
                 int i = dirty[k], cx = i % w, cy = i / w;
-                dirty.Add(cy * w + (cx == 0 ? w - 1 : cx - 1));
-                dirty.Add(cy * w + (cx + 1 == w ? 0 : cx + 1));
-                if (cy > 0) dirty.Add((cy - 1) * w + cx);
-                if (cy + 1 < h) dirty.Add((cy + 1) * w + cx);
+                for (int dir = 0; dir < 4; dir++)
+                    if (SphereGrid.Step(w, h, cx, cy, dir, out int nx, out int ny)) dirty.Add(ny * w + nx);
             }
         }
         var level0 = tex.GetPixelData<Color32>(0);
@@ -766,6 +859,28 @@ public static class SurfaceTextureRenderer
                     : PlanetTerrainGenerator.ContourBand(t.elevation, water);
             }
 
+        if (SphereGrid.IsCube(w, h))
+        {
+            // CUBE: every edge through SphereGrid.Step, all four ways. A seam can turn the frame, so
+            // "my east is your west" does not hold there; looking all four ways from every cell covers
+            // each edge (twice, which Darken makes harmless). The lower cell's inner edge owns the line,
+            // as below; the neighbour's side of a seam edge is the way back to this cell.
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int here = band[y * w + x];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        if (!SphereGrid.Step(w, h, x, y, k, out int nx, out int ny, out int turn)) continue;
+                        int there = band[ny * w + nx];
+                        if (there == here) continue;
+                        if (here < there) ContourEdge(px, lined, tw, scale, x, y, k);
+                        else ContourEdge(px, lined, tw, scale, nx, ny, (k + turn + 2) & 3);
+                    }
+                }
+            return lined;
+        }
+
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
@@ -796,6 +911,18 @@ public static class SurfaceTextureRenderer
         return lined;
     }
 
+    /// Darken cell (x, y)'s inner texel row along its edge k (0 = +x, 1 = +y, 2 = -x, 3 = -y).
+    static void ContourEdge(Color32[] px, bool[] lined, int tw, int scale, int x, int y, int k)
+    {
+        int ox = x * scale, oy = y * scale;
+        for (int i = 0; i < scale; i++)
+        {
+            int tx = k == 0 ? ox + scale - 1 : k == 2 ? ox : ox + i;
+            int ty = k == 1 ? oy + scale - 1 : k == 3 ? oy : oy + i;
+            Darken(px, lined, ty * tw + tx);
+        }
+    }
+
     static void Darken(Color32[] px, bool[] lined, int i)
     {
         if (lined[i]) return;   // a corner shared by two edges is darkened once, not squared
@@ -823,6 +950,10 @@ public static class SurfaceTextureRenderer
         // this render six times finer than the grid it was supposed to be depicting.
         int w = MapMetrics.SurfW(body);
         int h = MapMetrics.SurfH(body);
+        // ALWAYS LAT/LONG. This render is the fallback for a body with no grid yet, and goes onto a
+        // plain UV-mapped sphere; a cube-sphere's atlas dimensions become a 4N x 2N equirectangular map
+        // (4N cells round the equator, as the cube has).
+        if (SphereGrid.IsCube(w, h)) { int n = SphereGrid.FaceN(w); w = 4 * n; h = 2 * n; }
 
         var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
         {

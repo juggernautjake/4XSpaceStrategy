@@ -68,12 +68,14 @@ public static class TerrainDevelopment
         var p = Lerp(Primordial(final), final, stage / (float)(Stages - 1));
 
         var frame = new Color[w * h];
+        bool cube = SphereGrid.IsCube(w, h);   // a frame in the cube atlas layout (TerrainMorph on a cube world)
         for (int y = 0; y < h; y++)
         {
             float v = (y + 0.5f) / h;
             for (int x = 0; x < w; x++)
             {
-                var s = PlanetTerrainGenerator.SampleNormalized(body, (x + 0.5f) / w, v, p, Octaves);
+                Vector2 uv = cube ? SphereNoise.UV(SphereGrid.CellDir(w, h, x, y)) : new Vector2((x + 0.5f) / w, v);
+                var s = PlanetTerrainGenerator.SampleNormalized(body, uv.x, uv.y, p, Octaves);
                 Color c = TerrainColorMap.Get(s.terrain);
                 float b = Mathf.Lerp(0.86f, 1.12f, s.shade);
                 frame[y * w + x] = new Color(c.r * b, c.g * b, c.b * b, 1f);
@@ -94,13 +96,22 @@ public static class TerrainDevelopment
         if (surf == null) { for (int i = 0; i < frame.Length; i++) frame[i] = barren; return frame; }
 
         int sw = surf.width, sh = surf.height;
+        // Either layout a cube: find each texel's cell through its direction (the frame and the grid no
+        // longer share a shape). Lat/long into lat/long keeps the plain downsample.
+        bool viaDir = SphereGrid.IsCube(w, h) || SphereGrid.IsCube(sw, sh);
         for (int y = 0; y < h; y++)
         {
-            int sy = Mathf.Clamp(y * sh / h, 0, sh - 1);
+            int sy = Mathf.Clamp(y * sh / h, 0, sh - 1), sy2;
             for (int x = 0; x < w; x++)
             {
                 int sx = Mathf.Clamp(x * sw / w, 0, sw - 1);
-                var tile = surf.tiles[sx, sy];
+                if (viaDir)
+                {
+                    var cd = SphereGrid.CellAt(sw, sh, SphereGrid.CellDir(w, h, x, y));
+                    sx = cd.x; sy2 = cd.y;
+                }
+                else sy2 = sy;
+                var tile = surf.tiles[sx, sy2];
                 Color c = barren;
                 if (tile != null)
                 {
