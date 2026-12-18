@@ -96,6 +96,7 @@ public static class FactionResearch
             foreach (var b in SystemContext.AllBodies())
                 if (b != null && b.owner == f) { worlds++; income += 1f + b.population / 50f; }
             if (worlds == 0) continue;
+            income *= AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty (AIDifficulty.cs); 1 on Normal
 
             if (string.IsNullOrEmpty(s.current) || s.researched.Contains(s.current)) Choose(s, f, worlds);
             var t = TechDatabase.Get(s.current);   // null-safe: null when there is nothing left to study

@@ -18,6 +18,8 @@ public class GenerationMenu : MonoBehaviour
 
     int selectedSpecies = 0;
     Difficulty selectedDifficulty = Difficulty.Medium;
+    // 2026-12-18: the RIVALS' difficulty (AIDifficulty.cs) — a second row under the player's own difficulty.
+    AIDifficultyLevel selectedRivals = AIDifficultyLevel.Normal;
 
     // ============================================================================================
     // LAYOUT (2026-12-14). "The New Game wizard is cramped (starting weapon/FTL rows cut off at 720p) —
@@ -46,6 +48,9 @@ public class GenerationMenu : MonoBehaviour
     Button[] difficultyButtons;
     Outline[] difficultyFrames;
     TMP_Text difficultyNote;
+    Button[] rivalButtons;
+    Outline[] rivalFrames;
+    TMP_Text rivalNote;
     NewGameIdentityBlock identity;
 
     // ---- the preview column ----
@@ -151,6 +156,26 @@ public class GenerationMenu : MonoBehaviour
             difficultyButtons[i] = b; difficultyFrames[i] = fr;
         }
         difficultyNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
+
+        // RIVALS (2026-12-18): how hard the AI empires push — AIDifficulty.cs holds every effect.
+        Heading(left, "RIVALS");
+        var rivalRow = Row(left, "RivalDifficultyRow");
+        rivalRow.GetComponent<HorizontalLayoutGroup>().spacing = 6f;
+        var levels = AIDifficulty.All;
+        rivalButtons = new Button[levels.Length];
+        rivalFrames = new Outline[levels.Length];
+        for (int i = 0; i < levels.Length; i++)
+        {
+            var lv = levels[i];
+            var b = UIFactory.Button(rivalRow, lv.ToString(), () => { selectedRivals = lv; UpdateSummary(); }, 30);
+            var le = UIFactory.Ensure<LayoutElement>(b.gameObject);
+            le.flexibleWidth = 1f; le.minWidth = 60f;
+            var fr = b.gameObject.AddComponent<Outline>();
+            fr.effectColor = UITheme.Accent; fr.effectDistance = new Vector2(1.5f, -1.5f); fr.enabled = false;
+            UIFactory.Tooltip(b.gameObject, $"<b>{lv} rivals</b>\n{AIDifficulty.Describe(lv)}");
+            rivalButtons[i] = b; rivalFrames[i] = fr;
+        }
+        rivalNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
 
         Heading(left, "GALAXY");
         systemsS = UIFactory.LabeledSlider(left, "Number of systems", 1f, 12f, 5f, _ => UpdateSummary(), "F0");
@@ -461,7 +486,7 @@ public class GenerationMenu : MonoBehaviour
     void UpdateSummary()
     {
         var s = SpeciesDatabase.Get(selectedSpecies);
-        summary.text = $"<b>{s.name}</b>  ·  <b>{selectedDifficulty}</b>  ·  " +
+        summary.text = $"<b>{s.name}</b>  ·  <b>{selectedDifficulty}</b>  ·  {selectedRivals} rivals  ·  " +
                        $"{Mathf.RoundToInt(systemsS.value)} systems, {GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape)}  ·  " +
                        $"{EmpireStart.WeaponName(EmpireStart.Weapon)}  ·  {EmpireStart.FtlName(EmpireStart.Ftl)}";
         if (shapeLabel != null) shapeLabel.text = "Shape: " + GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape);
@@ -472,6 +497,7 @@ public class GenerationMenu : MonoBehaviour
                 : selectedDifficulty == Difficulty.Medium
                     ? "Home world 80%+, a 50% chance of a second at 70%+."
                     : "One world at 70%+. Scarce resources, slow research.";
+        if (rivalNote != null) rivalNote.text = AIDifficulty.Describe(selectedRivals);
         RefreshSelection();
         RefreshSpeciesCard();
         RefreshGalaxySketch();
@@ -508,6 +534,16 @@ public class GenerationMenu : MonoBehaviour
                 bool on = (int)selectedDifficulty == i;
                 NewGameIdentityBlock.PaintButton(difficultyButtons[i], on ? selBg : UITheme.ButtonBg);
                 if (difficultyFrames[i] != null) difficultyFrames[i].enabled = on;
+            }
+        }
+        if (rivalButtons != null)
+        {
+            var selBg = Color.Lerp(UITheme.ButtonBg, UITheme.Accent, 0.30f);
+            for (int i = 0; i < rivalButtons.Length; i++)
+            {
+                bool on = AIDifficulty.All[i] == selectedRivals;
+                NewGameIdentityBlock.PaintButton(rivalButtons[i], on ? selBg : UITheme.ButtonBg);
+                if (rivalFrames[i] != null) rivalFrames[i].enabled = on;
             }
         }
         if (weaponOptions != null)
@@ -645,6 +681,7 @@ public class GenerationMenu : MonoBehaviour
     {
         SpeciesManager.Select(selectedSpecies);
         GameConfig.CurrentDifficulty = selectedDifficulty;
+        AIDifficulty.Set(selectedRivals);   // 2026-12-18 rival difficulty
         string fn = string.IsNullOrWhiteSpace(nameInput.text) ? "Your Empire" : nameInput.text.Trim();
         GameConfig.FactionName = fn;
         if (FactionManager.Player != null) FactionManager.Player.name = fn;

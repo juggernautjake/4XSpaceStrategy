@@ -135,6 +135,7 @@ public static class GameBootstrap
         Safe("GenerationMenu", () => GenerationMenu.Create(canvas.transform));
         Safe("EscapeMenu", () => EscapeMenu.Create(canvas.transform));
         Safe("StartMenu", () => StartMenu.Create(canvas.transform));
+        Safe("Autosave", () => Autosave.Create(canvas.transform));     // 2026-12-18: rolling autosaves + F5 quicksave
 
         // Built by hand rather than through a Create, and the single most important thing in the list,
         // so it gets the same isolation as everything else.
