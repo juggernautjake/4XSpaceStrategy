@@ -7483,41 +7483,46 @@ public partial class PlanetViewWindow : MonoBehaviour
                 ? new Color(0.42f, 0.45f, 0.50f, 0.85f)
                 : new Color(0.25f, 0.72f, 1.00f, 0.95f);
 
-            // Cell centres, in the map's local space (origin at its middle, which is what anchoring at
-            // 0.5,0.5 and offsetting by an anchoredPosition means).
-            // The link's ends are already cell CENTRES in cell units (2026-12-13: a wire can start at a
-            // 2x2 capitol's middle, not only at a 1x1 pylon's cell). A wire across the map's seam would
-            // be drawn the long way round the whole map, so it is left out.
-            // On a cube-sphere, likewise a wire whose ends lie across a face seam (SurfaceGridUI.LineDrawable).
-            if (!SurfaceGridUI.LineDrawable(w, h, link.a, link.b)) continue;
-            Vector2 a = new Vector2((link.a.x - w * 0.5f) * tileW, (link.a.y - h * 0.5f) * tileH);
-            Vector2 bb = new Vector2((link.b.x - w * 0.5f) * tileW, (link.b.y - h * 0.5f) * tileH);
-
-            Vector2 d = bb - a;
-            float len = d.magnitude;
-            if (len < 0.01f) continue;
-
-            // Pooled: a wire quad is reused from the last layout rather than made afresh.
-            Image q;
-            if (used < nodeLinkQuads.Count && nodeLinkQuads[used] != null)
+            // The link's ends are cell CENTRES in cell units (2026-12-13: a wire can start at a 2x2
+            // capitol's middle, not only at a 1x1 pylon's cell). A wire across the lat/long date line or a
+            // cube face seam is drawn in pieces, each run to the map's / face's edge where it leaves
+            // (SurfaceGridUI.LinePieces); a wire the map shows whole is one piece, exactly as before.
+            linkPieces.Clear();
+            int pieces = SurfaceGridUI.LinePieces(w, h, link.a, link.b, linkPieces);
+            for (int pi = 0; pi < pieces; pi++)
             {
-                q = nodeLinkQuads[used];
-                q.color = wire;
-                if (!q.gameObject.activeSelf) q.gameObject.SetActive(true);
+                // Cell units -> the map's local space (origin at its middle, which is what anchoring at
+                // 0.5,0.5 and offsetting by an anchoredPosition means).
+                var pa = linkPieces[pi * 2]; var pb = linkPieces[pi * 2 + 1];
+                Vector2 a = new Vector2((pa.x - w * 0.5f) * tileW, (pa.y - h * 0.5f) * tileH);
+                Vector2 bb = new Vector2((pb.x - w * 0.5f) * tileW, (pb.y - h * 0.5f) * tileH);
+
+                Vector2 d = bb - a;
+                float len = d.magnitude;
+                if (len < 0.01f) continue;
+
+                // Pooled: a wire quad is reused from the last layout rather than made afresh.
+                Image q;
+                if (used < nodeLinkQuads.Count && nodeLinkQuads[used] != null)
+                {
+                    q = nodeLinkQuads[used];
+                    q.color = wire;
+                    if (!q.gameObject.activeSelf) q.gameObject.SetActive(true);
+                }
+                else
+                {
+                    q = UIFactory.Panel(nodeLinkLayer, "wire", wire);
+                    q.raycastTarget = false;
+                    if (used < nodeLinkQuads.Count) nodeLinkQuads[used] = q; else nodeLinkQuads.Add(q);
+                }
+                used++;
+                var rt = q.rectTransform;
+                rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+                rt.pivot = new Vector2(0.5f, 0.5f);
+                rt.sizeDelta = new Vector2(len, NodeLinkPx);
+                rt.anchoredPosition = (a + bb) * 0.5f;
+                rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
             }
-            else
-            {
-                q = UIFactory.Panel(nodeLinkLayer, "wire", wire);
-                q.raycastTarget = false;
-                if (used < nodeLinkQuads.Count) nodeLinkQuads[used] = q; else nodeLinkQuads.Add(q);
-            }
-            used++;
-            var rt = q.rectTransform;
-            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(len, NodeLinkPx);
-            rt.anchoredPosition = (a + bb) * 0.5f;
-            rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
         }
 
         // Spare quads from a longer list are parked, not destroyed — the next pylon will want one.
@@ -7526,6 +7531,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     readonly List<Image> nodeLinkQuads = new List<Image>();
+    readonly List<Vector2> linkPieces = new List<Vector2>();   // scratch for SurfaceGridUI.LinePieces
     long nodeLinkLaidKey;
 
     /// Wire thickness, in screen pixels — like the building outlines, so it stays a line at every zoom.

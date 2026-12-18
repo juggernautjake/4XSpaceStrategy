@@ -1044,9 +1044,10 @@ public class BuildingAnimator : MonoBehaviour
         }
         var a = new Vector2(e.cell.x + 0.5f, e.cell.y + 0.5f);
         var b = new Vector2(e.next.x + 0.5f, e.next.y + 0.5f);
-        // Across the seam (or, on a cube-sphere, any face seam): jump rather than streak over the map.
-        if (Mathf.Abs(a.x - b.x) > 1.5f || Mathf.Abs(a.y - b.y) > 1.5f) b = a;
-        Place(e.img, Vector2.Lerp(a, b, e.prog), e.size * px, e.color, 1f);
+        // Across the date line or a cube face seam the step is followed on the ball and mapped back onto
+        // the picture (SurfaceGridUI.PointAlong): the car drives off one edge and on at the other, rather
+        // than streaking over the map. A step the map shows whole is the plain lerp, as before.
+        Place(e.img, SurfaceGridUI.PointAlong(W, H, a, b, e.prog), e.size * px, e.color, 1f);
     }
 
     // ---- Particles (a fixed pool) -----------------------------------------------------------------------

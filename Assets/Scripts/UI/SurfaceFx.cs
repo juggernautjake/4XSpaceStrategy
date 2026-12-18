@@ -1380,18 +1380,25 @@ public class SurfaceFx : MonoBehaviour
         }
     }
 
+    readonly List<Vector2> spanPieces = new List<Vector2>();   // scratch for SurfaceGridUI.LinePieces
+
     void AddSpan(Vector2 a, Vector2 b, bool hop = false)
     {
-        // Spans that wrap the date line would be drawn across the whole map; skip those.
-        // On a cube-sphere, spans across a face seam the atlas picture tears apart; skip those too.
-        if (!SurfaceGridUI.LineDrawable(W, H, a, b)) return;
-        spans.Add(new Span { a = a, b = b, hop = hop });
-        var img = UIFactory.NewUI(flowLayer, "span").AddComponent<Image>();
-        img.raycastTarget = false;
-        var rt = img.rectTransform;
-        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-        rt.pivot = new Vector2(0f, 0.5f);
-        spanLines.Add(img);
+        // A span across the lat/long date line or a cube face seam is laid as pieces, each run to the
+        // edge where it leaves the map / face (SurfaceGridUI.LinePieces), rather than drawn across the
+        // whole picture; a span the map shows whole is one piece, as before.
+        spanPieces.Clear();
+        int n = SurfaceGridUI.LinePieces(W, H, a, b, spanPieces);
+        for (int i = 0; i < n; i++)
+        {
+            spans.Add(new Span { a = spanPieces[i * 2], b = spanPieces[i * 2 + 1], hop = hop });
+            var img = UIFactory.NewUI(flowLayer, "span").AddComponent<Image>();
+            img.raycastTarget = false;
+            var rt = img.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0f, 0.5f);
+            spanLines.Add(img);
+        }
     }
 
     // ==============================================================================================
