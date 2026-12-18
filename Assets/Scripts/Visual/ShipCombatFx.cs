@@ -38,6 +38,11 @@ using UnityEngine;
 //   SWEEP — a bar of light gliding bow to stern and back — and, at a drydock or station, two or three
 //   little repair DRONES circling the hull with blinking lamps. Field repair (W6, friendly space) has the
 //   welding and the sweep only. Sprites are made on the ship's first repair, never for a whole ship.
+// ---- 2026-12-18 (A5 space battle effects; Jacob: "Think through the space battles...") ------------------
+//   An air-breathing (Burn) race's breaches vent a FROST plume — icy puffs and twinkling crystals
+//   (SpaceFx.Frost) — beside the pale jet; a part tearing off leaves a small fire in the wound that burns
+//   out in a few seconds (SpaceFx.BreachFire); an Ionized hull crackles with ion arcs between its damage
+//   points. Cooling molten scars at hit points are SpaceFx's (CombatManager.ResolveHit -> SpaceFx.HullHit).
 // ============================================================================================
 public class ShipCombatFx : MonoBehaviour
 {
@@ -487,6 +492,13 @@ public class ShipCombatFx : MonoBehaviour
             float dip = ion ? 0.75f : Mathf.InverseLerp(0.5f, 0.05f, hf) * 0.9f;
             power = 1f - dip * (n > 0.45f ? 1f : 0.3f);
         }
+        // Ionized: arcs crawl between damage points now and then (2026-12-18, SpaceFx.IonArc).
+        if (ion && points.Length > 1 && Random.value < udt * 2.2f * Mathf.Max(0.35f, CombatFx.Extras))
+        {
+            int a = Random.Range(0, points.Length), b = (a + 1 + Random.Range(0, points.Length - 1)) % points.Length;
+            SpaceFx.IonArc(transform.TransformPoint(points[a]), transform.TransformPoint(points[b]), Ionization.IonColour * 2.2f,
+                           Random.Range(0.15f, 0.3f), transform, WorldLen * 0.01f);
+        }
         float throttle = rig != null ? rig.Throttle : 0f;
         Color rc = vfx.thrusterTail;
         float breathe = FleetClock.Breathe(RaceVfx.SnapBeats(2f), (seed % 4) * 0.25f, 0.35f);
@@ -627,6 +639,8 @@ public class ShipCombatFx : MonoBehaviour
         float sz = WorldLen * 0.12f;
         if (vfx.damageStyle == RaceDamage.Shatter) er.Shards(at, outward, vfx.damageColour, 10, sz * 0.4f, WorldLen * 1.5f);
         else er.Secondary(at, Mathf.Max(0.25f, sz * 2f));
+        // The wound burns for a few seconds, then the vacuum puts it out (2026-12-18).
+        if (ShipLights.DamageEffects) SpaceFx.BreachFire(rig, at, vfx);
         CombatAudio.Breach(at, unit);
     }
 
@@ -768,8 +782,9 @@ public class ShipCombatFx : MonoBehaviour
                 for (int i = 0; i < 2; i++) er.Ember(p, (v + Random.insideUnitSphere * 0.5f) * len * 0.25f, vfx.damageColour, len * 0.025f, 1.4f);
                 er.Vent(p, v * len * 0.35f, vfx.damageSmoke, len * 0.18f, 0.4f, 1.3f);
                 break;
-            default:   // atmosphere: a pale jet that disperses fast
+            default:   // atmosphere: a pale jet that disperses fast, freezing as it goes (2026-12-18: SpaceFx.Frost)
                 er.Vent(p, v * len * 1.6f, new Color(0.78f, 0.8f, 0.84f), len * 0.14f, 0.45f, 0.6f);
+                SpaceFx.Frost(p, v, len);
                 break;
         }
     }

@@ -255,7 +255,7 @@ Units live in a band and change bands over time. What makes it its own game:
 | A2 | Ground unit models: infantry by kit and species, vehicles by chassis, transports and pods, plus a unit gallery | — |
 | A3 | Underwater battlefield mode in the G3 viewer: seabed, caustics, depth fog, kelp and coral, domes, the surface from below | G3 |
 | A4 | Asteroid battlefield (whole rock, wraps round) with the outpost kit, and the station hull battlefield from a ship or station design | G3, ship designs |
-| A5 | Space battle effects: shield ripple, breaches and venting, capital ship break-up, escape pods, jump flashes | `ShipCombatFx` |
+| A5 | Space battle effects: shield ripple, breaches and venting, capital ship break-up, escape pods, jump flashes (**built 2026-12-18**: `SpaceFx`, `SpaceFxFamilies`, `SpaceFxShowcase`, hex ripple in `ShieldBubble`) | `ShipCombatFx` |
 | A6 | Station module kit and interior kit (decks from a design) | A4 |
 | G4+ | The battle instance (`combat-instance-design.md` stages 1–3, ground G4), then G5–G8 | above |
 
