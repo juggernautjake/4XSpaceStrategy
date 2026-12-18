@@ -286,16 +286,21 @@ Shader "Planet/Surface"
                 float3 n = nGeo;
                 if (_Relief > 0.001)
                 {
-                    float radius = length(TransformObjectToWorld(float3(0.5, 0, 0)) - TransformObjectToWorld(float3(0, 0, 0)));
-                    // Height in world units: cell height plus fine noise on land.
+                    // In OBJECT space (2026-12-18 fix): the world position of a planet far from the origin
+                    // has too little float precision for per-pixel derivatives when zoomed in, so the bump
+                    // turned to noise and NaN — black speckles along every coast. The unit direction d
+                    // keeps full precision. Sphere radius is 0.5 in object space.
                     float hgt = relief.r * 0.035 + (Fbm3(d * 38.0) - 0.5) * 0.004 * (1 - isWater) * saturate(cellPx * 0.4);
-                    hgt *= radius * _Relief;
-                    float3 dpdx = ddx(i.positionWS), dpdy = ddy(i.positionWS);
+                    hgt *= 0.5 * _Relief;
+                    float3 pO = d * 0.5;
+                    float3 dpdx = ddx(pO), dpdy = ddy(pO);
                     float dhdx = ddx(hgt), dhdy = ddy(hgt);
-                    float3 r1 = cross(dpdy, nGeo), r2 = cross(nGeo, dpdx);
+                    float3 r1 = cross(dpdy, d), r2 = cross(d, dpdx);
                     float det = dot(dpdx, r1);
                     float3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
-                    n = normalize(abs(det) * nGeo - grad * 6.0);
+                    float3 nO = abs(det) * d - grad * 6.0;
+                    float nn = dot(nO, nO);
+                    if (nn > 1e-30 && !any(isnan(nO))) n = normalize(TransformObjectToWorldNormal(nO * rsqrt(nn)));
                 }
 
                 // ---- lighting: the star, a soft warm terminator, a dark night ----
