@@ -20,7 +20,7 @@ Shader "Buildings/Procedural"
     Properties
     {
         _Tint ("Faction Tint (a = strength)", Color) = (1, 1, 1, 0)
-        [HDR] _WindowColor ("Window Light", Color) = (2.2, 1.5, 0.75, 1)
+        [HDR] _WindowColor ("Window Light", Color) = (1.3, 0.88, 0.44, 1)
         _GlobeCentre ("Globe Centre (w = 1: globe mode)", Vector) = (0, 0, 0, 0)
         _SunPos ("Sun Position (w = 1 to use)", Vector) = (0, 0, 0, 0)
         _Brightness ("Brightness", Range(0.5, 2)) = 1
@@ -150,9 +150,12 @@ Shader "Buildings/Procedural"
                 half glow = i.data.x;
                 if (glow > 0.001 && night > 0.001)
                 {
-                    float3 cell = floor(i.cellOS.xyz * float3(0.34, 0.3125, 0.34));
+                    // Sample half a metre INSIDE the face: a wall lying exactly on a cell boundary flipped
+                    // between two cells per pixel (2026-12-18 play-test: lit walls read as static noise).
+                    float3 nOS = TransformWorldToObjectDir(n);
+                    float3 cell = floor((i.cellOS.xyz - nOS * 0.5) * float3(0.34, 0.3125, 0.34));
                     float h = Hash3(cell + i.cellOS.w * 17.0);
-                    half on = step(0.36, h) * (0.65 + 0.35 * frac(h * 7.13));
+                    half on = step(0.58, h) * (0.45 + 0.55 * frac(h * 7.13));
                     if (globe) on = 0.55;   // sub-pixel there: an even warm speckle, like the city lights
                     col += _WindowColor.rgb * glow * on * night;
                 }
