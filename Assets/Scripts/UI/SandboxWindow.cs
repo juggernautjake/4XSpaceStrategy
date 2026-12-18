@@ -227,6 +227,10 @@ public class SandboxWindow : MonoBehaviour
                 Status(ok && d != null ? $"Battlefield on {b.name}: {d.cellsAcross}x{d.cellsAcross} cells, built in {d.buildMs:F0} ms. Backspace closes."
                                        : "Could not build a battlefield here (see console).", ok);
             })));
+        // Building models (2026-12-18): stamp a representative town round the selected world's seat (then
+        // view it on the globe or the battlefield), or open the gallery of every type x level far below.
+        Row(("Stamp showcase town at selected world", () => WithWorld(b => Status(BuildingShowcase.StampTown(b)))),
+            ("Building gallery (every type × level)", () => Status(BuildingShowcase.Gallery())));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),

@@ -108,6 +108,8 @@ public static class BattlefieldAtmosphere
         float elev = SunElevation(hour);
         float day = Mathf.Clamp01(elev / 25f + 0.15f);           // twilight fades in below the horizon
         bool night = elev < -3f;
+        // Window lights in the building library (BuildingModels) come on through dusk.
+        BuildingModels.SetNight(BuildingModels.NightFromElevation(elev));
         float az = Mathf.Repeat(hour, 24f) * 15f + 30f;
         float lightElev = night ? 35f : Mathf.Max(elev, 4f);       // the moon stands in at night
         sun.transform.rotation = Quaternion.Euler(lightElev, az, 0f);

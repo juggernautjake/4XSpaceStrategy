@@ -13,6 +13,16 @@ using UnityEngine.Rendering;
 /// inset). Replacing a placeholder with a real model means returning that model's mesh/material
 /// here (or spawning a prefab per building in Rebuild) and nothing else.
 ///
+/// 2026-12-18 REAL MODELS (Jacob: "We will need to work on the 3D representations of cities and
+/// utilities and stuff."): each footprint cell now draws the globe LOD of its BuildingModels model
+/// (the same procedural library the battlefield uses: towers, farms, cooling towers, pads ...), placed
+/// on the cell's patch, turned by the building's rotation, its height exaggerated by GlobeHeight so a
+/// city still stands out against a cell tens of km wide. One instanced batch per distinct model; the
+/// shader lights them by the system's star and turns the windows on across the world's night side
+/// (property block per world: _GlobeCentre, _SunPos, _Tint = the owner's colour). Construction sites
+/// are the library's Site model, rising with the job's progress. `UseModels = false` restores the
+/// category-coloured blocks below.
+///
 /// LOD: a world's blocks are drawn only while one of its cells covers at least MinCellPx pixels
 /// (scaled by GraphicsQuality lodDistance). Below that they would be sub-pixel specks, and the
 /// globe's own cell colours already say what is there. Drawn with GPU instancing
@@ -28,7 +38,14 @@ public class SurfaceBuildings3D : MonoBehaviour
     {
         public long sig = long.MinValue;
         public readonly Dictionary<int, List<Matrix4x4>> local = new Dictionary<int, List<Matrix4x4>>();   // per colour key
+        public readonly Dictionary<Mesh, List<Matrix4x4>> models = new Dictionary<Mesh, List<Matrix4x4>>();   // per library model
+        public MaterialPropertyBlock mpb;
     }
+
+    /// Draw BuildingModels' globe LOD (true) or the old category-coloured blocks (false).
+    public static bool UseModels = true;
+    /// Model heights (metres, a cell = 32 m) are multiplied by this on the globe.
+    public const float GlobeHeight = 0.4f;
 
     readonly Dictionary<CelestialBody, WorldSet> worlds = new Dictionary<CelestialBody, WorldSet>();
     readonly Dictionary<int, Material> mats = new Dictionary<int, Material>();
@@ -99,7 +116,7 @@ public class SurfaceBuildings3D : MonoBehaviour
         long sig = 17;
         var list = SurfaceBuildManager.On(b);
         if (list != null)
-            foreach (var p in list) sig = sig * 31 + (p.type * 7919 + p.x * 131 + p.y + p.TileCount * 104729 + p.level);
+            foreach (var p in list) sig = sig * 31 + (p.type * 7919 + p.x * 131 + p.y + p.TileCount * 104729 + p.level + p.rotation * 17 + BuildingModels.RuinOf(p.health) * 5);
         var jobs = SurfaceBuildQueue.Peek(b);
         if (jobs != null)
             foreach (var j in jobs) sig = sig * 37 + j.GetHashCode() + Mathf.RoundToInt(JobProgress(j) * 20f);
@@ -115,6 +132,8 @@ public class SurfaceBuildings3D : MonoBehaviour
     void Rebuild(CelestialBody b, WorldSet ws)
     {
         foreach (var l in ws.local.Values) l.Clear();
+        foreach (var l in ws.models.Values) l.Clear();
+        if (UseModels) { RebuildModels(b, ws); return; }
         var s = b.surface;
         var list = SurfaceBuildManager.On(b);
         if (list != null)
@@ -135,6 +154,103 @@ public class SurfaceBuildings3D : MonoBehaviour
                 int key = ColourKey(Color.Lerp(new Color(0.75f, 0.78f, 0.82f), ColourOf(info), 0.25f), true);
                 foreach (var c in j.cells) AddCell(ws, key, s, c, Mathf.Max(0.04f, hgt * Mathf.Lerp(0.15f, 0.9f, prog)), inset * 0.92f);
             }
+    }
+
+    // ---- library models ----------------------------------------------------------------------
+
+    void RebuildModels(CelestialBody b, WorldSet ws)
+    {
+        var s = b.surface;
+        var list = SurfaceBuildManager.On(b);
+        if (list != null)
+            foreach (var p in list)
+            {
+                if (p == null) continue;
+                List<Vector2Int> fp;
+                try { fp = SurfaceBuildingDatabase.Footprint(p); } catch { continue; }
+                if (fp.Count == 0) continue;
+                int anchor = AnchorIndex(fp);
+                int level = Mathf.Clamp(p.level, 1, PlacedBuilding.MaxLevel);
+                int ruin = BuildingModels.RuinOf(p.health);
+                for (int i = 0; i < fp.Count; i++)
+                {
+                    var c = fp[i];
+                    var role = BuildingModels.RoleFor(i == anchor, i, fp.Count);
+                    // Two variants on the globe (half the meshes to draw), each turned its own way.
+                    int v = BuildingModels.VariantOf(c.x, c.y, p.type);
+                    var model = BuildingModels.Get(p.Type, level, v & 1, role, true, ruin);
+                    AddModel(ws, model.mesh, s, c, (p.rotation + (v >> 1) * 2) * 90f, 1f);
+                }
+            }
+        var jobs = SurfaceBuildQueue.Peek(b);
+        if (jobs != null)
+            foreach (var j in jobs)
+            {
+                float prog = JobProgress(j);
+                var model = BuildingModels.Get(j.type, 1, 0, BuildingModels.Role.Site, true, 0);
+                foreach (var c in j.cells) AddModel(ws, model.mesh, s, c, 0f, Mathf.Lerp(0.25f, 1f, prog));
+            }
+        BuildingModels.LogBuildReport("globe " + b.name);
+    }
+
+    static int AnchorIndex(List<Vector2Int> fp)
+    {
+        Vector2 mid = Vector2.zero;
+        foreach (var c in fp) mid += c;
+        mid /= fp.Count;
+        int best = 0; float bd = float.MaxValue;
+        for (int i = 0; i < fp.Count; i++) { float d = ((Vector2)fp[i] - mid).sqrMagnitude; if (d < bd) { bd = d; best = i; } }
+        return best;
+    }
+
+    void AddModel(WorldSet ws, Mesh mesh, PlanetSurface s, Vector2Int c, float rotDeg, float heightScale)
+    {
+        if (mesh == null || c.y < 0 || c.y >= s.height) return;
+        int x = SphereGrid.WrapX(s, c.x);
+        if (!SphereGrid.Valid(s, x, c.y)) return;
+        CellExtents(s, x, c.y, out Vector3 up, out Vector3 north, out float we, out float hn);
+        float k = 0.5f / BuildingModels.CellMetres;   // globe-local units per metre (local radius 0.5)
+        float hs = Mathf.Min(we, hn) * k * GlobeHeight * heightScale;
+        var m = Matrix4x4.TRS(up * 0.5f, Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
+              * Matrix4x4.Rotate(Quaternion.Euler(0f, rotDeg, 0f));
+        if (!ws.models.TryGetValue(mesh, out var l)) ws.models[mesh] = l = new List<Matrix4x4>();
+        l.Add(m);
+    }
+
+    /// The cell's up and north, and its extents (radians on the unit sphere) east and north.
+    static void CellExtents(PlanetSurface s, int x, int y, out Vector3 up, out Vector3 north, out float we, out float hn)
+    {
+        GlobeSurface.CellFrame(s.width, s.height, x, y, out up, out Vector3 east, out north);
+        if (SphereGrid.IsCube(s))
+        {
+            int w = s.width, h = s.height;
+            we = Vector3.Angle(SphereGrid.PointDir(w, h, x, y + 0.5f, x, y), SphereGrid.PointDir(w, h, x + 1f, y + 0.5f, x, y)) * Mathf.Deg2Rad;
+            hn = Vector3.Angle(SphereGrid.PointDir(w, h, x + 0.5f, y, x, y), SphereGrid.PointDir(w, h, x + 0.5f, y + 1f, x, y)) * Mathf.Deg2Rad;
+        }
+        else
+        {
+            float lat = (((float)y + 0.5f) / s.height - 0.5f) * Mathf.PI;
+            we = 2f * Mathf.PI / s.width * Mathf.Cos(lat);
+            hn = Mathf.PI / s.height;
+        }
+    }
+
+    void UpdateProps(GlobeSurface globe, CelestialBody b, WorldSet ws)
+    {
+        if (ws.mpb == null) ws.mpb = new MaterialPropertyBlock();
+        var p = globe.transform.position;
+        ws.mpb.SetVector(BuildingModels.GlobeCentreId, new Vector4(p.x, p.y, p.z, 1f));
+        Vector4 sun = Vector4.zero;
+        var sys = SystemPresence.SystemOf(b);
+        if (sys != null && sys.pivot != null)
+        {
+            var sp = sys.pivot.position;
+            if ((sp - p).sqrMagnitude < 50000f * 50000f) sun = new Vector4(sp.x, sp.y, sp.z, 1f);
+        }
+        ws.mpb.SetVector(BuildingModels.SunPosId, sun);
+        var tint = b.owner != null ? b.owner.color : Color.white;
+        tint.a = b.owner != null ? 0.85f : 0f;
+        ws.mpb.SetColor(BuildingModels.TintId, tint);
     }
 
     void AddCell(WorldSet ws, int key, PlanetSurface s, Vector2Int c, float heightCells, float inset)
@@ -209,6 +325,21 @@ public class SurfaceBuildings3D : MonoBehaviour
             if (sig != ws.sig) { ws.sig = sig; Rebuild(b, ws); }
 
             Matrix4x4 l2w = globe.transform.localToWorldMatrix;
+            if (UseModels)
+            {
+                UpdateProps(globe, b, ws);
+                var mrp = new RenderParams(BuildingModels.Material) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = ws.mpb };
+                foreach (var kv in ws.models)
+                {
+                    var list = kv.Value;
+                    if (list.Count == 0 || kv.Key == null) continue;
+                    scratch.Clear();
+                    for (int i = 0; i < list.Count; i++) scratch.Add(l2w * list[i]);
+                    for (int start = 0; start < scratch.Count; start += 1023)
+                        Graphics.RenderMeshInstanced(mrp, kv.Key, 0, scratch, Mathf.Min(1023, scratch.Count - start), start);
+                }
+                continue;
+            }
             foreach (var kv in ws.local)
             {
                 var list = kv.Value;
