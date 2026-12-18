@@ -7,7 +7,8 @@ using TMPro;
 // SANDBOX / CREATIVE MODE (2026-12-08 outline §10) — Dev Mode only
 //
 // Opened from the Ship Designer's Sandbox button (Dev Mode) or Ctrl+Shift+B — and, since 2026-12-14, by the
-// main menu's Sandbox button once its new galaxy is generated (StartMenu). Four sections:
+// main menu's Sandbox button once its new galaxy is generated (StartMenu). WORLDS and SHIPS (below) come
+// first since 2026-12-18; then four sections:
 //   BALANCE  — live sliders over DesignBalance: city limits, transmission loss and soft band, storage, sharing, roads,
 //              fleet logistics, planet HP, sensors, debris; a hull's size range and interior space;
 //              a role's bonuses. Save writes persistentDataPath/design-balance.json (read on every start),
@@ -18,6 +19,16 @@ using TMPro;
 //   DESIGNS  — save the designer's current designs as every hull's DEFAULT (ShipDesignLibrary).
 //   TEST     — reveal every hidden tech, toggle the fog tint, and each rival's research state (AI).
 // Closes itself when Dev Mode goes off, like the Objects window.
+//
+// 2026-12-18 (decisions: Sandbox Mode). The main menu's Sandbox now starts in ONE empty star system
+// (GameManager.GenerateSandbox, SandboxMode: everything unlocked). So:
+//   WORLDS   — "Add a planet" works on the selected world's system, or with nothing selected on the system
+//              nearest where the camera looks (an empty system has nothing to select); "Add a star system"
+//              comes generated (with worlds) or empty (just its star).
+//   SHIPS    — two teams: Friendly (yours) and Hostile (SandboxMode.Hostile, the first faction at war with
+//              you). Pick a hull and spawn 1 or 5, or one of every hull, for the chosen team; friendly ships
+//              park just behind the camera's focus and hostile just ahead, so they fight. Outside Sandbox
+//              Mode the friendly team offers only hulls your research has unlocked (DevBattle).
 // ============================================================================================
 public class SandboxWindow : MonoBehaviour
 {
@@ -27,6 +38,8 @@ public class SandboxWindow : MonoBehaviour
     RectTransform list;
     TMP_Text aiText, statusText;
     int hullIndex, roleIndex;
+    int spawnIndex;        // SHIPS: the hull to spawn (index into SpawnableHulls)
+    bool hostileTeam;      // SHIPS: spawn for the hostile team instead of yours
 
     public static void Create(Transform parent)
     {
@@ -88,6 +101,15 @@ public class SandboxWindow : MonoBehaviour
         for (int i = list.childCount - 1; i >= 0; i--) Destroy(list.GetChild(i).gameObject);
         var d = DesignBalance.Current;
         statusText = UIFactory.WrapText(list, "", UITheme.SmallSize, UITheme.Good);
+        if (SandboxMode.On)
+            UIFactory.WrapText(list, "<b>Sandbox Mode</b>: every technology is researched and every hull unlocked.", UITheme.SmallSize, UITheme.Accent);
+
+        // First, because they are what a Sandbox start needs (2026-12-18).
+        Section("WORLDS (selected world's system, else the one in view)");
+        Row(("Add a planet to this system", () => { var sys = TargetSystem(); if (sys == null) Status("No system in view.", false); else AddPlanet(sys); }));
+        Row(("Add a star system", () => AddSystem(false)),
+            ("Add an empty star system", () => AddSystem(true)));
+        ShipRows();
 
         Section("BALANCE");
         Int("Power Infrastructure reach (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
@@ -192,11 +214,8 @@ public class SandboxWindow : MonoBehaviour
                 FactionAI.Settle(b, f, FactionAI.SpeciesOf(f), false);
                 Status($"{b.name} now belongs to {f.name}.");
             })),
-            ("Add a star system", AddSystem));
-        Row(("Add a planet to this system", () => WithWorld(AddPlanet)),
             ("Clear fog ghosts", () => { FogGhosts.Clear(); Status("Fog ghosts cleared."); }));
-        Row(("Spawn a test battle", () => { DevBattle.Spawn(); Status("Battle spawned (Ctrl+Shift+E does the same)."); }),
-            ("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
+        Row(("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),
@@ -204,7 +223,6 @@ public class SandboxWindow : MonoBehaviour
         Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
             ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
         Row(("Ship thumbnails (every hull × civ)", () => ShipThumbnailGallery.Toggle(transform.parent)));
-        Row(("Spawn one ship of every hull", () => { DevBattle.SpawnEveryHull(); Status("One designed ship of every hull spawned where the camera looks."); }));
 
         Section("TEST");
         Row(("Reveal hidden techs", () =>
@@ -259,12 +277,11 @@ public class SandboxWindow : MonoBehaviour
         act(b);
     }
 
-    /// Sandbox: a new rocky planet on a fresh orbit just outside the selected world's system, built by the
-    /// same climate + surface pipeline generation uses (SolarSystemGenerator.ReconcileClimate).
-    void AddPlanet(CelestialBody near)
+    /// Sandbox: a new rocky planet on a fresh orbit just outside the system's outermost world (1 AU in an empty
+    /// system), built by the same climate + surface pipeline generation uses (SolarSystemGenerator.ReconcileClimate).
+    void AddPlanet(StarSystemData sys)
     {
-        var sys = near.system ?? SystemPresence.SystemOf(near);
-        if (sys == null || sys.combinedStar == null) { Status("Can't find that world's system.", false); return; }
+        if (sys == null || sys.combinedStar == null) { Status("Can't find that system's star.", false); return; }
         int id = 0; float outer = 0f;
         foreach (var x in sys.AllBodies())
         {
@@ -280,7 +297,7 @@ public class SandboxWindow : MonoBehaviour
         };
         b.system = sys;
         b.hostStar = sys.combinedStar;   // climate, habitability and indexes all read the host star
-        b.orbitRadius = outer + StarDatabase.AU * 0.6f;
+        b.orbitRadius = outer > 0f ? outer + StarDatabase.AU * 0.6f : StarDatabase.AU;
         b.distanceFromStar = b.orbitRadius;
         b.orbitPhase = Random.Range(0f, 360f);
         b.orbitSpeed = OrbitalMechanics.PlanetAngularSpeed(sys.combinedStar, b.orbitRadius);
@@ -303,16 +320,87 @@ public class SandboxWindow : MonoBehaviour
         ? new[] { "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX" }[n - 1]
         : n.ToString();
 
-    void AddSystem()
+    /// A new star system at the galaxy's rim; `empty` keeps only its star(s) (2026-12-18, Sandbox Mode).
+    void AddSystem(bool empty)
     {
         var gm = GameManager.Instance;
         var g = SystemContext.Galaxy;
         if (gm == null || g == null || gm.solarSystemGenerator == null) { Status("No galaxy to add to.", false); return; }
         int i = g.systems.Count;
         GalaxyGenerator.AddSystem(g, gm.solarSystemGenerator, i, i + 1);
+        if (empty) g.systems[i].bodies.Clear();
         SpeciesManager.RecomputeWorld();
         gm.RebuildVisuals();
-        Status($"Added {g.systems[i].name} at the galaxy's rim (experimental: worlds are generated but not modifier-rolled).");
+        Status(empty ? $"Added {g.systems[i].name}, an empty star system, at the galaxy's rim."
+                     : $"Added {g.systems[i].name} at the galaxy's rim (experimental: worlds are generated but not modifier-rolled).");
+    }
+
+    /// The selected world's system, else the system nearest the point the camera looks at.
+    static StarSystemData TargetSystem()
+    {
+        var b = PlanetUI.Selected;
+        if (b != null) return b.system ?? SystemPresence.SystemOf(b);
+        var g = SystemContext.Galaxy;
+        if (g == null) return null;
+        Vector3 look = DevBattle.CameraFocus();
+        StarSystemData best = null; float bestD = float.MaxValue;
+        foreach (var sys in g.systems)
+        {
+            if (sys == null) continue;
+            Vector3 d = sys.galaxyPosition - look; d.y = 0f;
+            if (d.sqrMagnitude < bestD) { bestD = d.sqrMagnitude; best = sys; }
+        }
+        return best;
+    }
+
+    // ---- SHIPS: two teams (2026-12-18) ----
+
+    /// The hulls the chosen team may spawn: every hull for the hostile team and in Sandbox Mode, otherwise
+    /// only the ones your research has unlocked.
+    List<HullBalance> SpawnableHulls()
+    {
+        var list = new List<HullBalance>();
+        foreach (var h in DesignBalance.Current.hulls)
+            if (h != null && (hostileTeam || SandboxMode.HullAllowed(h))) list.Add(h);
+        return list;
+    }
+
+    void ShipRows()
+    {
+        Section("SHIPS (where the camera looks)");
+        var enemy = SandboxMode.Hostile;
+        Row(("Team: " + (hostileTeam ? $"Hostile ({(enemy != null ? enemy.name : "none")})" : "Friendly (yours)"),
+            () => { hostileTeam = !hostileTeam; spawnIndex = 0; Rebuild(); }));
+        var hulls = SpawnableHulls();
+        if (hulls.Count == 0) { UIFactory.WrapText(list, "No hulls unlocked yet.", UITheme.SmallSize, UITheme.Warn); return; }
+        spawnIndex = Mathf.Clamp(spawnIndex, 0, hulls.Count - 1);
+        var h = hulls[spawnIndex];
+        Stepper($"Spawn hull: {h.name}", () => { spawnIndex = (spawnIndex + hulls.Count - 1) % hulls.Count; Rebuild(); },
+                                         () => { spawnIndex = (spawnIndex + 1) % hulls.Count; Rebuild(); });
+        Row(("Spawn 1", () => SpawnShips(h, 1)), ("Spawn 5", () => SpawnShips(h, 5)),
+            ("One of every hull", () =>
+            {
+                var f = TeamFaction();
+                if (f == null) { Status("There is no hostile faction to spawn for.", false); return; }
+                DevBattle.SpawnEveryHull(f);
+                Status($"One ship of every {(hostileTeam ? "" : "unlocked ")}hull spawned for {f.name}.");
+            }));
+        Row(("Spawn a test battle", () => { DevBattle.Spawn(); Status("Battle spawned (Ctrl+Shift+E does the same)."); }));
+    }
+
+    Faction TeamFaction() => hostileTeam ? SandboxMode.Hostile : FactionManager.Player;
+
+    void SpawnShips(HullBalance h, int count)
+    {
+        var f = TeamFaction();
+        var um = UnitManager.Instance;
+        if (f == null || um == null) { Status("There is no hostile faction to spawn for.", false); return; }
+        Vector3 at = DevBattle.TeamSpot(!hostileTeam);
+        int n = 0;
+        for (int i = 0; i < count; i++)
+            if (DevBattle.SpawnHull(h, f, at + Vector3.right * ((i - (count - 1) * 0.5f) * 2.5f)) != null) n++;
+        um.NotifyUnitsChanged();
+        Status(n > 0 ? $"{n} {h.name} spawned for {f.name}." : $"{h.name} could not be spawned (no buildable model).", n > 0);
     }
 
     // ---- layout helpers ----

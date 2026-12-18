@@ -321,6 +321,7 @@ public static class TechDiscovery
     public static void OnShipDestroyed(Unit victim, Unit killer)
     {
         if (victim == null || killer == null || killer.owner != FactionManager.Player || victim.owner == FactionManager.Player) return;
+        if (victim.devSpawned) return;   // a Dev / Sandbox target teaches nothing (2026-12-18)
         Fire("kill:any");
         var info = victim.Info;
         if (info != null && info.isStation) Fire("kill:station");
@@ -494,7 +495,8 @@ public static class TechDiscovery
             for (int ui0 = 0; ui0 < um.Units.Count; ui0++)
             {
                 var u = um.Units[ui0];
-                if (u == null || u.owner == null || u.IsDestroyed) continue;
+                // A Dev / Sandbox spawn is neither a build nor a contact (2026-12-18).
+                if (u == null || u.owner == null || u.IsDestroyed || u.devSpawned) continue;
                 if (u.owner == player)
                 {
                     int ui = (int)u.type;

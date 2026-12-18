@@ -149,6 +149,7 @@ public class GameManager : MonoBehaviour
         // One frame before any work, so the screen is actually on-screen before the main thread is busy.
         yield return null;
 
+        SandboxMode.Set(false);   // a generated galaxy is an ordinary game (2026-12-18)
         ResearchManager.NewGame();
         EmpireTech.Reset();
         TechManager.Reset();
@@ -453,6 +454,29 @@ public class GameManager : MonoBehaviour
             return;
         }
 
+        SandboxMode.Set(false);   // a generated galaxy is an ordinary game (2026-12-18)
+        ResetGameState();
+        Galaxy = GalaxyGenerator.Generate(solarSystemGenerator, systemCount, SpeciesManager.Current);
+        FocusedSystem = Galaxy.Home;
+
+        // (Silenced to keep the console clean — this was a one-time generation confirmation.)
+        // Debug.Log($"Generated galaxy: {Galaxy.systems.Count} systems; home = {(Galaxy.Home != null ? Galaxy.Home.name : "?")}.");
+        Visualize();
+
+        // Player economy + starting fleet (home planet is rendered by Visualize above).
+        var homePlanet = FindHomePlanet();
+        PlayerEconomy.NewGame(homePlanet, SpeciesManager.Current);
+        UnitManager.Instance?.NewGame(homePlanet);
+
+        // Seed the rival civilisations: give each non-player faction a race + personality and a homeworld,
+        // from which it grows and expands on its own. After Visualize() so the seeded worlds' visuals exist.
+        FactionAI.NewGame(Galaxy);
+        HomeworldOnboarding.BeginNewGame(Galaxy.Home);
+    }
+
+    /// The per-game state a new game starts from (GenerateGalaxy and GenerateSandbox).
+    void ResetGameState()
+    {
         ResearchManager.NewGame();
         EmpireTech.Reset();
         TechManager.Reset();
@@ -475,22 +499,42 @@ public class GameManager : MonoBehaviour
         IndexToggles.ResetAll();        // ...and which index overlays were up, which is keyed on bodies
         HomeworldOnboarding.Reset();
         HomeworldOnboarding.ForgetWorlds();
-        Galaxy = GalaxyGenerator.Generate(solarSystemGenerator, systemCount, SpeciesManager.Current);
-        FocusedSystem = Galaxy.Home;
+    }
 
-        // (Silenced to keep the console clean — this was a one-time generation confirmation.)
-        // Debug.Log($"Generated galaxy: {Galaxy.systems.Count} systems; home = {(Galaxy.Home != null ? Galaxy.Home.name : "?")}.");
+    // ============================================================================================
+    // SANDBOX START (2026-12-18, decisions item "Sandbox Mode start"): "Just load into a basic star system
+    // with no planets." One system, its star(s) rolled like a home cluster, every generated world thrown
+    // away; the player's empire owns the system but no world (no capital, so no opening tutorial and
+    // nothing blocks saving). The rivals get their races (FactionAI.NewGame) but find nowhere to settle.
+    // Everything is unlocked (SandboxMode). The Sandbox window adds planets, systems and ships.
+    // ============================================================================================
+    public void GenerateSandbox()
+    {
+        if (solarSystemGenerator == null) { Debug.LogError("Assign SolarSystemGenerator in Inspector!"); return; }
+        if (generating) return;
+        ResetGameState();
+        UnitManager.Instance?.NewGame(null);
+
+        var g = GalaxyGenerator.Begin(solarSystemGenerator);
+        GalaxyGenerator.AddSystem(g, solarSystemGenerator, 0, 1);
+        var home = g.systems[0];
+        home.bodies.Clear();          // a star and nothing else
+        home.isHome = true;
+        home.owner = FactionManager.Player;
+        home.visited = true;
+        g.homeIndex = 0;
+        Galaxy = g;
+        FocusedSystem = home;
         Visualize();
+        GalaxyLOD.RebuildNow();       // the camera's system framing reads it (ViewSystem below)
 
-        // Player economy + starting fleet (home planet is rendered by Visualize above).
-        var homePlanet = FindHomePlanet();
-        PlayerEconomy.NewGame(homePlanet, SpeciesManager.Current);
-        UnitManager.Instance?.NewGame(homePlanet);
-
-        // Seed the rival civilisations: give each non-player faction a race + personality and a homeworld,
-        // from which it grows and expands on its own. After Visualize() so the seeded worlds' visuals exist.
+        PlayerEconomy.NewGame(null, SpeciesManager.Current);
         FactionAI.NewGame(Galaxy);
-        HomeworldOnboarding.BeginNewGame(Galaxy.Home);
+        ResetForNewGalaxy();
+        SandboxMode.Set(true);        // after ResetForNewGalaxy: the grant is this game's real tech set
+        if (MusicDirector.Context == MusicContext.Menu) MusicDirector.SetContext(MusicContext.Gameplay);
+        CameraController.Instance?.ViewSystem();
+        TimeControl.Set(1f);
     }
 
     CelestialBody FindHomePlanet()

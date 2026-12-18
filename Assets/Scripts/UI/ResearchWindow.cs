@@ -298,6 +298,14 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
     // thrown every frame.
     public void Toggle()
     {
+        // Sandbox Mode (2026-12-18): no research tree — everything is already researched. Every way in (the
+        // HUD tip, the laboratory's tab) lands here.
+        if (SandboxMode.On)
+        {
+            if (root != null) root.SetActive(false);
+            NotificationManager.Instance?.Push("Sandbox Mode", "There is no research tree in Sandbox Mode: every technology is already researched.", null, NotifKind.Info);
+            return;
+        }
         if (root == null || header == null || treeContent == null)
         {
             Debug.LogWarning("ResearchWindow: the window was missing or half-built; rebuilding it.");

@@ -29,6 +29,9 @@ public static class GameMode
     }
     public static void Toggle() { SetDev(!DevMode); }
 
+    /// Tell the mode listeners something mode-like changed without a Dev switch (SandboxMode, 2026-12-18).
+    public static void NotifyChanged() => OnChanged?.Invoke();
+
     // ============================================================================================
     // DEV MODE BUILDS INSTANTLY (2026-10-11)
     //
