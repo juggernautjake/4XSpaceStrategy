@@ -817,26 +817,28 @@ public static partial class BuildingArt
 
     /// One cell of a footprint in the world's species style: the texture and its uv slice. Painted classes
     /// merge with every neighbouring cell that is in `cells` or that `joins` says holds the same type
-    /// (east-west wrapped by `mapW`).
+    /// (east-west wrapped by `mapW`). With `mapH` given and the grid a cube-sphere atlas, each side's
+    /// neighbour is the TRUE one (SphereGrid.Offset, across a face seam), so a road leaving a face joins
+    /// the road on the next face and two cells merely side by side in the atlas picture do not join.
     public static Texture2D StyledCellArt(SurfaceBuildingType t, ICollection<Vector2Int> cells, Vector2Int cell, out Rect uv,
-                                          Color? livery, int species, System.Func<Vector2Int, bool> joins, int mapW)
+                                          Color? livery, int species, System.Func<Vector2Int, bool> joins, int mapW, int mapH = 0)
     {
         int sp = ClampSpecies(species);
         uv = new Rect(0, 0, 1, 1);
         if (IsPainted(t))
         {
             int mask = 0;
-            if (Has(cells, joins, cell.x - 1, cell.y, mapW)) mask |= ML;
-            if (Has(cells, joins, cell.x + 1, cell.y, mapW)) mask |= MR;
-            if (Has(cells, joins, cell.x, cell.y - 1, mapW)) mask |= MD;
-            if (Has(cells, joins, cell.x, cell.y + 1, mapW)) mask |= MU;
+            if (Has(cells, joins, cell, -1, 0, mapW, mapH)) mask |= ML;
+            if (Has(cells, joins, cell, 1, 0, mapW, mapH)) mask |= MR;
+            if (Has(cells, joins, cell, 0, -1, mapW, mapH)) mask |= MD;
+            if (Has(cells, joins, cell, 0, 1, mapW, mapH)) mask |= MU;
             if (t == SurfaceBuildingType.Road) return RoadTile(sp, mask, livery);
             if (t == SurfaceBuildingType.Interstate) return InterstateTile(sp, mask);   // 2026-12-14
             if (t == SurfaceBuildingType.StorageFacility) return StyledJoined(t, sp, mask, livery);
-            if (Has(cells, joins, cell.x - 1, cell.y + 1, mapW)) mask |= MUL;
-            if (Has(cells, joins, cell.x + 1, cell.y + 1, mapW)) mask |= MUR;
-            if (Has(cells, joins, cell.x - 1, cell.y - 1, mapW)) mask |= MDL;
-            if (Has(cells, joins, cell.x + 1, cell.y - 1, mapW)) mask |= MDR;
+            if (Has(cells, joins, cell, -1, 1, mapW, mapH)) mask |= MUL;
+            if (Has(cells, joins, cell, 1, 1, mapW, mapH)) mask |= MUR;
+            if (Has(cells, joins, cell, -1, -1, mapW, mapH)) mask |= MDL;
+            if (Has(cells, joins, cell, 1, -1, mapW, mapH)) mask |= MDR;
             return PaintedTile(t, Variant(cell), sp, mask, livery);
         }
 
@@ -876,8 +878,16 @@ public static partial class BuildingArt
         return site;
     }
 
-    static bool Has(ICollection<Vector2Int> cells, System.Func<Vector2Int, bool> joins, int x, int y, int mapW)
+    static bool Has(ICollection<Vector2Int> cells, System.Func<Vector2Int, bool> joins, Vector2Int cell, int dx, int dy, int mapW, int mapH)
     {
+        if (mapH > 0 && SphereGrid.IsCube(mapW, mapH))
+        {
+            // Cube-sphere: the true neighbour, across a face seam if need be; no east-west wrap.
+            if (!SphereGrid.Offset(mapW, mapH, cell.x, cell.y, dx, dy, out int ox, out int oy)) return false;
+            var on = new Vector2Int(ox, oy);
+            return (cells != null && cells.Contains(on)) || (joins != null && joins(on));
+        }
+        int x = cell.x + dx, y = cell.y + dy;
         var n = new Vector2Int(x, y);
         if (cells != null && cells.Contains(n)) return true;
         if (mapW > 0)

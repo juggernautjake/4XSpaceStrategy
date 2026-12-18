@@ -1648,7 +1648,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         float px = SnapPx(fit * v.shown, fit, max);
         var size = new Vector2(b.surface.width * px, b.surface.height * px);
         content.sizeDelta = size;
-        ClampCentre(v, fr, size, b.surface.width);
+        ClampCentre(v, fr, size, b.surface.width, b.surface.height);
 
         // Whole-pixel offsets, for the same reason as SnapPx: a map parked on a half pixel smears.
         var pos = new Vector2(Mathf.Round((0.5f - v.centre.x) * size.x), Mathf.Round((0.5f - v.centre.y) * size.y));
@@ -1659,7 +1659,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         SetPorthole(content, fr, size);
 
         if (b == body) { tilePx = px; mapPan = pos; SyncWrapMirrors(); }
-        else if (moonImg.TryGetValue(b, out var img) && img != null) SyncMoonMirrors(img, fr);
+        else if (moonImg.TryGetValue(b, out var img) && img != null) SyncMoonMirrors(img, fr, b);
         RefreshPaneLabel(b);
     }
 
@@ -1670,14 +1670,25 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// smoothly from nothing at that width to the full wrap one doubling later. That is what lets
     /// zooming out land exactly on the centred, whole-world fit without the jump the old clamp made the
     /// instant the map got narrower than the frame and the wrapped pan snapped back to the middle.
-    static void ClampCentre(PaneView v, Rect fr, Vector2 size, int cellsWide)
+    static void ClampCentre(PaneView v, Rect fr, Vector2 size, int cellsWide, int cellsHigh)
     {
         float cx = v.centre.x, cy = v.centre.y;
 
         // 2026-12-09: longitude wraps at EVERY zoom. A map narrower than its frame is cropped to one
         // world wide (SetPorthole), so it spins in place rather than showing a second copy beside itself.
         // (The old ramp, which only freed the pan once the map was twice its frame's width, read as a wall.)
-        if (PaneWrapEnabled(fr, size)) cx = Mathf.Repeat(cx, 1f);
+        // CUBE-SPHERE (2026-12-18): the atlas of six faces does not wrap east-west, so x clamps exactly
+        // like y: centred while the map fits, otherwise held so the frame stays covered.
+        if (SphereGrid.IsCube(cellsWide, cellsHigh))
+        {
+            if (size.x <= fr.width + 0.5f) cx = 0.5f;
+            else
+            {
+                float halfX = fr.width * 0.5f / size.x;
+                cx = Mathf.Clamp(cx, halfX, 1f - halfX);
+            }
+        }
+        else if (PaneWrapEnabled(fr, size)) cx = Mathf.Repeat(cx, 1f);
         else cx = 0.5f;
 
         if (size.y <= fr.height + 0.5f) cy = 0.5f;
@@ -2191,7 +2202,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// copy of the planet beside the first.
     bool WrapEnabled =>
         body != null && body.surface != null && hostViewport != null && mapRT != null &&
-        mapRT.rect.width > 0.5f;
+        mapRT.rect.width > 0.5f && !SphereGrid.IsCube(body.surface);   // a cube atlas never wraps
 
     /// Scroll the planet's map horizontally by `dx` pixels (the MAP moves; the view goes the other way).
     public void ScrollMap(float dx) => ScrollPane(body, new Vector2(-dx, 0f));
@@ -2380,7 +2391,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // reaches the far side of the seam at once rather than at the next pan or zoom.
         foreach (var kv in moonImg)
             if (kv.Value != null && moonFrame.TryGetValue(kv.Key, out var mf) && mf != null)
-                SyncMoonMirrors(kv.Value, mf.rect);
+                SyncMoonMirrors(kv.Value, mf.rect, kv.Key);
 
         if (SignatureChanged()) Rebuild();   // Rebuild re-reads the queue and survey keys itself
         else
@@ -5120,7 +5131,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
     }
 
-    /// The cells a site covers, clamped to the grid. Longitude wraps; latitude does not.
+    /// The cells a site covers, clamped to the grid. Longitude wraps; latitude does not (lat/long); on a
+    /// cube-sphere the patch carries on across a face seam. u, v are fractions of the tile array.
     List<Vector2Int> SiteCells(PointOfInterest p)
     {
         var cells = new List<Vector2Int>();
@@ -5139,9 +5151,10 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // admits the diagonals at r=1 (1+1=2), which renders a single-tile anomaly as a full
                 // 3x3 block — exactly the shape this is avoiding.
                 if (dx * dx + dy * dy > r * r) continue;
-                int y = cy + dy;
-                if (y < 0 || y >= h) continue;
-                cells.Add(new Vector2Int(((cx + dx) % w + w) % w, y));
+                // Offset: the old wrap/pole rule on lat/long, and across a face seam on a cube.
+                if (!SphereGrid.Offset(w, h, cx, cy, dx, dy, out int sx, out int sy)) continue;
+                var sc = new Vector2Int(sx, sy);
+                if (!cells.Contains(sc)) cells.Add(sc);   // a cube corner can fold two offsets onto one cell
             }
         return cells;
     }
@@ -6493,10 +6506,14 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // LONGITUDE WRAPS and latitude does not, exactly as the map itself does: a patch running
                 // over the date line is one patch and must not be outlined down the seam, while a patch
                 // that reaches the pole row genuinely ends there.
-                bool openL = step[y * w + ((x - 1 + w) % w)] < me;
-                bool openR = step[y * w + ((x + 1) % w)] < me;
-                bool openD = y == 0 || step[(y - 1) * w + x] < me;
-                bool openU = y == h - 1 || step[(y + 1) * w + x] < me;
+                // On a cube-sphere the neighbour across a face seam is the true one (SurfaceGridUI), so a
+                // patch that carries on over the seam is not outlined there.
+                int nL = SurfaceGridUI.NeighbourIndex(w, h, x, y, 2), nR = SurfaceGridUI.NeighbourIndex(w, h, x, y, 0);
+                int nD = SurfaceGridUI.NeighbourIndex(w, h, x, y, 3), nU = SurfaceGridUI.NeighbourIndex(w, h, x, y, 1);
+                bool openL = nL < 0 || step[nL] < me;
+                bool openR = nR < 0 || step[nR] < me;
+                bool openD = nD < 0 || step[nD] < me;
+                bool openU = nU < 0 || step[nU] < me;
 
                 int et = OutlineTexels(sub);
                 for (int sy = 0; sy < sub; sy++)
@@ -6654,7 +6671,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                 Color32 c;
                 if (map.border[i])
                 {
-                    var hit = TectonicsMap.Sample(pb, (x + 0.5f) / w, (y + 0.5f) / h);
+                    var cuv = SphereGrid.CellUV(w, h, x, y);   // lat/long map coordinate (cube: the cell's direction)
+                    var hit = TectonicsMap.Sample(pb, cuv.x, cuv.y);
                     c = PlateStressColour(hit.convergence, hit.shear);
                     for (int sy = 0; sy < sub; sy++)
                         for (int sx = 0; sx < sub; sx++)
@@ -6705,7 +6723,8 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (map == null || map.width != w || map.height != h || x < 0 || y < 0 || x >= w || y >= h) return null;
         int plateId = map.plate[y * w + x];
         if (!map.border[y * w + x]) return $"<size=10><color=#9FB4C8>Plate {plateId + 1}</color></size>";
-        var hit = TectonicsMap.Sample(b, (x + 0.5f) / w, (y + 0.5f) / h);
+        var cuv = SphereGrid.CellUV(w, h, x, y);   // lat/long map coordinate (cube: the cell's direction)
+        var hit = TectonicsMap.Sample(b, cuv.x, cuv.y);
         string hex = ColorUtility.ToHtmlStringRGB(PlateStressColour(hit.convergence, hit.shear));
         string kind = hit.convergence >= 0f ? "pressure" : "rift";
         return $"<size=10><color=#{hex}><b>Plate margin</b></color> <color=#9FB4C8>{kind} {Mathf.Abs(hit.convergence) * 100f:F0}% · " +
@@ -6875,10 +6894,17 @@ public partial class PlanetViewWindow : MonoBehaviour
                 // Longitude wraps, latitude does not — the pole rows genuinely are the end of the map,
                 // and a grid reaching one has its edge there.
                 bool lit = powerLit[i];
-                bool openL = lit && !powerLit[y * w + ((x - 1 + w) % w)];
-                bool openR = lit && !powerLit[y * w + ((x + 1) % w)];
-                bool openD = lit && (y == 0 || !powerLit[(y - 1) * w + x]);
-                bool openU = lit && (y == h - 1 || !powerLit[(y + 1) * w + x]);
+                // On a cube-sphere the true neighbour across a face seam (SurfaceGridUI).
+                bool openL = false, openR = false, openD = false, openU = false;
+                if (lit)
+                {
+                    int nL = SurfaceGridUI.NeighbourIndex(w, h, x, y, 2), nR = SurfaceGridUI.NeighbourIndex(w, h, x, y, 0);
+                    int nD = SurfaceGridUI.NeighbourIndex(w, h, x, y, 3), nU = SurfaceGridUI.NeighbourIndex(w, h, x, y, 1);
+                    openL = nL < 0 || !powerLit[nL];
+                    openR = nR < 0 || !powerLit[nR];
+                    openD = nD < 0 || !powerLit[nD];
+                    openU = nU < 0 || !powerLit[nU];
+                }
 
                 Color rim = (openL || openR || openD || openU)
                     ? new Color(Mathf.Lerp(c.r, 1f, 0.55f), Mathf.Lerp(c.g, 1f, 0.6f),
@@ -7072,8 +7098,11 @@ public partial class PlanetViewWindow : MonoBehaviour
             for (int x = 0; x <= w; x++)
             {
                 bool cellIn = x < w && inside[y * w + x];
-                bool top = cellIn && (y + 1 >= h || !inside[(y + 1) * w + x]);
-                bool bottom = cellIn && (y == 0 || !inside[(y - 1) * w + x]);
+                // The true neighbour above/below (across a face seam on a cube-sphere; SurfaceGridUI).
+                int nU = cellIn ? SurfaceGridUI.NeighbourIndex(w, h, x, y, 1) : -1;
+                int nD = cellIn ? SurfaceGridUI.NeighbourIndex(w, h, x, y, 3) : -1;
+                bool top = cellIn && (nU < 0 || !inside[nU]);
+                bool bottom = cellIn && (nD < 0 || !inside[nD]);
                 if (top && topFrom < 0) topFrom = x;
                 if (!top && topFrom >= 0)
                 {
@@ -7089,26 +7118,29 @@ public partial class PlanetViewWindow : MonoBehaviour
             }
         }
         // ...then columns (the west and east edges). Longitude wraps: column 0's western neighbour is
-        // column w-1, so a range spanning the seam has no line there.
+        // column w-1, so a range spanning the seam has no line there. On a cube-sphere the neighbour
+        // across a face seam is the true one, so a range carrying on over the seam has no line there
+        // either (it simply reaches the edge of that square of the atlas).
         for (int x = 0; x < w; x++)
         {
-            AddRangeColumnRuns(inside, w, h, x, (x - 1 + w) % w, x, 1);
-            AddRangeColumnRuns(inside, w, h, x, (x + 1) % w, x + 1, -1);
+            AddRangeColumnRuns(inside, w, h, x, 2, x, 1);
+            AddRangeColumnRuns(inside, w, h, x, 0, x + 1, -1);
         }
 
         rangeEdgeImage.SetRuns(rangeRuns, w, h);
     }
 
-    /// One column's outline runs on one side: the tiles of column `x` that are in range while the
-    /// neighbouring column `nx` is not, as a line at `lineX` drawn toward `inX`. Each end is pulled in
+    /// One column's outline runs on one side: the tiles of column `x` that are in range while their
+    /// neighbour in direction `k` (0 east, 2 west; SurfaceGridUI) is not, as a line at `lineX` drawn toward `inX`. Each end is pulled in
     /// by a line's width at an outer corner (the row's top/bottom run already covers that square) and
     /// pushed out at an inner corner (or the two lines would meet with a notch between them).
-    void AddRangeColumnRuns(bool[] inside, int w, int h, int x, int nx, float lineX, sbyte inX)
+    void AddRangeColumnRuns(bool[] inside, int w, int h, int x, int k, float lineX, sbyte inX)
     {
         int runFrom = -1;
         for (int y = 0; y <= h; y++)
         {
-            bool edge = y < h && inside[y * w + x] && !inside[y * w + nx];
+            int ni = y < h && inside[y * w + x] ? SurfaceGridUI.NeighbourIndex(w, h, x, y, k) : -1;
+            bool edge = y < h && inside[y * w + x] && (ni < 0 || !inside[ni]);
             if (edge && runFrom < 0) runFrom = y;
             if (edge || runFrom < 0) continue;
 
@@ -7454,7 +7486,8 @@ public partial class PlanetViewWindow : MonoBehaviour
             // The link's ends are already cell CENTRES in cell units (2026-12-13: a wire can start at a
             // 2x2 capitol's middle, not only at a 1x1 pylon's cell). A wire across the map's seam would
             // be drawn the long way round the whole map, so it is left out.
-            if (Mathf.Abs(link.a.x - link.b.x) > w * 0.5f) continue;
+            // On a cube-sphere, likewise a wire whose ends lie across a face seam (SurfaceGridUI.LineDrawable).
+            if (!SurfaceGridUI.LineDrawable(w, h, link.a, link.b)) continue;
             Vector2 a = new Vector2((link.a.x - w * 0.5f) * tileW, (link.a.y - h * 0.5f) * tileH);
             Vector2 bb = new Vector2((link.b.x - w * 0.5f) * tileW, (link.b.y - h * 0.5f) * tileH);
 
@@ -7666,7 +7699,8 @@ public partial class PlanetViewWindow : MonoBehaviour
                 for (int dx = -1; dx <= 1; dx++)
                 {
                     if (dx == 0 && dy == 0) continue;
-                    var n = new Vector2Int(((c.x + dx) % w + w) % w, c.y + dy);
+                    if (!SphereGrid.Offset(w, h, c.x, c.y, dx, dy, out int ox, out int oy)) continue;
+                    var n = new Vector2Int(ox, oy);
                     if (pieceCellType.TryGetValue(n, out int nt)) k = KeyMix(k, (dx + 2) * 7 + (dy + 2) * 131 + nt * 1009L);
                 }
         }
@@ -9091,8 +9125,11 @@ public partial class PlanetViewWindow : MonoBehaviour
             for (int gx = x0; gx <= x1; gx++)
             {
                 // LONGITUDE WRAPS, so a block straddling the date line carries on round rather than
-                // stopping dead — the same rule the map itself draws by.
-                int x = ((gx % w) + w) % w;
+                // stopping dead — the same rule the map itself draws by. A cube-sphere atlas does not
+                // wrap: the block is clipped to the picture (a label is drawn where its cell is drawn,
+                // so cells across a face seam, elsewhere in the atlas, are left out).
+                int x = gx;
+                if (!SurfaceGridUI.Normalise(w, h, ref x, y)) continue;
 
                 int n = LinesFor(x, y, kinds, vals, ts, MaxYieldLines);
                 if (n == 0) continue;
@@ -9827,21 +9864,22 @@ public partial class PlanetViewWindow : MonoBehaviour
         // farms painted side by side read as one field (BuildingArt.StyledCellArt). Storage Facilities, as
         // before, join into one warehouse. The test is over STANDING buildings (pieceCellType, refreshed by
         // DrawPieces; PieceSig hashes the neighbours, so a piece redraws when one appears beside it),
-        // wrapped east-west so a block straddling longitude 0 still reads as one.
+        // wrapped east-west so a block straddling longitude 0 still reads as one. On a cube-sphere the art
+        // asks for the TRUE neighbour across a face seam (StyledCellArt with the map's height).
         System.Func<Vector2Int, bool> joins = null;
         if (t == SurfaceBuildingType.StorageFacility)
         {
             var store = StorageCells();
-            joins = c => store.Contains(new Vector2Int(((c.x % w) + w) % w, c.y));
+            joins = c => store.Contains(SurfaceGridUI.Normalise(w, h, c));
         }
         else if (BuildingArt.IsPainted(t))
         {
             int want = (int)t;
-            joins = c => pieceCellType.TryGetValue(new Vector2Int(((c.x % w) + w) % w, c.y), out int there) && there == want;
+            joins = c => pieceCellType.TryGetValue(SurfaceGridUI.Normalise(w, h, c), out int there) && there == want;
         }
         foreach (var cell in cells)
         {
-            var tex = BuildingArt.StyledCellArt(t, cells, cell, out Rect uv, livery, species, joins, w);
+            var tex = BuildingArt.StyledCellArt(t, cells, cell, out Rect uv, livery, species, joins, w, h);
             var img = UIFactory.NewUI(layer, "a").AddComponent<RawImage>();
             collect?.Add(img);
             img.texture = tex;
@@ -9925,7 +9963,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         else
         {
             var frameRT = mapRect.parent as RectTransform;
-            wrapU = frameRT != null && PaneWrapEnabled(frameRT.rect, mapRect.sizeDelta);
+            wrapU = frameRT != null && PaneWrapEnabled(frameRT.rect, mapRect.sizeDelta) && !SphereGrid.IsCube(b.surface);
         }
 
         if (wrapU) u = Mathf.Repeat(u, 1f);
@@ -10364,7 +10402,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             // ...but a refusal that is ONLY about power is forgiven when the pylon behind it will
             // supply it. Anything else (water, occupied ground, no metal) still refuses.
-            if (!ok && WithinReach(accepted, c, reach2)
+            if (!ok && WithinReach(body.surface, accepted, c, reach, reach2)
                 && SurfaceBuildManager.CanPlace(body, type, c.x, c.y, 0, out _, ignoreNodePower: true))
                 ok = true;
 
@@ -10399,8 +10437,15 @@ public partial class PlanetViewWindow : MonoBehaviour
     }
 
     /// Is `c` inside the relay reach of any pylon already accepted in this run?
-    static bool WithinReach(List<Vector2Int> accepted, Vector2Int c, float reach2)
+    static bool WithinReach(PlanetSurface s, List<Vector2Int> accepted, Vector2Int c, float reach, float reach2)
     {
+        // Cube-sphere: measured along the ball (across face seams), like every other range there.
+        if (SphereGrid.IsCube(s))
+        {
+            foreach (var a in accepted)
+                if (SphereGrid.CellDistance(s, a, c) <= reach) return true;
+            return false;
+        }
         foreach (var a in accepted)
         {
             float dx = a.x - c.x, dy = a.y - c.y;
@@ -10771,8 +10816,19 @@ public partial class PlanetViewWindow : MonoBehaviour
         // the lattice slot under the cursor) — the ghost shows all of it, so the verdict is about all of it.
         if (IsDrawn(info) && StampSide(info) > 1) return StampFits(t, StampOrigin(info, cell), out why);
         if (IsDrawn(info)) return SurfaceBuildManager.CanStartAt(body, t, cell, out why);
+        // Cube-sphere: a fixed footprint may not cross a face seam. Shown here so the ghost reddens even
+        // before the placement code (BuildPlacement / CanPlace, which owns the real rule) says so.
+        if (body?.surface != null && SphereGrid.IsCube(body.surface)
+            && !SurfaceGridUI.FootprintOnOneFace(body.surface, SurfaceBuildingDatabase.Footprint(t, cell.x, cell.y, rotation)))
+        {
+            why = SeamWhy;
+            return false;
+        }
         return SurfaceBuildManager.CanPlace(body, t, cell.x, cell.y, rotation, out why);
     }
+
+    /// The refusal for a footprint that would cross a cube-sphere face seam.
+    const string SeamWhy = "can't build across a face edge";
 
     /// The verdict line for the cursor window: green when the held structure can go here, otherwise the
     /// reason in red. While a free-drawn shape is being painted it answers for the NEXT tile instead,
@@ -11697,11 +11753,12 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// Terrain only — a moon pane draws no structures, ghost or markers, so unlike the host there is
     /// nothing else to mirror. Idempotent: it creates the mirrors on first call and thereafter just
     /// re-syncs them, so ApplyView can call it unconditionally.
-    void SyncMoonMirrors(RawImage img, Rect frame)
+    void SyncMoonMirrors(RawImage img, Rect frame, CelestialBody moon)
     {
         if (img == null) return;
         var rt = img.rectTransform;
-        bool on = PaneWrapEnabled(frame, rt.sizeDelta);
+        // A cube-sphere moon's atlas does not wrap: no mirrors.
+        bool on = PaneWrapEnabled(frame, rt.sizeDelta) && !(moon != null && SphereGrid.IsCube(moon.surface));
 
         // THE WHOLE STACK, NOT JUST THE GROUND (2026-10-11). A mirror used to copy only the terrain, so
         // scrolling a moon across its seam showed the index highlights vanishing off one side and

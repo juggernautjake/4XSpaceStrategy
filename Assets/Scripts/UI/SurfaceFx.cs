@@ -592,6 +592,16 @@ public class SurfaceFx : MonoBehaviour
     {
         var c = farmCell[ti];
         int w = W, nx = c.x, ny = c.y;
+        if (SphereGrid.IsCube(w, H))
+        {
+            // Cube-sphere atlas: a farmer walks the PICTURE, so only a neighbour that is both beside the
+            // tile in the atlas and truly adjacent on the globe counts (inside a face, and across the
+            // 0|1 and 1|2 joins). A patch running over any other seam is swept as two patches.
+            int dx = k == 0 ? 1 : k == 1 ? -1 : 0, dy = k == 2 ? 1 : k == 3 ? -1 : 0;
+            int sk = k == 0 ? 0 : k == 1 ? 2 : k == 2 ? 1 : 3;
+            if (!SphereGrid.Step(w, H, c.x, c.y, sk, out int tx, out int ty) || tx != c.x + dx || ty != c.y + dy) return -1;
+            return farmAt.TryGetValue(ty * w + tx, out int cn) && cn != ti ? cn : -1;
+        }
         if (k == 0) nx = (c.x + 1) % w;
         else if (k == 1) nx = (c.x - 1 + w) % w;
         else if (k == 2) ny = c.y + 1;
@@ -621,8 +631,8 @@ public class SurfaceFx : MonoBehaviour
             farmPieces.Add(new FarmPiece { p = p });
             foreach (var c in cells)
             {
-                if (c.y < 0 || c.y >= h) continue;
-                int cx = ((c.x % w) + w) % w;
+                int cx = c.x;
+                if (!SurfaceGridUI.Normalise(w, h, ref cx, c.y)) continue;   // lat/long wraps; a cube does not
                 int key = c.y * w + cx;
                 if (farmAt.ContainsKey(key)) continue;
                 farmAt[key] = farmCell.Count;
@@ -1053,6 +1063,16 @@ public class SurfaceFx : MonoBehaviour
                 // Not built yet: the same disc CoverageOf would light, around every footprint cell.
                 float r = t == SurfaceBuildingType.PowerNode ? CapitalRange.NodeRange(cur) + 0.5f : info.powerRange;
                 int ri = Mathf.CeilToInt(r);
+                if (SphereGrid.IsCube(W, H))
+                {
+                    // Cube-sphere: a great-circle disc, across face seams (cached per centre).
+                    foreach (var f in footprint)
+                    {
+                        if (!SphereGrid.Valid(cur.surface, f.x, f.y)) continue;
+                        foreach (var c in SurfaceGridUI.Disc(W, H, f.x, f.y, r)) into.Add(c);
+                    }
+                }
+                else
                 foreach (var f in footprint)
                     for (int dy = -ri; dy <= ri; dy++)
                         for (int dx = -ri; dx <= ri; dx++)
@@ -1075,7 +1095,7 @@ public class SurfaceFx : MonoBehaviour
             if (placed == null) return false;
             col = Color.Lerp(SupportBuildings.Tint(fam), Color.white, 0.4f);
             SupportBuildings.AddArea(W, H, footprint, SupportBuildings.ReachTier(cur), true, into);
-            foreach (var f in footprint) into.Remove(new Vector2Int(((f.x % W) + W) % W, f.y));
+            foreach (var f in footprint) into.Remove(SurfaceGridUI.Normalise(W, H, f));
             return into.Count > 0;
         }
         return false;
@@ -1363,7 +1383,8 @@ public class SurfaceFx : MonoBehaviour
     void AddSpan(Vector2 a, Vector2 b, bool hop = false)
     {
         // Spans that wrap the date line would be drawn across the whole map; skip those.
-        if (Mathf.Abs(a.x - b.x) > W * 0.5f) return;
+        // On a cube-sphere, spans across a face seam the atlas picture tears apart; skip those too.
+        if (!SurfaceGridUI.LineDrawable(W, H, a, b)) return;
         spans.Add(new Span { a = a, b = b, hop = hop });
         var img = UIFactory.NewUI(flowLayer, "span").AddComponent<Image>();
         img.raycastTarget = false;
