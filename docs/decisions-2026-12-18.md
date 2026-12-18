@@ -44,3 +44,21 @@ Items marked **Build now** are being built; the combat items wait for the battle
 - **Sandbox Mode start.** Don't generate a whole galaxy. Load into a basic star system with no planets. The
   player adds planets or other star systems as needed, and can spawn ships, friendly and hostile
   (2 rival teams). **Build now.**
+
+## Built and tested (2026-12-18, Editor play mode, 0 console errors)
+
+- **Loads:** world surfaces are rebuilt on every CPU core. A cube-world save loads in 3.7 s instead of 12.8 s, and
+  every world is cell-for-cell identical (`PlanetTerrainGenerator.CompareParallelToSerial`).
+- **Saves:** GZip inside a small `4XSZ` container with a readable header; 467 KB of JSON became 142 KB. Each save
+  is checked by decompressing before it's written. Old plain-JSON saves still load. Older game builds can't
+  open new saves.
+- **Sandbox Mode:** starts in one star system with no planets; all 240 techs researched; Research hidden; Dev
+  Mode on. The Sandbox window adds planets and star systems and spawns ships for Friendly or Hostile (Vurl
+  Dominion). Test: 14 hulls a side fought. Save and reload kept the Sandbox flag.
+- **Dev spawns in normal play:** only unlocked hulls (4 of 14 at the start); no hidden-tech notices.
+- **Travel buffs:** +5–10% per propulsion tech (sublight +45% with all of them), charge −5–10% per reactor tech
+  (Jump/Warp), hyperlane/warp/fling travel +5–10%; new tech Beacon Ballistics. Table: docs/tech-tree-v2.md §2.9.
+  **Still open:** the older FTL II–V techs give much bigger steps (up to −50% charge and 2× speed). Should they
+  shrink to fit "small 5–10% buffs"?
+- **2D map lines:** power wires, hauler route dots, craft and road cars now break or wrap at cube face edges
+  instead of jumping across the map.
