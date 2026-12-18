@@ -103,6 +103,15 @@ used if the additive scene proves too tangled.
 5. **Ground battle scene** on a cube-sphere grid patch.
 6. **Coop** consent and the shared pause, once multiplayer exists.
 
+## Answers (Raptok, 2026-12-18)
+
+The questions below were answered; the full answers are in `docs/decisions-2026-12-18.md` (items 6–11 and
+the extra notes). In short: ask every time, with an optional ship-size threshold (Settings or a fleet
+behaviour button); no time limit but a supply limit, losers may flee; War Thunder style blue/red health bars
+with green supply bars under them; as many ships as possible with per-player LODs; ground equipment and
+vehicles (including mechs and spider-legged tanks) built in designers; boarding later; reinforcements join
+with a notice; reserves if unit caps are needed; direct control or RTS-style command.
+
 ## Questions for Jacob and Raptok
 
 1. Should **Take command / Auto-resolve** be asked every time, or should a setting choose a default
