@@ -2,9 +2,19 @@
 
 **Status:** built 2026-12-17 on a worktree branch. It compiles offline with 0 errors and has not yet been run in Unity (see "Check in Unity" below).
 **Spec:** `docs/sphere-surface-spec.md` §3 (LOD at every scale, graphics settings), stage 4 (core LOD framework plus quality settings) and stage 12 (background galaxy with its own LOD).
-**Decisions used:** `docs/sphere-surface-questions.md` Q12: Low/Medium/High/Ultra presets plus Advanced sliders. Q13: High is tuned for the tower, and Low must stay playable on a laptop iGPU. Q14: ships go model → simple mesh → icon.
+**Decisions used:** `docs/sphere-surface-questions.md` Q12: Low/Medium/High/Ultra presets plus Advanced sliders. Q13 (revised by Jacob 2026-12-17): High must run smoothly on Raptok's machine (Ryzen 7950X3D, RTX 3060 Ti; the best GPU in the group). The low end to support is about an RTX 2060 with 16 GB RAM, without the game using all of that memory. Low no longer has to run on a laptop iGPU. Q14: ships go model → simple mesh → icon.
 
 ---
+
+## Performance targets (Q13, 2026-12-17)
+
+| Preset | Must run smoothly on |
+|---|---|
+| High | Raptok's PC: Ryzen 7950X3D, RTX 3060 Ti |
+| Medium / Low | about an RTX 2060 with 16 GB RAM (the minimum); keep the game's memory well under 16 GB |
+| Ultra | headroom above Raptok's machine; not a target |
+
+The presets themselves haven't been re-tuned to these targets yet. That needs a timed run on Raptok's machine (High) and on an RTX 2060-class card (Low/Medium).
 
 ## 1. The quality settings
 
