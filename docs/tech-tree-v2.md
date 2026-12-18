@@ -824,6 +824,50 @@ Generic tier rules (same in 2D and 3D):
    | Cryithn | Crystal-lens tips | Faceted prism | Prism shards |
    | Sylvan | Pod launchers | Seed-pod core | Bark ridges |
 
+### 2.9 Propulsion and FTL research buffs (2026-12-18)
+
+Design call: base speeds stay as they are; research gives small stacking buffs (5-10% a tech) to sublight speed and to FTL charge and travel times, only where a method has that part. Each tech's buffs show on its card and tooltip ("Effects:" line, `ResearchWindow.EffectSummary`). They apply per owner, to the player and every rival alike (`TechHooks`, rivals via `FactionResearch`).
+
+Which FTL methods have what:
+
+| Method | Charge | Travel | Gets |
+|---|---|---|---|
+| Hyperlane (Hyper Drive) | no | lane transit (`FtlRules.LaneSpeed`) | lane speed |
+| Jump (Jump Drive) | yes (`FtlRules.ChargeDays`) | none: it teleports | charge only |
+| Warp (Warp Coil) | yes | warp transit (`FtlRules.WarpSpeed`) | charge and warp speed |
+| Wormhole (gates) | no | none: an instant step | nothing FTL-specific; its sublight approach legs get the thruster buffs |
+| Fling (beacons) | no | the throw (`FtlTravel.FlingSpeed`) | fling speed |
+
+What each tech now gives (sums are additive within a kind):
+
+| Tech | Buff |
+|---|---|
+| PH_THR_ROCKET Improved Rocketry | +5% sublight speed |
+| PH_THR_ELEC Electrothermal Thrusters | +5% sublight speed |
+| PH_THR_NTR Nuclear Thermal Rockets | +5% sublight speed |
+| PH_THR_ION Ion Thrusters | +5% sublight speed |
+| PH_THR_PLASMA Plasma Thrusters | +7% sublight speed |
+| PH_THR_AM Antimatter Drive | +8% sublight speed |
+| PH_THR_GRAV Gravitic Drive | +10% sublight speed, +5% warp travel speed |
+| PH_PWR_FUSION Fusion Reactors | -5% FTL charge time (Jump, Warp) |
+| PH_PWR_CONTAIN Containment Fields | -5% FTL charge time (Jump, Warp) |
+| PH_PWR_AM Antimatter Reactors | -5% FTL charge time (Jump, Warp) |
+| PH_PWR_ZPE Zero Point Energy | -10% FTL charge time (Jump, Warp) |
+| E2 Stellar Cartography | +5% hyperlane travel speed |
+| PH_SENS3 Sensors III | +5% hyperlane travel speed |
+| PH_FLING_BALLISTICS Beacon Ballistics (new; Physics, tier 3, 260 RP, after Fling Beacons; FTL constellation) | +10% fling travel speed |
+| SEC_THRESHOLD The Threshold Engine (secret, unchanged) | -15% FTL charge time (Jump, Warp) |
+
+All of it together: sublight +45%; charge -25% (-40% with the Threshold Engine; research cuts are capped at -75%); lanes +10%; warp +5% travel; fling +10%.
+
+These stack on top of the FTL tiers (PH_FTLD2..5, `DesignBalance.ftlChargeMult` / `ftlSpeedMult`), which still give their larger per-tier steps to every method; those were not changed.
+
+Code:
+- Fields: `Tech.sublightSpeed`, `laneSpeed`, `warpSpeed`, `flingSpeed`, and the existing `ftlChargeCut` (now per owner). Set with `TechContent.Move(...)`.
+- Summed per owner in `TechHooks.Compute` (cached, re-read when any research changes): `SublightMult`, `LaneSpeedMult`, `WarpSpeedMult`, `FlingSpeedMult`, `ChargeCut(owner, method)`.
+- Sublight: `Unit.TravelSpeed` (a float, so +5% on a speed-5 hull isn't rounded away) feeds `UnitManager.TravelTime` (now takes a float speed), `FtlTravel.SublightDays`, approach legs and the ETA previews. `Unit.Speed`, the displayed rating, is unchanged; the Inspector's Speed line shows the research bonus beside it.
+- FTL: `FtlRules.ChargeDays` (charge, Jump and Warp only), `FtlRules.LaneSpeed`, `FtlRules.WarpSpeed`, `FtlTravel.FlingSpeed`.
+
 ---
 
 ## 3. Implementation phases

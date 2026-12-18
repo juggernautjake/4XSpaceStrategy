@@ -61,7 +61,7 @@ public static class FtlTravel
     /// UnitManager.TravelTime. Otherwise the stretch inside detection circles flies at full speed and the
     /// rest at sublightInterstellarMult of it (at least sublightInterstellarFloor units/day, never faster
     /// than full speed), clamped to [MinTravelSeconds, sublightMaxDays].
-    public static float SublightDays(int speed, Vector3 from, Vector3 to)
+    public static float SublightDays(float speed, Vector3 from, Vector3 to)
     {
         var a = ShipRoster.SystemAt(from);
         var b = ShipRoster.SystemAt(to);
@@ -71,7 +71,7 @@ public static class FtlTravel
         if (b != a) inside += Inside(from, to, b);
         inside = Mathf.Min(inside, dist);
         var bal = DesignBalance.Current;
-        float v = Mathf.Max(1, speed) * UnitManager.EffSpeedScale();
+        float v = Mathf.Max(1f, speed) * UnitManager.EffSpeedScale();
         float vOut = Mathf.Min(v, Mathf.Max(Mathf.Max(0.1f, bal.sublightInterstellarFloor), v * Mathf.Clamp(bal.sublightInterstellarMult, 0.01f, 1f)));
         float days = inside / v + (dist - inside) / vOut;
         return Mathf.Clamp(days, UnitManager.MinTravelSeconds, Mathf.Max(UnitManager.MinTravelSeconds, bal.sublightMaxDays));
@@ -106,7 +106,7 @@ public static class FtlTravel
     {
         days = 0f; charge = 0f; why = null;
         if (u == null) return false;
-        int speed = Mathf.Max(1, u.Speed);
+        float speed = u.TravelSpeed;   // x the owner's propulsion research (tech-tree-v2 §2.9)
         if (m == FtlMethod.Sublight) { days = SublightDays(speed, from, to); return true; }
         if (!FtlRules.ShipCan(u, m, explain, out float eff, out why)) return false;
         var fromSys = ShipRoster.SystemAt(from);
@@ -151,7 +151,7 @@ public static class FtlTravel
 
     /// A lane route's days: sublight to the first gate, each lane and junction at lane speed, then the
     /// in-system approach from the last arrival gate (as the order will fly it).
-    static float LaneRouteDays(Unit u, float eff, int speed, Vector3 from, Vector3 to, StarSystemData fromSys, List<int> route)
+    static float LaneRouteDays(Unit u, float eff, float speed, Vector3 from, Vector3 to, StarSystemData fromSys, List<int> route)
     {
         float laneV = FtlRules.LaneSpeed(u, eff);
         var cur = fromSys;
@@ -404,7 +404,7 @@ public static class FtlTravel
         { u.ftlRoute.Clear(); return false; }
         var next = Hyperlanes.SystemAtIndex(u.ftlRoute[0]);
         Vector3 gate = Hyperlanes.Gate(fromSys, next);
-        StartLeg(u, from, gate, UnitManager.TravelTime(Vector3.Distance(from, gate), Mathf.Max(1, u.Speed)), PhaseApproach);
+        StartLeg(u, from, gate, UnitManager.TravelTime(Vector3.Distance(from, gate), u.TravelSpeed), PhaseApproach);
         u.travelTarget = target;
         u.ftlMode = (int)FtlMethod.Hyperlane;
         u.ftlDest = to;
@@ -616,15 +616,17 @@ public static class FtlTravel
     public static int FlingCost(float distance)
         => Mathf.CeilToInt(FtlStructures.FlingEnergyCost(distance, 1) * Mathf.Max(0f, DesignBalance.Current.flingEnergyMult));
 
+    /// x the owner's fling research (TechHooks.FlingSpeedMult, tech-tree-v2 §2.9).
     static float FlingSpeed(Unit u)
-        => Mathf.Max(1f, DesignBalance.Current.flingSpeed * FtlRules.SpeedMult(u != null ? FtlRules.LevelOf(u.owner) : 1));
+        => Mathf.Max(1f, DesignBalance.Current.flingSpeed * FtlRules.SpeedMult(u != null ? FtlRules.LevelOf(u.owner) : 1)
+            * TechHooks.FlingSpeedMult(u != null ? u.owner : null));
 
     static bool StructureEstimate(Unit u, FtlMethod m, Vector3 from, Vector3 to, StarSystemData fromSys, StarSystemData toSys,
                                   bool explain, out float days, out float charge, out string why)
     {
         days = 0f; charge = 0f; why = null;
         int f = FactionOf(u);
-        int speed = Mathf.Max(1, u.Speed);
+        float speed = u.TravelSpeed;   // x the owner's propulsion research (tech-tree-v2 §2.9)
         if (fromSys == null) { if (explain) why = m == FtlMethod.Wormhole ? "gates stand in star systems — this ship is in open space" : "beacons stand in star systems — this ship is in open space"; return false; }
         if (m == FtlMethod.Wormhole)
         {
@@ -675,7 +677,7 @@ public static class FtlTravel
             site = FtlStructures.BeaconPosition(fromSys, f, from);
         }
         else return false;
-        StartLeg(u, from, site, UnitManager.TravelTime(Vector3.Distance(from, site), Mathf.Max(1, u.Speed)), PhaseApproach);
+        StartLeg(u, from, site, UnitManager.TravelTime(Vector3.Distance(from, site), u.TravelSpeed), PhaseApproach);
         u.travelTarget = target;
         u.ftlMode = (int)m;
         u.ftlDest = to;

@@ -35,6 +35,10 @@ public static class TechContent
     // Not Tech.With: With() rewrites every effect field and the unlock note, so it would wipe them.
     static Tech Range(this Tech t, float r) { t.rangeMult = r; return t; }
     static Tech CostCut(this Tech t, float c) { t.buildCostCut = c; return t; }
+    /// Propulsion / FTL research buffs (2026-12-18, docs/tech-tree-v2.md §2.9), read per owner by TechHooks.
+    /// sublight = +sublight speed; charge = -Jump/Warp charge time; lane / warp / fling = +that method's travel speed.
+    static Tech Move(this Tech t, float sublight = 0f, float charge = 0f, float lane = 0f, float warp = 0f, float fling = 0f)
+    { t.sublightSpeed = sublight; t.ftlChargeCut = charge; t.laneSpeed = lane; t.warpSpeed = warp; t.flingSpeed = fling; return t; }
 
     public static void AddTo(List<Tech> all)
     {
@@ -204,6 +208,8 @@ public static class TechContent
             if (i == 1) { t.starting = true; t.unlockNote += " Designer: Science Ship hull."; }
             // Deep Sensors (S1) MERGED into Sensors II 2026-12-10: its +5% research and +15% survey speed ride here.
             if (i == 2) { t.researchRate = 0.05f; t.surveySpeed += 0.15f; t.unlockNote = "+20% sensor range, +25% survey speed, +5% research."; }
+            // 2026-12-18 (tech-tree-v2 §2.9): finer lane readings, so Hyper Drives ride the lanes a little faster.
+            if (i == 3) t.laneSpeed = 0.05f;
             all.Add(t);
             prev = t.id;
         }
@@ -226,6 +232,13 @@ public static class TechContent
         all.Add(N("PH_FTL_FLING", "Fling Beacons", TechBranch.Propulsion, 3, 440, new[] { "PH_FTLD2" },
             "Throw ships across the dark from a beacon. Starting FTL option.",
             "FTL: Construction Ships build Fling Beacons — any ship in that system can be flung to any point, for Energy that grows with distance.").Range(0.15f));
+        // 2026-12-18 (tech-tree-v2 §2.9): the one Fling follow-up. No other tech touches a throw (Fling has no
+        // charge and no drive), so it gets its own small node. Not "PH_FTL_*": that prefix is the methods'.
+        var fling2 = N("PH_FLING_BALLISTICS", "Beacon Ballistics", TechBranch.Propulsion, 3, 260, new[] { "PH_FTL_FLING" },
+            "Better throw solutions: the beacon reads the far end's gravity before it lets go, so ships fly a cleaner, quicker arc.",
+            "Fling Beacons throw ships 10% faster.").Move(fling: 0.10f);
+        fling2.constellation = TechConstellation.Ftl;
+        all.Add(fling2);
         all.Add(N("PH_FTL_WARP", "Warp Drive", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD3", "PH_PWR_AM" },
             "Bend space ahead and behind: fast, straight, and no turning back until you drop out.",
             "FTL: Warp Coil in the designer — charge (bigger coil cores charge faster), then fly a very fast straight line; no course changes until it drops out.").Range(0.15f));
@@ -264,29 +277,29 @@ public static class TechContent
         all.Add(N("PH_THR_CHEM", "Chemical Thrusters", TechBranch.Propulsion, 1, 30, null,
             "Chemical rockets: good speed and evasion, but thirsty. Every navy's first engine.", "Designer: Chemical Thruster.").Start());
         all.Add(N("PH_THR_ROCKET", "Improved Rocketry", TechBranch.Propulsion, 1, 70, new[] { "PH_THR_CHEM" },
-            "Better chemistry, same idea: denser propellants and regenerative cooling squeeze out more thrust.", "Designer: Improved Chemical Thruster."));
+            "Better chemistry, same idea: denser propellants and regenerative cooling squeeze out more thrust.", "Designer: Improved Chemical Thruster.").Move(sublight: 0.05f));
         all.Add(N("PH_THR_NTR", "Nuclear Thermal Rockets", TechBranch.Propulsion, 2, 130, new[] { "PH_THR_ROCKET", "PH_PWR_FISSION" },
-            "A fission reactor heats the propellant directly: twice the efficiency of any chemical rocket.", "Designer: Nuclear Thermal Thruster."));
+            "A fission reactor heats the propellant directly: twice the efficiency of any chemical rocket.", "Designer: Nuclear Thermal Thruster.").Move(sublight: 0.05f));
         all.Add(N("PH_THR_ELEC", "Electrothermal Thrusters", TechBranch.Propulsion, 2, 130, new[] { "PH_THR_ROCKET" },
-            "Arc-heated propellant: an intermediate step to ion drives.", "Designer: Electrothermal Thruster."));
+            "Arc-heated propellant: an intermediate step to ion drives.", "Designer: Electrothermal Thruster.").Move(sublight: 0.05f));
         all.Add(N("PH_THR_ION", "Ion Thrusters", TechBranch.Propulsion, 2, 160, new[] { "PH_THR_ELEC" },
-            "Nearly free to run, slow to accelerate: ions flung out at a fraction of light speed. More range on every ship.", "Designer: Ion Thruster.").Range(0.12f));   // + Ion Drives (E1, merged 2026-12-10)
+            "Nearly free to run, slow to accelerate: ions flung out at a fraction of light speed. More range on every ship.", "Designer: Ion Thruster.").Range(0.12f).Move(sublight: 0.05f));   // + Ion Drives (E1, merged 2026-12-10)
         all.Add(N("PH_THR_PLASMA", "Plasma Thrusters", TechBranch.Propulsion, 3, 240, new[] { "PH_THR_ION", "PH_PWR_FUSION" },
-            "Magnetically confined plasma exhaust: moderate supply, good efficiency and real thrust.", "Designer: Plasma Thruster."));
+            "Magnetically confined plasma exhaust: moderate supply, good efficiency and real thrust.", "Designer: Plasma Thruster.").Move(sublight: 0.07f));
         all.Add(N("PH_THR_AM", "Antimatter Drive", TechBranch.Propulsion, 3, 380, new[] { "PH_THR_PLASMA", "PH_PWR_AM" },
-            "Enormous thrust from a pinch of fuel: matter and antimatter meeting in a magnetic nozzle.", "Designer: Antimatter Drive."));
+            "Enormous thrust from a pinch of fuel: matter and antimatter meeting in a magnetic nozzle.", "Designer: Antimatter Drive.").Move(sublight: 0.08f));
         all.Add(N("PH_THR_GRAV", "Gravitic Drive", TechBranch.Propulsion, 3, 480, new[] { "PH_THR_AM" },
-            "Fall in any direction you like: the drive bends the ship's own gravity instead of throwing mass.", "Designer: Gravitic Drive."));
+            "Fall in any direction you like: the drive bends the ship's own gravity instead of throwing mass.", "Designer: Gravitic Drive.").Move(sublight: 0.10f, warp: 0.05f));
 
         all.Add(N("PH_PWR_FISSION", "Fission Reactors", TechBranch.Power, 1, 30, null,
             "Cheap, reliable, modest output: the reactor every early hull and colony is built around.", "Designer: Fission Reactor.").Start());
         // Fusion Power (F2) MERGED here 2026-12-10, bringing its -5% build cost (the surface Fusion Reactor plant is gated on this id now).
         all.Add(N("PH_PWR_FUSION", "Fusion Reactors", TechBranch.Power, 2, 150, new[] { "PH_PWR_FISSION" },
-            "More power per tonne: hydrogen fused in a magnetic bottle, for ships and colonies alike.", "Designer: Fusion Reactor. Unlocks the surface Fusion Reactor plant.").CostCut(0.05f));
+            "More power per tonne: hydrogen fused in a magnetic bottle, for ships and colonies alike.", "Designer: Fusion Reactor. Unlocks the surface Fusion Reactor plant.").CostCut(0.05f).Move(charge: 0.05f));
         all.Add(N("PH_PWR_AM", "Antimatter Reactors", TechBranch.Power, 3, 300, new[] { "PH_PWR_FUSION" },
-            "Huge output, expensive to fuel: annihilation turns every gram into pure energy.", "Designer: Antimatter Reactor."));
+            "Huge output, expensive to fuel: annihilation turns every gram into pure energy.", "Designer: Antimatter Reactor.").Move(charge: 0.05f));
         all.Add(N("PH_PWR_ZPE", "Zero Point Energy", TechBranch.Power, 3, 520, new[] { "PH_PWR_AM" },
-            "Power from the vacuum itself: a reactor that never needs refuelling, if you can keep it stable.", "Designer: Z.P.E. Core."));
+            "Power from the vacuum itself: a reactor that never needs refuelling, if you can keep it stable.", "Designer: Z.P.E. Core.").Move(charge: 0.10f));
         all.Add(N("PH_SCIENCE", "Science Modules", TechBranch.Sensors, 1, 60, new[] { "PH_SENS1" },
             // 2026-12-10: a starting tech, so the standard Science Ship carries its Survey Scopes (an older
             // campaign is granted it on load, CoreSystems.Apply).
@@ -384,7 +397,7 @@ public static class TechContent
             "Designer: Phased Laser PD (burns down missiles and strike craft).").InPool(ResearchPool.Physics));
         all.Add(N("PH_PWR_CONTAIN", "Containment Fields", TechBranch.Power, 2, 200, new[] { "PH_PWR_FUSION" },
             "A second magnetic bottle around the first: reactors run hotter, closer to the edge, and safely.",
-            "Every ship reactor +10% output."));
+            "Every ship reactor +10% output.").Move(charge: 0.05f));
         all.Add(N("PH_SENS_ARRAY", "Phased Sensor Arrays", TechBranch.Sensors, 3, 300, new[] { "PH_SENS3" },
             "Flat phased panels that steer their gaze electronically: thousands of small dishes acting as one.",
             "Designer: Phased Sensor Array (the longest sight of any sensor)."));

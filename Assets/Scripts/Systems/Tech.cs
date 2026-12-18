@@ -123,8 +123,21 @@ public class Tech
     public float waterNeedCut;
     /// +fraction satisfaction (TechEffects.SatisfactionBonus) — Public Broadcasts (§2.5, SO_MEDIA).
     public float satisfaction;
-    /// Fraction off jump / warp charge time (TechEffects.FtlChargeCut, read in FtlRules.ChargeDays) — §2.3 SEC_THRESHOLD.
+    /// Fraction off jump AND warp charge time (per owner since 2026-12-18: TechHooks.ChargeCut, read in FtlRules.ChargeDays) — §2.3 SEC_THRESHOLD, §2.9.
     public float ftlChargeCut;
+    // ---- 2026-12-18 propulsion / FTL research buffs (docs/tech-tree-v2.md §2.9). Read PER OWNER (player and
+    // rivals alike) through TechHooks.Mobility: summed per owner, never touching base speeds. ----
+    /// +fraction sublight travel speed (TechHooks.SublightMult -> Unit.TravelSpeed -> every travel time).
+    public float sublightSpeed;
+    /// +fraction hyperlane transit speed (TechHooks.LaneSpeedMult -> FtlRules.LaneSpeed). Hyperlanes have no charge.
+    public float laneSpeed;
+    /// +fraction warp transit speed (TechHooks.WarpSpeedMult -> FtlRules.WarpSpeed). Warp's charge: ftlChargeCut.
+    public float warpSpeed;
+    /// +fraction fling throw speed (TechHooks.FlingSpeedMult -> FtlTravel.FlingSpeed). Fling has no charge.
+    public float flingSpeed;
+    /// Any of the propulsion / FTL buffs above, or ftlChargeCut (Jump and Warp: the only methods that charge) —
+    /// TechHooks only walks these techs.
+    public bool HasMobility => sublightSpeed != 0f || laneSpeed != 0f || warpSpeed != 0f || flingSpeed != 0f || ftlChargeCut != 0f;
     /// Fraction off earthquake damage to the player's buildings (TechEffects.QuakeDamageCut, read in
     /// EarthquakeManager.Strike) — §2.3 SEC_QUAKE.
     public float quakeDamageCut;
@@ -177,7 +190,7 @@ public static class TechEffects
     // ---- Tech tree v2 hooks (2026-12-10, phase A1; READ since A3, one place each): PopGrowthMult ->
     // Population.BirthRate; WaterNeedCut -> WaterSupply.Demand; SatisfactionBonus -> Satisfaction.Breakdown;
     // BuildingTechMult -> PlacedBuilding.OutputMult + SurfaceOutput.Storage; AffinityBonus -> Habitability.Rate
-    // + Colony.TerraformCeiling; FtlChargeCut -> FtlRules.ChargeDays; QuakeDamageCut -> EarthquakeManager.Strike;
+    // + Colony.TerraformCeiling; FtlChargeCut -> display only (ChargeDays reads TechHooks.ChargeCut since 2026-12-18); QuakeDamageCut -> EarthquakeManager.Strike;
     // RuinSchematicChance (A4, Elder Lore) -> ResearchTaskManager.Complete. ----
     /// Population growth multiplier (Population / CityGrowth growth step).
     public static float PopGrowthMult = 1f;
@@ -185,7 +198,8 @@ public static class TechEffects
     public static float WaterNeedCut = 0f;
     /// +fraction satisfaction (Satisfaction.Breakdown: one "Technology" line, x100 points, player worlds).
     public static float SatisfactionBonus = 0f;
-    /// Fraction off jump / warp charge time for the player's ships (FtlRules.ChargeDays). 0..0.75.
+    /// Fraction off jump / warp charge time from the player's research, for display only: since 2026-12-18 the
+    /// charge itself reads the per-owner TechHooks.ChargeCut (player and rivals, plus the method-specific cuts). 0..0.75.
     public static float FtlChargeCut = 0f;
     /// Fraction off earthquake damage on the player's worlds (EarthquakeManager.Strike). 0..0.9.
     public static float QuakeDamageCut = 0f;
@@ -441,6 +455,7 @@ public static class TechDatabase
         // Tier 1 / 90 -> tier 2 / 180 2026-12-10: its prereq became Ion Thrusters (T2 160) when Ion Drives (E1) merged.
         _all.Add(T("E2", "Stellar Cartography", TechBranch.Exploration, 2, 180, 2, new[] { "PH_THR_ION" },
             "Star charts, gravity maps and drift tables: navigators plot shorter, safer courses and find more worth visiting on the way.").With(rangeMult: 0.05f));
+        _all[_all.Count - 1].laneSpeed = 0.05f;   // 2026-12-18 (tech-tree-v2 §2.9): charted lanes, flown faster
         // Renamed 2026-12-10 (was "Warp Coils", confused with the Warp Drive method and the Warp Coil block). Id kept.
         _all.Add(T("E3", "Long-Haul Drive Theory", TechBranch.Exploration, 2, 160, 2, new[] { "PH_THR_ION" },
             "Drive cycles, fuel budgets and crew rotations for voyages measured in months: every fleet reaches much further from home.")

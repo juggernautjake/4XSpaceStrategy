@@ -245,6 +245,9 @@ public class Unit
     // An Ionized ship (Ion Cannon, 2026-12-09) is slower while it lasts: Ionization.SlowSpeed (runtime only).
     // x ShipPerformance.SpeedMult: a design whose drive blocks are shot away slows (ShipDamage; 1 otherwise).
     public int Speed => Ionization.SlowSpeed(this, Mathf.Max(1, Mathf.RoundToInt((FromDesign && designSpeed > 0 ? Mathf.Max(1, Mathf.RoundToInt(designSpeed * ShipPerformance.SpeedMult(this))) : Info.speed) * RaceMilitary.Of(owner).speed)));   // 2026-12-15 race military: speed
+    /// Speed for TRAVEL TIMES: Speed x the owner's propulsion research (TechHooks.SublightMult, tech-tree-v2 §2.9).
+    /// A float, so a +5% research step on a speed-5 hull isn't rounded away; Speed stays the displayed rating.
+    public float TravelSpeed => Mathf.Max(1, Speed) * TechHooks.SublightMult(owner);
     /// Sensor reach: a design's sensors, else 0 (the fleet-wide default applies — see PlayerSensorsSee).
     public int SensorRange => designSensor;
 

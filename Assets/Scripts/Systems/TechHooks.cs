@@ -30,6 +30,16 @@ using UnityEngine;
 // refit when research improves them. A CATALOGUE ship has no snapshot, so its upgrades apply live in combat:
 // CombatManager.ResolveHit x HitMult (weapons, PD vs strike craft) and x ArmourMult (plating).
 //
+// PROPULSION / FTL BUFFS (2026-12-18, docs/tech-tree-v2.md §2.9): small stacking research buffs, per owner —
+// every tech with Tech.HasMobility is summed (additively, like Hardened Plating) for the owner who has it:
+//   sublight  Tech.sublightSpeed  -> SublightMult   -> Unit.TravelSpeed (every sublight travel time)
+//   lanes     Tech.laneSpeed      -> LaneSpeedMult  -> FtlRules.LaneSpeed
+//   warp      Tech.warpSpeed      -> WarpSpeedMult  -> FtlRules.WarpSpeed
+//   fling     Tech.flingSpeed     -> FlingSpeedMult -> FtlTravel.FlingSpeed
+//   charge    Tech.ftlChargeCut (Jump and Warp, the methods that charge) -> ChargeCut -> FtlRules.ChargeDays
+// Jump has no transit (charge only), Hyperlane and Fling no charge (transit only), Warp both, Wormhole neither.
+// These ride ON TOP of the FTL II..V tiers (FtlRules.ChargeMult / SpeedMult); base speeds are unchanged.
+//
 // Cached per owner and re-read only when research changes (Version: TechManager.Recompute and every
 // FactionResearch change call MarkDirty), so the per-hit reads are a dictionary lookup and a few floats.
 // Main thread only.
@@ -56,13 +66,19 @@ public static class TechHooks
         public bool fieldRepair, pdVsCraft;
         // Catalogue ships only (civ block techs): HitMult / ArmourMult, never the design stats.
         public float civKinetic, civEnergy, civExplosive, civPlating;
+        // Propulsion / FTL research (§2.9). Speeds are multipliers (1 = none); cuts are fractions off (0 = none).
+        public float sublight, lane, warp, fling, chargeCut;
     }
 
     static int version;
     static Ups player = new Ups { ver = -1 };
     static readonly Dictionary<int, Ups> rivals = new Dictionary<int, Ups>();
     static readonly Ups Neutral = new Ups { ver = -1, kinetic = 1f, energy = 1f, explosive = 1f, plating = 1f, reactor = 1f,
-        civKinetic = 1f, civEnergy = 1f, civExplosive = 1f, civPlating = 1f };
+        civKinetic = 1f, civEnergy = 1f, civExplosive = 1f, civPlating = 1f,
+        sublight = 1f, lane = 1f, warp = 1f, fling = 1f };
+    /// Research cuts to charge time sum to at most this (the old TechEffects.FtlChargeCut cap).
+    public const float MaxChargeCut = 0.75f;
+    static List<Tech> mobilityTechs;
 
     /// Research changed somewhere (the player's or a rival's): every owner's upgrades are re-read on next use.
     public static void MarkDirty() { version++; }
@@ -89,6 +105,24 @@ public static class TechHooks
         u.civEnergy = 1f + CivStep * CivCount(isPlayer, f, sp, CivEnergy);
         u.civExplosive = 1f + CivStep * CivCount(isPlayer, f, sp, CivExplosive);
         u.civPlating = 1f + CivStep * CivCount(isPlayer, f, sp, CivPlating);
+        // Propulsion / FTL research (§2.9): summed over the techs that carry any of it.
+        if (mobilityTechs == null)
+        {
+            mobilityTechs = new List<Tech>();
+            foreach (var t in TechDatabase.All) if (t.HasMobility && !t.deprecated) mobilityTechs.Add(t);
+        }
+        float sub = 0f, lane = 0f, warp = 0f, fling = 0f, cut = 0f;
+        foreach (var t in mobilityTechs)
+        {
+            if (!Has(isPlayer, f, t.id)) continue;
+            sub += t.sublightSpeed; lane += t.laneSpeed; warp += t.warpSpeed; fling += t.flingSpeed;
+            cut += t.ftlChargeCut;
+        }
+        u.sublight = 1f + Mathf.Max(0f, sub);
+        u.lane = 1f + Mathf.Max(0f, lane);
+        u.warp = 1f + Mathf.Max(0f, warp);
+        u.fling = 1f + Mathf.Max(0f, fling);
+        u.chargeCut = Mathf.Clamp(cut, 0f, MaxChargeCut);
         return u;
     }
 
@@ -142,6 +176,21 @@ public static class TechHooks
     public static float WeaponMult(Faction owner, WeaponFamily fam) => ByFamily(For(owner, true), fam);
     public static float PlatingMult(Faction owner) => For(owner, true).plating;
     public static float ReactorMult(Faction owner) => For(owner, true).reactor;
+
+    // ---- propulsion / FTL research, per owner (§2.9; null owner = nobody's research) ----
+    /// x sublight travel speed (Unit.TravelSpeed).
+    public static float SublightMult(Faction owner) => For(owner, false).sublight;
+    /// x hyperlane transit speed (FtlRules.LaneSpeed).
+    public static float LaneSpeedMult(Faction owner) => For(owner, false).lane;
+    /// x warp transit speed (FtlRules.WarpSpeed).
+    public static float WarpSpeedMult(Faction owner) => For(owner, false).warp;
+    /// x fling throw speed (FtlTravel.FlingSpeed).
+    public static float FlingSpeedMult(Faction owner) => For(owner, false).fling;
+    /// Fraction off this method's charge time (FtlRules.ChargeDays). Only Jump and Warp charge; else 0.
+    public static float ChargeCut(Faction owner, FtlMethod m)
+    {
+        return m == FtlMethod.Jump || m == FtlMethod.Warp ? For(owner, false).chargeCut : 0f;
+    }
 
     // ---- live, per ship ----
     /// W6 Adaptive Damage Control, for this ship's owner (ShipRepair.RatePerDay).

@@ -2483,7 +2483,12 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         if (t.popGrowth != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Population)}+{t.popGrowth * 100f:F0}% population growth");
         if (t.satisfaction != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Population)}+{t.satisfaction * 100f:F0} satisfaction");
         if (t.waterNeedCut != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Water)}-{t.waterNeedCut * 100f:F0}% drinking-water need");
-        if (t.ftlChargeCut != 0f) p.Add($"{phy}-{t.ftlChargeCut * 100f:F0}% FTL charge time");
+        // Propulsion / FTL research (2026-12-18, tech-tree-v2 §2.9): each names the methods it touches.
+        if (t.sublightSpeed != 0f) p.Add($"{phy}+{t.sublightSpeed * 100f:F0}% sublight speed");
+        if (t.ftlChargeCut != 0f) p.Add($"{phy}-{t.ftlChargeCut * 100f:F0}% FTL charge time (Jump, Warp)");
+        if (t.laneSpeed != 0f) p.Add($"{phy}+{t.laneSpeed * 100f:F0}% hyperlane travel speed");
+        if (t.warpSpeed != 0f) p.Add($"{phy}+{t.warpSpeed * 100f:F0}% warp travel speed");
+        if (t.flingSpeed != 0f) p.Add($"{phy}+{t.flingSpeed * 100f:F0}% fling travel speed");
         if (t.quakeDamageCut != 0f) p.Add($"{ind}-{t.quakeDamageCut * 100f:F0}% earthquake damage");
         if (t.buildingBoost.mult > 0f && t.buildingBoost.mult != 1f)
             p.Add($"{ind}{SurfaceBuildingName(t.buildingBoost.type)} +{(t.buildingBoost.mult - 1f) * 100f:F0}% output");

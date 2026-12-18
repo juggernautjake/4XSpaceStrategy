@@ -317,7 +317,12 @@ public partial class InspectorWindow
             : "<color=#9FB4C8>none</color>");
         Stat(card, ResourceIcons.Tag(StatIcon.Armor) + "Armor", () => u.Armor.ToString());
         Stat(card, ResourceIcons.Tag(StatIcon.Attack) + "Attack", () => u.EffectiveAttack.ToString());
-        Stat(card, ResourceIcons.Tag(StatIcon.Speed) + "Speed", () => u.Speed.ToString());
+        // + the owner's propulsion research (tech-tree-v2 §2.9): it quickens every trip, not the rating.
+        Stat(card, ResourceIcons.Tag(StatIcon.Speed) + "Speed", () =>
+        {
+            float rm = TechHooks.SublightMult(u.owner);
+            return rm > 1.0001f ? $"{u.Speed}  <color=#9FB4C8>(+{(rm - 1f) * 100f:F0}% travel from research)</color>" : u.Speed.ToString();
+        });
         Stat(card, ResourceIcons.Tag(ResourceKind.Research) + "Research", () => u.EffectiveResearch.ToString());
         Stat(card, ResourceIcons.Tag(StatIcon.Reach) + "Range", () =>
         {

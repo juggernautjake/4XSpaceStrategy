@@ -92,14 +92,15 @@ public class UnitManager : MonoBehaviour
     public static float EffSpeedScale() => SpeedScale * Mathf.Max(1f, ShipUpgrades.SpeedMult);
 
     /// How long a fleet at this speed takes to cross this distance — the single definition of that,
-    /// shared by the order itself and by the preview that quotes it.
-    public static float TravelTime(float distance, int slowestSpeed)
+    /// shared by the order itself and by the preview that quotes it. `slowestSpeed` is a float since 2026-12-18 so
+    /// the owner's propulsion research (Unit.TravelSpeed) isn't rounded away; an int Speed still works.
+    public static float TravelTime(float distance, float slowestSpeed)
         => TravelTime(distance, slowestSpeed, 1f);
 
     /// The same, quickened by `speedMult`. (Trips between the stars are timed by FtlTravel — SublightDays
     /// and the FTL methods — not by this, which caps at MaxTravelSeconds.)
-    public static float TravelTime(float distance, int slowestSpeed, float speedMult)
-        => Mathf.Clamp(distance / (Mathf.Max(1, slowestSpeed) * EffSpeedScale() * Mathf.Max(1f, speedMult)), MinTravelSeconds, MaxTravelSeconds);
+    public static float TravelTime(float distance, float slowestSpeed, float speedMult)
+        => Mathf.Clamp(distance / (Mathf.Max(1f, slowestSpeed) * EffSpeedScale() * Mathf.Max(1f, speedMult)), MinTravelSeconds, MaxTravelSeconds);
 
     /// The group's ETA to a point, as an order would fly it: in-system the ordinary TravelTime, between the
     /// stars the method Issue would pick (FtlTravel.AutoMethod). No allocation (hover previews).
@@ -108,15 +109,15 @@ public class UnitManager : MonoBehaviour
         method = FtlMethod.Sublight;
         if (group == null || group.Count == 0) return 0f;
         var toSys = ShipRoster.SystemAt(to);
-        bool far = false; int slow = int.MaxValue;
+        bool far = false; float slow = float.MaxValue;
         for (int i = 0; i < group.Count; i++)
         {
             var gu = group[i];
             if (gu == null) continue;
-            slow = Mathf.Min(slow, Mathf.Max(1, gu.Speed));
+            slow = Mathf.Min(slow, gu.TravelSpeed);
             if (FtlTravel.IsInterstellar(gu, toSys)) far = true;
         }
-        if (slow == int.MaxValue) return 0f;
+        if (slow == float.MaxValue) return 0f;
         if (!far) return TravelTime(Vector3.Distance(UnitPos(group[0]), to), slow);
         method = FtlTravel.AutoMethod(group, to, out float days);
         return days;
@@ -761,8 +762,8 @@ public class UnitManager : MonoBehaviour
     {
         if (target == null || group == null || group.Count == 0) return;
 
-        int slow = int.MaxValue;
-        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        float slow = float.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, u.TravelSpeed);
 
         // BETWEEN THE STARS (2026-12-10, FtlTravel): a ship whose trip leaves its system goes on its own —
         // by the order's FTL method, its own fastest, or sublight (always possible, just slow). Only the
@@ -770,8 +771,8 @@ public class UnitManager : MonoBehaviour
         var toSystem = Ionization.SystemOfBody(target);
         group = SendFar(group, target, WorldPos(target), toSystem);
         if (group.Count == 0) { OnUnitsChanged?.Invoke(); return; }
-        slow = int.MaxValue;
-        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        slow = float.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, u.TravelSpeed);
         float ftlMult = 1f;
 
         Vector3 from = UnitPos(group[0]);
@@ -987,14 +988,14 @@ public class UnitManager : MonoBehaviour
     public void SendUnitsToPoint(List<Unit> group, Vector3 worldPos)
     {
         if (group == null || group.Count == 0) return;
-        int slow = int.MaxValue;
-        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        float slow = float.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, u.TravelSpeed);
         // Between the stars (FtlTravel): see SendUnits. Deep space between stars counts as leaving the system.
         var toSystem = ShipRoster.SystemAt(worldPos);
         group = SendFar(group, null, worldPos, toSystem);
         if (group.Count == 0) { OnUnitsChanged?.Invoke(); return; }
-        slow = int.MaxValue;
-        foreach (var u in group) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        slow = float.MaxValue;
+        foreach (var u in group) slow = Mathf.Min(slow, u.TravelSpeed);
         Vector3 from = UnitPos(group[0]);
         float duration = TravelTime(Vector3.Distance(from, worldPos), slow);
 
@@ -1049,7 +1050,7 @@ public class UnitManager : MonoBehaviour
     void SendSublight(Unit u, CelestialBody target, Vector3 dest)
     {
         Vector3 origin = UnitPos(u);
-        int sp = Mathf.Max(1, u.Speed);
+        float sp = u.TravelSpeed;
         Vector3 aim = dest;
         float days = FtlTravel.SublightDays(sp, origin, aim);
         var orbit = target != null && target.visualObject != null ? target.visualObject.GetComponent<OrbitController>() : null;
