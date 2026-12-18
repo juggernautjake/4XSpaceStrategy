@@ -337,6 +337,7 @@ public class NameplateManager : MonoBehaviour
     // raycast targets — they never take a click.
 
     Image hoverRing, selectRing;
+    readonly List<Transform> hovShips = new List<Transform>();
 
     // SELECTION GLOW (2026-12-14, Jacob: "the highlight circle should actually outline the planet itself from
     // any camera angle, almost like the atmosphere is glowing when selected"). The ring above is a flat sprite
@@ -388,7 +389,12 @@ public class NameplateManager : MonoBehaviour
             float breathe = 1f + Mathf.Sin(Time.unscaledTime * 3f) * 0.035f;
             var c = UITheme.Accent;
             c.a = Mathf.Lerp(0.35f, 0.9f, pop) * (0.8f + 0.2f * Mathf.Sin(Time.unscaledTime * 3f));
-            bool glow = UpdateSelectGlow(selT, pop, breathe);
+            // 2026-12-18: the screen-space outline (SelectionHighlight) fits the world from any angle and
+            // replaces the glow shell; the flat ring stays only when there is nothing on screen to outline.
+            SelectionHighlight.SetSelectedBody(selT);
+            bool glow = SelectionHighlight.HasVisible(selT);
+            if (!glow) glow = UpdateSelectGlow(selT, pop, breathe);
+            else if (selShell != null && selShell.activeSelf) selShell.SetActive(false);
             selectRing.color = c;
             if (glow || !PlaceRing(selectRing, selT, grow * breathe, sf)) selT = glow ? selT : null;
             if (glow) { if (selectRing.gameObject.activeSelf) selectRing.gameObject.SetActive(false); }
@@ -415,9 +421,21 @@ public class NameplateManager : MonoBehaviour
                     hov = mp.body.visualObject.transform;
                 else if (mp.kind == MapPickKind.Star && mp.star != null)
                     hov = mp.star.transform;
+                else if (mp.kind == MapPickKind.Unit && mp.unit != null)
+                {
+                    // Ships: glow every hull the badge stands for (the brackets still mark the marker).
+                    hovShips.Clear();
+                    if (mp.stack != null) foreach (var u in mp.stack) { var t = UnitVisuals.TransformOf(u); if (t != null) hovShips.Add(t); }
+                    else { var t = UnitVisuals.TransformOf(mp.unit); if (t != null) hovShips.Add(t); }
+                }
             }
         }
         else if (live) hov = HoveredBody();
+        // 2026-12-18: hovering glows round the object itself (SelectionHighlight); the flat ring is the
+        // fallback for something with nothing solid on screen (a far star point, a world a pixel wide).
+        if (hovShips.Count > 0) { SelectionHighlight.SetHover(hovShips); hovShips.Clear(); }
+        else SelectionHighlight.SetHover(hov);
+        if (hov != null && SelectionHighlight.HasVisible(hov)) hov = null;
         if (hov != null && hov == selT && hovWellR <= 0f) hov = null;     // the selection ring already marks it
         if (hov != lastHover) { lastHover = hov; hoverAlpha = 0f; }
         bool hovOn = hov != null;
