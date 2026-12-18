@@ -315,6 +315,10 @@ public static class PlanetTerrainGenerator
 
     static PlanetSurface Build(CelestialBody body, NoiseParams p, int octaves)
     {
+        // The per-cell sampling on every core when it can (BuildParallel); same grid, cell for cell.
+        var parallel = BuildParallel(body, p, octaves);
+        if (parallel != null) return parallel;
+
         // Drain the stepped version. ONE implementation of the terrain build, two entry points — the same
         // pattern GalaxyGenerator and SolarSystemGenerator already use for their own stepped twins. A
         // second copy of this loop would be a second place for the two views of a world to drift apart.
@@ -322,6 +326,133 @@ public static class PlanetTerrainGenerator
         var it = BuildStepped(body, p, octaves, s => result = s);
         while (it.MoveNext()) { }
         return result;
+    }
+
+    // ============================================================================================
+    // THE SURFACE BUILD ON EVERY CORE (2026-12-18, "speed up loading")
+    //
+    // A load rebuilds every world's surface from its seed (FromDTO), and that was ~90% of the load: 45
+    // worlds took 10.1-10.7 s of an 11.5-12.8 s Load.Apply, nearly all of it SampleNormalized run once per
+    // cell on one core. Every cell's sample is independent of every other cell's, so the columns are
+    // shared out across the thread pool; the neighbour passes after it (despeckle, water and shores,
+    // foothill forests, corner splits) stay on the main thread, unchanged and in the same order.
+    //
+    // IDENTICAL GRID. Each cell runs exactly the code the serial loop runs, with the same inputs, and
+    // writes only its own tile — so which thread ran it cannot change the result.
+    //
+    // WHY IT IS SAFE TO CALL THE SAMPLER FROM WORKERS. Read end to end (SampleGeo, SampleClimate and
+    // everything they call: SphereNoise, TectonicsMap.Sample/CrustAtSmoothed, GeothermalMap, PlanetTemperature,
+    // BiosphereRules, GasGiantStorms, SphereGrid, MapMetrics), the sampler is pure arithmetic over the
+    // body's fields EXCEPT for five lazy per-world caches, each filled on first ask:
+    //     TectonicsMap.Get (plate layout), GeothermalMap's intensity, plume and plate-motion tables, and
+    //     GasGiantStorms' single-entry spot memo.
+    // WarmForWorkers fills all five on the main thread first, so the workers only ever READ them (a
+    // Dictionary read with no writer is safe). TectonicsMap.Get is also asked twice and must hand back the
+    // same layout both times — a layout that missed its own cache check would be rebuilt (written) on every
+    // cell — and if it does not, this falls back to the serial build. No Unity engine API is touched by the
+    // sampler except Mathf.PerlinNoise on the LegacyFlatNoise probe path, which also stays serial.
+    //
+    // ANY FAILURE FALLS BACK. A worker exception, a platform without threads (WebGL), or the switch below
+    // turned off: the serial build runs instead, exactly as before.
+    // ============================================================================================
+
+    /// Off = every surface builds on the main thread, as before. For A/B checks; nothing sets it in play.
+    public static bool ParallelBuild = true;
+
+    /// Below this many cells the thread hand-off costs more than it saves (a 10x5 moon).
+    const int ParallelMinCells = 2048;
+
+    static PlanetSurface BuildParallel(CelestialBody body, NoiseParams p, int octaves)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return null;
+#else
+        if (!ParallelBuild || LegacyFlatNoise || body == null) return null;
+        if (System.Environment.ProcessorCount < 2) return null;
+        int width = MapMetrics.SurfW(body);
+        int height = MapMetrics.SurfH(body);
+        if (width * height < ParallelMinCells) return null;
+        if (!WarmForWorkers(body)) return null;
+
+        var surface = new PlanetSurface(width, height);
+        var inland = new TerrainType[width, height];
+        try
+        {
+            // One column per work item: the same column order the serial loop walks, and every write is to
+            // this column's own cells.
+            System.Threading.Tasks.Parallel.For(0, width, x =>
+            {
+                for (int y = 0; y < height; y++)
+                {
+                    var uv = SphereGrid.CellUV(width, height, x, y);
+                    Sample s = SampleNormalized(body, uv.x, uv.y, p, octaves);
+                    surface.tiles[x, y] = new TerrainTile(s.terrain, s.ground, s.shade, s.elevation);
+                    inland[x, y] = s.inland;
+                }
+            });
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"[PlanetTerrainGenerator] parallel surface build failed for {body.name}, building serially: {e.GetBaseException().Message}");
+            return null;
+        }
+
+        // BuildStepped's tail, unsliced: the same passes in the same order.
+        { var d = DespeckleStepped(surface); while (d.MoveNext()) { } }
+        FinishSurface(body, surface, inland);
+        return surface;
+#endif
+    }
+
+    /// Check: build this world's surface both ways and count the cells that differ in any field the
+    /// build sets (type, ground, shade, elevation, split, splitType). Should always be 0. Leaves
+    /// body.surface alone. For the Editor (unity-pipeline eval) after a change to the sampler.
+    public static int CompareParallelToSerial(CelestialBody body)
+    {
+        if (body == null) return 0;
+        bool was = ParallelBuild;
+        PlanetSurface serial, par;
+        try
+        {
+            ParallelBuild = false; serial = GenerateSurface(body);
+            ParallelBuild = true;  par = BuildParallel(body, body.terrainParams, Octaves) ?? GenerateSurface(body);
+        }
+        finally { ParallelBuild = was; }
+        if (serial.width != par.width || serial.height != par.height) return serial.width * serial.height;
+        int diff = 0;
+        for (int x = 0; x < serial.width; x++)
+            for (int y = 0; y < serial.height; y++)
+            {
+                var a = serial.tiles[x, y]; var b = par.tiles[x, y];
+                if (a.type != b.type || a.ground != b.ground || a.shade != b.shade || a.elevation != b.elevation ||
+                    a.split != b.split || a.splitType != b.splitType) diff++;
+            }
+        return diff;
+    }
+
+    /// Fill every lazy per-world cache the sampler reads, so workers only read them. False = a cache that
+    /// would not hold (see the section comment): build serially.
+    static bool WarmForWorkers(CelestialBody body)
+    {
+        if (TectonicsMap.Active(body))
+        {
+            var layout = TectonicsMap.Get(body);
+            if (!ReferenceEquals(layout, TectonicsMap.Get(body))) return false;
+        }
+        GeothermalMap.HotspotAt(body, 0.5f, 0.5f);   // hotspot intensity + plume table
+        GeothermalMap.WorldIntensity(body);           // plate-motion table (ClimateFigures, per cell)
+        GasGiantStorms.Spots(body, out _);            // the spot memo (a no-op on anything but a giant)
+        return true;
+    }
+
+    /// The neighbour passes after despeckling — shared by BuildStepped and BuildParallel so the two cannot
+    /// drift apart.
+    static void FinishSurface(CelestialBody body, PlanetSurface surface, TerrainType[,] inland)
+    {
+        ApplyWaterAndShores(surface, inland);
+        ForestFoothills(body, surface);
+        // Sloped corners for the globe (SphereGrid): derived from the finished grid, never saved.
+        SphereGrid.ComputeSplits(surface);
     }
 
     // ============================================================================================
@@ -662,10 +793,7 @@ public static class PlanetTerrainGenerator
         // carrying the frontier across frames, which is a lot of state for a pass that is a few
         // milliseconds even on the largest grid — it is the DESPECKLE above that was the expensive one,
         // because that one is genuinely per-cell work with a neighbourhood scan inside it.
-        ApplyWaterAndShores(surface, inland);
-        ForestFoothills(body, surface);
-        // Sloped corners for the globe (SphereGrid): derived from the finished grid, never saved.
-        SphereGrid.ComputeSplits(surface);
+        FinishSurface(body, surface, inland);   // water and shores, foothill forests, corner splits
 
         done?.Invoke(surface);
     }
