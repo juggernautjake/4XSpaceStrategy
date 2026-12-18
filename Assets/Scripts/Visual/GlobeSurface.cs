@@ -34,7 +34,8 @@ public class GlobeSurface : MonoBehaviour
     MeshFilter filter;
     Mesh originalMesh;
     int meshLevel = -1;
-    Texture2D splitTex, lensTex, markTex;
+    Texture2D splitTex, lensTex, markTex, reliefTex;
+    int litBuildings = -1;   // placedBuildings.Count the night lights were last drawn for
     Color32[] markPx;
     bool marksDirty, splitsDirty;
     int w, h;
@@ -97,6 +98,10 @@ public class GlobeSurface : MonoBehaviour
             splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false);
             lensTex = NewTex("GlobeLens", TextureFormat.RGBA32);
             markTex = NewTex("GlobeMarks", TextureFormat.RGBA32);
+            // RELIEF (2026-12-18): R = ground height, G = water, B = city lights. Bilinear, so the shader
+            // can take a smooth slope from it (bump shading) and a soft coastline.
+            reliefTex = NewTex("GlobeRelief", TextureFormat.RGBA32);
+            reliefTex.filterMode = FilterMode.Bilinear;
             markPx = new Color32[w * h];
             lensTex.SetPixels32(markPx); lensTex.Apply(false);
             markTex.SetPixels32(markPx); markTex.Apply(false);
@@ -105,6 +110,9 @@ public class GlobeSurface : MonoBehaviour
         m.SetTexture("_SplitTex", splitTex);
         m.SetTexture("_OverlayTex", lensTex);
         m.SetTexture("_MarkTex", markTex);
+        RebuildRelief();
+        m.SetTexture("_ReliefTex", reliefTex);
+        m.SetFloat("_Relief", ReliefFor(body));
         m.SetVector("_GridSize", new Vector4(w, h, SphereGrid.CapRows(s), 0));   // no caps on a cube
         m.SetFloat("_GridLayout", SphereGrid.IsCube(w, h) ? 1f : 0f);
         m.SetFloat("_Splits", 1f);
@@ -136,7 +144,8 @@ public class GlobeSurface : MonoBehaviour
         if (splitTex != null) Destroy(splitTex);
         if (lensTex != null) Destroy(lensTex);
         if (markTex != null) Destroy(markTex);
-        splitTex = lensTex = markTex = null;
+        if (reliefTex != null) Destroy(reliefTex);
+        splitTex = lensTex = markTex = reliefTex = null;
     }
 
     // ---- splits ---------------------------------------------------------------------------------
@@ -148,9 +157,58 @@ public class GlobeSurface : MonoBehaviour
         if (g != null) g.splitsDirty = true;
     }
 
+    /// How strongly a world's relief shades: rugged airless rock the most, oceans and giants not at all.
+    static float ReliefFor(CelestialBody b) => b.type switch
+    {
+        CelestialBodyType.GasGiant => 0f,
+        CelestialBodyType.OceanPlanet => 0.6f,
+        CelestialBodyType.Moon or CelestialBodyType.Asteroid or CelestialBodyType.BarrenPlanet => 1.4f,
+        _ => 1f,
+    };
+
+    /// R = height (water held at the shore's level, so coasts don't shade as cliffs), G = water,
+    /// B = city lights (urban structures, seen on the night side).
+    void RebuildRelief()
+    {
+        var s = Body != null ? Body.surface : null;
+        if (s == null || reliefTex == null || s.width != w || s.height != h) return;
+        float sea = 1f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var t = s.tiles[x, y];
+                if (t != null && !PlanetTerrainGenerator.IsWater(t.type)) sea = Mathf.Min(sea, t.elevation);
+            }
+        if (sea >= 1f) sea = 0.5f;
+        var px = new Color32[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var t = s.tiles[x, y];
+                if (t == null) continue;
+                bool water = PlanetTerrainGenerator.IsWater(t.type);
+                float e = water ? sea : Mathf.Max(t.elevation, sea);
+                px[y * w + x] = new Color32((byte)(Mathf.Clamp01(e) * 255f), (byte)(water ? 255 : 0), 0, 255);
+            }
+        var list = Body.placedBuildings;
+        if (list != null)
+            foreach (var pb in list)
+            {
+                var ty = pb.Type;
+                int glow = ty == SurfaceBuildingType.City || ty == SurfaceBuildingType.PlanetCapitol ? 255
+                         : ty == SurfaceBuildingType.Town ? 190 : ty == SurfaceBuildingType.Settlement ? 120 : 60;
+                foreach (var c in SurfaceBuildingDatabase.Footprint(pb))
+                    if (SphereGrid.Valid(s, c.x, c.y)) { var q = px[c.y * w + c.x]; q.b = (byte)Mathf.Max(q.b, glow); px[c.y * w + c.x] = q; }
+            }
+        litBuildings = list != null ? list.Count : 0;
+        reliefTex.SetPixels32(px);
+        reliefTex.Apply(false);
+    }
+
     void RebuildSplits()
     {
         splitsDirty = false;
+        RebuildRelief();
         var s = Body != null ? Body.surface : null;
         if (s == null || splitTex == null || s.width != w || s.height != h) return;
         // RGB = the colour the cut corner shows, A = the split code. The corner takes the colour of the
@@ -283,11 +341,14 @@ public class GlobeSurface : MonoBehaviour
     // ---- per frame: light, LOD ------------------------------------------------------------------
 
     static readonly int AmbientId = Shader.PropertyToID("_Ambient");
+    /// From orbit the night side is near black (2026-12-18): starlight and a little skyglow only.
+    public const float OrbitAmbient = 0.03f;
 
     void LateUpdate()
     {
         if (rend == null || Body == null) return;
         if (splitsDirty) RebuildSplits();
+        else if (Body.placedBuildings != null && Body.placedBuildings.Count != litBuildings) RebuildRelief();
         if (marksDirty && markTex != null) { marksDirty = false; markTex.SetPixels32(markPx); markTex.Apply(false); }
         if (!rend.isVisible) return;
         var cam = Camera.main;
@@ -298,7 +359,7 @@ public class GlobeSurface : MonoBehaviour
         PlanetAppearance.SetRimSun(m, Body, transform);
         // Landed on the surface the player is building, not admiring a terminator: lift the night side
         // enough to read terrain and buildings. From orbit the planet keeps its real day/night look.
-        float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : 0.16f;
+        float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : OrbitAmbient;
         m.SetFloat(AmbientId, fill);
         m.SetFloat("_Time2", Time.unscaledTime);
         // While the genesis morph owns _BaseMap its colours are not the grid's: no split corners.
@@ -325,8 +386,10 @@ public class GlobeSurface : MonoBehaviour
         if (level != meshLevel && filter != null)
         {
             meshLevel = level;
-            filter.sharedMesh = level == 0 && originalMesh != null ? originalMesh
-                : SphereMesh(level == 1 ? 64 : Mathf.Max(64, q.sphereSegments));
+            // Asteroids keep their own rock shape at every level (AsteroidMesh); round worlds use the
+            // smooth globe sphere even far out: the prefab's 24-segment sphere showed facets on the limb.
+            filter.sharedMesh = AsteroidMesh.IsAsteroid(Body) ? AsteroidMesh.For(Body, level)
+                : SphereMesh(level == 0 ? 40 : level == 1 ? 64 : Mathf.Max(64, q.sphereSegments));
         }
     }
 

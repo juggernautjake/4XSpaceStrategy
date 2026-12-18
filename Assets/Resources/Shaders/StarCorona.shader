@@ -129,7 +129,7 @@ Shader "Space/Corona"
                     float halo = exp(-r * 7.5);
                     float glare = pow(1.0 - r, 4.0) * 0.12;
                     float pa = (core + halo * 0.42 + glare) * edgeFade;
-                    float3 sc = Saturated(_Color.rgb, 1.35);
+                    float3 sc = Saturated(_Color.rgb, 2.2);
                     float3 prgb = lerp(sc, max(sc, _Color.rgb * 0.5 + 0.6), core * 0.55);
                     return half4(prgb, saturate(pa * _Color.a * _Fade));
                 }
@@ -195,7 +195,7 @@ Shader "Space/Corona"
 
                     a = a * outside * edgeFade;
                     float total = a + prom * 0.9;
-                    float3 sc = Saturated(_Color.rgb, 1.25);
+                    float3 sc = Saturated(_Color.rgb, 2.0);
                     // Whiten only in the skin right at the limb; out in the corona keep the star's hue.
                     float3 glowCol = lerp(sc, _Color.rgb * 1.15, skin * 0.6);
                     float lum = dot(_Color.rgb, float3(0.2126, 0.7152, 0.0722));

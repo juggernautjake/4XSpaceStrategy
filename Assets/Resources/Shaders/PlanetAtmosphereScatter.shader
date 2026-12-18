@@ -16,8 +16,8 @@
 // seen through a thick limb is hazed toward the sky, not just brightened. Alpha also ADDS (One One) so the
 // halo survives a camera clearing to a transparent target (the menu showcase).
 //
-// The shell mesh is drawn with front faces culled, so this also works with the camera inside the air
-// (the landed surface view). The true air radius is the mesh's radius / _MeshPad: the mesh is a little
+// The shell mesh is drawn front faces from outside and back faces from inside the air (the landed
+// surface view); AirShellView switches it. The true air radius is the mesh's radius / _MeshPad: the mesh is a little
 // bigger than the air so its flat facets never clip the soft outer edge.
 //
 // Inputs kept from Planet/Atmosphere for AtmosphereLod: _Fade (cross-fade with the far glow),
@@ -40,6 +40,11 @@ Shader "Planet/AtmosphereScatter"
         _TermColor ("Terminator Tint", Color) = (1, 0.5, 0.25, 1)
         _TermStrength ("Terminator Strength", Range(0, 1)) = 0.5
         _Mie ("Forward Glow (Mie)", Range(0, 1)) = 0.25
+        // Set per frame by AirShellView: outside the air, front faces with depth testing (the planet's
+        // near side and anything in front hide what they should); inside it, the far side of the shell,
+        // always drawn (the shell surrounds the camera).
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 4
     }
     SubShader
     {
@@ -50,8 +55,8 @@ Shader "Planet/AtmosphereScatter"
             Tags { "LightMode" = "UniversalForward" }
             Blend One OneMinusSrcAlpha, One One
             ZWrite Off
-            ZTest LEqual
-            Cull Front
+            ZTest [_ZTest]
+            Cull [_Cull]
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -160,7 +165,7 @@ Shader "Planet/AtmosphereScatter"
                     float mu = dot(p / r, L);
                     float sunD = SunDepth(h01, mu, H);
                     // Earth's shadow: past the terminator the sample is unlit (soft over a band).
-                    float lit = smoothstep(-0.18, 0.05, mu);
+                    float lit = smoothstep(-0.10, 0.04, mu);
                     float3 trans = exp(-(viewDepth + sunD) * beta);
                     sum += dens * trans * lit * dt;
                 }

@@ -56,6 +56,8 @@ public static class PlanetAppearance
 
     public static void Apply(CelestialBody body, GameObject go)
     {
+        // Rock shape first: GlobeSurface.Install records the mesh on the object as its original.
+        AsteroidMesh.Apply(body, go);
         var rend = go.GetComponent<Renderer>();
         if (rend != null)
         {
@@ -302,8 +304,9 @@ public static class PlanetAppearance
         if (giant)
         {
             // A giant's visible deck IS its air: a thin, bright limb in the giant's own colour.
-            m.SetFloat("_Density", 1.4f); m.SetFloat("_ScaleHeight", 0.45f); m.SetFloat("_Intensity", 2.4f);
-            m.SetFloat("_Mie", 0.15f);
+            // Tuned 2026-12-18 by screenshot: thicker hid the bands under a grey veil.
+            m.SetFloat("_Density", 0.5f); m.SetFloat("_ScaleHeight", 0.3f); m.SetFloat("_Intensity", 1.2f);
+            m.SetFloat("_Mie", 0.05f);
         }
         else if (greenhouse)
         {
@@ -314,7 +317,7 @@ public static class PlanetAppearance
         {
             m.SetFloat("_Density", Mathf.Lerp(0.5f, 2.2f, air));
             m.SetFloat("_ScaleHeight", 0.3f);
-            m.SetFloat("_Intensity", Mathf.Lerp(1.8f, 2.8f, air));
+            m.SetFloat("_Intensity", Mathf.Lerp(1.3f, 2.0f, air));
             m.SetFloat("_Mie", Mathf.Lerp(0.15f, 0.35f, air));
         }
         return m;
@@ -472,6 +475,7 @@ public static class PlanetAppearance
             shell.transform.SetParent(go.transform, false);
             shell.transform.localScale = Vector3.one * thickness * ScatterPad;
             SetRimSun(mat, body, shell.transform);
+            shell.AddComponent<AirShellView>();
         }
         else
         {
@@ -503,6 +507,30 @@ public static class PlanetAppearance
 
         // LOD (2026-12-17, stage 4): a cheap glow ring when small, haze + terminator up close (AtmosphereLod).
         AtmosphereLod.Bind(body, go, shell, mr.sharedMaterial, thickness);
+    }
+}
+
+/// Switches a scattering air shell between its outside and inside draw modes (2026-12-18): from outside,
+/// front faces depth-tested, so the planet and anything nearer hide it correctly; from inside the air
+/// (landed), the shell's far side, always drawn.
+public class AirShellView : MonoBehaviour
+{
+    static readonly int CullId = Shader.PropertyToID("_Cull"), ZTestId = Shader.PropertyToID("_ZTest");
+    Renderer rend; int shown = -1;
+
+    void LateUpdate()
+    {
+        if (rend == null) rend = GetComponent<Renderer>();
+        var cam = Camera.main;
+        if (rend == null || cam == null || !rend.enabled) return;
+        float airR = transform.lossyScale.x * 0.5f / PlanetAppearance.ScatterPad;
+        int inside = (cam.transform.position - transform.position).sqrMagnitude < airR * airR * 1.02f ? 1 : 0;
+        if (inside == shown) return;
+        shown = inside;
+        var m = rend.sharedMaterial;
+        if (m == null) return;
+        m.SetFloat(CullId, inside == 1 ? (float)UnityEngine.Rendering.CullMode.Front : (float)UnityEngine.Rendering.CullMode.Back);
+        m.SetFloat(ZTestId, inside == 1 ? (float)UnityEngine.Rendering.CompareFunction.Always : (float)UnityEngine.Rendering.CompareFunction.LessEqual);
     }
 }
 

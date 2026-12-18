@@ -33,8 +33,18 @@
 //                 URP's main light for fill, plus ambient.
 //   _EmissionMap  the lava glow (PlanetAppearance.ApplyLavaGlow), one texel per cell (grid layout).
 //
-// Far away (a cell under ~1.5 px) the crisp per-cell lookup would shimmer, so it fades to a
-// filtered sample: the planet still shows its biome regions from orbit, without the noise.
+// Far away (cells a few px or less) the crisp per-cell lookup would shimmer and read as pixel blocks,
+// so it fades to a filtered sample with its coordinates nudged by a little 3D noise: from orbit
+// coastlines and biome edges read as natural shapes rather than staircases.
+//
+// LOOK (2026-12-18, Jacob: "make the planets look really good"):
+//   _ReliefTex   per cell: R = ground height (water held at shore level), G = water, B = city lights.
+//                Built by GlobeSurface.RebuildRelief. Bilinear.
+//   _Relief      bump strength: the height's screen-space slope tilts the normal (surface gradient,
+//                no tangents needed, so it is right on both layouts), plus fine noise relief on land.
+//   _Detail      fine colour variation on land, from object-space noise.
+//   Light: the star only (no URP main-light fill), a soft terminator warmed by _TermTint, a near-black
+//   night side (_Ambient from C#), city lights on the night side, and a sun glint on water.
 Shader "Planet/Surface"
 {
     Properties
@@ -57,6 +67,12 @@ Shader "Planet/Surface"
         [HDR] _EmissionColor ("Emission", Color) = (0, 0, 0, 0)
         _EmissionMap ("Emission Map", 2D) = "black" {}
         _Time2 ("Pulse clock", Float) = 0
+        // 2026-12-18 look pass (see LOOK at the bottom of the header).
+        _ReliefTex ("Relief (R height, G water, B city lights)", 2D) = "black" {}
+        _Relief ("Relief Strength", Range(0, 3)) = 1
+        _Detail ("Colour Detail", Range(0, 1)) = 0.5
+        _TermTint ("Terminator Tint", Color) = (1, 0.62, 0.42, 1)
+        [HDR] _CityLights ("City Lights", Color) = (2.2, 1.5, 0.75, 1)
     }
     SubShader
     {
@@ -88,6 +104,7 @@ Shader "Planet/Surface"
             TEXTURE2D(_OverlayTex);  SAMPLER(sampler_OverlayTex);
             TEXTURE2D(_MarkTex);     SAMPLER(sampler_MarkTex);
             TEXTURE2D(_EmissionMap); SAMPLER(sampler_EmissionMap);
+            TEXTURE2D(_ReliefTex);   SAMPLER(sampler_ReliefTex);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -104,7 +121,34 @@ Shader "Planet/Surface"
                 float _Smoothness;
                 half4 _EmissionColor;
                 float _Time2;
+                float _Relief;
+                float _Detail;
+                half4 _TermTint;
+                half4 _CityLights;
             CBUFFER_END
+
+            // Value noise in 3D (hash per lattice point, smooth interpolation), 0..1.
+            float Hash3(float3 p)
+            {
+                p = frac(p * 0.3183099 + 0.1);
+                p *= 17.0;
+                return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+            }
+            float Noise3(float3 x)
+            {
+                float3 i = floor(x), f = frac(x);
+                f = f * f * (3 - 2 * f);
+                return lerp(lerp(lerp(Hash3(i), Hash3(i + float3(1, 0, 0)), f.x),
+                                 lerp(Hash3(i + float3(0, 1, 0)), Hash3(i + float3(1, 1, 0)), f.x), f.y),
+                            lerp(lerp(Hash3(i + float3(0, 0, 1)), Hash3(i + float3(1, 0, 1)), f.x),
+                                 lerp(Hash3(i + float3(0, 1, 1)), Hash3(i + float3(1, 1, 1)), f.x), f.y), f.z);
+            }
+            float Fbm3(float3 x)
+            {
+                float a = 0.5, s = 0;
+                [unroll] for (int k = 0; k < 4; k++) { s += a * Noise3(x); x = x * 2.03 + 17.1; a *= 0.5; }
+                return s / 0.9375;
+            }
 
             Varyings vert(Attributes v)
             {
@@ -211,36 +255,76 @@ Shader "Planet/Surface"
                 bool half2 = code > 0 && InHalf(code, f);
                 if (half2) col = half4(sp.rgb, col.a);
 
-                // Far away: blend to a filtered sample so sub-pixel cells don't shimmer.
-                float crisp = saturate((cellPx - 0.8) / 1.2);
+                // Far away: blend to a filtered sample, its coordinates nudged by noise so region edges
+                // read as natural shapes (coasts, forest margins) instead of cell staircases.
+                float crisp = saturate((cellPx - 4.0) / 6.0);
+                float3 wdir = d * 9.0;
+                float2 warp = (float2(Noise3(wdir), Noise3(wdir + 31.7)) - 0.5) * 1.3 + (float2(Noise3(wdir * 3.1 + 5.3), Noise3(wdir * 3.1 + 71.1)) - 0.5) * 0.5;
+                float2 wg = cube ? clamp(g + warp, sLo, sHi) : g + warp;
+                float2 wuv = cube ? wg / size : float2(frac(wg.x / size.x), clamp(wg.y / size.y, 0.5 / size.y, 1 - 0.5 / size.y));
+                half4 relief = SAMPLE_TEXTURE2D_GRAD(_ReliefTex, sampler_ReliefTex, crisp < 1 ? wuv : suv, dgx / size, dgy / size);
                 if (crisp < 1)
                 {
-                    half4 soft = SAMPLE_TEXTURE2D_GRAD(_BaseMap, sampler_BaseMap, suv, dgx / size, dgy / size);
+                    half4 soft = SAMPLE_TEXTURE2D_GRAD(_BaseMap, sampler_BaseMap, wuv, dgx / size, dgy / size);
                     col = lerp(soft, col, crisp);
                 }
                 col *= _BaseColor;
+                float isWater = saturate(relief.g * 1.4 - 0.2);
+
+                // Fine colour variation on land (strongest mid-range; it would only shimmer from afar).
+                float detailFade = saturate(cellPx * 0.6) * (1 - isWater) * _Detail;
+                float dn1 = Fbm3(d * 70.0);
+                col.rgb *= 1 + (dn1 - 0.5) * 0.16 * detailFade;
 
                 // ---- the lens (overlay), lit with the ground ----
                 half4 lens = CellTex(TEXTURE2D_ARGS(_OverlayTex, sampler_OverlayTex), cell);
                 col.rgb = lerp(col.rgb, lens.rgb, lens.a * crisp + lens.a * 0.6 * (1 - crisp));
 
-                // ---- lighting: the star, URP's main light as fill, ambient ----
-                float3 n = normalize(i.normalWS);
-                float sun = 0;
-                if (_SunPos.w > 0.5)
+                // ---- relief: tilt the normal by the height's slope (surface gradient) ----
+                float3 nGeo = normalize(i.normalWS);
+                float3 n = nGeo;
+                if (_Relief > 0.001)
                 {
-                    float3 L = normalize(_SunPos.xyz - i.positionWS);
-                    sun = saturate(dot(n, L)) * _SunStrength;
-                    // A little gloss on water-coloured (blue-dominant) ground, toward the camera.
-                    float3 V = normalize(_WorldSpaceCameraPos.xyz - i.positionWS);
-                    float3 H = normalize(L + V);
-                    float water = saturate((col.b - max(col.r, col.g)) * 4);
-                    sun += pow(saturate(dot(n, H)), 60) * _Smoothness * water * 2;
+                    float radius = length(TransformObjectToWorld(float3(0.5, 0, 0)) - TransformObjectToWorld(float3(0, 0, 0)));
+                    // Height in world units: cell height plus fine noise on land.
+                    float hgt = relief.r * 0.035 + (Fbm3(d * 38.0) - 0.5) * 0.004 * (1 - isWater) * saturate(cellPx * 0.4);
+                    hgt *= radius * _Relief;
+                    float3 dpdx = ddx(i.positionWS), dpdy = ddy(i.positionWS);
+                    float dhdx = ddx(hgt), dhdy = ddy(hgt);
+                    float3 r1 = cross(dpdy, nGeo), r2 = cross(nGeo, dpdx);
+                    float det = dot(dpdx, r1);
+                    float3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+                    n = normalize(abs(det) * nGeo - grad * 6.0);
                 }
-                else sun = 0.85;
-                Light ml = GetMainLight();
-                float fill = saturate(dot(n, ml.direction)) * 0.18 * dot(ml.color, float3(0.3, 0.5, 0.2));
-                float3 lit = col.rgb * (_Ambient + sun + fill);
+
+                // ---- lighting: the star, a soft warm terminator, a dark night ----
+                float sun = 0;
+                float3 Lw = float3(0.4, 0.5, -0.75);
+                float day = 1;
+                if (_SunPos.w > 0.5) Lw = normalize(_SunPos.xyz - i.positionWS);
+                float nlGeo = dot(nGeo, Lw);
+                // The terminator is soft (air scatters light a little round it) and set by the sphere,
+                // so a bump can't light a slope on the night side.
+                day = smoothstep(-0.06, 0.18, nlGeo);
+                float nl = saturate(dot(n, Lw) * 0.85 + 0.15);
+                sun = nl * day * (_SunPos.w > 0.5 ? _SunStrength : 0.85);
+                // Low sun reddens: light crossing the most air.
+                half3 warm = lerp(_TermTint.rgb, half3(1, 1, 1), smoothstep(0.0, 0.35, nlGeo));
+                float3 V = normalize(_WorldSpaceCameraPos.xyz - i.positionWS);
+                float3 Hh = normalize(Lw + V);
+                // Water: glint toward the camera, sharper on a smooth sea, plus a broad sheen.
+                float nh = saturate(dot(nGeo, Hh));
+                float fres = 0.04 + 0.96 * pow(1 - saturate(dot(nGeo, V)), 5);
+                float glint = (pow(nh, 500) * 1.6 + pow(nh, 60) * 0.10) * (0.3 + _Smoothness) * isWater * day;
+                float3 lit = col.rgb * (_Ambient + sun * warm) + glint * warm * (0.6 + fres);
+                // Night side: city lights in warm sodium colours, flickering faintly by district.
+                float night = 1 - smoothstep(-0.12, 0.05, nlGeo);
+                float cityGlow = relief.b * night;
+                if (cityGlow > 0.001)
+                {
+                    float spots = smoothstep(0.35, 0.8, Noise3(d * 220.0)) * 0.8 + 0.2;
+                    lit += _CityLights.rgb * cityGlow * spots;
+                }
 
                 // ---- grid lines (LOD-faded by C#; also by cell size on screen) ----
                 float lineFade = _GridAlpha * saturate((cellPx - 5) / 10);
@@ -255,7 +339,8 @@ Shader "Planet/Surface"
                         float dpx = diag / max(length(fw) * 0.7071, 1e-5);
                         ln = max(ln, (1 - saturate(dpx - 0.35)) * 0.45);
                     }
-                    lit = lerp(lit, _GridColor.rgb, ln * lineFade * 0.55);
+                    // Lines darken the ground rather than paint a colour, so they fade with the night side.
+                    lit = lerp(lit, lit * 0.35 + _GridColor.rgb * saturate(_Ambient + sun), ln * lineFade * 0.55);
                 }
 
                 // ---- polar caps: a faint hatch once the grid shows ----
@@ -273,7 +358,7 @@ Shader "Planet/Surface"
                     float2 edge = min(f, 1 - f);
                     float border = 1 - smoothstep(0.06, 0.16, min(edge.x, edge.y));
                     float a = mk.a * (0.45 + 0.55 * border);
-                    lit = lerp(lit, mk.rgb * (0.55 + 0.45 * saturate(sun + _Ambient)), a);
+                    lit = lerp(lit, mk.rgb * (0.55 + 0.45 * saturate(sun + _Ambient + 0.3)), a);
                 }
 
                 // ---- the hovered cell: a bright outline ----

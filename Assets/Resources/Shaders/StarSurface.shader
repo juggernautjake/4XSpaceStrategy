@@ -37,7 +37,7 @@ Shader "Space/StarSurface"
         [HideInInspector] _MainTex ("Unused", 2D) = "black" {}
         [HDR] _Color ("Color", Color) = (1, 0.9, 0.7, 1)
         _Emission ("Emission", Range(0, 8)) = 2
-        _Scale ("Granule Scale", Range(4, 60)) = 26
+        _Scale ("Granule Scale", Range(4, 120)) = 64
         _Speed ("Boil Speed", Range(0, 2)) = 0.12
         _Contrast ("Granule Contrast", Range(0, 1)) = 0.6
         _Limb ("Limb Darkening", Range(0, 1)) = 0.65
@@ -174,7 +174,7 @@ Shader "Space/StarSurface"
                 if (full)
                     warp.y = Noise3(dn * 3.7 - seedOff + t * 0.12) - 0.5;
                 float3 c = Cells(p + warp * 0.9, t * 2.0);
-                float lane = smoothstep(0.0, 0.2, c.y - c.x);                 // dark intergranular lanes
+                float lane = smoothstep(0.0, 0.42, c.y - c.x);                // dark intergranular lanes (soft)
                 float dome = 1.0 - saturate(c.x * 1.15);                       // bright domed centres
                 float life = 0.72 + 0.28 * sin(t * 3.0 + c.z * 61.0);          // each cell lives on its own clock
                 float gran = lane * (0.5 + 0.5 * dome) * life / 0.58;          // ~1 on average
@@ -253,13 +253,22 @@ Shader "Space/StarSurface"
                 float3 ld = saturate(1.0 - u1 * m1 - u2 * m1 * m1);
 
                 // Colour: the star's own, a touch re-saturated so ACES leaves a hue; umbrae run cooler.
-                float3 col = _Color.rgb;
+                // 2026-12-18 screenshot pass: near-white star colours (a G star is 0.99/0.99/0.85) came out
+                // pure white after tonemapping, so the hue is pushed toward an art blackbody ramp by
+                // temperature: red-orange M, orange K, warm yellow G, cream F, white A, blue-white O/B.
+                float3 ramp = T < 3700 ? float3(1.0, 0.42, 0.18)
+                            : T < 5200 ? lerp(float3(1.0, 0.42, 0.18), float3(1.0, 0.62, 0.28), (T - 3700) / 1500)
+                            : T < 6000 ? lerp(float3(1.0, 0.62, 0.28), float3(1.0, 0.80, 0.45), (T - 5200) / 800)
+                            : T < 7500 ? lerp(float3(1.0, 0.80, 0.45), float3(1.0, 0.95, 0.85), (T - 6000) / 1500)
+                            : T < 10000 ? lerp(float3(1.0, 0.95, 0.85), float3(0.85, 0.92, 1.0), (T - 7500) / 2500)
+                            : float3(0.62, 0.76, 1.0);
+                float3 col = lerp(_Color.rgb, ramp, 0.7);
                 float lum = dot(col, float3(0.2126, 0.7152, 0.0722));
-                col = max(0.0, lerp(lum.xxx, col, 1.3));
+                col = max(0.0, lerp(lum.xxx, col, 1.25));
                 col *= lerp(float3(1, 1, 1), float3(1.0, 0.62, 0.42), umbraW);
 
                 // Brightness: centre ~1.7 (dim red dwarf) .. ~3.8 (blue giant) — blooms, keeps its colour.
-                float e = 1.2 + 0.4 * _Emission;
+                float e = 0.95 + 0.22 * _Emission;
                 float3 rgb = col * e * bright * ld;
                 return half4(rgb, saturate(_Fade));
             }
