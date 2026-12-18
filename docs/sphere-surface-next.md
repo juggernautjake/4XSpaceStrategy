@@ -1,5 +1,29 @@
 # Sphere surface: next session pickup (written 2026-12-17)
 
+# Status 2026-12-18 (mainpc) — read this first
+
+On `main` now (484980c):
+- The WIP branch is merged and play-tested (tabs, all four lenses, moon/planet hops; the terraform console
+  now follows a hop).
+- **Q1 cube-sphere grid: all code is in, switched OFF.** `SphereGrid.CubeWorlds = false`. The topology layer
+  (`Data/SphereGrid.cs`, self-tested: every seam step reversible), generation, globe shader, UI, gameplay
+  systems and old-save conversion (`SaveLoad/CubeSaveConvert.cs`) all handle both layouts. Plan and API:
+  `docs/cube-sphere-plan.md`. With the switch off the game plays exactly as before.
+  Next: turn it on, play-test (seams, placement near seams, roads/power, atlas map, old-save load), then fix
+  the follow-ups the agents left: `ConnectedPieces` / `WouldSplitInto` still step raw x±1; PlanetViewWindow
+  calls the old `NodeChain`; POI u,v and `TectonicsMap.ArrowOnMap` are lat/long u,v that the UI must convert on
+  a cube; freight/traffic paths hop across atlas seams on the 2D map.
+- **Q10:** design draft in `docs/combat-instance-design.md` (six questions in it for Jacob and Raptok).
+- **Q13:** graphics targets written into `docs/lod-and-graphics.md`.
+- **Q7:** measured: a speed-1 ship crosses the home system in about 72 s at x1 (travel = distance /
+  (speed x 6), clamped 3..120 s), so "never minutes in-system" already holds. Propulsion tech review still open.
+- **Look pass (Jacob 12-18: planets, atmospheres, asteroids, stars):** light-scattering air shells, star-lit
+  cloud decks, relief shading, dark night sides with city lights, ocean glint, rock-shaped asteroids
+  (`Visual/AsteroidMesh.cs`, `Debris/AsteroidRock` shader), boiling star surfaces with spots, crisp star points.
+  Screenshot tooling is local in `AgentScripts/look.sh` (git-excluded).
+- Still open from the list below: Q19 text rename, Q14 ship markers, Q9 belt check.
+
+
 Jacob answered the 25 questions on 2026-12-17. The answers are in `docs/sphere-surface-questions.md` (marked
 [Jacob]). He said to stop and build it all out next session. This file lists what each answer changes compared with
 what is already on `main` (6bbbb05; see `docs/surface-view.md`).
