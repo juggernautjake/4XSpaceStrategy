@@ -5139,8 +5139,9 @@ public partial class PlanetViewWindow : MonoBehaviour
         if (body?.surface == null) return cells;
 
         int w = body.surface.width, h = body.surface.height;
-        int cx = Mathf.Clamp(Mathf.FloorToInt(p.u * w), 0, w - 1);
-        int cy = Mathf.Clamp(Mathf.FloorToInt(p.v * h), 0, h - 1);
+        // p.u, p.v are lat/long (CellUV): on a cube they are not atlas fractions.
+        var pc = SphereGrid.UVCell(body.surface, p.u, p.v);
+        int cx = pc.x, cy = pc.y;
         int r = SiteRadius(p);
 
         for (int dy = -r; dy <= r; dy++)
@@ -5163,7 +5164,8 @@ public partial class PlanetViewWindow : MonoBehaviour
     void FocusSite(PointOfInterest p)
     {
         if (p == null) return;
-        CentreOn(p.u, p.v);
+        var mf = SphereGrid.MapFrac(body?.surface, p.u, p.v);
+        CentreOn(mf.x, mf.y);
         focusedSite = p;
         sitePulseUntil = Time.unscaledTime + SitePulseSeconds;
         // No rebuild: the markers already exist and SitePulse reads the focus live every frame. Forcing
@@ -7599,6 +7601,17 @@ public partial class PlanetViewWindow : MonoBehaviour
 
             TectonicsMap.ArrowOnMap(plate, out float u, out float v, out Vector2 dir, out float strength);
             if (dir.sqrMagnitude < 1e-6f) continue;
+            // ArrowOnMap speaks lat/long; on a cube place it on the atlas and turn the arrow by the face's
+            // frame (a short step along it, mapped through the same projection).
+            if (SphereGrid.IsCube(body.surface))
+            {
+                var a0 = SphereGrid.MapFrac(body.surface, u, v);
+                float eps = 0.004f;
+                var a1 = SphereGrid.MapFrac(body.surface, Mathf.Repeat(u + dir.x * eps, 1f), Mathf.Clamp01(v + dir.y * eps * 2f));
+                var d2 = new Vector2((a1.x - a0.x) * body.surface.width, (a1.y - a0.y) * body.surface.height);
+                u = a0.x; v = a0.y;
+                if (d2.sqrMagnitude > 1e-8f) dir = d2.normalized * dir.magnitude;
+            }
 
             var go = UIFactory.NewUI(plateArrowLayer, "PlateArrow");
             var img = go.AddComponent<Image>();
@@ -10338,7 +10351,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         drawCells.Clear(); drawSet.Clear();
         // Spaced by the LINK reach (2026-12-13): a node links to the one before it within nodeLinkReach.
-        foreach (var c in BuildShapeRules.NodeChain(drawAnchor, cursor, DesignBalance.Current.nodeLinkReach))
+        foreach (var c in BuildShapeRules.NodeChain(body?.surface, drawAnchor, cursor, DesignBalance.Current.nodeLinkReach))
             if (drawSet.Add(c)) drawCells.Add(c);
 
         // THE CHAIN IS VALID IF ANY PYLON CAN GO UP, not if all of them can. CommitDraw deliberately

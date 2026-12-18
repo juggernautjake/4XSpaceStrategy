@@ -31,7 +31,7 @@ public static class SphereGrid
     // ============================================================================================
 
     /// New worlds are built as cube-spheres. Off = the old lat/long grid (kept for comparison).
-    public static bool CubeWorlds = false;   // ON once all four migration groups are merged and play-tested
+    public static bool CubeWorlds = true;    // on 2026-12-18 after play-tests (seams, placement, seam-crossing painting, old-save conversion, long sim)
 
     /// True when a W x H grid is a cube-sphere atlas (3N x 2N).
     public static bool IsCube(int w, int h) => w > 0 && h > 0 && w * 2 == h * 3 && w % 3 == 0;
@@ -169,6 +169,23 @@ public static class SphereGrid
     public static Vector2 CellUV(int w, int h, int x, int y)
         => IsCube(w, h) ? SphereNoise.UV(CellDir(w, h, x, y)) : new Vector2((x + 0.5f) / w, (y + 0.5f) / h);
     public static Vector2 CellUV(PlanetSurface s, int x, int y) => CellUV(s.width, s.height, x, y);
+
+    /// Where a lat/long (u, v) — the form CellUV, POIs and the plate arrows store — lands on this world's
+    /// map, as a 0..1 fraction of the map (the atlas on a cube, unchanged on lat/long).
+    public static Vector2 MapFrac(PlanetSurface s, float u, float v)
+    {
+        if (s == null || !IsCube(s)) return new Vector2(u, v);
+        var g = GridPos(s.width, s.height, SphereNoise.Dir(u, v));
+        return new Vector2(g.x / s.width, g.y / s.height);
+    }
+
+    /// The cell under a lat/long (u, v).
+    public static Vector2Int UVCell(PlanetSurface s, float u, float v)
+    {
+        if (s != null && IsCube(s)) return CellAt(s.width, s.height, SphereNoise.Dir(u, v));
+        int w = s.width, h = s.height;
+        return new Vector2Int(Mathf.Clamp(Mathf.FloorToInt(u * w), 0, w - 1), Mathf.Clamp(Mathf.FloorToInt(v * h), 0, h - 1));
+    }
 
     /// Latitude of a cell's centre, -1 (south pole) .. 1 (north pole), as sin(latitude).
     public static float CellSinLat(int w, int h, int x, int y) => CellDir(w, h, x, y).y;

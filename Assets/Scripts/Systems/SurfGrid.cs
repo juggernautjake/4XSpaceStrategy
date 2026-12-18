@@ -60,6 +60,42 @@ static class SurfGrid
         => s != null && SphereGrid.IsCube(s) ? SphereGrid.FaceOf(s.width, c.x, c.y, out _, out _) : 0;
 
     /// Are all these cells on one cube face (always true on lat/long)? Invalid cells fail on a cube.
+    /// A drawn stroke's cells grouped by cube face, in the order the stroke first reaches each face.
+    /// One group on lat/long or when the stroke stays on one face. (2026-12-18: roads and painted
+    /// fields cross seams by becoming one piece per face; the pieces touch across the seam, and every
+    /// network walk steps through SphereGrid.Step, so they still join up.)
+    public static List<List<Vector2Int>> SplitByFace(PlanetSurface s, IEnumerable<Vector2Int> cells)
+    {
+        var groups = new List<List<Vector2Int>>();
+        if (cells == null) return groups;
+        if (s == null || !SphereGrid.IsCube(s)) { groups.Add(new List<Vector2Int>(cells)); return groups; }
+        var byFace = new Dictionary<int, List<Vector2Int>>();
+        foreach (var c in cells)
+        {
+            int f = SphereGrid.Valid(s, c.x, c.y) ? SphereGrid.FaceOf(s.width, c.x, c.y, out _, out _) : -1;
+            if (!byFace.TryGetValue(f, out var g)) { g = new List<Vector2Int>(); byFace[f] = g; groups.Add(g); }
+            g.Add(c);
+        }
+        return groups;
+    }
+
+    /// Every per-face piece of a stroke passes the building's shape rules (BuildShapeRules.Validate).
+    public static bool PiecesValid(PlanetSurface s, SurfaceBuildingInfo info, List<Vector2Int> cells, out string why)
+    {
+        why = null;
+        var groups = SplitByFace(s, cells);
+        foreach (var g in groups)
+        {
+            if (g.Count > 0 && !SphereGrid.Valid(s, g[0].x, g[0].y)) { why = "off the map"; return false; }
+            if (!BuildShapeRules.Validate(info, g, out why))
+            {
+                if (groups.Count > 1) why = "the part past the face edge: " + why;
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static bool OneFace(PlanetSurface s, IEnumerable<Vector2Int> cells)
     {
         if (s == null || !SphereGrid.IsCube(s) || cells == null) return true;

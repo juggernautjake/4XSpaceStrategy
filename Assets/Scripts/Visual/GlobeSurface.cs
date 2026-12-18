@@ -162,7 +162,8 @@ public class GlobeSurface : MonoBehaviour
     {
         CelestialBodyType.GasGiant => 0f,
         CelestialBodyType.OceanPlanet => 0.6f,
-        CelestialBodyType.Moon or CelestialBodyType.Asteroid or CelestialBodyType.BarrenPlanet => 1.4f,
+        CelestialBodyType.Asteroid => 0.8f,
+        CelestialBodyType.Moon or CelestialBodyType.BarrenPlanet => 1.3f,
         _ => 1f,
     };
 

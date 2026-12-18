@@ -195,6 +195,23 @@ public static class SurfaceBuildQueue
         var info = SurfaceBuildingDatabase.Get(t);
         if (info == null) { why = "unknown building"; return null; }
 
+        // A stroke across a cube face edge (a road, a painted field) is queued as one job per face. The
+        // pieces are checked first so the stroke is all-or-nothing, then each is queued through this
+        // same chokepoint. The first piece's job is returned. An extension must stay on one face.
+        if (mergeInto == null && !SurfGrid.OneFace(b.surface, cells))
+        {
+            if (!SurfaceBuildManager.CanPlaceType(b, t, out why)) return null;
+            if (!SurfGrid.PiecesValid(b.surface, info, cells, out why)) return null;
+            SurfaceBuildJob firstJob = null;
+            foreach (var piece in SurfGrid.SplitByFace(b.surface, cells))
+            {
+                var j = Enqueue(b, t, piece, null, out string pieceWhy);
+                if (j == null) { if (why == null) why = pieceWhy; continue; }
+                if (firstJob == null) firstJob = j;
+            }
+            return firstJob;
+        }
+
         // A merge target that is no longer standing is not a merge target. Dropped rather than refused:
         // the cells are still perfectly buildable on their own, so the honest outcome is a new building
         // where the extension would have been, not a job the player cannot place at all.

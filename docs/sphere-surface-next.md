@@ -5,14 +5,16 @@
 On `main` now (484980c):
 - The WIP branch is merged and play-tested (tabs, all four lenses, moon/planet hops; the terraform console
   now follows a hop).
-- **Q1 cube-sphere grid: all code is in, switched OFF.** `SphereGrid.CubeWorlds = false`. The topology layer
-  (`Data/SphereGrid.cs`, self-tested: every seam step reversible), generation, globe shader, UI, gameplay
-  systems and old-save conversion (`SaveLoad/CubeSaveConvert.cs`) all handle both layouts. Plan and API:
-  `docs/cube-sphere-plan.md`. With the switch off the game plays exactly as before.
-  Next: turn it on, play-test (seams, placement near seams, roads/power, atlas map, old-save load), then fix
-  the follow-ups the agents left: `ConnectedPieces` / `WouldSplitInto` still step raw x±1; PlanetViewWindow
-  calls the old `NodeChain`; POI u,v and `TectonicsMap.ArrowOnMap` are lat/long u,v that the UI must convert on
-  a cube; freight/traffic paths hop across atlas seams on the 2D map.
+- **Q1 cube-sphere grid: ON by default since 2026-12-18 (later the same day).** `SphereGrid.CubeWorlds = true`.
+  Play-tested in the Editor: new games, landed globe at face corners and edges, all tabs/lenses/hops, a
+  CanPlace scan of every type near seams (4,519 approved, 0 footprints off-face, 0 exceptions), buildings at
+  every face corner, a farm painted across a seam (now queued as one piece per face: SurfGrid.SplitByFace),
+  old lat/long save converted on load (212x106 -> 183x122, buildings kept, ~1.3 s extra), and a simulated
+  stretch at x5 with rivals building (75 buildings, none across a face). 0 console errors throughout.
+  Fixed on the way: NodeChain in the planet view now steps across seams; anomaly sites and plate arrows are
+  placed on the atlas (they store lat/long u,v; SphereGrid.MapFrac / UVCell convert).
+  Still open: freight/traffic paths drawn on the 2D map hop across atlas seams (looks only).
+  To test the old grid, set `SphereGrid.CubeWorlds = false` before starting a game.
 - **Q10:** design draft in `docs/combat-instance-design.md` (six questions in it for Jacob and Raptok).
 - **Q13:** graphics targets written into `docs/lod-and-graphics.md`.
 - **Q7:** measured: a speed-1 ship crosses the home system in about 72 s at x1 (travel = distance /
@@ -21,7 +23,8 @@ On `main` now (484980c):
   cloud decks, relief shading, dark night sides with city lights, ocean glint, rock-shaped asteroids
   (`Visual/AsteroidMesh.cs`, `Debris/AsteroidRock` shader), boiling star surfaces with spots, crisp star points.
   Screenshot tooling is local in `AgentScripts/look.sh` (git-excluded).
-- Still open from the list below: Q19 text rename, Q14 ship markers, Q9 belt check.
+- **Q19:** player-facing "city limits" text now says Power Infrastructure (building outside is still allowed at falling output; Jacob to decide whether to refuse instead).
+- Still open from the list below: Q14 ship markers, Q9 belt check.
 
 
 Jacob answered the 25 questions on 2026-12-17. The answers are in `docs/sphere-surface-questions.md` (marked

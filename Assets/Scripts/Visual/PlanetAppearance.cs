@@ -516,7 +516,8 @@ public static class PlanetAppearance
 public class AirShellView : MonoBehaviour
 {
     static readonly int CullId = Shader.PropertyToID("_Cull"), ZTestId = Shader.PropertyToID("_ZTest");
-    Renderer rend; int shown = -1;
+    static readonly int VeilId = Shader.PropertyToID("_GroundVeil");
+    Renderer rend; int shown = -1; float veil = -1f;
 
     void LateUpdate()
     {
@@ -525,6 +526,13 @@ public class AirShellView : MonoBehaviour
         if (rend == null || cam == null || !rend.enabled) return;
         float airR = transform.lossyScale.x * 0.5f / PlanetAppearance.ScatterPad;
         int inside = (cam.transform.position - transform.position).sqrMagnitude < airR * airR * 1.02f ? 1 : 0;
+        // Landed on this world: the ground is the map, so the air over it is thinned (2026-12-18: the full
+        // veil washed the landed view out). Eased so it doesn't pop on landing.
+        bool landed = SurfaceCamera.Active && transform.parent != null && SurfaceCamera.Body != null
+                      && SurfaceCamera.Body.visualObject == transform.parent.gameObject;
+        float want = landed ? 0.3f : 1f;
+        float v = veil < 0f ? want : Mathf.MoveTowards(veil, want, Time.unscaledDeltaTime * 1.5f);
+        if (v != veil && rend.sharedMaterial != null) { veil = v; rend.sharedMaterial.SetFloat(VeilId, v); }
         if (inside == shown) return;
         shown = inside;
         var m = rend.sharedMaterial;

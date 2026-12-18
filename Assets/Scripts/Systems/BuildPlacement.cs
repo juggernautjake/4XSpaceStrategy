@@ -600,8 +600,11 @@ public static class BuildPlacement
             foreach (var c in SurfaceBuildingDatabase.Footprint(Expanding))
                 if (!set.Contains(c)) shape.Add(c);
 
-        if (!BuildShapeRules.Validate(info, shape, out why)) return false;
-        if (!SurfGrid.OneFace(Body.surface, shape)) { why = SurfGrid.FaceEdgeWhy; return false; }
+        // A stroke across a cube face edge becomes one piece per face (SurfaceBuildQueue.Enqueue splits
+        // it), so each piece must pass the shape rules on its own. An extension stays on one face.
+        if (SurfGrid.OneFace(Body.surface, shape)) { if (!BuildShapeRules.Validate(info, shape, out why)) return false; }
+        else if (Expanding != null) { why = SurfGrid.FaceEdgeWhy; return false; }
+        else if (!SurfGrid.PiecesValid(Body.surface, info, shape, out why)) return false;
 
         var occupied = SurfaceBuildManager.Occupied(Body);
         var pending = SurfaceBuildQueue.PendingCells(Body);

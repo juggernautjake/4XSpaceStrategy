@@ -216,7 +216,7 @@ Shader "Space/StarSurface"
                 }
                 gran *= lerp(1.0, fine, 0.4 * aaF);
 
-                float granAmt = _Contrast * 0.7 * lerp(1.0, 0.3, hot) * aa;
+                float granAmt = _Contrast * 1.5 * lerp(1.0, 0.45, hot) * aa;   // 12-18: x0.7 flattened under tonemapping
                 float bright = lerp(1.0, gran, granAmt);
 
                 // ---- Large soft brightness variation (two octaves, the second on a rotated lattice
@@ -300,7 +300,7 @@ Shader "Space/StarSurface"
                 col *= lerp(float3(1, 1, 1), float3(1.0, 0.62, 0.42), umbraW);
 
                 // Brightness: centre ~1.7 (dim red dwarf) .. ~3.8 (blue giant) — blooms, keeps its colour.
-                float e = 0.95 + 0.22 * _Emission;
+                float e = 0.8 + 0.18 * _Emission;
                 float3 rgb = col * e * bright * ld;
                 return half4(rgb, saturate(_Fade));
             }

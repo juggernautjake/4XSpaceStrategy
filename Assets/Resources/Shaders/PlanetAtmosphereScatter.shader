@@ -36,6 +36,7 @@ Shader "Planet/AtmosphereScatter"
         _SunPos ("Sun Position (w = 1 to use)", Vector) = (0, 0, 0, 0)
         _NightFloor ("Night-side Floor", Range(0, 1)) = 0.03
         _Fade ("LOD Fade", Range(0, 1)) = 1
+        _GroundVeil ("Veil Over Ground", Range(0, 1)) = 1
         _InnerHaze ("Inner Haze", Range(0, 1)) = 0.2
         _TermColor ("Terminator Tint", Color) = (1, 0.5, 0.25, 1)
         _TermStrength ("Terminator Strength", Range(0, 1)) = 0.5
@@ -80,6 +81,7 @@ Shader "Planet/AtmosphereScatter"
                 float4 _SunPos;
                 float _NightFloor;
                 float _Fade;
+                float _GroundVeil;
                 float _InnerHaze;
                 half4 _TermColor;
                 float _TermStrength;
@@ -191,6 +193,9 @@ Shader "Planet/AtmosphereScatter"
                 // Without a star (a preview stage), light the day side from a fixed angle, softer.
                 if (!sunOn) inscatter *= 0.8;
 
+                // Landed (AirShellView sets _GroundVeil < 1): thin the veil over the ground so the map stays
+                // clear; the sky along the horizon is untouched.
+                if (hitsGround) { inscatter *= _GroundVeil; alpha *= _GroundVeil; }
                 inscatter *= _Fade; alpha *= _Fade;
                 return half4(inscatter, alpha);
             }

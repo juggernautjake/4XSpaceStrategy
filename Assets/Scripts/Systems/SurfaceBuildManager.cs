@@ -760,6 +760,19 @@ public static class SurfaceBuildManager
         var info = SurfaceBuildingDatabase.Get(t);
         if (info == null) return null;
 
+        // Across a cube face edge: one piece per face, all-or-nothing (as SurfaceBuildQueue.Enqueue).
+        if (!SurfGrid.OneFace(b.surface, cells))
+        {
+            var pieces = SurfGrid.SplitByFace(b.surface, cells);
+            var occ = Occupied(b);
+            foreach (var piece in pieces)
+                foreach (var c in piece)
+                    if (!InBounds(b, c.x, c.y) || !CellBuildable(b, info, c.x, c.y, out _) || occ.Contains(c)) return null;
+            PlacedBuilding first = null;
+            foreach (var piece in pieces) { var p1 = PlaceDrawn(b, t, piece); if (first == null) first = p1; }
+            return first;
+        }
+
         // Re-checked at COMPLETION, not just at queue time. A build takes real time, and the ground can
         // change underneath it — another building finishing on the same tiles, an earthquake, a
         // terraforming project flooding the site. Refusing here is better than two buildings on one cell.
