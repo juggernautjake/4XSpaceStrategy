@@ -145,6 +145,8 @@ public class SquadronAI : MonoBehaviour
 
     void Intercept(UnitManager um, int g, List<Unit> members, Unit contact)
     {
+        members = WithoutStance(members);   // 2026-12-18: ships with their own stance are StanceAI's (FleetStance)
+        if (members.Count == 0) return;
         if (nextReaction[g] > 0f) return;
 
         // Already closing on it? Leave it alone. Re-issuing the order every few seconds resets the
@@ -189,7 +191,7 @@ public class SquadronAI : MonoBehaviour
 
         if (nextReaction[g] > 0f) return;
 
-        var able = Movable(members);
+        var able = Movable(WithoutStance(members));   // 2026-12-18: an explicit stance outranks the protocol's run
         if (able.Count == 0) return;
 
         // Run for the rally point if one was set, and home if not. Home is the honest default: a scout
@@ -360,7 +362,21 @@ public class SquadronAI : MonoBehaviour
         return l;
     }
 
-    static Vector3 CentreOf(UnitManager um, List<Unit> members)
+    /// 2026-12-18 fleet behaviour: the members with NO explicit stance (FleetStance.OverridesProtocol). A ship
+    /// given its own stance from the Behaviour button — or in a fleet given one — is left out of the protocol's
+    /// contact reactions (intercept, evade-and-report run): StanceAI moves the Aggressive / Evasive ones, and the
+    /// Defensive / Hold Fire ones stay on station. With no stances set anywhere this returns `members` unchanged.
+    static List<Unit> WithoutStance(List<Unit> members)
+    {
+        bool any = false;
+        foreach (var u in members) if (FleetStance.OverridesProtocol(u)) { any = true; break; }
+        if (!any) return members;
+        var l = new List<Unit>(members.Count);
+        foreach (var u in members) if (!FleetStance.OverridesProtocol(u)) l.Add(u);
+        return l;
+    }
+
+    internal static Vector3 CentreOf(UnitManager um, List<Unit> members)
     {
         Vector3 sum = Vector3.zero;
         int n = 0;
@@ -371,7 +387,7 @@ public class SquadronAI : MonoBehaviour
     /// The nearest hostile any member of the squadron can see, and how far it is from the squadron's
     /// centre. Nearest rather than most dangerous: this decides whether to REACT, and a scout should
     /// run from the first thing it sees rather than wait for something scarier.
-    static Unit NearestHostile(UnitManager um, List<Unit> members, Vector3 centre, out float range)
+    internal static Unit NearestHostile(UnitManager um, List<Unit> members, Vector3 centre, out float range)
     {
         range = float.MaxValue;
         Unit best = null;

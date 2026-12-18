@@ -187,6 +187,14 @@ public class Unit
     /// a ..." for secret techs (TechDiscovery own:, TechContent.PlayerHas) or as a kill clue. Saved (UnitDTO).
     public bool devSpawned;
 
+    /// 2026-12-18 fleet behaviour (FleetStance / BattlePrompt): this ship's OWN combat stance and battle-prompt
+    /// rule, set with the command bar's Behaviour button. 0 = not set here: the ship follows its fleet, then
+    /// its squadron's protocol / the Settings default — i.e. exactly what every ship did before. Saved (UnitDTO).
+    public CombatStance stance = CombatStance.Inherit;
+    public BattlePromptMode battlePrompt = BattlePromptMode.Inherit;
+    /// The smallest enemy size class (ShipOutlines.SizeClass) that makes this ship's battles ask, under AtSize.
+    public int battlePromptSize = (int)ShipOutlines.SizeClass.Cruiser;
+
     /// 2026-12-10 FTL progression (FtlRules): a ship from a save written before the rules existed keeps FTL
     /// for good — every ship could cross between stars then, so none is stranded. Saved (UnitDTO.ftl).
     public bool ftlGrandfathered;

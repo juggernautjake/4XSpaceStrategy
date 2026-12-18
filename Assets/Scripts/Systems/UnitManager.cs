@@ -2028,6 +2028,7 @@ public class UnitManager : MonoBehaviour
                 researchTimer = u.researchTimer,
                 designName = u.designName ?? "", designWeapons = u.designWeapons ?? "", designLayout = u.designLayout ?? "",
                 devSpawned = u.devSpawned,
+                stance = (int)u.stance, battlePrompt = (int)u.battlePrompt, battlePromptSize = u.battlePromptSize,   // 2026-12-18 fleet behaviour
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
                 designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield,
                 ftl = u.ftlGrandfathered ? 1 : 0,
@@ -2174,6 +2175,7 @@ public class UnitManager : MonoBehaviour
                 u.designWeapons = d.designWeapons ?? "";
                 u.designLayout = d.designLayout ?? "";
                 u.devSpawned = d.devSpawned;
+                FleetStance.LoadInto(u, d.stance, d.battlePrompt, d.battlePromptSize);   // 2026-12-18 fleet behaviour (0 = not set)
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;
                 // 2026-12-10 FTL progression: -1 = a save from before it, when every ship could jump — keep FTL.

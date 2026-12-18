@@ -110,6 +110,7 @@ public class FleetCommandBar : MonoBehaviour
         Squadrons.OnChanged += () => dirty = true;
         Fleets.OnChanged += () => dirty = true;
         CombatOrders.OnChanged += () => dirty = true;
+        FleetStance.OnChanged += () => dirty = true;   // 2026-12-18: the Behaviour button's label
 
         root.SetActive(false);
     }
@@ -294,6 +295,23 @@ public class FleetCommandBar : MonoBehaviour
              "To the squadron's rally point if it has one, otherwise the nearest world you hold — a " +
              "settled one for preference, since a colony can rearm and repair and a beacon on an empty " +
              "rock cannot.");
+
+        // ---- BEHAVIOUR (2026-12-18, decisions-2026-12-18 item 6) ----
+        //
+        // "...a fleet behaviour button that appears when selecting owned fleets." Opens FleetBehaviourPopup:
+        // the combat stance (FleetStance) and when to be offered Take command / Auto-resolve (BattlePrompt).
+        // Any selection, like the rest of BATTLE; a selection that is exactly one whole fleet edits the fleet.
+        if (AnyOwned(sel))
+        {
+            var st = CommonStance(sel);
+            Icon(StanceIcon(st), "Behaviour", 52f, () => FleetBehaviourPopup.Instance?.Toggle(sel),
+                 st.HasValue && st.Value != CombatStance.Defensive ? "on" : null,   // lit when not the default
+                 "BEHAVIOUR — how these ships fight, and when a battle asks you to take command.\n\n" +
+                 "<b>Stance:</b> " + (st.HasValue ? FleetStance.Name(st.Value) : "mixed") + "\n" +
+                 "Aggressive, Defensive, Evasive or Hold fire. Select a whole fleet (FLEET > Select) to set the " +
+                 "fleet itself.\n\n<color=#8FA3B5>Battle prompt: Always ask, only when the enemy brings ships of " +
+                 "a size class or larger, or never (auto-resolve). The game default is in Settings > Gameplay.</color>");
+        }
 
         if (g < 1) return;   // the rest of the bar commands a squadron, and there isn't one
 
@@ -545,6 +563,35 @@ public class FleetCommandBar : MonoBehaviour
         }
         return first;
     }
+
+    static bool AnyOwned(List<Unit> sel)
+    {
+        for (int i = 0; i < sel.Count; i++) if (sel[i] != null && sel[i].owner == FactionManager.Player) return true;
+        return false;
+    }
+
+    /// The stance the selection's ships are effectively following, if they agree (FleetStance.Effective).
+    static CombatStance? CommonStance(List<Unit> sel)
+    {
+        CombatStance? first = null;
+        for (int i = 0; i < sel.Count; i++)
+        {
+            if (sel[i] == null || sel[i].owner != FactionManager.Player) continue;
+            var s = FleetStance.Effective(sel[i]);
+            if (first == null) first = s;
+            else if (first.Value != s) return null;
+        }
+        return first;
+    }
+
+    /// The stance's picture, borrowed from the protocol icons that mean the same thing.
+    static string StanceIcon(CombatStance? s) => s switch
+    {
+        CombatStance.Aggressive => "Prot_Aggressive",
+        CombatStance.Evasive => "Prot_EvadeAndReport",
+        CombatStance.HoldFire => "Prot_HoldFire",
+        _ => "Prot_Defensive",
+    };
 
     static bool AnyArmed(List<Unit> sel)
     {

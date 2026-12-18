@@ -454,7 +454,8 @@ public class CombatFlight : MonoBehaviour
             if (!gridPos.TryGetValue(u, out Vector3 pos)) continue;
             float reach = cm.ReachOf(u);
             if (reach <= 0f) continue;
-            if (Squadrons.HoldingFire(u)) continue;   // told not to start anything
+            if (FleetStance.HoldingFire(u)) continue;   // told not to start anything (squadron Hold Fire, or the stance)
+            if (FleetStance.AvoidsCombat(u)) continue;  // 2026-12-18 Evasive / Hold Fire stance: never fly to meet a contact
             float look = RivalTactics.HoldingFire(u) ? StalkMax : Mathf.Min(ContactMax, reach * 1.3f + 4f);
             Unit c = NearestVisibleHostile(u, pos, look, reach);
             if (c == null) continue;
@@ -719,7 +720,7 @@ public class CombatFlight : MonoBehaviour
                  WhySpinal = "spinal guns: nose on", WhyRam = "race: ram runs", WhyFwdRun = "forward guns + agile: attack runs",
                  WhyFwdStand = "forward guns, heavy: standoff", WhySide = "side batteries: broadside",
                  WhyOutrange = "out-ranges it: kite", WhySwirl = "race: swirling passes", WhyAgile = "very agile: attack runs",
-                 WhyEngage = "turrets / mixed: engage";
+                 WhyEngage = "turrets / mixed: engage", WhyStance = "stance: avoiding combat";
 
     Manoeuvre Choose(Pilot p)
     {
@@ -729,6 +730,9 @@ public class CombatFlight : MonoBehaviour
         if (!p.armed) { p.why = WhyUnarmed; return Manoeuvre.Evade; }
         if (CombatOrders.Holding(u)) { p.why = WhyHoldOrder; return Manoeuvre.Hold; }
         if (RivalTactics.HoldingFire(u)) { p.why = WhyLurk; return Manoeuvre.Lurk; }
+        // 2026-12-18 fleet behaviour: an explicit Evasive / Hold Fire stance dodges near its station, edging away
+        // from the threat, instead of flying an attack pattern (an Evasive ship's guns still return fire).
+        if (FleetStance.AvoidsCombat(u)) { p.why = WhyStance; return Manoeuvre.Evade; }
         if (p.target == null) { p.why = WhyNoTarget; return p.lead != null && p.lead.active ? Manoeuvre.Formation : Manoeuvre.Evade; }
 
         // Rivals' stance comes from their doctrine (as its techs allow); the player's ships fly by their guns.
