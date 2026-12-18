@@ -708,7 +708,7 @@ public static class OrbitalStructures
             for (int it = 0; it < 3; it++)
             {
                 float dist = Vector3.Distance(here, aim);
-                t = UnitManager.TravelTime(dist, Mathf.Max(1, u.Speed));
+                t = UnitManager.TravelTime(dist, u.TravelSpeed);
                 if (!TryPositionAt(site.place, t, out aim)) { aim = at; break; }
             }
         }

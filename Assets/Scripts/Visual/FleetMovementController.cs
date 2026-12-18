@@ -91,8 +91,8 @@ public class FleetMovementController : MonoBehaviour
         if (hovered == null) { line.enabled = false; marker.SetActive(false); return; }
         line.enabled = true;
 
-        int slow = int.MaxValue;
-        foreach (var u in fleet) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        float slow = float.MaxValue;
+        foreach (var u in fleet) slow = Mathf.Min(slow, u.TravelSpeed);   // x propulsion research (tech-tree-v2 §2.9)
 
         Vector3 targetNow = BodyPos(hovered);
         float dist = Vector3.Distance(origin, targetNow);
@@ -203,8 +203,8 @@ public class FleetMovementController : MonoBehaviour
         Vector3 origin = FleetPosOf(sel);
         Vector3 targetNow = hovered != null ? BodyPos(hovered) : RaycastPlane();
 
-        int slow = int.MaxValue;
-        foreach (var u in sel) slow = Mathf.Min(slow, Mathf.Max(1, u.Speed));
+        float slow = float.MaxValue;
+        foreach (var u in sel) slow = Mathf.Min(slow, u.TravelSpeed);   // x propulsion research (tech-tree-v2 §2.9)
         var umP = UnitManager.Instance;
         FtlMethod passiveMethod = FtlMethod.Sublight;   // FtlTravel: the method the order would auto-pick
         float dur = umP != null ? umP.TripDays(sel, targetNow, out passiveMethod) : UnitManager.TravelTime(Vector3.Distance(origin, targetNow), slow);

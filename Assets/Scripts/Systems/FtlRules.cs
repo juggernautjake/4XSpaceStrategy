@@ -303,8 +303,9 @@ public static class FtlRules
         var b = DesignBalance.Current;
         float e = Mathf.Max(MinEfficiency, eff);
         int lvl = u != null ? LevelOf(u.owner) : 1;
-        // x (1 - the player's charge-time research: TechEffects.FtlChargeCut, at most 0.75; tech tree v2 A3).
-        float techCut = u != null && u.owner == FactionManager.Player ? 1f - TechEffects.FtlChargeCut : 1f;
+        // x (1 - the OWNER's charge-time research, at most 0.75): Tech.ftlChargeCut (SEC_THRESHOLD, the Power line)
+        // summed per owner — player and rivals alike (TechHooks.ChargeCut, tech-tree-v2 §2.9).
+        float techCut = 1f - (u != null ? TechHooks.ChargeCut(u.owner, m) : 0f);
         if (m == FtlMethod.Jump) return Mathf.Max(0.5f, b.jumpChargeDays * ChargeMult(lvl) * techCut / e);
         if (m == FtlMethod.Warp)
         {
@@ -330,11 +331,15 @@ public static class FtlRules
     }
 
     /// Units per day along a hyperlane / in warp.
+    /// x the owner's hyperlane research (TechHooks.LaneSpeedMult, tech-tree-v2 §2.9).
     public static float LaneSpeed(Unit u, float eff)
-        => Mathf.Max(1f, DesignBalance.Current.laneSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult));
+        => Mathf.Max(1f, DesignBalance.Current.laneSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult)
+            * TechHooks.LaneSpeedMult(u != null ? u.owner : null));
 
+    /// x the owner's warp research (TechHooks.WarpSpeedMult, tech-tree-v2 §2.9).
     public static float WarpSpeed(Unit u, float eff)
-        => Mathf.Max(1f, DesignBalance.Current.warpSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult));
+        => Mathf.Max(1f, DesignBalance.Current.warpSpeed * SpeedMult(u != null ? LevelOf(u.owner) : 1) * Mathf.Max(MinEfficiency, eff) * Mathf.Max(1f, ShipUpgrades.SpeedMult)
+            * TechHooks.WarpSpeedMult(u != null ? u.owner : null));
 
     static string RangeText(float r) => r >= float.MaxValue ? "unlimited" : r.ToString("N0");
 
