@@ -13,6 +13,7 @@ public class SettingsWindow : MonoBehaviour
     Toggle autoRoadsT;   // 2026-12-14 auto-roads: the default for every world
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS, combatS;
     Button combatFxB;
+    Button battlePromptB;   // 2026-12-18 fleet behaviour: the game-wide battle prompt default (BattlePrompt)
     TMPro.TMP_Text nowPlayingT;
     int shownMusicSerial = int.MinValue;
     bool shownMusicOff, shownMusicPaused;
@@ -166,6 +167,21 @@ public class SettingsWindow : MonoBehaviour
                              "Power Infrastructure, and upgrade the busiest to Interstates once researched, paying as you would. " +
                              "Switch it per world with AR in the Planet View toolbox. A road you bulldoze is never rebuilt.</color></size>",
                         UITheme.SmallSize, UITheme.SubText, 30);
+
+        // 2026-12-18 (decisions-2026-12-18 item 6): "Ask every time at first. Give the player an option to be
+        // offered a battle only above a ship size, set in Settings or with a fleet behaviour button." The game-wide
+        // default (PlayerPrefs); a ship or fleet can override it from the command bar's Behaviour button.
+        UIFactory.Label(col, "BATTLES", UITheme.SmallSize, UITheme.Accent, 18);
+        battlePromptB = UIFactory.Button(col, BattlePromptLabel(), () =>
+        {
+            if (suppress) return;
+            BattlePrompt.CycleGlobal();
+            SyncBattlePrompt();
+        }, 26);
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>Whether a battle offers Take command / Auto-resolve: always, only when the " +
+                             "enemy brings a ship of that size class or larger, or never. Click to cycle. Fleets and ships can " +
+                             "override it with the Behaviour button. (The battle screen itself is still to come.)</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 44);
 
         ShowTab(Tab.Audio);
         root.SetActive(false);
@@ -520,6 +536,16 @@ public class SettingsWindow : MonoBehaviour
         if (chrome != null) chrome.Focus();
     }
 
+    static string BattlePromptLabel()
+        => "Battle prompt: " + BattlePrompt.Describe(BattlePrompt.GlobalMode, BattlePrompt.GlobalSize);
+
+    void SyncBattlePrompt()
+    {
+        if (battlePromptB == null) return;
+        var label = battlePromptB.GetComponentInChildren<TMPro.TMP_Text>();
+        if (label != null) label.text = BattlePromptLabel();
+    }
+
     void SyncCombatFx()
     {
         if (combatFxB == null) return;
@@ -544,6 +570,7 @@ public class SettingsWindow : MonoBehaviour
         if (damageT != null) damageT.isOn = ShipLights.DamageEffects;
         if (combatS != null && a != null) combatS.value = a.CombatVolume;
         SyncCombatFx();
+        SyncBattlePrompt();
         if (genLooksT != null) genLooksT.isOn = ShipModelGen.Generated;
         if (perfT != null) perfT.isOn = PerfOverlay.On;
         SyncQuality(true);

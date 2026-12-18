@@ -18,6 +18,13 @@ using UnityEngine;
 // MEMBERSHIP IS EXCLUSIVE at this tier too, for the same reason it is at the squadron tier: a
 // squadron in two fleets makes the roster a lie about strength, since its ships would be counted
 // twice in a readout whose entire job is telling the player how much force they have.
+//
+// 2026-12-18 FLEET BEHAVIOUR — the one standing order a fleet does carry. "Give the player an option to be
+// offered a battle only above a ship size, set in Settings or with a fleet behaviour button shown when an
+// owned fleet is selected." [decisions-2026-12-18 item 6] A fleet keeps a combat STANCE and a battle-prompt
+// rule, set from the Behaviour button with the whole fleet selected (FleetStance, BattlePrompt). Neither
+// contradicts a squadron order: a stance is resolved per ship (ship, then fleet, then squadron protocol —
+// see FleetStance), and the prompt is read only when a battle starts. Both default to "not set".
 // ============================================================================================
 public static class Fleets
 {
@@ -28,6 +35,17 @@ public static class Fleets
     {
         public string name = "";
         public readonly List<int> squadrons = new List<int>();
+        // 2026-12-18 fleet behaviour (FleetStance / BattlePrompt). Inherit = not set: today's behaviour.
+        public CombatStance stance = CombatStance.Inherit;
+        public BattlePromptMode prompt = BattlePromptMode.Inherit;
+        public int promptSize = (int)ShipOutlines.SizeClass.Cruiser;
+
+        public void ClearBehaviour()
+        {
+            stance = CombatStance.Inherit;
+            prompt = BattlePromptMode.Inherit;
+            promptSize = (int)ShipOutlines.SizeClass.Cruiser;
+        }
     }
 
     static readonly Fleet[] fleets = new Fleet[Count + 1];   // 1..Count; [0] unused
@@ -53,6 +71,32 @@ public static class Fleets
     {
         if (!Valid(f)) return;
         fleets[f].name = name ?? "";
+        OnChanged?.Invoke();
+    }
+
+    // ---- 2026-12-18 fleet behaviour: set through FleetStance.SetFleet / BattlePrompt.SetFleet ----
+    public static CombatStance StanceOf(int f) => Valid(f) ? fleets[f].stance : CombatStance.Inherit;
+    /// Has any fleet a stance? Lets FleetStance skip the squadron / fleet lookups (asked per ship per frame by
+    /// CombatManager) in the common case where none has.
+    public static bool AnyStance
+    {
+        get { for (int f = 1; f <= Count; f++) if (fleets[f].stance != CombatStance.Inherit) return true; return false; }
+    }
+    public static BattlePromptMode PromptOf(int f) => Valid(f) ? fleets[f].prompt : BattlePromptMode.Inherit;
+    public static int PromptSizeOf(int f) => Valid(f) ? fleets[f].promptSize : (int)ShipOutlines.SizeClass.Cruiser;
+
+    public static void SetStance(int f, CombatStance s)
+    {
+        if (!Valid(f)) return;
+        fleets[f].stance = s;
+        OnChanged?.Invoke();
+    }
+
+    public static void SetPrompt(int f, BattlePromptMode mode, int size)
+    {
+        if (!Valid(f)) return;
+        fleets[f].prompt = mode;
+        fleets[f].promptSize = BattlePrompt.ClampSize(size);
         OnChanged?.Invoke();
     }
 
@@ -93,6 +137,7 @@ public static class Fleets
         if (!Valid(fleet)) return;
         fleets[fleet].squadrons.Clear();
         fleets[fleet].name = "";
+        fleets[fleet].ClearBehaviour();   // a re-used slot must not hand a new fleet the old one's stance
         OnChanged?.Invoke();
     }
 
@@ -113,7 +158,7 @@ public static class Fleets
 
     public static void Reset()
     {
-        for (int i = 0; i <= Count; i++) { fleets[i].squadrons.Clear(); fleets[i].name = ""; }
+        for (int i = 0; i <= Count; i++) { fleets[i].squadrons.Clear(); fleets[i].name = ""; fleets[i].ClearBehaviour(); }
         OnChanged?.Invoke();
     }
 
@@ -161,20 +206,32 @@ public static class Fleets
         var l = new List<FleetDTO>();
         for (int f = 1; f <= Count; f++)
         {
-            if (fleets[f].squadrons.Count == 0 && string.IsNullOrEmpty(fleets[f].name)) continue;
-            l.Add(new FleetDTO { fleet = f, name = fleets[f].name, squadrons = new List<int>(fleets[f].squadrons) });
+            var fl = fleets[f];
+            if (fl.squadrons.Count == 0 && string.IsNullOrEmpty(fl.name)
+                && fl.stance == CombatStance.Inherit && fl.prompt == BattlePromptMode.Inherit) continue;
+            l.Add(new FleetDTO
+            {
+                fleet = f, name = fl.name, squadrons = new List<int>(fl.squadrons),
+                stance = (int)fl.stance, battlePrompt = (int)fl.prompt, battlePromptSize = fl.promptSize,
+            });
         }
         return l;
     }
 
     public static void Import(List<FleetDTO> dtos)
     {
-        for (int i = 0; i <= Count; i++) { fleets[i].squadrons.Clear(); fleets[i].name = ""; }
+        for (int i = 0; i <= Count; i++) { fleets[i].squadrons.Clear(); fleets[i].name = ""; fleets[i].ClearBehaviour(); }
         if (dtos != null)
             foreach (var d in dtos)
             {
                 if (!Valid(d.fleet)) continue;
                 fleets[d.fleet].name = d.name ?? "";
+                // 2026-12-18 fleet behaviour; older saves read 0 = not set. Out-of-range ordinals fall back to it.
+                fleets[d.fleet].stance = d.stance >= 0 && d.stance <= (int)CombatStance.HoldFire
+                    ? (CombatStance)d.stance : CombatStance.Inherit;
+                fleets[d.fleet].prompt = d.battlePrompt >= 0 && d.battlePrompt <= (int)BattlePromptMode.Never
+                    ? (BattlePromptMode)d.battlePrompt : BattlePromptMode.Inherit;
+                fleets[d.fleet].promptSize = BattlePrompt.LoadedSize(fleets[d.fleet].prompt, d.battlePromptSize);
                 if (d.squadrons != null)
                     foreach (int g in d.squadrons)
                         if (Squadrons.Valid(g) && !fleets[d.fleet].squadrons.Contains(g))

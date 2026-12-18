@@ -290,7 +290,12 @@ public class CombatManager : MonoBehaviour
             // already in the air are not the same decision, and nobody choosing "do not provoke them"
             // is choosing to be hit. Ships outside a squadron are unaffected and fight on the ordinary
             // proximity rule, which is what everything did before squadrons existed.
-            if (Squadrons.HoldingFire(u)) { m.target = null; continue; }
+            // 2026-12-18 fleet behaviour: FleetStance.HoldingFire is the squadron Hold Fire check PLUS an
+            // explicit Hold Fire stance (Behaviour button); with no stance set it is exactly Squadrons.HoldingFire.
+            if (FleetStance.HoldingFire(u)) { m.target = null; continue; }
+            // An EVASIVE stance only returns fire: it keeps its target (still "in a fight", still flying it) but
+            // shoots only a hostile that is itself shooting at our side. Inert for every other stance.
+            if (m.target != null && !FleetStance.MayFireAt(u, m.target)) continue;
             // A race lying in ambush (RivalTactics: the Long Watch before it has long guns) also waits.
             if (RivalTactics.HoldingFire(u)) continue;
 

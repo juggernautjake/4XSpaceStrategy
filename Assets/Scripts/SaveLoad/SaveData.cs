@@ -234,6 +234,10 @@ public class FleetDTO
     public int fleet;
     public string name = "";
     public List<int> squadrons = new List<int>();
+    /// 2026-12-18 fleet behaviour — the one exception to "no orders of its own": a combat STANCE and a
+    /// battle-prompt rule set from the Behaviour button with the whole fleet selected (FleetStance,
+    /// BattlePrompt). Older saves read 0 = not set, which is today's behaviour.
+    public int stance, battlePrompt, battlePromptSize;
 }
 
 // One planetary-engineering project under way on a world (see TerraformJob).
@@ -603,6 +607,9 @@ public class UnitDTO
     public string designLayout = "";
     /// 2026-12-18: spawned by a Dev / Sandbox tool (Unit.devSpawned), so it never counts toward secret techs.
     public bool devSpawned;
+    /// 2026-12-18 fleet behaviour: Unit.stance / battlePrompt / battlePromptSize. An older save reads 0 / 0 / 0:
+    /// "not set on this ship", which is today's behaviour (the size is only read under AtSize).
+    public int stance, battlePrompt, battlePromptSize;
     /// 2026-12-10 FTL progression (FtlRules): 1 = keeps FTL for good (Unit.ftlGrandfathered), 0 = follows the
     /// rules. -1 (the initializer, which every older save reads) = written before the rules: grandfathered.
     public int ftl = -1;

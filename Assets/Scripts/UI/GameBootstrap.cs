@@ -28,6 +28,7 @@ public static class GameBootstrap
         Safe("EarthquakeManager", () => EarthquakeManager.Create());         // fault-line quakes damage infrastructure on tectonic worlds
         Safe("ControlGroupInput", () => ControlGroupInput.Create());         // Ctrl+1..9 to bind fleets, 1..9 to recall them
         Safe("SquadronAI", () => SquadronAI.Create());
+        Safe("StanceAI", () => StanceAI.Create());                  // 2026-12-18 fleet behaviour: Aggressive / Evasive stance moves (FleetStance)
         Safe("RivalTactics", () => RivalTactics.Create());          // rival warships fly and fight by their race's doctrine                // standing orders: intercept, evade-and-report, escort, patrol
         Safe("PatrolTool", () => PatrolTool.Create());                // click out a patrol route
         Safe("RallyTool", () => RallyTool.Create());                 // click a squadron's fall-back point
@@ -106,6 +107,7 @@ public static class GameBootstrap
         Safe("FleetRosterPanel", () => FleetRosterPanel.Create(canvas.transform));   // fleet > squadron > ship, with condition bars
         Safe("FleetCommandBar", () => FleetCommandBar.Create(canvas.transform));    // formation, protocol, patrol, rally, roster
         Safe("NamePrompt", () => NamePrompt.Create(canvas.transform));         // naming a squadron or a fleet
+        Safe("FleetBehaviourPopup", () => FleetBehaviourPopup.Create(canvas.transform));   // 2026-12-18 stance + battle prompt (command bar Behaviour button)
         Safe("HomeworldOnboardingUI", () => HomeworldOnboardingUI.Create(canvas.transform));   // the new-game opening: choose, name, found
         // "Around Homeworld" (AssociatedObjectsWindow) retired at Raptok's request: its moon-hopping list
         // is superseded by the Planet View's moon tabs. Not instantiated, so it never subscribes to
