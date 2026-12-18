@@ -27,6 +27,7 @@ public static class GameStateSerializer
             liverySecondaryB = CivLivery.Secondary.b,
 
             difficulty = (int)GameConfig.CurrentDifficulty,
+            aiDifficulty = (int)AIDifficulty.Current,   // 2026-12-18 rival difficulty
             factionName = FactionManager.Player != null ? FactionManager.Player.name : "Your Empire",
             homeIndex = galaxy != null ? galaxy.homeIndex : 0,
             galaxyName = galaxy != null ? galaxy.name : "",
@@ -109,7 +110,8 @@ public static class GameStateSerializer
                 });
 
         int sysCount = galaxy != null ? galaxy.systems.Count : 0;
-        game.summary = $"{sysCount} systems · {bodyCount} bodies · {GameConfig.CurrentDifficulty}";
+        game.summary = $"{sysCount} systems · {bodyCount} bodies · {GameConfig.CurrentDifficulty}"
+                       + (AIDifficulty.Current != AIDifficultyLevel.Normal ? $" · {AIDifficulty.Current} rivals" : "");
         return game;
     }
 
@@ -357,6 +359,7 @@ public static class GameStateSerializer
         if (game.formatVersion < 5) UpgradeHullScale(game);
 
         GameConfig.CurrentDifficulty = (Difficulty)Mathf.Clamp(game.difficulty, 0, 2);
+        AIDifficulty.Current = AIDifficulty.Sanitize(game.aiDifficulty);   // older saves: 0 = Normal
         if (!string.IsNullOrEmpty(game.factionName) && FactionManager.Player != null)
             FactionManager.Player.name = game.factionName;
 

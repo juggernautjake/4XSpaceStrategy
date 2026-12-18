@@ -366,7 +366,8 @@ public class RivalTactics : MonoBehaviour
         if (um == null || SystemContext.Galaxy == null) return;
 
         UpdateRaids(um, dtDays);
-        if (GameCalendar.TotalDays < RaidGraceDays) return;
+        // 2026-12-18 rival difficulty (AIDifficulty.cs): the grace, the interval and the chance; all unchanged on Normal.
+        if (GameCalendar.TotalDays < RaidGraceDays * AIDifficulty.RaidGraceMult) return;
 
         foreach (var f in FactionManager.All)
         {
@@ -374,11 +375,11 @@ public class RivalTactics : MonoBehaviour
             var doc = RaceDoctrine.For(f);
             if (doc == null || doc.raidDrive <= 0f) continue;
             if (!raidClock.TryGetValue(f.id, out float t))
-                t = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.6f, 1.2f);
+                t = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.6f, 1.2f) * AIDifficulty.RaidIntervalMult;
             t -= dtDays;
             if (t > 0f) { raidClock[f.id] = t; continue; }
-            raidClock[f.id] = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.75f, 1.25f);
-            if (Random.value > doc.raidDrive) continue;
+            raidClock[f.id] = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.75f, 1.25f) * AIDifficulty.RaidIntervalMult;
+            if (Random.value > AIDifficulty.RaidChance(doc.raidDrive)) continue;
             TryRaid(um, f, doc);
         }
     }

@@ -256,6 +256,7 @@ public class SaveLoadMenu : MonoBehaviour
         }
 
         if (SimpleAudio.Instance != null) SimpleAudio.Instance.PlaySave();
+        Autosave.NoteSaved();   // 2026-12-18: a fresh manual save restarts the autosave clock
         status.text = replacing != null ? $"Overwrote '{name}'." : $"Saved '{name}'.";
         RefreshList();
     }
@@ -362,8 +363,11 @@ public class SaveLoadMenu : MonoBehaviour
         FrameEdge(frame.transform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-2, 0), Vector2.zero);
         frame.SetActive(false);
 
+        // 2026-12-18: autosaves and the quicksave carry a small tag, so they read apart from named saves.
+        string tag = Autosave.IsAutosaveName(g.saveName) ? "  <size=10><color=#7FD0FF>AUTO</color></size>"
+                   : Autosave.IsQuicksaveName(g.saveName) ? "  <size=10><color=#FFC857>QUICK</color></size>" : "";
         var info = UIFactory.Text(banner.transform,
-            $"<b><noparse>{g.saveName}</noparse></b>\n<size=11><color=#8FA4BE><noparse>{g.summary}</noparse>  ·  {FriendlyDate(g.savedAtIso)}</color></size>",
+            $"<b><noparse>{g.saveName}</noparse></b>{tag}\n<size=11><color=#8FA4BE><noparse>{g.summary}</noparse>  ·  {FriendlyDate(g.savedAtIso)}</color></size>",
             UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
         var irt = info.rectTransform;
         irt.anchorMin = new Vector2(0, 0); irt.anchorMax = new Vector2(1, 1);

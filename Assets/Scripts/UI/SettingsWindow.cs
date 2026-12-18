@@ -167,6 +167,20 @@ public class SettingsWindow : MonoBehaviour
                              "Switch it per world with AR in the Planet View toolbox. A road you bulldoze is never rebuilt.</color></size>",
                         UITheme.SmallSize, UITheme.SubText, 30);
 
+        // 2026-12-18 autosave (SaveLoad/Autosave.cs): Off / 2 / 5 / 10 / 15 minutes of unpaused play, persisted.
+        UIFactory.Label(col, "SAVING", UITheme.SmallSize, UITheme.Accent, 18);
+        Button autosaveB = null;
+        autosaveB = UIFactory.Button(col, Autosave.IntervalLabel, () =>
+        {
+            if (suppress) return;
+            Autosave.CycleInterval();
+            var autosaveLabel = autosaveB != null ? autosaveB.GetComponentInChildren<TMPro.TMP_Text>() : null;
+            if (autosaveLabel != null) autosaveLabel.text = Autosave.IntervalLabel;
+        }, 26);
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>Counts real minutes of unpaused play and keeps the last three as " +
+                             "Autosave 1-3 in the Load menu. F5 quicksaves to \"Quicksave\".</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 30);
+
         ShowTab(Tab.Audio);
         root.SetActive(false);
     }

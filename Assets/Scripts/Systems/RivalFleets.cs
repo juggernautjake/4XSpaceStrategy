@@ -219,7 +219,7 @@ public static class RivalFleets
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null || dtDays <= 0f) return;
         WarmIndexes();
-        Develop(dtDays);
+        Develop(dtDays * AIDifficulty.EconomyMult);   // 2026-12-18 rival difficulty (AIDifficulty.cs); 1 on Normal
 
         foreach (var f in FactionManager.All)
         {
@@ -227,7 +227,7 @@ public static class RivalFleets
             clock.TryGetValue(f.id, out float t);
             // 2026-12-15 race military: a fast-building race's yards turn ships out sooner (RaceMilitary.buildTime).
             var rm = RaceMilitary.Of(f);
-            t += dtDays / Mathf.Max(0.1f, rm.buildTime);
+            t += dtDays / Mathf.Max(0.1f, rm.buildTime) * AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty
             if (t < BuildDays) { clock[f.id] = t; continue; }
             clock[f.id] = 0f;
 

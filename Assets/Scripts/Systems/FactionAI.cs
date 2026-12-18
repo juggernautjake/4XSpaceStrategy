@@ -164,7 +164,8 @@ public class FactionAI : MonoBehaviour
                 if (worlds < MaxWorldsPerFaction + FactionResearch.ExtraWorlds(f)) TryExpand(f, prof, species);
                 // More expansionist civilisations come back around sooner.
                 prof.expandCooldown = Mathf.Lerp(90f, 30f, prof.expansionism) * Random.Range(0.85f, 1.15f)
-                                      / FactionResearch.ExpansionSpeed(f);
+                                      / FactionResearch.ExpansionSpeed(f)
+                                      / AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty; 1 on Normal
             }
         }
     }
@@ -191,7 +192,7 @@ public class FactionAI : MonoBehaviour
                 // A logistic term (fast in the middle, tapering near the cap) plus a small constant crawl so
                 // a young colony of a handful of people still gets going.
                 float grow = (Mathf.Max(1f, b.population) * room * 0.02f + 0.15f) * prof.growthDrive * habF * step
-                             * FactionResearch.GrowthMult(f);
+                             * FactionResearch.GrowthMult(f) * AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty
                 b.popAccum += grow;   // NonSerialized fractional carry; ColonyManager never touches non-player worlds
                 if (b.popAccum >= 1f)
                 {

@@ -77,6 +77,9 @@ public class SaveGame
     public float liveryPrimaryR = 0.18f, liveryPrimaryG = 0.44f, liveryPrimaryB = 0.88f;
     public float liverySecondaryR = 0.95f, liverySecondaryG = 0.66f, liverySecondaryB = 0.12f;
     public int difficulty = 1;              // 0 easy, 1 medium, 2 hard
+    /// The RIVALS' difficulty (AIDifficulty.cs, 2026-12-18): -1 Easy, 0 Normal, 1 Hard, 2 Brutal. No initializer
+    /// is needed: an older save has no such field, JsonUtility leaves it 0, and 0 is Normal — the old game.
+    public int aiDifficulty;
     public string factionName = "Your Empire";
     public int homeIndex = 0;
     public float timeScale = 1f;
