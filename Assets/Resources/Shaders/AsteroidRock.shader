@@ -11,7 +11,14 @@
 //             past the frost line or in icy rings (_Ice 0..1, from DebrisRenderer), tinted by the
 //             zone's colour (_BaseColor) so the rocks match the ring texture seen from afar.
 //   detail    object-space value-noise fBm (sticks to the rock as it tumbles): mottling, a rusty
-//             second hue, dark crater speckle, and a derivative bump (no normal map, no UVs).
+//             second hue, and a derivative bump (no normal map, no UVs).
+//   craters   (2026-12-18 fix: the old noise-threshold "pits" read as worm-like grooves close up) two
+//             sparse object-space cellular crater fields, big and small, on rotated lattices: per cell
+//             maybe one ROUND bowl (3D distance to a jittered centre, so any slice through the surface is
+//             a disc) with a darker flat-ish floor, a thin raised bright rim and a soft apron. The centre
+//             is kept 0.3 cell from every face and the crater's reach under 0.3, so a crater never
+//             crosses its cell: ONE hash per field per pixel, no neighbour search, no seams. Faded out
+//             below a few pixels across so far rocks don't sparkle.
 //   mesh      vertex colour from AsteroidMesh: r = crater cavity (darker), g = rims (fresh, brighter),
 //             b = low-frequency mottling.
 //   light     the system's star (_SunPos, w = 1; the same convention as Planet/Surface and the ring),
@@ -108,6 +115,37 @@ Shader "Debris/AsteroidRock"
                             lerp(lerp(e, g, f.x), lerp(h, k, f.x), f.y), f.z);
             }
 
+            // Four 0..1 values per lattice cell (Hoskins hash43).
+            float4 Hash43(float3 p)
+            {
+                float4 p4 = frac(p.xyzx * float4(0.1031, 0.1030, 0.0973, 0.1099));
+                p4 += dot(p4, p4.wzxy + 33.33);
+                return frac((p4.xxyz + p4.yzzw) * p4.zywx);
+            }
+
+            // One sparse crater field (q in cell units). Returns the height in CELL units (floor < 0,
+            // rim > 0, 0 off-crater); cav = floor darkness 0..1, rimM = rim/apron brightness 0..1.
+            // Centre in [0.3, 0.7] of its cell and reach 1.7 R <= 0.29, so the crater stays inside its
+            // own cell: no neighbours to search and no cut-off edges.
+            float Crater(float3 q, float density, float rMin, float rMax, out float cav, out float rimM)
+            {
+                float3 cell = floor(q);
+                float4 h = Hash43(cell);
+                float exists = step(h.w, density);
+                float u = saturate(h.w / max(density, 1e-4));      // uniform 0..1 among the craters
+                float R = lerp(rMin, rMax, u * u);                  // mostly small, a few large
+                float3 c = cell + 0.3 + 0.4 * h.xyz;
+                float d = length(q - c) / R;                        // 0 centre .. 1 rim crest
+                const float rimH = 0.22;
+                float bowl = max(lerp(-1.0, rimH, d * d), -0.72);   // flat-ish floor up to a raised crest
+                float t = saturate((d - 1.0) / 0.7);
+                float apron = rimH * (1.0 - t) * (1.0 - t) * (1.0 - t);
+                float hc = (d < 1.0 ? bowl : apron) * exists;
+                cav = saturate(-hc / 0.72) * (1.0 - smoothstep(0.6, 1.0, d));
+                rimM = exists * smoothstep(0.72, 1.0, d) * (1.0 - smoothstep(1.0, 1.4, d));
+                return hc * R;
+            }
+
             float Fbm(float3 p)
             {
                 float s = 0.0, amp = 0.5;
@@ -153,15 +191,25 @@ Shader "Debris/AsteroidRock"
                 float3 p = i.posOS * _DetailScale + rnd * 37.0;
                 float f = Fbm(p);
                 float f2 = Fbm(p * 0.6 + 11.0);
-                float spk = VNoise(p * 4.5);
-                // Speckle only where a pit is several pixels: fade it as it shrinks below the pixel.
-                float fw = length(fwidth(p * 4.5));
-                float spkAA = saturate(1.6 - fw);
-                float pits = smoothstep(0.7, 0.86, spk) * spkAA;
+
+                // ---- craters: two sparse round-bowl fields on differently rotated lattices ----
+                const float3x3 rotA = float3x3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+                const float FB = 1.7, FS = 4.6;                     // cells per object unit (rock ~2 across)
+                float3 qB = i.posOS * FB + rnd * 23.0;
+                float3 qS = mul(rotA, i.posOS) * FS + rnd.zxy * 31.0;
+                float cavB, rimB, cavS, rimS;
+                float hB = Crater(qB, 0.55, 0.08, 0.17, cavB, rimB);
+                float hS = Crater(qS, 0.38, 0.07, 0.16, cavS, rimS);
+                // Fade each field where its craters shrink to a few pixels (diameter ~0.3 cell).
+                float aaB = 1.0 - smoothstep(0.05, 0.15, length(fwidth(qB)));
+                float aaS = 1.0 - smoothstep(0.05, 0.15, length(fwidth(qS)));
+                cavB *= aaB; rimB *= aaB; cavS *= aaS; rimS *= aaS;
+                // Height in object units (cell units / frequency); floor depth ~0.25 R at _Bump 0.7.
+                float hCr = (hB * aaB / FB + hS * aaS / FS) * 0.5;
 
                 // ---- derivative bump (Mikkelsen surface gradient), height in world units ----
                 float3 n = normalize(i.normalWS);
-                float hgt = (f * 0.8 - pits * 0.5) * scale * 0.06 * _Bump;
+                float hgt = (f * 0.048 + hCr) * scale * _Bump;
                 float3 dpdx = ddx(i.positionWS), dpdy = ddy(i.positionWS);
                 float dhdx = ddx(hgt), dhdy = ddy(hgt);
                 float3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
@@ -190,10 +238,11 @@ Shader "Debris/AsteroidRock"
                 // ---- surface detail ----
                 col *= 0.72 + 0.56 * f;                                   // mottling
                 col *= 0.85 + 0.3 * i.vcol.b;                             // big patches (mesh)
-                col = lerp(col, col * float3(1.3, 0.95, 0.72), smoothstep(0.55, 0.78, f2) * 0.55 * (1.0 - iceAmt));
+                col = lerp(col, col * float3(1.3, 0.95, 0.72), smoothstep(0.45, 0.8, f2) * 0.55 * (1.0 - iceAmt));
                 col *= 1.0 - 0.45 * i.vcol.r;                             // crater floors
                 col *= 1.0 + 0.3 * i.vcol.g;                              // fresh rims
-                col *= 1.0 - 0.4 * pits;                                  // speckle
+                col *= 1.0 - 0.38 * cavB - 0.3 * cavS;                    // crater floors (shader)
+                col *= 1.0 + 0.28 * max(rimB, rimS);                      // bright raised rims
 
                 // ---- light ----
                 float3 V = normalize(_WorldSpaceCameraPos.xyz - i.positionWS);
