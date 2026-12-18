@@ -31,6 +31,27 @@ public static class PlanetAppearance
         if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
         if (old != null && old != tex) Object.Destroy(old);
         m = GlobeSurface.Install(body, go, m);   // re-derive the sloped corners for the new grid
+        FallbackToLatLong(body, m, ref tex);
+    }
+
+    /// Is this material drawn by the globe surface shader (which reads the grid in its own layout)?
+    public static bool OnGlobeShader(Material m)
+        => m != null && m.shader != null && m.shader.name == GlobeSurface.ShaderName;
+
+    /// A plain UV-mapped sphere (URP/Lit, when the surface shader is missing or unsupported) needs a
+    /// lat/long picture. On a lat/long grid the grid texture is one; a cube-sphere's atlas is not, so it
+    /// is swapped for the equirectangular render (SurfaceTextureRenderer.BuildLatLong).
+    static void FallbackToLatLong(CelestialBody body, Material m, ref Texture2D tex)
+    {
+        if (m == null || body?.surface == null || OnGlobeShader(m) || !SphereGrid.IsCube(body.surface)) return;
+        var ll = SurfaceTextureRenderer.BuildLatLong(body);
+        if (ll == null) return;
+        ll.wrapMode = TextureWrapMode.Repeat;
+        ll.filterMode = FilterMode.Bilinear;
+        if (tex != null && tex != ll) Object.Destroy(tex);
+        tex = ll;
+        m.mainTexture = tex;
+        if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
     }
 
     public static void Apply(CelestialBody body, GameObject go)
@@ -50,6 +71,7 @@ public static class PlanetAppearance
             m = GlobeSurface.Install(body, go, m);
             m.mainTexture = tex;
             if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+            FallbackToLatLong(body, m, ref tex);
             m.color = Color.white;
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.1f);
@@ -292,12 +314,25 @@ public static class PlanetAppearance
                 }
             if (px != null)
             {
-                map = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                // ONE TEXEL PER CELL in the grid's own layout: the globe shader samples it with the same
+                // grid coordinate as the terrain (the cube atlas on a cube-sphere). Only a plain UV sphere
+                // (the shader missing) on a cube needs it redrawn as lat/long.
+                if (SphereGrid.IsCube(w, h) && !OnGlobeShader(m))
                 {
-                    name = "LavaGlow", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear
-                };
-                map.SetPixels32(px);
-                map.Apply(false, true);   // never read back: drop the CPU copy
+                    map = SurfaceTextureRenderer.LatLongTexture(px, w, h);
+                    map.name = "LavaGlow";
+                    map.filterMode = FilterMode.Bilinear;
+                    map.Apply(false, true);
+                }
+                else
+                {
+                    map = new Texture2D(w, h, TextureFormat.RGBA32, false)
+                    {
+                        name = "LavaGlow", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear
+                    };
+                    map.SetPixels32(px);
+                    map.Apply(false, true);   // never read back: drop the CPU copy
+                }
             }
         }
 

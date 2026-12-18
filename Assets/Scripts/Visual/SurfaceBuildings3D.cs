@@ -140,16 +140,26 @@ public class SurfaceBuildings3D : MonoBehaviour
     void AddCell(WorldSet ws, int key, PlanetSurface s, Vector2Int c, float heightCells, float inset)
     {
         if (c.y < 0 || c.y >= s.height) return;
-        int x = ((c.x % s.width) + s.width) % s.width;
-        Vector3 up = SphereGrid.CellDir(s, x, c.y);
-        Vector3 east = Vector3.Cross(up, Vector3.up);
-        if (east.sqrMagnitude < 1e-8f) east = Vector3.right;
-        east.Normalize();
-        Vector3 north = Vector3.Cross(east, up).normalized;
-        // Cell extents on the unit sphere: longitude span shrinks with cos(latitude).
-        float lat = (((float)c.y + 0.5f) / s.height - 0.5f) * Mathf.PI;
-        float we = 2f * Mathf.PI / s.width * Mathf.Cos(lat);
-        float hn = Mathf.PI / s.height;
+        int x = SphereGrid.WrapX(s, c.x);
+        if (!SphereGrid.Valid(s, x, c.y)) return;
+        // The cell's own frame: on a cube its face's U (east) and V (north), so a block lines up with
+        // the cells around it on that face; on lat/long true east and north.
+        GlobeSurface.CellFrame(s.width, s.height, x, c.y, out Vector3 up, out Vector3 east, out Vector3 north);
+        float we, hn;
+        if (SphereGrid.IsCube(s))
+        {
+            // Cell extents on the unit sphere: the angles between its opposite edge midpoints.
+            int w = s.width, h = s.height, y = c.y;
+            we = Vector3.Angle(SphereGrid.PointDir(w, h, x, y + 0.5f, x, y), SphereGrid.PointDir(w, h, x + 1f, y + 0.5f, x, y)) * Mathf.Deg2Rad;
+            hn = Vector3.Angle(SphereGrid.PointDir(w, h, x + 0.5f, y, x, y), SphereGrid.PointDir(w, h, x + 0.5f, y + 1f, x, y)) * Mathf.Deg2Rad;
+        }
+        else
+        {
+            // Cell extents on the unit sphere: longitude span shrinks with cos(latitude).
+            float lat = (((float)c.y + 0.5f) / s.height - 0.5f) * Mathf.PI;
+            we = 2f * Mathf.PI / s.width * Mathf.Cos(lat);
+            hn = Mathf.PI / s.height;
+        }
         float cellW = Mathf.Min(we, hn);
         float height = heightCells * cellW;
         // Local space of the globe mesh is radius 0.5: halve everything.

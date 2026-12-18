@@ -149,7 +149,44 @@ public class SurfaceTraffic : MonoBehaviour
     float shift;
     Vector2 Local(float gx, float gy)
         => new Vector2(((gx + shift) / W - 0.5f) * mapW, (gy / H - 0.5f) * mapH);
-    void ShiftFor(float gx) { shift = Mathf.Repeat(gx, W) - gx; }
+    void ShiftFor(float gx) { shift = cube ? 0f : Mathf.Repeat(gx, W) - gx; }
+
+    // ---- Cube-sphere worlds (2026-12-18, docs/cube-sphere-plan.md) --------------------------------
+    // The Planet View shows a cube world's grid as its 3 x 2 face atlas, unwrapped: no east-west wrap,
+    // and a route that crosses a face SEAM jumps from one atlas square to another. A path segment that
+    // does that is a SEAM JUMP: it is measured by its real length on the ball (so the trip takes as long
+    // as it should) and a craft on it is drawn at one end or the other, never slid across the map.
+    bool cube;
+
+    /// Map x difference: the short way round on lat/long, plain on a cube (the atlas does not wrap).
+    float Dx(float dx) => cube ? dx : SurfaceTrafficRoutes.WrapDx(dx, W);
+
+    int FaceAt(Vector2 g)
+    {
+        int x = Mathf.Clamp(Mathf.FloorToInt(g.x), 0, W - 1), y = Mathf.Clamp(Mathf.FloorToInt(g.y), 0, H - 1);
+        return SphereGrid.FaceOf(W, x, y, out _, out _);
+    }
+
+    /// Does the straight map segment a -> b leave the ball (cross between atlas squares that do not
+    /// touch there)? Faces 0|1 and 1|2 sit side by side in the atlas as they do on the ball.
+    bool SeamJump(Vector2 a, Vector2 b)
+    {
+        if (!cube) return false;
+        int fa = FaceAt(a), fb = FaceAt(b);
+        if (fa == fb) return false;
+        return !(fa < 3 && fb < 3 && Mathf.Abs(fa - fb) == 1);
+    }
+
+    /// Body-local direction of a map point, taken in its own face's frame.
+    Vector3 MapDir(Vector2 g)
+    {
+        int x = Mathf.Clamp(Mathf.FloorToInt(g.x), 0, W - 1), y = Mathf.Clamp(Mathf.FloorToInt(g.y), 0, H - 1);
+        return SphereGrid.PointDir(W, H, g.x, g.y, x, y);
+    }
+
+    /// A segment's length in cells: straight on the map, or along the ball for a seam jump.
+    float SegLen(Vector2 a, Vector2 b)
+        => SeamJump(a, b) ? Vector3.Angle(MapDir(a), MapDir(b)) * Mathf.Deg2Rad * SphereGrid.CellsPerRadian(W, H) : (b - a).magnitude;
 
     /// Where a craft is drawn: its path position plus the keep-right offset on a road.
     Vector2 DrawPos(Veh v) => v.side == 0f ? v.pos : v.pos + new Vector2(Mathf.Cos(v.heading), -Mathf.Sin(v.heading)) * v.side;
@@ -257,7 +294,7 @@ public class SurfaceTraffic : MonoBehaviour
         if (b != cur)
         {
             ClearAll();
-            cur = b; W = b.surface.width; H = b.surface.height;
+            cur = b; W = b.surface.width; H = b.surface.height; cube = SphereGrid.IsCube(W, H);
             sig = 0; dirty = true; nextSig = 0f;
         }
         tilePx = mapW / Mathf.Max(1, W);
@@ -463,7 +500,7 @@ public class SurfaceTraffic : MonoBehaviour
     {
         int b0 = v.id * MaxPts;
         float l = 0f; vcum[b0] = 0f;
-        for (int i = 1; i < v.count; i++) { l += (vpath[b0 + i] - vpath[b0 + i - 1]).magnitude; vcum[b0 + i] = l; }
+        for (int i = 1; i < v.count; i++) { l += SegLen(vpath[b0 + i - 1], vpath[b0 + i]); vcum[b0 + i] = l; }
         v.len = l;
     }
 
@@ -492,7 +529,9 @@ public class SurfaceTraffic : MonoBehaviour
         while (v.seg > 0 && vcum[b0 + v.seg] > s) v.seg--;
         float a = vcum[b0 + v.seg], bb = vcum[b0 + v.seg + 1];
         float t = bb > a ? (s - a) / (bb - a) : 0f;
-        v.pos = Vector2.Lerp(vpath[b0 + v.seg], vpath[b0 + v.seg + 1], t);
+        var p0 = vpath[b0 + v.seg]; var p1 = vpath[b0 + v.seg + 1];
+        // Over a seam: at one end, then the other (the map has no in-between there).
+        v.pos = SeamJump(p0, p1) ? (t < 0.5f ? p0 : p1) : Vector2.Lerp(p0, p1, t);
     }
 
     float HeadingAt(Veh v, int seg)
@@ -500,6 +539,13 @@ public class SurfaceTraffic : MonoBehaviour
         int b0 = v.id * MaxPts;
         if (v.count < 2) return v.heading;
         seg = Mathf.Clamp(seg, 0, v.count - 2);
+        // A seam jump has no map heading: steer by the segment beyond it (or before it).
+        if (SeamJump(vpath[b0 + seg], vpath[b0 + seg + 1]))
+        {
+            if (seg + 1 <= v.count - 2 && !SeamJump(vpath[b0 + seg + 1], vpath[b0 + seg + 2])) seg++;
+            else if (seg > 0 && !SeamJump(vpath[b0 + seg - 1], vpath[b0 + seg])) seg--;
+            else return v.heading;
+        }
         var d = vpath[b0 + seg + 1] - vpath[b0 + seg];
         if (v.back) d = -d;
         return d.sqrMagnitude < 1e-6f ? v.heading : Mathf.Atan2(d.x, d.y);
@@ -752,7 +798,8 @@ public class SurfaceTraffic : MonoBehaviour
         v.fade = Mathf.Min(1f, v.fade + dt * 2.5f);
         var p = s.Position(out float hd);
         var was = v.pos;
-        v.pos = Vector2.Lerp(v.pos, p, 1f - Mathf.Exp(-dt * 6f));
+        // Smoothed toward the shipment's position, except across a cube seam (it would slide over the map).
+        v.pos = SeamJump(v.pos, p) ? p : Vector2.Lerp(v.pos, p, 1f - Mathf.Exp(-dt * 6f));
         if (!s.Loading && (v.pos - was).sqrMagnitude > 1e-7f) Turn(v, hd, dt, 7f);
         v.s = s.DistanceFraction() * v.len;
         v.alt = v.cruise + (v.skims ? Mathf.Sin(v.blink * 6f) * 0.02f : 0f);
@@ -767,7 +814,7 @@ public class SurfaceTraffic : MonoBehaviour
         var mn = new Vector2(float.MaxValue, float.MaxValue); var mx = new Vector2(float.MinValue, float.MinValue);
         foreach (var cell in job.cells)
         {
-            float cx = x0 + SurfaceTrafficRoutes.WrapDx(cell.x - x0, W);
+            float cx = x0 + Dx(cell.x - x0);
             sx += cx + 0.5f; sy += cell.y + 0.5f;
             mn = Vector2.Min(mn, new Vector2(cx, cell.y)); mx = Vector2.Max(mx, new Vector2(cx + 1, cell.y + 1));
         }
@@ -968,7 +1015,7 @@ public class SurfaceTraffic : MonoBehaviour
             case Phase.Work:   // a crawler parked at its corner
             {
                 v.fade = 1f;
-                float face = Mathf.Atan2(SurfaceTrafficRoutes.WrapDx(c.site.x - v.park.x, W), c.site.y - v.park.y);
+                float face = Mathf.Atan2(Dx(c.site.x - v.park.x), c.site.y - v.park.y);
                 Turn(v, face, dt, 3f);
                 // Nudging in and out while it works; still while the job waits.
                 float nudge = building ? Mathf.Max(0f, Mathf.Sin(v.blink * 1.7f + v.id)) * 0.12f : 0f;
@@ -978,7 +1025,7 @@ public class SurfaceTraffic : MonoBehaviour
                     v.loaded = false;
                     if (Rand() < dt * 6f)
                     {
-                        var to = new Vector2(v.pos.x + SurfaceTrafficRoutes.WrapDx(c.site.x - v.pos.x, W), c.site.y);
+                        var to = new Vector2(v.pos.x + Dx(c.site.x - v.pos.x), c.site.y);
                         Spark(Vector2.Lerp(v.pos, to, Rand(0.3f, 0.6f)), false);
                     }
                     if (nudge > 0.06f && Rand() < dt * 5f) DustPuff(v, 0.6f);
@@ -1040,7 +1087,8 @@ public class SurfaceTraffic : MonoBehaviour
 
     bool OverWater(Vector2 g)
     {
-        int x = ((Mathf.FloorToInt(g.x) % W) + W) % W, y = Mathf.FloorToInt(g.y);
+        int x = SphereGrid.WrapX(W, H, Mathf.FloorToInt(g.x)), y = Mathf.FloorToInt(g.y);
+        if (x < 0 || x >= W || y < 0 || y >= H) return false;
         return SurfaceBuildManager.IsWaterCell(cur, x, y);
     }
 
@@ -1179,8 +1227,20 @@ public class SurfaceTraffic : MonoBehaviour
     float NightAt(Vector2 g)
     {
         if (!dayNight) return dusk;
-        float lon = (Mathf.Repeat(g.x, W) / W - 0.5f) * Mathf.PI * 2f, lat = (g.y / H - 0.5f) * Mathf.PI;
-        float cosZ = Mathf.Cos(lat) * Mathf.Cos(lon - sunLon);
+        float cosZ;
+        if (cube)
+        {
+            // The point's real place on the ball. Same longitude origin as the lat/long map (u = 0.5 is
+            // longitude 0 in the formula below), so the terminator sits where it does on lat/long.
+            var uv = SphereNoise.UV(MapDir(g));
+            float clon = (uv.x - 0.5f) * Mathf.PI * 2f, clat = (uv.y - 0.5f) * Mathf.PI;
+            cosZ = Mathf.Cos(clat) * Mathf.Cos(clon - sunLon);
+        }
+        else
+        {
+            float lon = (Mathf.Repeat(g.x, W) / W - 0.5f) * Mathf.PI * 2f, lat = (g.y / H - 0.5f) * Mathf.PI;
+            cosZ = Mathf.Cos(lat) * Mathf.Cos(lon - sunLon);
+        }
         return Mathf.Clamp01(0.5f - cosZ * 3f);
     }
 
@@ -1204,7 +1264,7 @@ public class SurfaceTraffic : MonoBehaviour
         {
             var v = veh[i];
             if (!v.alive || v.fade < 0.3f || v.phase == Phase.Wait) continue;
-            float dx = SurfaceTrafficRoutes.WrapDx(v.pos.x - gx, W), dy = v.pos.y - gy;
+            float dx = Dx(v.pos.x - gx), dy = v.pos.y - gy;
             float d = Mathf.Sqrt(dx * dx + dy * dy);
             if (d < bd) { bd = d; best = v; }
         }
@@ -1224,7 +1284,7 @@ public class SurfaceTraffic : MonoBehaviour
         }
         if (!tipRT.gameObject.activeSelf) tipRT.gameObject.SetActive(true);
         // Above the craft, on whichever copy (map or wrap twin) is under the cursor.
-        float vx = gx + SurfaceTrafficRoutes.WrapDx(best.pos.x - gx, W);
+        float vx = gx + Dx(best.pos.x - gx);
         var at = new Vector2((vx / W - 0.5f) * mapW, (best.pos.y / H - 0.5f) * mapH);
         tipRT.anchoredPosition = at + new Vector2(0f, best.size * tilePx * (1f + best.alt * 0.3f) * 0.6f + best.alt * 0.45f * tilePx * 0.3f + 6f);
     }

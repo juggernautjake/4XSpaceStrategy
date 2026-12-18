@@ -194,8 +194,9 @@ public class SurfaceCamera : MonoBehaviour
     /// The lowest the camera goes: about two cells above the ground.
     float MinAltitude()
     {
-        int w = Body != null && Body.surface != null ? Body.surface.width : 64;
-        return Mathf.Clamp(2f * Mathf.PI / w * 1.6f, 0.012f, 0.25f);
+        // One cell's angle (radians, = radius fraction): 2 pi / W on lat/long, (pi / 2) / N on a cube.
+        float cell = Body != null && Body.surface != null ? 1f / SphereGrid.CellsPerRadian(Body.surface) : 2f * Mathf.PI / 64f;
+        return Mathf.Clamp(cell * 1.6f, 0.012f, 0.25f);
     }
 
     /// The camera pose for the current state, in world space.

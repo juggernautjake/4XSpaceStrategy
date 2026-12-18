@@ -85,6 +85,9 @@ public class TerrainMorph : MonoBehaviour
 
         w = Mathf.Max(8, width);
         h = Mathf.Max(4, height);
+        // A cube-sphere world's globe reads _BaseMap as the cube atlas, so the morph frames are drawn in
+        // that layout too (3N x 2N, about the same texel count as the lat/long size asked for).
+        if (SphereGrid.IsCube(b.surface)) { int n = Mathf.Max(4, Mathf.RoundToInt(h / 1.73f)); w = 3 * n; h = 2 * n; }
         duration = Mathf.Max(0.1f, seconds);
         clock = 0f;
 
