@@ -152,6 +152,8 @@ public static class TectonicsMap
         public float faultTiles;     // full width of the DRAWN fault line, in tiles
         public float beltTiles;      // full width of the mountain-building belt, in tiles
         public float minCos;         // floor on cos(latitude) — see Sample; keeps the pole rows finite
+        public bool cube;            // the grid it was calibrated against is a cube-sphere atlas (derived,
+                                     // not saved: it follows from the grid's dimensions)
     }
 
     public struct Hit
@@ -223,6 +225,7 @@ public static class TectonicsMap
         public bool[] plateDrawn;    // does this plate still hold any tile? (see the absorption below)
         public float builtForSeed;
         public int builtForSize;
+        public bool cube;            // a cube-sphere atlas (SphereGrid.IsCube): neighbours cross face seams
     }
 
     /// A plate holding fewer than this share of the map's tiles is not a plate, it is a speck. Absorbed.
@@ -472,7 +475,8 @@ public static class TectonicsMap
             heightTiles = dto.heightTiles,
             faultTiles = dto.faultTiles,
             beltTiles = dto.beltTiles,
-            minCos = dto.minCos
+            minCos = dto.minCos,
+            cube = SphereGrid.IsCube(MapMetrics.SurfW(b), dto.heightTiles)
         };
 
         for (int i = 0; i < cells; i++)
@@ -653,7 +657,8 @@ public static class TectonicsMap
             // Never let the longitude scale below half a tile: at the exact pole cos(lat) is 0 and the map
             // is infinitely stretched, which would divide by zero. Half a tile is the finest thing the
             // grid can express, so clamping there is exact rather than arbitrary.
-            minCos = 0.5f * Mathf.PI / hf
+            minCos = 0.5f * Mathf.PI / hf,
+            cube = SphereGrid.IsCube(MapMetrics.SurfW(b), hTiles)
         };
     }
 
@@ -1054,7 +1059,11 @@ public static class TectonicsMap
         Vector3 north = Vector3.Cross(east, p);
         float tE = Vector3.Dot(t, east), tN = Vector3.Dot(t, north);
         float cosl = Mathf.Max(l.minCos, Mathf.Abs(cosLat));
-        float tilesPerRad = Mathf.Sqrt((tE / cosl) * (tE / cosl) + tN * tN) * l.heightTiles / Mathf.PI;
+        // A CUBE-SPHERE grid (2N rows = heightTiles) has cells of nearly one size everywhere: N cells span
+        // a quarter turn, so 2N/pi = heightTiles/pi tiles per radian in every direction, with no polar
+        // stretch to undo.
+        float tilesPerRad = l.cube ? l.heightTiles / Mathf.PI
+            : Mathf.Sqrt((tE / cosl) * (tE / cosl) + tN * tN) * l.heightTiles / Mathf.PI;
         if (tilesPerRad < 1e-4f) tilesPerRad = l.heightTiles / Mathf.PI;
         float distTiles = angReal * tilesPerRad;
         hit.distanceTiles = distTiles;
@@ -1145,7 +1154,8 @@ public static class TectonicsMap
             plate = new int[n],
             border = new bool[n],
             builtForSeed = b.terrainSeed,
-            builtForSize = b.surfaceSize
+            builtForSize = b.surfaceSize,
+            cube = SphereGrid.IsCube(w, h)
         };
 
         var layout = Get(b);
@@ -1155,7 +1165,10 @@ public static class TectonicsMap
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                var hit = Sample(b, (x + 0.5f) / w, (y + 0.5f) / h);
+                // Where the cell really is on the ball (SphereGrid.CellUV): the plates are a field on the
+                // sphere, and on a cube atlas the row is not a latitude.
+                var uv = SphereGrid.CellUV(w, h, x, y);
+                var hit = Sample(b, uv.x, uv.y);
                 map.plate[y * w + x] = Mathf.Clamp(hit.owner, 0, plateCount - 1);
             }
 
@@ -1181,7 +1194,18 @@ public static class TectonicsMap
         return map;
     }
 
-    static int Wrap(int x, int w) => ((x % w) + w) % w;
+    // ---- Neighbours on the surface grid ----------------------------------------------------------
+    //
+    // The raster is indexed by the SURFACE's cells, so its neighbours are the surface's: longitude wraps
+    // and latitude stops at the poles on a lat/long grid, and on a cube-sphere atlas a step off a face
+    // lands on the next face (GridWalk / SphereGrid.Step). -1 is "no neighbour" (past a pole).
+    //
+    // Always visited in the order +x, -x, +y, -y: the order the passes below were written in. The
+    // shared-edge tallies are Dictionaries whose ties go to the first key inserted, so keeping the
+    // order keeps every lat/long world's plate map exactly as it was.
+    static readonly int[] NbOrder = { 0, 2, 1, 3 };
+
+    static int Nb(TileMap map, int i, int k) => GridWalk.StepIndex(map.width, map.height, map.cube, i, k);
 
     // ---- Absorption: a sliver is not a plate --------------------------------------------------
     //
@@ -1257,13 +1281,7 @@ public static class TectonicsMap
                 // absorbed earlier this pass joins where that one went rather than where it had been.
                 share.Clear();
                 foreach (int i in tiles)
-                {
-                    int x = i % w, y = i / w;
-                    Share(map, label, share, id, x + 1, y);
-                    Share(map, label, share, id, x - 1, y);
-                    Share(map, label, share, id, x, y + 1);
-                    Share(map, label, share, id, x, y - 1);
-                }
+                    foreach (int k in NbOrder) Share(map, label, share, id, Nb(map, i, k));
 
                 int into = -1, best = -1;
                 foreach (var kv in share) if (kv.Key != mine && kv.Value > best) { best = kv.Value; into = kv.Key; }
@@ -1280,17 +1298,16 @@ public static class TectonicsMap
         }
     }
 
-    static void Share(TileMap map, int[] label, Dictionary<int, int> share, int region, int x, int y)
+    static void Share(TileMap map, int[] label, Dictionary<int, int> share, int region, int i)
     {
-        if (y < 0 || y >= map.height) return;
-        int i = y * map.width + Wrap(x, map.width);
+        if (i < 0) return;
         if (label[i] == region) return;
         share.TryGetValue(map.plate[i], out int c);
         share[map.plate[i]] = c + 1;
     }
 
-    /// 4-connected runs of one plate. Longitude wraps and latitude does not, the same connectivity every
-    /// other rule in the project uses.
+    /// 4-connected runs of one plate, with the surface grid's own connectivity (Nb): across the date line
+    /// and stopping at the poles on lat/long, across face seams on a cube.
     static void LabelRegions(TileMap map, int[] label, List<int> sizes, Stack<int> stack)
     {
         int w = map.width, h = map.height, n = w * h;
@@ -1308,20 +1325,15 @@ public static class TectonicsMap
             {
                 int cur = stack.Pop();
                 count++;
-                int cx = cur % w, cy = cur / w;
-                PushSame(map, label, stack, id, p, cx + 1, cy);
-                PushSame(map, label, stack, id, p, cx - 1, cy);
-                PushSame(map, label, stack, id, p, cx, cy + 1);
-                PushSame(map, label, stack, id, p, cx, cy - 1);
+                foreach (int k in NbOrder) PushSame(map, label, stack, id, p, Nb(map, cur, k));
             }
             sizes.Add(count);
         }
     }
 
-    static void PushSame(TileMap map, int[] label, Stack<int> stack, int id, int plate, int x, int y)
+    static void PushSame(TileMap map, int[] label, Stack<int> stack, int id, int plate, int i)
     {
-        if (y < 0 || y >= map.height) return;
-        int i = y * map.width + Wrap(x, map.width);
+        if (i < 0) return;
         if (label[i] >= 0 || map.plate[i] != plate) return;
         label[i] = id;
         stack.Push(i);
@@ -1333,17 +1345,20 @@ public static class TectonicsMap
     /// polar fringe rather than a continent.
     static bool HasCore(TileMap map, int[] label, int region)
     {
-        int w = map.width, h = map.height, core = 0;
-        for (int y = 1; y < h - 1; y++)
-            for (int x = 0; x < w; x++)
+        int n = map.width * map.height, core = 0;
+        // A pole-row tile is missing its neighbour past the pole (Nb -1), so it is never core: the same
+        // rows the old `y = 1 .. h-2` loop skipped. A cube has no such rows.
+        for (int i = 0; i < n; i++)
+        {
+            if (label[i] != region) continue;
+            bool inside = true;
+            for (int k = 0; k < 4 && inside; k++)
             {
-                if (label[y * w + x] != region) continue;
-                if (label[y * w + Wrap(x + 1, w)] != region) continue;
-                if (label[y * w + Wrap(x - 1, w)] != region) continue;
-                if (label[(y + 1) * w + x] != region) continue;
-                if (label[(y - 1) * w + x] != region) continue;
-                if (++core >= MinPlateCore) return true;
+                int j = Nb(map, i, k);
+                inside = j >= 0 && label[j] == region;
             }
+            if (inside && ++core >= MinPlateCore) return true;
+        }
         return false;
     }
 
@@ -1387,22 +1402,21 @@ public static class TectonicsMap
             for (int x = 0; x < w; x++)
             {
                 int i = y * w + x;
-                // A pole row is the end of the map, so a tile on it is on a rim by definition.
-                bool rim = y == 0 || y == h - 1
-                        || label[y * w + Wrap(x + 1, w)] != label[i]
-                        || label[y * w + Wrap(x - 1, w)] != label[i]
-                        || label[(y + 1) * w + x] != label[i]
-                        || label[(y - 1) * w + x] != label[i];
+                // A pole row is the end of the map (no neighbour past it), so a tile on it is on a rim by
+                // definition.
+                bool rim = false;
+                for (int k = 0; k < 4 && !rim; k++)
+                {
+                    int j = Nb(map, i, k);
+                    rim = j < 0 || label[j] != label[i];
+                }
                 if (rim) { dist[i] = 1; queue.Add(i); }
             }
 
         for (int qi = 0; qi < queue.Count; qi++)
         {
-            int cur = queue[qi], cx = cur % w, cy = cur / w;
-            Spread(map, label, dist, queue, cur, cx + 1, cy);
-            Spread(map, label, dist, queue, cur, cx - 1, cy);
-            Spread(map, label, dist, queue, cur, cx, cy + 1);
-            Spread(map, label, dist, queue, cur, cx, cy - 1);
+            int cur = queue[qi];
+            foreach (int k in NbOrder) Spread(label, dist, queue, cur, Nb(map, cur, k));
         }
 
         // The core — what survives an erosion by one — dilated back by one inside its own region.
@@ -1411,11 +1425,7 @@ public static class TectonicsMap
         for (int i = 0; i < n; i++) if (dist[i] > 1) { open[i] = true; front.Add(i); }
         foreach (int cur in front)
         {
-            int cx = cur % w, cy = cur / w;
-            Dilate(label, open, cur, cx + 1, cy, w, h);
-            Dilate(label, open, cur, cx - 1, cy, w, h);
-            Dilate(label, open, cur, cx, cy + 1, w, h);
-            Dilate(label, open, cur, cx, cy - 1, w, h);
+            foreach (int k in NbOrder) Dilate(label, open, cur, Nb(map, cur, k));
         }
 
         // Collected first, applied after: moving tiles while still reading neighbours would let one
@@ -1434,10 +1444,7 @@ public static class TectonicsMap
 
                 int me = map.plate[i];
                 share.Clear();
-                Neighbour(map, share, me, x + 1, y);
-                Neighbour(map, share, me, x - 1, y);
-                Neighbour(map, share, me, x, y + 1);
-                Neighbour(map, share, me, x, y - 1);
+                foreach (int k in NbOrder) Neighbour(map, share, me, Nb(map, i, k));
 
                 int best = -1, bestN = 0;
                 foreach (var kv in share) if (kv.Value > bestN) { bestN = kv.Value; best = kv.Key; }
@@ -1454,27 +1461,25 @@ public static class TectonicsMap
     /// nibble it a tile at a time when the other pass removes it whole.
     const int MinSliverRegion = 4;
 
-    static void Spread(TileMap map, int[] label, int[] dist, List<int> queue, int from, int x, int y)
+    static void Spread(int[] label, int[] dist, List<int> queue, int from, int i)
     {
-        if (y < 0 || y >= map.height) return;
-        int i = y * map.width + Wrap(x, map.width);
+        if (i < 0) return;
         if (label[i] != label[from] || dist[i] >= 0) return;
         dist[i] = dist[from] + 1;
         queue.Add(i);
     }
 
-    static void Dilate(int[] label, bool[] open, int from, int x, int y, int w, int h)
+    static void Dilate(int[] label, bool[] open, int from, int i)
     {
-        if (y < 0 || y >= h) return;
-        int i = y * w + Wrap(x, w);
+        if (i < 0) return;
         if (label[i] != label[from] || open[i]) return;
         open[i] = true;
     }
 
-    static void Neighbour(TileMap map, Dictionary<int, int> share, int me, int x, int y)
+    static void Neighbour(TileMap map, Dictionary<int, int> share, int me, int i)
     {
-        if (y < 0 || y >= map.height) return;      // a pole is the end of the map, not a neighbour
-        int p = map.plate[y * map.width + Wrap(x, map.width)];
+        if (i < 0) return;      // a pole is the end of the map, not a neighbour
+        int p = map.plate[i];
         if (p == me) return;
         share.TryGetValue(p, out int c);
         share[p] = c + 1;
@@ -1536,7 +1541,7 @@ public static class TectonicsMap
                 {
                     int i = y * w + x;
                     tilesOf[label[i]].Add(i);
-                    if (map.border[i] || TouchesBorder(map, x, y)) continue;
+                    if (map.border[i] || TouchesBorder(map, i)) continue;
                     free[label[i]]++;
                 }
 
@@ -1565,13 +1570,7 @@ public static class TectonicsMap
 
                 share.Clear();
                 foreach (int i in tiles)
-                {
-                    int x = i % w, y = i / w;
-                    Share(map, label, share, id, x + 1, y);
-                    Share(map, label, share, id, x - 1, y);
-                    Share(map, label, share, id, x, y + 1);
-                    Share(map, label, share, id, x, y - 1);
-                }
+                    foreach (int k in NbOrder) Share(map, label, share, id, Nb(map, i, k));
 
                 int into = -1, best = -1;
                 foreach (var kv in share) if (kv.Key != mine && kv.Value > best) { best = kv.Value; into = kv.Key; }
@@ -1592,13 +1591,13 @@ public static class TectonicsMap
         System.Array.Clear(map.border, 0, n);
     }
 
-    static bool TouchesBorder(TileMap map, int x, int y)
+    static bool TouchesBorder(TileMap map, int i)
     {
-        int w = map.width, h = map.height;
-        if (map.border[y * w + Wrap(x + 1, w)]) return true;
-        if (map.border[y * w + Wrap(x - 1, w)]) return true;
-        if (y + 1 < h && map.border[(y + 1) * w + x]) return true;
-        if (y - 1 >= 0 && map.border[(y - 1) * w + x]) return true;
+        foreach (int k in NbOrder)
+        {
+            int j = Nb(map, i, k);
+            if (j >= 0 && map.border[j]) return true;
+        }
         return false;
     }
 
@@ -1661,15 +1660,29 @@ public static class TectonicsMap
             for (int y = 0; y + 1 < h; y++)
                 for (int x = 0; x < w; x++)
                 {
-                    int xr = Wrap(x + 1, w);
-                    int tl = y * w + x, tr = y * w + xr, bl = (y + 1) * w + x, br = (y + 1) * w + xr;
+                    int tl = y * w + x, tr, bl, br;
+                    if (map.cube)
+                    {
+                        // Only blocks wholly inside one face: there all four cells share a frame, so
+                        // "the corner's outside directions" below mean the same thing for each. A block
+                        // straddling a face seam is left as drawn.
+                        int fn = w / 3;
+                        if (x % fn + 1 >= fn || y % fn + 1 >= fn) continue;
+                        tr = tl + 1; bl = tl + w; br = tl + w + 1;
+                    }
+                    else
+                    {
+                        int xr = x + 1 >= w ? 0 : x + 1;
+                        tr = y * w + xr; bl = (y + 1) * w + x; br = (y + 1) * w + xr;
+                    }
                     if (!map.border[tl] || !map.border[tr] || !map.border[bl] || !map.border[br]) continue;
 
+                    // The two directions (SphereGrid.Dir4) each corner does not share with the block.
                     int drop = -1;
-                    if (Droppable(map, tl, x, y, -1, -1)) drop = tl;
-                    else if (Droppable(map, tr, xr, y, 1, -1)) drop = tr;
-                    else if (Droppable(map, bl, x, y + 1, -1, 1)) drop = bl;
-                    else if (Droppable(map, br, xr, y + 1, 1, 1)) drop = br;
+                    if (Droppable(map, tl, 2, 3)) drop = tl;
+                    else if (Droppable(map, tr, 0, 3)) drop = tr;
+                    else if (Droppable(map, bl, 2, 1)) drop = bl;
+                    else if (Droppable(map, br, 0, 1)) drop = br;
                     if (drop < 0) continue;
 
                     map.border[drop] = false;
@@ -1693,7 +1706,7 @@ public static class TectonicsMap
                     int i = y * w + x;
                     if (!map.border[i]) continue;
                     if (Separates(map, i)) continue;
-                    if (BorderDegree(map, x, y) > 1) continue;
+                    if (BorderDegree(map, i) > 1) continue;
                     map.border[i] = false;
                     changed = true;
                 }
@@ -1703,14 +1716,14 @@ public static class TectonicsMap
 
     /// May this corner of a 2x2 red block be dropped? Only if removing it opens no gap between two
     /// plates (`Separates`) AND it has no red neighbour outside the block — the two directions it does
-    /// not share with the block are given as (dx, dy).
-    static bool Droppable(TileMap map, int i, int x, int y, int dx, int dy)
+    /// not share with the block are given as edge directions kx (east/west) and ky (north/south).
+    static bool Droppable(TileMap map, int i, int kx, int ky)
     {
         if (Separates(map, i)) return false;
-        int w = map.width, h = map.height;
-        if (map.border[y * w + Wrap(x + dx, w)]) return false;
-        int ny = y + dy;
-        if (ny >= 0 && ny < h && map.border[ny * w + x]) return false;
+        int a = Nb(map, i, kx);
+        if (a >= 0 && map.border[a]) return false;
+        int b = Nb(map, i, ky);
+        if (b >= 0 && map.border[b]) return false;
         return true;
     }
 
@@ -1720,27 +1733,26 @@ public static class TectonicsMap
     /// becomes the separator, so the second can no longer be dropped.
     static bool Separates(TileMap map, int i)
     {
-        int w = map.width;
-        int x = i % w, y = i / w;
         int me = map.plate[i];
-        return NeedsMe(map, me, x + 1, y) || NeedsMe(map, me, x - 1, y)
-            || NeedsMe(map, me, x, y + 1) || NeedsMe(map, me, x, y - 1);
+        foreach (int k in NbOrder)
+            if (NeedsMe(map, me, Nb(map, i, k))) return true;
+        return false;
     }
 
-    static bool NeedsMe(TileMap map, int me, int x, int y)
+    static bool NeedsMe(TileMap map, int me, int i)
     {
-        if (y < 0 || y >= map.height) return false;
-        int i = y * map.width + Wrap(x, map.width);
+        if (i < 0) return false;
         return map.plate[i] != me && !map.border[i];
     }
 
-    static int BorderDegree(TileMap map, int x, int y)
+    static int BorderDegree(TileMap map, int i)
     {
-        int w = map.width, h = map.height, d = 0;
-        if (map.border[y * w + Wrap(x + 1, w)]) d++;
-        if (map.border[y * w + Wrap(x - 1, w)]) d++;
-        if (y + 1 < h && map.border[(y + 1) * w + x]) d++;
-        if (y - 1 >= 0 && map.border[(y - 1) * w + x]) d++;
+        int d = 0;
+        foreach (int k in NbOrder)
+        {
+            int j = Nb(map, i, k);
+            if (j >= 0 && map.border[j]) d++;
+        }
         return d;
     }
 
@@ -1753,10 +1765,9 @@ public static class TectonicsMap
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                int me = map.plate[y * w + x];
-                if (LowerThanNeighbour(map, me, x + 1, y) || LowerThanNeighbour(map, me, x - 1, y) ||
-                    LowerThanNeighbour(map, me, x, y + 1) || LowerThanNeighbour(map, me, x, y - 1))
-                    map.border[y * w + x] = true;
+                int i = y * w + x, me = map.plate[i];
+                foreach (int k in NbOrder)
+                    if (LowerThanNeighbour(map, me, Nb(map, i, k))) { map.border[i] = true; break; }
             }
 
         // SQUARE OFF THE STAIRCASE. Two passes: the first fills the corners the marking pass left, the
@@ -1780,10 +1791,10 @@ public static class TectonicsMap
         }
     }
 
-    static bool LowerThanNeighbour(TileMap map, int me, int x, int y)
+    static bool LowerThanNeighbour(TileMap map, int me, int i)
     {
-        if (y < 0 || y >= map.height) return false;
-        int other = map.plate[y * map.width + Wrap(x, map.width)];
+        if (i < 0) return false;
+        int other = map.plate[i];
         return other != me && me < other;
     }
 
@@ -1792,26 +1803,31 @@ public static class TectonicsMap
     /// would call part of the boundary, rather than one pulled arbitrarily out of a plate's interior.
     static void Square(TileMap map, List<int> add, int x, int y, int dx, int dy)
     {
-        int w = map.width, h = map.height;
-        int ny = y + dy;
-        if (ny < 0 || ny >= h) return;
-        if (!map.border[ny * w + Wrap(x + dx, w)]) return;
+        int w = map.width, h = map.height, i = y * w + x;
+        int sideB = Nb(map, i, dy > 0 ? 1 : 3);   // step up/down first
+        if (sideB < 0) return;                    // past a pole
+        // The diagonal, walked across any seam in this cell's frame (SphereGrid.Offset: exactly the old
+        // wrap on lat/long).
+        int diag = GridWalk.Offset(w, h, x, y, dx, dy);
+        if (diag < 0 || !map.border[diag]) return;
 
-        int sideA = y * w + Wrap(x + dx, w);      // step sideways first
-        int sideB = ny * w + Wrap(x, w);          // step up/down first
+        int sideA = Nb(map, i, dx > 0 ? 0 : 2);   // step sideways first
+        // At a cube corner, where three faces meet, the "diagonal" is one of the two sides: there is no
+        // corner to square off.
+        if (diag == sideA || diag == sideB || diag == i) return;
         if (map.border[sideA] || map.border[sideB]) return;
 
-        add.Add(OnAMargin(map, x + dx, y) ? sideA : sideB);
+        add.Add(OnAMargin(map, sideA) ? sideA : sideB);
     }
 
-    static bool OnAMargin(TileMap map, int x, int y)
+    static bool OnAMargin(TileMap map, int i)
     {
-        int w = map.width, h = map.height;
-        int me = map.plate[y * w + Wrap(x, w)];
-        if (map.plate[y * w + Wrap(x + 1, w)] != me) return true;
-        if (map.plate[y * w + Wrap(x - 1, w)] != me) return true;
-        if (y + 1 < h && map.plate[(y + 1) * w + Wrap(x, w)] != me) return true;
-        if (y - 1 >= 0 && map.plate[(y - 1) * w + Wrap(x, w)] != me) return true;
+        int me = map.plate[i];
+        foreach (int k in NbOrder)
+        {
+            int j = Nb(map, i, k);
+            if (j >= 0 && map.plate[j] != me) return true;
+        }
         return false;
     }
 
