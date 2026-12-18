@@ -51,6 +51,9 @@ public class ShipMarkers : MonoBehaviour
     /// Glyph art is 9x9 texels drawn at this many canvas units per texel.
     const int TexelScale = 2;
     const float GlyphUnits = 9 * TexelScale;
+    /// Vertical step between one owner's docked badge set and the next: the glyph plus room for the
+    /// size-class symbol drawn under a design's outline (2026-12-18, Q14).
+    const float SlotUnits = GlyphUnits + 12f;
 
     static readonly Color BracketSelected = new Color(0.55f, 0.92f, 1f, 1f);
     static readonly Color BracketHover = new Color(0.85f, 0.92f, 1f, 0.55f);
@@ -92,6 +95,8 @@ public class ShipMarkers : MonoBehaviour
         public RectTransform badge;
         public TMP_Text count;
         public readonly Image[] bars = new Image[8];
+        public RawImage symbol;          // the size-class insignia under a design's outline (Q14)
+        public Texture shown;            // the glyph texture last assigned, so sizes are set only on change
     }
 
     Canvas canvas;
@@ -341,7 +346,7 @@ public class ShipMarkers : MonoBehaviour
                 it.at = body;
                 it.pos = DockAnchor(body, c, slot++);
                 it.alpha = 1f;
-                it.boxHalf = GlyphUnits * 0.5f + 3f;
+                it.boxHalf = MarkerHalf(it.lead) + 3f;
                 it.selected = AnySelected(it.members);
                 items.Add(it);
             }
@@ -370,7 +375,7 @@ public class ShipMarkers : MonoBehaviour
             it.lead = Lead(it.members);
             it.pos = c / scratchGroup.Count;
             it.alpha = alpha;
-            it.boxHalf = GlyphUnits * 0.5f + 3f;
+            it.boxHalf = MarkerHalf(it.lead) + 3f;
             it.selected = AnySelected(it.members);
             items.Add(it);
         }
@@ -387,12 +392,12 @@ public class ShipMarkers : MonoBehaviour
             it.alpha = r.alpha;
             it.selected = sel;
             float hullHalf = r.hullPx / Scale * 0.6f + 4f;
-            it.boxHalf = Mathf.Clamp(Mathf.Max(GlyphUnits * 0.5f + 3f, hullHalf), 12f, 140f);
+            it.boxHalf = Mathf.Clamp(Mathf.Max(MarkerHalf(r.u) + 3f, hullHalf), 12f, 140f);
             items.Add(it);
         }
 
         // ---- keep stacks from sitting on each other (a planet and its moon, two owners at one world) ----
-        float minGap = (GlyphUnits + 4f) * Scale;
+        float minGap = (SlotUnits + 4f) * Scale;
         for (int i = 0; i < items.Count; i++)
         {
             if (items[i].members == null || items[i].at == null) continue;
@@ -417,6 +422,15 @@ public class ShipMarkers : MonoBehaviour
         else it = new Item();
         it.members = null; it.at = null; it.selected = false;
         return it;
+    }
+
+    /// Half the marker's drawn extent, for its brackets: the role glyph's, or a design's outline with its
+    /// size symbol hanging under it.
+    static float MarkerHalf(Unit u)
+    {
+        var e = ShipOutlines.For(u);
+        if (e == null) return GlyphUnits * 0.5f;
+        return Mathf.Max(e.outlineUnits.x * 0.5f, e.outlineUnits.y * 0.5f + e.symbolUnits.y - 1f);
     }
 
     static int Rank(Faction f) => f == FactionManager.Player ? -1 : (f != null ? f.id : 999);
@@ -445,7 +459,7 @@ public class ShipMarkers : MonoBehaviour
         Vector3 edge = cam.WorldToScreenPoint(t.position + cam.transform.right * Mathf.Max(0.05f, t.lossyScale.x * 0.5f));
         float r = Mathf.Max(4f * Scale, Mathf.Abs(edge.x - c.x));
         float off = r + (GlyphUnits * 0.5f + 6f) * Scale;
-        return new Vector2(c.x + off, c.y - slot * (GlyphUnits + 4f) * Scale);
+        return new Vector2(c.x + off, c.y - slot * (SlotUnits + 4f) * Scale);
     }
 
     // ---- drawing ---------------------------------------------------------------------------------
@@ -463,12 +477,37 @@ public class ShipMarkers : MonoBehaviour
 
             bool showGlyph = it.alpha > 0.01f;
             if (m.glyph.gameObject.activeSelf != showGlyph) m.glyph.gameObject.SetActive(showGlyph);
+            // Q14 (2026-12-18): a ship built to a design shows its own OUTLINE from the designer, with its
+            // size-class symbol under it (ShipOutlines); a catalogue ship keeps its role glyph.
+            var outline = showGlyph ? ShipOutlines.For(it.lead) : null;
+            bool showSymbol = outline != null;
+            if (m.symbol.gameObject.activeSelf != showSymbol) m.symbol.gameObject.SetActive(showSymbol);
             if (showGlyph)
             {
-                m.glyph.texture = ShipGlyphs.For(it.lead);
+                Texture tex = outline != null ? (Texture)outline.outline : ShipGlyphs.For(it.lead);
+                if (!ReferenceEquals(m.shown, tex))
+                {
+                    m.shown = tex;
+                    m.glyph.texture = tex;
+                    Vector2 gs = outline != null ? outline.outlineUnits : new Vector2(GlyphUnits, GlyphUnits);
+                    m.glyph.rectTransform.sizeDelta = gs;
+                    if (outline != null)
+                    {
+                        m.symbol.texture = outline.symbol;
+                        m.symbol.rectTransform.sizeDelta = outline.symbolUnits;
+                        // Under the outline, its top halo laid over the outline's one-unit halo.
+                        m.symbol.rectTransform.anchoredPosition =
+                            new Vector2(0f, -(gs.y * 0.5f + outline.symbolUnits.y * 0.5f - 1f));
+                    }
+                    // The stack count sits at the glyph's lower right, clear of the symbol under it.
+                    float bx = gs.x * 0.5f - 3f;
+                    if (outline != null) bx = Mathf.Max(bx, outline.symbolUnits.x * 0.5f + 1f);
+                    m.badge.anchoredPosition = new Vector2(Mathf.Round(bx), Mathf.Round(-gs.y * 0.5f + 5f));
+                }
                 var col = FactionManager.OwnerColor(it.lead.owner);
                 col.a = it.alpha;
                 m.glyph.color = col;
+                if (showSymbol) m.symbol.color = col;
             }
 
             bool stack = it.members != null && it.members.Count > 1 && showGlyph;
@@ -524,6 +563,12 @@ public class ShipMarkers : MonoBehaviour
         m.glyph = g.AddComponent<RawImage>();
         m.glyph.raycastTarget = false;
         Center(m.glyph.rectTransform, new Vector2(GlyphUnits, GlyphUnits), Vector2.zero);
+
+        var sy = UIFactory.NewUI(go.transform, "SizeClass");
+        m.symbol = sy.AddComponent<RawImage>();
+        m.symbol.raycastTarget = false;
+        Center(m.symbol.rectTransform, new Vector2(2, 2), Vector2.zero);
+        sy.SetActive(false);
 
         for (int i = 0; i < m.bars.Length; i++)
         {

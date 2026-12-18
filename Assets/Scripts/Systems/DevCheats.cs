@@ -256,6 +256,43 @@ public static class DevBattle
         }
     }
 
+    /// Dev (2026-12-18, Q14 far-ship markers): one ship of EVERY designer hull — its standard generated design,
+    /// built with that design's stats and layout like a finished build order — parked in a row where the camera
+    /// looks, yours. Zoom out to system view to see each one's outline marker and size-class symbol.
+    public static void SpawnEveryHull()
+    {
+        var um = UnitManager.Instance;
+        if (um == null || SystemContext.Galaxy == null || FactionManager.Player == null) return;
+        Vector3 centre = CameraFocus(); centre.y = 0f;
+        var hulls = DesignBalance.Current.hulls;
+        int n = 0;
+        for (int i = 0; i < hulls.Count; i++)
+        {
+            var h = hulls[i];
+            if (h == null) continue;
+            ShipDesign d;
+            try { d = ShipDesignLibrary.Generate(h); } catch (Exception e) { Debug.LogWarning($"[DevBattle] {h.id}: {e.Message}"); continue; }
+            if (d == null || !UnitManager.DesignModelType(d, out var type)) continue;
+            d.name = "Dev " + h.name;
+            var s = ShipDesignStats.Of(d, FactionManager.Player);
+            s.ToUnit(out int hp, out int armor, out int attack, out int spd, out int sensor);
+            var u = um.CreateUnit(type, FactionManager.Player, null);
+            u.name = $"{h.name} {u.id}";
+            u.designName = d.name;
+            u.designHealth = hp; u.designArmor = armor; u.designAttack = attack;
+            u.designSpeed = spd; u.designSensor = sensor; u.designShield = s.ShieldToUnit();
+            u.designWeapons = s.WeaponsSnapshot();
+            u.designLayout = d.LayoutSnapshot();
+            u.hp = -1f; u.shield = -1f;
+            u.inSpace = true;
+            u.parkPosition = centre + Vector3.right * ((n - hulls.Count * 0.5f) * 2.5f);
+            u.status = UnitStatus.Idle;
+            n++;
+        }
+        um.NotifyUnitsChanged();
+        Notify("Dev: one of every hull", $"{n} designed ships spawned where the camera looks. Zoom out to see their outline markers.", null, NotifKind.Info);
+    }
+
     /// Where the camera is looking, on the plane of play.
     static Vector3 CameraFocus()
     {

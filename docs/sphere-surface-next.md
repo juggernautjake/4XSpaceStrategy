@@ -24,7 +24,12 @@ On `main` now (484980c):
   (`Visual/AsteroidMesh.cs`, `Debris/AsteroidRock` shader), boiling star surfaces with spots, crisp star points.
   Screenshot tooling is local in `AgentScripts/look.sh` (git-excluded).
 - **Q19:** player-facing "city limits" text now says Power Infrastructure (building outside is still allowed at falling output; Jacob to decide whether to refuse instead).
-- Still open from the list below: Q14 ship markers, Q9 belt check.
+- **Q14 (2026-12-18):** a ship built to a design now shows its OUTLINE from the designer as its far marker
+  (`Visual/ShipOutlines.cs`: plan-view silhouette of every tile, bow up, faction-coloured ring, faint inside),
+  with a size-class symbol under it (squadron dot; 1/2/3 chevrons for light / medium / destroyer; 1/2/3 bars for
+  cruiser / battleship / dreadnought; titan = diamond between bars). Catalogue ships keep the role glyph. LOD
+  ranges unchanged. Sandbox > DESIGNS > "Spawn one ship of every hull" to see them all.
+- Still open from the list below: Q9 belt check.
 
 
 Jacob answered the 25 questions on 2026-12-17. The answers are in `docs/sphere-surface-questions.md` (marked

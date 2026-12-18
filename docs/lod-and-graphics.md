@@ -75,7 +75,7 @@ It is created by GameBootstrap next to PostFxController, and also on demand by `
 | **Black holes** (`BlackHoleLod`, `SystemVisualizer.CreateBlackHole`) | one warm `FarGlow` billboard; the disc's LineRenderers and their per-frame beaming are switched off | the full BlackHoleVisual, plus a `LensGlow` billboard (Space/Corona ring mode: photon band with a moving swirl) | detail 0.012→0.03 of the whole disc; lens 0.08→0.2 (shaderComplexity ≥ 1) |
 | **Atmospheres** (`AtmosphereLod`, bound by `PlanetAppearance.AddAtmosphere`) | `AtmoGlow` billboard carrying the limb shader's own profile baked into a texture; dropped below ~2 px | the Planet/Atmosphere shell as before. At quality 2 it also gets `_InnerHaze` and a warm `_TermStrength` sunset band | shell 0.006→0.014; haze/terminator 0.05→0.15; quality 0 = glow ring only |
 | **Ship hulls** (ShipLOD) | Unity LODGroup thresholds unchanged | through `QualitySettings.lodBias` × dial | n/a |
-| **Ship markers** | `raw.alpha` through `LodBand.Linear`, with px thresholds through `SoftPx` | n/a | 22→44 px at Medium |
+| **Ship markers** (designed ships: designer outline + size-class symbol, `ShipOutlines`; catalogue ships: role glyph) | `raw.alpha` through `LodBand.Linear`, with px thresholds through `SoftPx` | n/a | 22→44 px at Medium |
 | **GalaxyLOD** | `Blend` → `LodBand.BandBlend` (same maths) | n/a | Tier boundaries are **not** scaled by the dial. They decide what the map picker and the camera treat as system view, which is interaction, not detail. |
 | **BodyFog** | `AtmosphereLod` stands down on an unidentified world (BodyFog component or FogRim child present), so the silhouette keeps the shell hidden | n/a | n/a |
 

@@ -204,6 +204,7 @@ public class SandboxWindow : MonoBehaviour
         Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
             ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
         Row(("Ship thumbnails (every hull × civ)", () => ShipThumbnailGallery.Toggle(transform.parent)));
+        Row(("Spawn one ship of every hull", () => { DevBattle.SpawnEveryHull(); Status("One designed ship of every hull spawned where the camera looks."); }));
 
         Section("TEST");
         Row(("Reveal hidden techs", () =>
