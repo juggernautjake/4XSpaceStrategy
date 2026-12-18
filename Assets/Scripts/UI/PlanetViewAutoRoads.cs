@@ -38,7 +38,7 @@ public partial class PlanetViewWindow
     void BuildAutoRoadsToggle()
     {
         autoRoadLabel = ToolTextButton(AutoRoadSlot, "AR", Color.white, ToggleAutoRoads,
-            "<b>Auto-roads</b>\nThis world lays its own roads between its cities and out to buildings past the city limits, " +
+            "<b>Auto-roads</b>\nThis world lays its own roads between its cities and out to buildings past your Power Infrastructure, " +
             "and upgrades the busiest to Interstates once researched. Click to switch it on or off for this world.",
             out autoRoadFrame);
         autoRoadDrawnVersion = int.MinValue;

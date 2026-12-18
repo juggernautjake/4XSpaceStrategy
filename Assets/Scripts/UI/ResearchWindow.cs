@@ -2475,7 +2475,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         if (t.shipyardPower != 0) p.Add($"{ind}+{t.shipyardPower} build power per shipyard");
         if (t.researchCap != 0) p.Add($"{rs}+{t.researchCap} research capacity per centre");
         if (t.surveySpeed != 0f) p.Add($"{phy}+{t.surveySpeed * 100f:F0}% survey speed");
-        if (t.capitalRange != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.PowerDraw)}+{t.capitalRange} city limits, -{DesignBalance.Current.transmissionLossCutPerTech * 100f:F0}% transmission loss");
+        if (t.capitalRange != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.PowerDraw)}+{t.capitalRange} Power Infrastructure, -{DesignBalance.Current.transmissionLossCutPerTech * 100f:F0}% transmission loss");
         if (t.shareBonus != 0f) p.Add($"{ResourceIcons.Tag(ResourceKind.Storage)}+{t.shareBonus * 100f:F0}% shared between connected cities");
         if (t.sensorRange != 0f) p.Add($"{phy}+{t.sensorRange * 100f:F0}% sensor range");
         if (t.fleetLogistics != 0) p.Add($"{ResourceIcons.Tag(ResourceKind.Labor)}+Fleet Logistics level");

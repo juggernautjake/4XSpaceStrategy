@@ -90,13 +90,13 @@ public class SandboxWindow : MonoBehaviour
         statusText = UIFactory.WrapText(list, "", UITheme.SmallSize, UITheme.Good);
 
         Section("BALANCE");
-        Int("City limits / power reach (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
-        Int("City limits cap (tiles)", d.capitalRangeCap, 2, 30, v => d.capitalRangeCap = v);
+        Int("Power Infrastructure reach (tiles)", d.capitalRange, 2, 20, v => d.capitalRange = v);
+        Int("Power Infrastructure cap (tiles)", d.capitalRangeCap, 2, 30, v => d.capitalRangeCap = v);
         // 2026-12-14: the soft band is gone; building outside the limits is allowed at a falling output.
-        Float("Outside limits: 1st tile penalty", d.outsideFirstTilePenalty, 0f, 1f, v => d.outsideFirstTilePenalty = v, "F2");
-        Float("Outside limits: penalty growth", d.outsidePenaltyGrowth, 0f, 0.5f, v => d.outsidePenaltyGrowth = v, "F2");
-        Int("Outside limits: 0% from (tiles, 0 = curve)", d.outsideZeroTiles, 0, 12, v => d.outsideZeroTiles = v);
-        Int("Founded Town city limits (tiles)", d.townRange, 1, 10, v => d.townRange = v);
+        Float("Outside Power Infra.: 1st tile penalty", d.outsideFirstTilePenalty, 0f, 1f, v => d.outsideFirstTilePenalty = v, "F2");
+        Float("Outside Power Infra.: penalty growth", d.outsidePenaltyGrowth, 0f, 0.5f, v => d.outsidePenaltyGrowth = v, "F2");
+        Int("Outside Power Infra.: 0% from (tiles, 0 = curve)", d.outsideZeroTiles, 0, 12, v => d.outsideZeroTiles = v);
+        Int("Founded Town Power Infrastructure (tiles)", d.townRange, 1, 10, v => d.townRange = v);
         Float("Transmission loss starts at (of radius)", d.transmissionLossStart, 0f, 0.95f, v => d.transmissionLossStart = v, "F2");
         Float("Transmission loss at the edge", d.transmissionLossMax, 0f, 2f, v => d.transmissionLossMax = v, "F2");
         Float("Loss cut per Power Transmission tech", d.transmissionLossCutPerTech, 0f, 0.5f, v => d.transmissionLossCutPerTech = v, "F2");

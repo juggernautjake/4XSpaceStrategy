@@ -868,7 +868,7 @@ public static class PowerGrid
             return pr.Connected
                 ? $"<color=#4DC8FF>extends Grid {pr.net.index}</color>"
                 : CapitalRange.NodeReachable(b, cells)
-                    ? "<color=#4DC8FF>links to power and carries the city limits out</color>"
+                    ? "<color=#4DC8FF>links to power and carries your Power Infrastructure out</color>"
                     : $"<color=#FF6659>a relay has to be within {DesignBalance.Current.nodeLinkReach} tiles of something that makes power, or of a linked node</color>";
         string what = info.powerDraw > 0f ? $"draws {DrawFor(b, info, cells, tiles, drawn):0.0}" : $"banks {info.powerStorage:0}";
         if (pr.Connected)

@@ -162,8 +162,8 @@ public class SettingsWindow : MonoBehaviour
         // 2026-12-14 auto-roads: the default for every world; the Planet View toolbox (AR) overrides it per world.
         autoRoadsT = UIFactory.Toggle(col, "Auto-build roads", AutoRoads.DefaultOn,
             on => { if (!suppress) AutoRoads.SetDefault(on); });
-        UIFactory.Label(col, "<size=10><color=#7C8CA0>Your worlds lay roads between their cities and out to buildings past the " +
-                             "city limits, and upgrade the busiest to Interstates once researched, paying as you would. " +
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>Your worlds lay roads between their cities and out to buildings past your " +
+                             "Power Infrastructure, and upgrade the busiest to Interstates once researched, paying as you would. " +
                              "Switch it per world with AR in the Planet View toolbox. A road you bulldoze is never rebuilt.</color></size>",
                         UITheme.SmallSize, UITheme.SubText, 30);
 

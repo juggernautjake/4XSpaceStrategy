@@ -346,7 +346,7 @@ public partial class PlanetViewWindow
         }
         if (firstWhy == null && dead > 0)
         {
-            firstWhy = $"{dead} skipped at 0% output, too far outside the city limits — click one on its own to build it anyway";
+            firstWhy = $"{dead} skipped at 0% output, too far outside your Power Infrastructure — click one on its own to build it anyway";
             firstAt = areaAnchor;
         }
         if (firstWhy != null) BuildPlacement.Flash(firstAt, queued > 0 ? $"{queued} queued — {firstWhy}" : firstWhy);

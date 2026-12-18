@@ -115,7 +115,7 @@ public static class TechContentSpecies
             .Civ(species: 0).InPool(ResearchPool.Engineering).Fx(fleetLogistics: 1));
         all.Add(N("TR_DIRECTORATE", "United Directorate", TechBranch.Logistics, 3, 340, new[] { "SO_ADMIN" },
             "A single government for every Terran world, with one budget, one grid code and one shipping schedule.",
-            "+1 tile city limits and less transmission loss (as a Power Transmission tech); +5% of trade partners' stock shared (as a Logistics Networks tech).")
+            "+1 tile of Power Infrastructure and less transmission loss (as a Power Transmission tech); +5% of trade partners' stock shared (as a Logistics Networks tech).")
             .Civ(species: 0).InPool(ResearchPool.Society).Fx(capitalRange: 1, shareBonus: 0.05f));
 
         // ================= AQUARII (1): fertility, aquatic, Tidal Generator, Spawning Reef =================

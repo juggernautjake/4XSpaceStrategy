@@ -55,7 +55,7 @@ public static class TechContent
             var t = N("SO_CIVIC" + i, "Power Transmission " + Roman(i), TechBranch.Logistics, Mathf.Min(3, 1 + i / 2),
                 40 + 45 * i, prev == null ? new[] { "SO_ROADS" } : new[] { prev },
                 "Better lines, transformers and switching carry a city's power further from its seat for less.",
-                $"+1 tile city limits (power reach; from {DesignBalance.Current.capitalRange}, at most {DesignBalance.Current.capitalRangeCap}) " +
+                $"Extends Power Infrastructure by +1 tile (from {DesignBalance.Current.capitalRange}, at most {DesignBalance.Current.capitalRangeCap}) " +
                 $"and -{DesignBalance.Current.transmissionLossCutPerTech * 100f:0}% transmission loss.");
             t.capitalRange = 1;
             all.Add(t);
@@ -63,7 +63,7 @@ public static class TechContent
         }
         all.Add(N("SO_HUB", "Logistics Hubs", TechBranch.Logistics, 2, 120, new[] { "SO_CIVIC1", "SO_STORAGE" },
             "Depots and transmission offices that run their own crews, so a city's grid can be run further out.",
-            "Unlocks the Logistics Hub: each one widens the capitol's city limits, and every linked Power Node's, by a tile."));
+            "Unlocks the Logistics Hub: each one extends the capitol's Power Infrastructure, and every linked Power Node's, by a tile."));
         prev = "SO_ROADS";
         for (int i = 1; i <= 3; i++)
         {
@@ -96,13 +96,13 @@ public static class TechContent
             "Standing freight lanes between your star systems.", "Open trade routes between worlds in different systems (Inspector): +5% output each per route, and they lend each other crews. Designer: Container Hold (half again a Cargo Bay's haul)."));
         all.Add(N("SO_ADMIN", "Planetary Administration", TechBranch.Logistics, 3, 320, new[] { "SO_CIVIC3", "SO_LOGI2" },
             "A seat of government for a whole world. Limited: one per empire.",
-            $"Unlocks the Planetary Administration (limited): +3 tiles of city limits on its world (at most {DesignBalance.Current.capitalRangeCap})."));
+            $"Unlocks the Planetary Administration (limited): extends Power Infrastructure by +3 tiles on its world (at most {DesignBalance.Current.capitalRangeCap})."));
         // NEW CITIES (2026-12-09). Mid-tier, beside the Logistics Hub on the Power Transmission line: the
         // other way to build past the capital's reach. A Town (no tech) is the cheap start of a city that
         // has to grow into this; the tech lets a City Center be placed outright.
         all.Add(N("SO_CITYCENTER", "Urban Charters", TechBranch.Logistics, 2, 200, new[] { "SO_CIVIC2" },
             "Charters, planners and a civic hall: a second city founded properly rather than grown from a town.",
-            "Unlocks the City Center: a new city's seat, nearly a Planet Capitol, with full city limits (power reach) around it."));
+            "Unlocks the City Center: a new city's seat, nearly a Planet Capitol, with full Power Infrastructure around it."));
 
         // ================= ENGINEERING — hulls =================
         all.Add(N("EN_HULL1", "Corvette Hulls", TechBranch.Hulls, 1, 40, null,

@@ -303,7 +303,7 @@ public class BuildingGridPopup : MonoBehaviour
         {
             float om = CapitalRange.OutputMult(b, sel);
             string ohex = om <= 0f ? "FF6659" : "FFBF4D";
-            sb.Append($"\n<size=12><color=#{ohex}>Outside the city limits and the power grid, {beyond} tile{(beyond == 1 ? "" : "s")} out: " +
+            sb.Append($"\n<size=12><color=#{ohex}>Outside your Power Infrastructure, {beyond} tile{(beyond == 1 ? "" : "s")} out: " +
                       (om <= 0f ? "output 0% — non-functional here." : $"output {om * 100f:0}%.") +
                       " A linked Power Node whose circle reaches it brings it back inside.</color></size>");
         }

@@ -10207,7 +10207,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // the map (like one short of its minimum) and the panel under it offers "Build anyway".
         if (DrawnShapeNonFunctional())
         {
-            BuildPlacement.Flash(at, "0% output this far outside the city limits — press Build anyway to build it");
+            BuildPlacement.Flash(at, "0% output this far outside your Power Infrastructure — press Build anyway to build it");
             SimpleAudio.Instance?.PlayTick();
             return;
         }
@@ -10259,7 +10259,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             else if (!fixedStrokeFlashed)
             {
                 fixedStrokeFlashed = true;
-                BuildPlacement.Flash(c, "skipped: 0% output this far outside the city limits — click the tile on its own to build it anyway");
+                BuildPlacement.Flash(c, "skipped: 0% output this far outside your Power Infrastructure — click the tile on its own to build it anyway");
                 SimpleAudio.Instance?.PlayTick();
             }
             return;

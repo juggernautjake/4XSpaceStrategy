@@ -796,10 +796,10 @@ public static class CapitalRange
         if (mult <= 0f)
         {
             nonFunctional = true;
-            return $"Outside the city limits and the power grid ({tiles} out): output 0% — this building will be " +
-                   $"NON-FUNCTIONAL here ({rule}). Extend the limits with a linked Power Node, or build closer.";
+            return $"Outside your Power Infrastructure ({tiles} out): output 0% — this building will be " +
+                   $"NON-FUNCTIONAL here ({rule}). Extend your Power Infrastructure with a linked Power Node, or build closer.";
         }
-        return $"Outside the city limits and the power grid ({tiles} out): output {mult * 100f:0}% ({rule}).";
+        return $"Outside your Power Infrastructure ({tiles} out): output {mult * 100f:0}% ({rule}).";
     }
 
     /// The cursor's words for one cell (OutsideNote for a single tile).

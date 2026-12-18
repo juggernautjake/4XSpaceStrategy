@@ -639,7 +639,7 @@ public static class SurfaceBuildingDatabase
         // ever, so every saved town loads unchanged.
         var town = new SurfaceBuildingInfo(SurfaceBuildingType.Town, SurfaceBuildingCategory.Civil,
             "Town",
-            $"The start of a new city. Needs a Planet Capitol, City Center or City already on this world, and may be founded anywhere on it — even outside the city limits. Carries its own city limits of {DesignBalance.Current.townRange} tiles (power reach and room to build), stores and grows a little. Upgrade it into a City Center once the world reaches {Population.Short(DesignBalance.Current.townUpgradePop)} people. (Towns that grew from settlements house people and help a little, but found nothing.)",
+            $"The start of a new city. Needs a Planet Capitol, City Center or City already on this world, and may be founded anywhere on it — even outside your Power Infrastructure. Carries its own Power Infrastructure of {DesignBalance.Current.townRange} tiles (power reach and room to build), stores and grows a little. Upgrade it into a City Center once the world reaches {Population.Short(DesignBalance.Current.townUpgradePop)} people. (Towns that grew from settlements house people and help a little, but found nothing.)",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 320, 220, 40f, new Color(0.74f, 0.78f, 0.90f));
         town.popGrowthPerSec = 0.7f;
         town.metalPerSec = 0.15f;
@@ -674,7 +674,7 @@ public static class SurfaceBuildingDatabase
         // INSIDE the limits — reaching past them is what it is for.
         var node = new SurfaceBuildingInfo(SurfaceBuildingType.PowerNode, SurfaceBuildingCategory.Electrical,
             "Power Node",
-            $"A relay pylon. Makes no power at all — it CARRIES it, and the city limits with it: {DesignBalance.Current.powerNodeRange} tiles in every direction (more with Logistics Hubs), and you may build anywhere inside. Must be planted within {DesignBalance.Current.nodeLinkReach} tiles of something that makes power (the capitol counts) or of another linked node. Chain them out and the city follows; lose one in the middle of the chain and everything past it goes dark.",
+            $"A relay pylon. Makes no power at all — it CARRIES it, and extends your Power Infrastructure with it: {DesignBalance.Current.powerNodeRange} tiles in every direction (more with Logistics Hubs), and you may build anywhere inside. Must be planted within {DesignBalance.Current.nodeLinkReach} tiles of something that makes power (the capitol counts) or of another linked node. Chain them out and the city follows; lose one in the middle of the chain and everything past it goes dark.",
             S(0, 0), SurfaceIndexKind.None, 30, 20, 8f, new Color(0.30f, 0.75f, 1.00f));
         node.powerRange = DesignBalance.Current.powerNodeRange;
         _all[(int)SurfaceBuildingType.PowerNode] = node;
@@ -963,7 +963,7 @@ public static class SurfaceBuildingDatabase
         var bal = DesignBalance.Current;
 
         var road = new SurfaceBuildingInfo(SurfaceBuildingType.Road, SurfaceBuildingCategory.Civil, "Road",
-            "Graded road. Construction vehicles haul materials four times faster along it. Cities joined by an unbroken road build faster and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside the city limits too.",
+            "Graded road. Construction vehicles haul materials four times faster along it. Cities joined by an unbroken road build faster and earn a bonus for every specialised city on the network. Painted from the toolbox; roads may run anywhere on the map, outside your Power Infrastructure too.",
             S(0, 0), SurfaceIndexKind.None, 2, 0, 1.5f, new Color(0.55f, 0.52f, 0.46f));
         road.requiredTech = "SO_ROADS"; road.toolboxOnly = true; road.baseHealth = 40;
         _all[(int)SurfaceBuildingType.Road] = road;
@@ -982,7 +982,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.StorageFacility] = store;
 
         var hub = new SurfaceBuildingInfo(SurfaceBuildingType.LogisticsHub, SurfaceBuildingCategory.Civil, "Logistics Hub",
-            $"A depot and transmission office with its own crews. Each one widens the capitol's city limits, and every linked Power Node's, by {bal.logisticsRangePerHub} tile (up to +{bal.logisticsMaxBonus} in all). Must itself be inside the limits.",
+            $"A depot and transmission office with its own crews. Each one extends the capitol's Power Infrastructure, and every linked Power Node's, by {bal.logisticsRangePerHub} tile (up to +{bal.logisticsMaxBonus} in all). Must itself be inside your Power Infrastructure.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 90, 40, 14f, new Color(0.80f, 0.70f, 0.40f));
         hub.requiredTech = "SO_HUB"; hub.powerDraw = 0.3f; hub.powerRange = 0f;   // no reach of its own since 2026-12-13: it widens the seat's and nodes' (CapitalRange.HubBonus)
         hub.storageCapacity = 500f; hub.aquaticWater = true;
@@ -995,7 +995,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.DeepCoreMine] = core;
 
         var admin = new SurfaceBuildingInfo(SurfaceBuildingType.PlanetaryAdministration, SurfaceBuildingCategory.Civil, "Planetary Administration",
-            "A seat of government for the whole world. +3 tiles of city limits (power reach) on this world. Limited: one per empire — and a target worth defending.",
+            "A seat of government for the whole world. Extends Power Infrastructure by +3 tiles on this world. Limited: one per empire — and a target worth defending.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 400, 260, 60f, new Color(0.95f, 0.85f, 0.55f));
         admin.requiredTech = "SO_ADMIN"; admin.powerDraw = 1.0f; admin.empireUnique = true; admin.aquaticWater = true;
         _all[(int)SurfaceBuildingType.PlanetaryAdministration] = admin;
@@ -1082,7 +1082,7 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.CityBlock] = block;
 
         var centre = new SurfaceBuildingInfo(SurfaceBuildingType.CityCenter, SurfaceBuildingCategory.Civil, "City Center",
-            "The hall and services of a new city: nearly a Planet Capitol. Carries the full city limits around itself — power reach and room to build, even founded outside the capitol's — stores and grows. Needs a Planet Capitol (or another city) already on this world. A founded Town upgrades into one.",
+            "The hall and services of a new city: nearly a Planet Capitol. Carries full Power Infrastructure around itself — power reach and room to build, even founded outside the capitol's — stores and grows. Needs a Planet Capitol (or another city) already on this world. A founded Town upgrades into one.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 600, 450, 70f, new Color(0.92f, 0.82f, 0.52f));
         centre.popGrowthPerSec = 1.2f;      // capitol 1.4
         centre.storageCapacity = 1050f;     // capitol 1200
