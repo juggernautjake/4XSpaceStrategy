@@ -117,7 +117,9 @@ public static class GroundRegions
             list.Add(new GroundRegion { seed = c, kind = RegionKind.City, name = $"City district {city}", holder = b.owner });
         }
 
-        // 2. Countryside, on land, RegionSpacing apart.
+        // 2. Countryside, on land, RegionSpacing apart — wider on big worlds (2026-12-18 play-test: a fixed 20
+        // gave an Earth-sized world over 100 regions of one defender each; this keeps it to roughly 15-25).
+        float spacing = Spacing(s);
         int country = 0;
         for (int y = SeedLattice / 2; y < s.height; y += SeedLattice)
             for (int x = SeedLattice / 2; x < s.width; x += SeedLattice)
@@ -125,15 +127,22 @@ public static class GroundRegions
                 var t = s.tiles[x, y];
                 if (t == null || IsWater(t.type)) continue;
                 var c = new Vector2Int(x, y);
-                if (TooClose(s, list, c, RegionSpacing)) continue;
+                if (TooClose(s, list, c, spacing)) continue;
                 country++;
                 list.Add(new GroundRegion { seed = c, kind = RegionKind.Countryside, name = $"{t.type} {country}", holder = b.owner });
             }
 
         maps.Remove(b);
         Analyse(b, list);
+        // Name countryside by what it mostly is, not by its seed cell ("Forest 3" that was mostly grassland).
+        int k = 0;
+        foreach (var r in list) if (r.kind == RegionKind.Countryside) r.name = $"{r.terrain} {++k}";
         return list;
     }
+
+    /// Countryside seed spacing in cells: RegionSpacing at least, growing with the world's cell count.
+    public static float Spacing(PlanetSurface s)
+        => s == null ? RegionSpacing : Mathf.Max(RegionSpacing, Mathf.Sqrt(s.width * (float)s.height / 22f));
 
     static Vector2Int Clamp(PlanetSurface s, Vector2Int c)
         => new Vector2Int(Mathf.Clamp(c.x, 0, s.width - 1), Mathf.Clamp(c.y, 0, s.height - 1));

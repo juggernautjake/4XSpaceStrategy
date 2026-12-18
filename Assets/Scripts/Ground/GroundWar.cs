@@ -561,7 +561,12 @@ public static class GroundWar
             }
         }
         var bt = StartBattle(ships, target, -1, out string why);
-        if (bt == null) return "Invade refused: " + why;
+        if (bt == null)
+        {
+            // Don't leave the test's transports and troops behind when the landing is refused.
+            foreach (var u in ships) { if (u.troops != null) foreach (var d in u.troops) divisions.Remove(d); UnitManager.Instance.RemoveUnit(u); }
+            return "Invade refused: " + why;
+        }
         if (!fast) return $"Battle started for region {bt.region} on {target.name}.";
         var res = FastResolve(target);
         return (res != null ? res.Summary() : "no result") + "\n" + Describe(target);
