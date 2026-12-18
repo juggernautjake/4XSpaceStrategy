@@ -114,6 +114,15 @@ public static class MapMetrics
     /// silently dropped on the next save. `id` never changes for the life of a body.
     public static int SurfW(CelestialBody b)
     {
+        // Cube-sphere worlds (docs/cube-sphere-plan.md): a 3N x 2N atlas with as many cells as the
+        // lat/long grid this world would have had.
+        if (SphereGrid.CubeWorlds) return 3 * SphereGrid.FaceForLatLongWidth(LatLongW(b));
+        return LatLongW(b);
+    }
+
+    /// The lat/long grid width for a body (the original sizing; the cube face size is derived from it).
+    public static int LatLongW(CelestialBody b)
+    {
         if (b == null) return MinWidth;
         int baseW = WidthForMass(b.mass);
 
@@ -137,7 +146,8 @@ public static class MapMetrics
         return Mathf.Clamp(w, MinWidth, Mathf.RoundToInt(MaxWidth));
     }
 
-    public static int SurfH(CelestialBody b) => Mathf.Max(MinWidth / 2, SurfW(b) / 2);
+    public static int SurfH(CelestialBody b)
+        => SphereGrid.CubeWorlds ? 2 * SphereGrid.FaceForLatLongWidth(LatLongW(b)) : Mathf.Max(MinWidth / 2, LatLongW(b) / 2);
 
     // ---- Pixels per cell ----
     // A cell is now Subdiv times smaller than it used to be, so these are Subdiv times smaller to match.

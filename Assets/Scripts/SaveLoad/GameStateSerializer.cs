@@ -337,6 +337,7 @@ public static class GameStateSerializer
 
     public static void Apply(SaveGame game)
     {
+        CubeSaveConvert.Reset();   // lat/long saves on the cube-sphere grid (docs/cube-sphere-plan.md)
         if (game == null) return;
         using var perf = PerfApply.Measure();
         loadingFormat = game.formatVersion;
@@ -538,6 +539,7 @@ public static class GameStateSerializer
             // storage, the capital taking the remainder.
             if (game.stockVersion >= 1 && game.cityStocks != null)
             {
+                CubeSaveConvert.RemapStocks(game.cityStocks);
                 PlayerEconomy.ImportCities(game.cityStocks, byId);
                 CityFreight.Import(game.shipments, byId);
             }
@@ -845,7 +847,16 @@ public static class GameStateSerializer
         // Refused rather than stretched if the world's grid is no longer the size it was — see
         // GridCodec.Decode — in which case the generated terrain stands and the world is at least
         // internally consistent.
-        if (b.surface != null && dto.terrainW == b.surface.width && dto.terrainH == b.surface.height)
+        if (b.surface != null && CubeSaveConvert.Needed(b.surface, dto.terrainW, dto.terrainH))
+        {
+            // A lat/long save on a world that now regenerates as a cube-sphere: move its ground and its
+            // structures across (CubeSaveConvert) instead of refusing the saved biomes.
+            var oldCells = GridCodec.Decode(dto.terrain, dto.terrainW * dto.terrainH);
+            if (oldCells != null) CubeSaveConvert.Terrain(b.surface, oldCells, dto.terrainW, dto.terrainH);
+            SphereGrid.ComputeSplits(b.surface);
+            CubeSaveConvert.Buildings(b, dto.terrainW, dto.terrainH);
+        }
+        else if (b.surface != null && dto.terrainW == b.surface.width && dto.terrainH == b.surface.height)
         {
             var cells = GridCodec.Decode(dto.terrain, b.surface.width * b.surface.height);
             if (cells != null)
