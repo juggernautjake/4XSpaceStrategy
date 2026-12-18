@@ -4,12 +4,16 @@
 // it boils. Everything is sampled on the shell's OBJECT-space direction, so the pattern turns with the
 // star, and offset by _Seed, so no two suns share a face.
 //
-//   * Granulation: a 3D cellular (Voronoi F1/F2) field — bright domed convection cells with dark
-//     intergranular lanes. The cell centres wander inside their cells and each cell brightens and fades
-//     on its own clock, so the surface slowly BOILS rather than scrolls. Faded to its mean where a cell
-//     is under ~2 px (fwidth), so a mid-distance sun never shimmers.
-//   * Supergranulation: at _Detail >= 1.5 (shaderComplexity Full) a second, ~5x coarser cellular field
-//     whose borders form the faint bright magnetic network; at Standard a cheap low-frequency mottle.
+//   * Granulation: a 3D cellular (Voronoi F1/F2) field — bright domed convection cells with soft,
+//     wide, low-contrast dark lanes. The lookup is warped by a vector noise at about the cell size, so
+//     cell borders curve instead of forming the straight-edged "crazed glaze" net of plain Voronoi
+//     (2026-12-18 fix). The cell centres wander inside their cells and each cell's dome brightens and
+//     fades on its own clock, so the surface slowly BOILS rather than scrolls. A second, ~2.5x finer
+//     octave is blended in (Full: a second cellular field; Standard: value noise). Each octave fades to
+//     its mean where its cells drop under ~2 px (fwidth), so a mid-distance sun never shimmers.
+//   * Large-scale variation: a two-octave, lattice-rotated value-noise mottle (soft brightness
+//     patches, no straight seams); it also stands in for the magnetic network that drives faculae.
+//     (The old ~5x coarser Voronoi network drew thin straight bright borders = visible patch seams.)
 //   * Hot stars (A/B/O, above ~7000 K) have radiative envelopes and almost no surface convection: the
 //     granulation is turned well down and finer there, and they carry no spots.
 //   * Sunspots on cool stars (F late/G/K/M): a few seeded spots in the active latitudes, each a dark,
@@ -28,8 +32,8 @@
 // _Temp is the surface temperature in kelvin (drives spots / granulation / limb law), _Seed a per-star
 // offset (StarLod hashes the star's name). Time is _SpaceTime (unscaled, set globally by GraphicsRuntime)
 // so a paused game still has a living sun.
-// Cost: Standard = one 27-tap cellular field + 3 value noises + <= 3 spots; Full = two cellular fields +
-// 4 noises + <= 5 spots. Loaded from Resources/Shaders (StarLod), Shader.Find as the fallback.
+// Cost: Standard = one 27-tap cellular field + 1 vector + 4 value noises + <= 3 spots; Full = two
+// cellular fields + 1 vector + 3 value noises + <= 5 spots. Loaded from Resources/Shaders (StarLod), Shader.Find as the fallback.
 Shader "Space/StarSurface"
 {
     Properties
@@ -93,11 +97,13 @@ Shader "Space/StarSurface"
 
             #define TAU 6.2831853
 
+            // Hoskins hash13: the old product hash (frac(p * 0.318) * 17, x*y*z) was visibly correlated
+            // along lattice planes, which value noise turned into faint straight seams.
             float Hash3(float3 p)
             {
-                p = frac(p * 0.3183099 + 0.1);
-                p *= 17.0;
-                return frac(p.x * p.y * p.z * (p.x + p.y + p.z));
+                p = frac(p * 0.1031);
+                p += dot(p, p.zyx + 31.32);
+                return frac((p.x + p.y) * p.z);
             }
 
             // Three independent 0..1 values per lattice point (no sin: stable on every GPU).
@@ -119,6 +125,18 @@ Shader "Space/StarSurface"
                                  lerp(Hash3(i + float3(0, 1, 1)), Hash3(i + float3(1, 1, 1)), f.x), f.y), f.z);
             }
 
+            // Three independent value noises at once (for the domain warp), 0..1 each.
+            float3 Noise33(float3 x)
+            {
+                float3 i = floor(x);
+                float3 f = frac(x);
+                f = f * f * (3.0 - 2.0 * f);
+                return lerp(lerp(lerp(Hash33(i + float3(0, 0, 0)), Hash33(i + float3(1, 0, 0)), f.x),
+                                 lerp(Hash33(i + float3(0, 1, 0)), Hash33(i + float3(1, 1, 0)), f.x), f.y),
+                            lerp(lerp(Hash33(i + float3(0, 0, 1)), Hash33(i + float3(1, 0, 1)), f.x),
+                                 lerp(Hash33(i + float3(0, 1, 1)), Hash33(i + float3(1, 1, 1)), f.x), f.y), f.z);
+            }
+
             // Cellular field with wandering feature points. Returns (F1, F2, id of the nearest cell).
             // `t` is a phase: each point orbits inside its own cell, so cells reshape and merge over time.
             float3 Cells(float3 x, float t)
@@ -132,7 +150,7 @@ Shader "Space/StarSurface"
                 {
                     float3 g = float3(m, j, k);
                     float3 h = Hash33(i + g);
-                    float3 o = 0.5 + 0.36 * sin(t + TAU * h);
+                    float3 o = 0.5 + 0.32 * sin(t + TAU * h);   // <= 0.32: F2 stays right in 3x3x3
                     float3 r = g + o - f;
                     float d = dot(r, r);
                     if (d < f1) { f2 = f1; f1 = d; id = h.x; }
@@ -168,33 +186,47 @@ Shader "Space/StarSurface"
                 // ---- Granulation ----
                 float scale = _Scale * lerp(1.0, 1.45, hot);
                 float3 p = dn * scale + seedOff;
-                // Irregular cell shapes: warp the lookup a little with a slow low-frequency field.
-                float w1 = Noise3(dn * 3.1 + seedOff + t * 0.15);
-                float3 warp = float3(w1, 1.0 - w1, w1 * w1) - 0.5;
-                if (full)
-                    warp.y = Noise3(dn * 3.7 - seedOff + t * 0.12) - 0.5;
-                float3 c = Cells(p + warp * 0.9, t * 2.0);
-                float lane = smoothstep(0.0, 0.42, c.y - c.x);                // dark intergranular lanes (soft)
-                float dome = 1.0 - saturate(c.x * 1.15);                       // bright domed centres
-                float life = 0.72 + 0.28 * sin(t * 3.0 + c.z * 61.0);          // each cell lives on its own clock
-                float gran = lane * (0.5 + 0.5 * dome) * life / 0.58;          // ~1 on average
-                // Fade to the mean where a cell shrinks under a couple of pixels: no sparkle at mid range.
-                float fw = length(fwidth(p));
+                float fw = length(fwidth(p));                                  // cells per pixel
+                // Curvy cell borders: warp the lookup by a vector noise at ~2 cells, ~0.3 cell deep.
+                // (The old warp, float3(w1, 1 - w1, w1 * w1) of ONE noise at ~20 cells, only slid whole
+                // patches along one direction: straight cells, and seams where it turned.)
+                float3 warp = Noise33(p * 0.45 + t * 0.08) - 0.5;
+                float3 c = Cells(p + warp * 0.6, t * 2.0);
+                float eg = c.y - c.x;                                          // 0 on a border (mean ~0.2)
+                float lane = smoothstep(0.0, 0.3, eg);                         // wide, soft dark lanes
+                lane = lerp(0.5, 1.0, lane);                                   // lanes darker, never black
+                float dome = 1.0 - saturate(c.x * 1.1);                        // bright domed centres
+                float life = 1.0 + 0.18 * sin(t * 3.0 + c.z * 61.0) * dome;   // each cell on its own clock;
+                                                                               // x dome: neighbours meet evenly
+                float gran = lane * (0.8 + 0.35 * dome) * life / 0.75;         // ~1 on average (sampled)
                 float aa = 1.0 - smoothstep(0.22, 0.6, fw);
-                float granAmt = _Contrast * lerp(1.0, 0.3, hot) * aa;
-                float bright = lerp(1.0, gran, granAmt);
 
-                // ---- Supergranulation: the bright magnetic network + large mottling ----
-                float network = 0.0;
+                // Second, finer octave (~2.5x): small bright cells inside / between the big ones.
+                float fine;
+                float aaF = 1.0 - smoothstep(0.22, 0.6, fw * 2.5);
                 if (full)
                 {
-                    float3 s = Cells(dn * scale * 0.19 - seedOff, t * 0.5);
-                    network = 1.0 - smoothstep(0.0, 0.12, s.y - s.x);
-                    bright *= 1.0 + 0.07 * network * (1.0 - hot);
+                    float3 c2 = Cells(p * 2.5 + warp * 0.8 + 17.0, t * 2.6);
+                    fine = smoothstep(0.0, 0.3, c2.y - c2.x) * (0.7 + 0.3 * (1.0 - saturate(c2.x)));
+                    fine = (0.4 + 0.6 * fine) / 0.69;                          // softer; ~1 on average
                 }
-                float mottle = Noise3(dn * 5.5 + seedOff * 0.5 - t * 0.04);
-                bright *= lerp(0.94, 1.05, mottle);
-                if (!full) network = smoothstep(0.62, 0.8, mottle) * 0.6;
+                else
+                {
+                    fine = 0.6 + 0.8 * Noise3(p * 2.5 + warp + t * 0.2);       // ~1 on average
+                }
+                gran *= lerp(1.0, fine, 0.4 * aaF);
+
+                float granAmt = _Contrast * 0.7 * lerp(1.0, 0.3, hot) * aa;
+                float bright = lerp(1.0, gran, granAmt);
+
+                // ---- Large soft brightness variation (two octaves, the second on a rotated lattice
+                //      so no lattice planes line up) + the network that feeds faculae ----
+                const float3x3 rotM = float3x3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
+                float mottle = 0.6 * Noise3(dn * 4.3 + seedOff * 0.5 - t * 0.04)
+                             + 0.4 * Noise3(mul(rotM, dn) * 9.7 - seedOff * 0.3 + t * 0.05);
+                bright *= lerp(0.92, 1.07, mottle);
+                float network = smoothstep(0.5, 0.8, mottle) * (full ? 0.8 : 0.6);
+                bright *= 1.0 + 0.05 * network * (1.0 - hot);
 
                 // ---- Faculae: bright active-region patches, seen mainly toward the limb ----
                 float region = smoothstep(0.52, 0.78, Noise3(dn * 2.4 + seedOff * 0.3 + t * 0.02));
