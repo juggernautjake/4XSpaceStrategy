@@ -216,6 +216,17 @@ public class SandboxWindow : MonoBehaviour
             })),
             ("Clear fog ghosts", () => { FogGhosts.Clear(); Status("Fog ghosts cleared."); }));
         Row(("Survey fully", () => WithWorld(b => { UnitManager.Instance?.DevCompleteSurvey(b); Status($"{b.name} surveyed."); })));
+        // Ground warfare G3 (2026-12-18): the battle ground a fight here would be cut from — its capital
+        // (or seat / any town / the middle of its map), 25 x 25 cells. Backspace or the Close button returns.
+        Row(("View battlefield at selected world", () => WithWorld(b =>
+            {
+                if (b.surface == null) { Status("This world has no surface map.", false); return; }
+                if (BattlefieldViewer.Active) { BattlefieldViewer.Close(); Status("Battlefield closed."); return; }
+                bool ok = BattlefieldViewer.OpenAtCapital(b);
+                var d = BattlefieldViewer.Current;
+                Status(ok && d != null ? $"Battlefield on {b.name}: {d.cellsAcross}x{d.cellsAcross} cells, built in {d.buildMs:F0} ms. Backspace closes."
+                                       : "Could not build a battlefield here (see console).", ok);
+            })));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),
