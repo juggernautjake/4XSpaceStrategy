@@ -40,6 +40,13 @@ using UnityEngine;
 //   (pop 300, 22 structures, 70 road tiles) ~43; a sprawling one (60 structures, 200 road tiles) ~70. The renderer caps it by the "Surface traffic" setting. Each lane carries a share of
 //   D proportional to its weight (Little's law: spawn rate = share / trip time).
 //
+// A CUBE-SPHERE WORLD (2026-12-18, docs/cube-sphere-plan.md): paths are still grid points (cell units),
+// but on the atlas as it is — nothing is unwrapped — and distances are measured along the ball. Road routes
+// and flood fills step with SphereGrid.Step, so they cross face seams; a straight drive or an air lane that
+// leaves its face is sampled along the great circle (at most every couple of tiles), so wherever two
+// consecutive points sit on different faces they are close neighbours on the ball. The renderer should
+// interpolate such a pair in direction space (SphereGrid.PointDir of each), not across the atlas.
+//
 // REBUILT only when the world's buildings, jobs or roads change (Signature, a no-alloc hash, checked
 // twice a second, plus SurfaceBuildQueue.OnChanged), never per frame. Nothing here is saved.
 // ============================================================================================
@@ -88,11 +95,13 @@ public sealed class TrafficPlan
     public int pathUsed;
     public bool[] road;                    // W*H
     public int[] roadComp;                 // W*H, -1 off road
+    public bool cube;                      // a cube-sphere grid (see the header)
 
     public bool IsRoad(int x, int y)
     {
         if (road == null || y < 0 || y >= H) return false;
-        x = ((x % W) + W) % W;
+        if (cube) { if (x < 0 || x >= W) return false; }
+        else x = ((x % W) + W) % W;
         return road[y * W + x];
     }
 }
@@ -203,6 +212,7 @@ public static class SurfaceTrafficRoutes
 
     static float Dist(TrafficPlan plan, Vector2 a, Vector2 b)
     {
+        if (plan.cube) return SurfGrid.PointDistance(plan.body.surface, a, b);
         float dx = WrapDx(b.x - a.x, plan.W), dy = b.y - a.y;
         return Mathf.Sqrt(dx * dx + dy * dy);
     }
@@ -210,10 +220,46 @@ public static class SurfaceTrafficRoutes
     /// Chebyshev distance between footprints' boxes (MaterialDelivery measures footprints the same way).
     static float BoxDist(TrafficPlan plan, TrafficNode a, TrafficNode b)
     {
+        // A cube-sphere, the two on different faces: centre to centre along the ball, less the half-sizes.
+        if (plan.cube && !OnFace(plan, a.centre, b.centre))
+            return Mathf.Max(0f, Dist(plan, a.centre, b.centre) - HalfSize(a) - HalfSize(b));
         float dx = Mathf.Abs(WrapDx(b.centre.x - a.centre.x, plan.W)) - ((a.max.x - a.min.x) + (b.max.x - b.min.x)) * 0.5f;
         float dy = Mathf.Abs(b.centre.y - a.centre.y) - ((a.max.y - a.min.y) + (b.max.y - b.min.y)) * 0.5f;
         return Mathf.Max(0f, Mathf.Max(dx, dy));
     }
+
+    // ---- Cube-sphere helpers ----
+
+    static int FaceAt(TrafficPlan plan, Vector2 p)
+        => SphereGrid.FaceOf(plan.W, Mathf.Clamp(Mathf.FloorToInt(p.x), 0, plan.W - 1), Mathf.Clamp(Mathf.FloorToInt(p.y), 0, plan.H - 1), out _, out _);
+
+    /// Are two grid points on the same cube face (the atlas is straight between them)? True on lat/long.
+    static bool OnFace(TrafficPlan plan, Vector2 a, Vector2 b) => !plan.cube || FaceAt(plan, a) == FaceAt(plan, b);
+
+    static float HalfSize(TrafficNode n) => Mathf.Max(n.max.x - n.min.x, n.max.y - n.min.y) * 0.5f;
+
+    /// Chebyshev distance from a point to a node's box on its own face; along the ball from another.
+    static float PointToNode(TrafficPlan plan, Vector2 p, TrafficNode n)
+    {
+        if (plan.cube && !OnFace(plan, p, n.centre)) return Mathf.Max(0f, Dist(plan, p, n.centre) - HalfSize(n));
+        float dx = Mathf.Abs(WrapDx(p.x - n.centre.x, plan.W)) - (n.max.x - n.min.x) * 0.5f;
+        float dy = Mathf.Abs(p.y - n.centre.y) - (n.max.y - n.min.y) * 0.5f;
+        return Mathf.Max(0f, Mathf.Max(dx, dy));
+    }
+
+    /// Cube-sphere: points along the great circle from a to b (a excluded, b included), no further apart
+    /// than `step` tiles, as grid points on whichever face each falls.
+    static void GreatCircle(TrafficPlan plan, Vector2 a, Vector2 b, float step, int maxPoints, List<Vector2> into)
+    {
+        into.Clear();
+        var s = plan.body.surface;
+        var da = SurfGrid.PointDir(s, a.x, a.y); var db = SurfGrid.PointDir(s, b.x, b.y);
+        float len = Dist(plan, a, b);
+        int n = Mathf.Clamp(Mathf.CeilToInt(len / Mathf.Max(0.25f, step)), 1, Mathf.Max(1, maxPoints));
+        for (int i = 1; i < n; i++) into.Add(SphereGrid.GridPos(plan.W, plan.H, Vector3.Slerp(da, db, i / (float)n)));
+        into.Add(b);
+    }
+    static readonly List<Vector2> gcScratch = new List<Vector2>();
 
     // ---- Build --------------------------------------------------------------------------------------
 
@@ -222,6 +268,7 @@ public static class SurfaceTrafficRoutes
         var plan = new TrafficPlan { body = b };
         if (b == null || b.surface == null) return plan;
         plan.W = b.surface.width; plan.H = b.surface.height;
+        plan.cube = SphereGrid.IsCube(b.surface);
         plan.race = Mathf.Clamp(BuildingArt.SpeciesOf(b), 0, 4);
         plan.population = Mathf.Max(0, b.population);
         plan.road = new bool[plan.W * plan.H];
@@ -283,9 +330,7 @@ public static class SurfaceTrafficRoutes
                 int c = stack.Pop(), x = c % W, y = c / W;
                 for (int d = 0; d < 4; d++)
                 {
-                    int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
-                    if (ny < 0 || ny >= H) continue;
-                    nx = (nx + W) % W;
+                    if (!RoadStep(plan, x, y, d, out int nx, out int ny)) continue;
                     int ni = ny * W + nx;
                     if (!plan.road[ni] || plan.roadComp[ni] >= 0) continue;
                     plan.roadComp[ni] = comp; stack.Push(ni);
@@ -293,6 +338,17 @@ public static class SurfaceTrafficRoutes
             }
             comp++;
         }
+    }
+
+    /// The four road neighbours in the old order (+x, -x, +y, -y): wrapped on lat/long, across face seams
+    /// on a cube-sphere. False past a lat/long pole.
+    static bool RoadStep(TrafficPlan plan, int x, int y, int d, out int nx, out int ny)
+    {
+        if (plan.cube) return SphereGrid.Step(plan.W, plan.H, x, y, d == 0 ? 0 : d == 1 ? 2 : d == 2 ? 1 : 3, out nx, out ny);
+        nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0); ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
+        if (ny < 0 || ny >= plan.H) return false;
+        nx = (nx + plan.W) % plan.W;
+        return true;
     }
 
     // ---- Lanes -------------------------------------------------------------------------------------
@@ -502,6 +558,7 @@ public static class SurfaceTrafficRoutes
     /// A gentle curve, bowed to one side by a per-lane hash.
     public static void AirPath(TrafficPlan plan, TrafficLane lane, Vector2 a, Vector2 bPos, int seed)
     {
+        if (plan.cube && !OnFace(plan, a, bPos)) { AirPathBall(plan, lane, a, bPos, seed); return; }
         var end = new Vector2(a.x + WrapDx(bPos.x - a.x, plan.W), bPos.y);
         var d = end - a; float len = d.magnitude;
         var perp = len > 0.001f ? new Vector2(-d.y, d.x) / len : Vector2.zero;
@@ -518,10 +575,46 @@ public static class SurfaceTrafficRoutes
         lane.length = PathLength(plan.path, lane.pathStart, lane.pathCount);
     }
 
+    /// AirPath across cube faces: the same bowed curve, built on the ball (a quadratic Bezier between the
+    /// two directions, bowed along their common perpendicular, each point projected back onto the sphere).
+    static void AirPathBall(TrafficPlan plan, TrafficLane lane, Vector2 a, Vector2 bPos, int seed)
+    {
+        var s = plan.body.surface;
+        Vector3 da = SurfGrid.PointDir(s, a.x, a.y), db = SurfGrid.PointDir(s, bPos.x, bPos.y);
+        float len = Dist(plan, a, bPos);
+        var perp = Vector3.Cross(da, db);
+        perp = perp.sqrMagnitude > 1e-10f ? perp.normalized : Vector3.zero;
+        float bow = ((seed * 2654435761u >> 16) % 1000 / 1000f - 0.5f) * 0.45f * len / SphereGrid.CellsPerRadian(s);
+        var ctrl = (da + db).normalized + perp * bow;
+        lane.pathStart = plan.pathUsed; lane.pathCount = 0;
+        int n = Mathf.Clamp(Mathf.CeilToInt(len / 2f) + 1, 9, MaxPathPoints);
+        for (int i = 0; i < n; i++)
+        {
+            float t = i / (float)(n - 1), u = 1f - t;
+            var d = (u * u * da + 2f * u * t * ctrl + t * t * db).normalized;
+            AddPoint(plan, i == 0 ? a : i == n - 1 ? bPos : SphereGrid.GridPos(plan.W, plan.H, d));
+            lane.pathCount++;
+        }
+        lane.length = PathLength(plan, plan.path, lane.pathStart, lane.pathCount);
+    }
+
     static float PathLength(Vector2[] pts, int start, int count)
     {
         float l = 0f;
         for (int i = 1; i < count; i++) l += (pts[start + i] - pts[start + i - 1]).magnitude;
+        return l;
+    }
+
+    /// PathLength that measures a step between two cube faces along the ball.
+    static float PathLength(TrafficPlan plan, Vector2[] pts, int start, int count)
+    {
+        if (!plan.cube) return PathLength(pts, start, count);
+        float l = 0f;
+        for (int i = 1; i < count; i++)
+        {
+            Vector2 p = pts[start + i - 1], q = pts[start + i];
+            l += OnFace(plan, p, q) ? (q - p).magnitude : Dist(plan, p, q);
+        }
         return l;
     }
 
@@ -537,6 +630,22 @@ public static class SurfaceTrafficRoutes
         if (ra >= 0 && rb >= 0 && plan.roadComp[ra] == plan.roadComp[rb] && RoadPath(plan, lane, a, bNode, ra, rb))
         {
             lane.onRoad = true;
+            return true;
+        }
+        // A cube-sphere, ends on different faces: straight along the great circle, if the ground allows.
+        if (plan.cube && !OnFace(plan, a.centre, bNode.centre))
+        {
+            GreatCircle(plan, a.centre, bNode.centre, 0.5f, 4096, gcScratch);
+            if (!Skims(plan.race, lane.craft))
+                for (int i = 0; i < gcScratch.Count - 1; i++)
+                    if (SurfaceBuildManager.IsWaterCell(bd, Mathf.FloorToInt(gcScratch[i].x), Mathf.FloorToInt(gcScratch[i].y))) return false;
+            // Thinned to a point every couple of tiles for the renderer (see the header).
+            GreatCircle(plan, a.centre, bNode.centre, 2f, MaxPathPoints - 1, gcScratch);
+            lane.pathStart = plan.pathUsed;
+            AddPoint(plan, a.centre);
+            foreach (var q in gcScratch) AddPoint(plan, q);
+            lane.pathCount = plan.pathUsed - lane.pathStart;
+            lane.length = PathLength(plan, plan.path, lane.pathStart, lane.pathCount);
             return true;
         }
         // Straight, if the ground allows.
@@ -563,6 +672,27 @@ public static class SurfaceTrafficRoutes
     {
         if (plan.roadTiles == 0) return -1;
         int best = -1; float bd = 2.6f;
+        if (plan.cube)
+        {
+            // A cube-sphere: the cells round the node over the ball (so a road just past a face seam counts).
+            nearScratch.Clear();
+            SurfGrid.DiscAtPoint(plan.body.surface, n.centre, HalfSize(n) * 1.5f + 3f, nearScratch);
+            foreach (var c in nearScratch)
+            {
+                if (!plan.road[c.y * plan.W + c.x]) continue;
+                var cc = new Vector2(c.x + 0.5f, c.y + 0.5f);
+                float d;
+                if (OnFace(plan, cc, n.centre))
+                {
+                    float dx = Mathf.Max(0f, Mathf.Max(n.min.x - (c.x + 1), c.x - n.max.x));
+                    float dy = Mathf.Max(0f, Mathf.Max(n.min.y - (c.y + 1), c.y - n.max.y));
+                    d = Mathf.Max(dx, dy) + 0.01f * (Mathf.Abs(c.x + 0.5f - n.centre.x) + Mathf.Abs(c.y + 0.5f - n.centre.y));
+                }
+                else d = Mathf.Max(0f, Dist(plan, cc, n.centre) - HalfSize(n) - 0.5f) + 0.01f * Dist(plan, cc, n.centre);
+                if (d < bd) { bd = d; best = c.y * plan.W + c.x; }
+            }
+            return best;
+        }
         int x0 = Mathf.FloorToInt(n.min.x) - 2, x1 = Mathf.CeilToInt(n.max.x) + 2;
         int y0 = Mathf.Max(0, Mathf.FloorToInt(n.min.y) - 2), y1 = Mathf.Min(plan.H - 1, Mathf.CeilToInt(n.max.y) + 2);
         for (int y = y0; y <= y1; y++)
@@ -577,6 +707,8 @@ public static class SurfaceTrafficRoutes
         return best;
     }
 
+    static readonly List<Vector2Int> nearScratch = new List<Vector2Int>();
+
     static bool RoadPath(TrafficPlan plan, TrafficLane lane, TrafficNode a, TrafficNode bNode, int ra, int rb)
     {
         int W = plan.W, N = W * plan.H;
@@ -589,9 +721,7 @@ public static class SurfaceTrafficRoutes
             int c = queue[head++], x = c % W, y = c / W;
             for (int d = 0; d < 4; d++)
             {
-                int nx = x + (d == 0 ? 1 : d == 1 ? -1 : 0), ny = y + (d == 2 ? 1 : d == 3 ? -1 : 0);
-                if (ny < 0 || ny >= plan.H) continue;
-                nx = (nx + W) % W;
+                if (!RoadStep(plan, x, y, d, out int nx, out int ny)) continue;
                 int ni = ny * W + nx;
                 if (!plan.road[ni] || prev[ni] != -2) continue;
                 prev[ni] = c; queue[tail++] = ni;
@@ -610,8 +740,16 @@ public static class SurfaceTrafficRoutes
         {
             int c = queue[k];
             var cell = new Vector2(c % W + 0.5f, c / W + 0.5f);
-            cell.x = last.x + WrapDx(cell.x - last.x, W);
+            if (!plan.cube) cell.x = last.x + WrapDx(cell.x - last.x, W);
             bool corner = k == count - 1 || k == 0;
+            // A cube-sphere: both cells either side of a face seam are kept, so the only step between
+            // two faces is one tile long (and the atlas deltas below mean nothing across it).
+            if (!corner && plan.cube)
+            {
+                var pcell = new Vector2(queue[k + 1] % W + 0.5f, queue[k + 1] / W + 0.5f);
+                var ncell = new Vector2(queue[k - 1] % W + 0.5f, queue[k - 1] / W + 0.5f);
+                if (!OnFace(plan, pcell, cell) || !OnFace(plan, cell, ncell)) corner = true;
+            }
             if (!corner)
             {
                 int pc = queue[k + 1], nx = queue[k - 1];
@@ -626,10 +764,10 @@ public static class SurfaceTrafficRoutes
         int room = MaxPathPoints - 2;
         if (nc <= room) for (int i = 0; i < nc; i++) AddPoint(plan, corners[i]);
         else for (int i = 0; i < room; i++) AddPoint(plan, corners[Mathf.RoundToInt(i * (nc - 1) / (float)(room - 1))]);
-        var end = new Vector2(last.x + WrapDx(bNode.centre.x - last.x, W), bNode.centre.y);
+        var end = plan.cube ? bNode.centre : new Vector2(last.x + WrapDx(bNode.centre.x - last.x, W), bNode.centre.y);
         AddPoint(plan, end);
         lane.pathCount = plan.pathUsed - lane.pathStart;
-        lane.length = PathLength(plan.path, lane.pathStart, lane.pathCount);
+        lane.length = PathLength(plan, plan.path, lane.pathStart, lane.pathCount);
         return true;
     }
 
@@ -646,9 +784,7 @@ public static class SurfaceTrafficRoutes
             float d = float.MaxValue;
             foreach (var c in cells)
             {
-                float dx = Mathf.Abs(WrapDx(c.x + 0.5f - n.centre.x, plan.W)) - (n.max.x - n.min.x) * 0.5f;
-                float dy = Mathf.Abs(c.y + 0.5f - n.centre.y) - (n.max.y - n.min.y) * 0.5f;
-                float cd = Mathf.Max(0f, Mathf.Max(dx, dy));
+                float cd = PointToNode(plan, new Vector2(c.x + 0.5f, c.y + 0.5f), n);
                 if (cd < d) d = cd;
             }
             if (d < bd) { bd = d; best = i; }

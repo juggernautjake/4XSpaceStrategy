@@ -428,6 +428,10 @@ public static class SurfaceBuildManager
         // Still needed below: the founding capitol is free.
         bool founding = Founding(b, t);
 
+        // A CUBE-SPHERE FACE EDGE (2026-12-18): a footprint stays on one face (SphereGrid.FootprintFits).
+        if (b.surface != null && !SurfGrid.ShapeFits(b.surface, x, y, SurfaceBuildingDatabase.CellsOf(t, rotation)))
+        { why = SurfGrid.FaceEdgeWhy; return false; }
+
         // A RELAY HAS TO START FROM POWER. Checked here, per placement, rather than in CanPlaceType,
         // because unlike every other gate in that method this one is about the SPOT rather than about
         // the world: a node is perfectly buildable on this planet, just not in that particular desert.
@@ -766,6 +770,8 @@ public static class SurfaceBuildManager
             if (!CellBuildable(b, info, c.x, c.y, out _)) return null;
             if (occupied.Contains(c)) return null;
         }
+        // One cube face only (the drawn counterpart of CanPlace's face-edge rule).
+        if (!SurfGrid.OneFace(b.surface, cells)) return null;
 
         if (b.placedBuildings == null) b.placedBuildings = new List<PlacedBuilding>();
 
@@ -840,14 +846,11 @@ public static class SurfaceBuildManager
         // The neighbourhood of the drawn shape, built once. Asking "is any cell of that building next to
         // any cell of my shape" the other way round is O(shape x building) per building; this is O(shape)
         // once and then O(building) per building.
+        // On a cube-sphere only neighbours on the same face count, so a merge never straddles a seam.
         var near = new HashSet<Vector2Int>();
+        var surf = b.surface;
         foreach (var c in cells)
-        {
-            near.Add(c + Vector2Int.up);
-            near.Add(c + Vector2Int.down);
-            near.Add(c + Vector2Int.left);
-            near.Add(c + Vector2Int.right);
-        }
+            for (int k = 0; k < 4; k++) near.Add(SurfGrid.NbSameFace(surf, c, k));
 
         foreach (var p in On(b))
         {
@@ -1002,12 +1005,8 @@ public static class SurfaceBuildManager
         {
             if (p.Type != t) continue;
             foreach (var c in SurfaceBuildingDatabase.Footprint(p))
-            {
-                TryExpansionSite(b, info, c + Vector2Int.up, occupied, pending, sites);
-                TryExpansionSite(b, info, c + Vector2Int.down, occupied, pending, sites);
-                TryExpansionSite(b, info, c + Vector2Int.left, occupied, pending, sites);
-                TryExpansionSite(b, info, c + Vector2Int.right, occupied, pending, sites);
-            }
+                for (int k = 0; k < 4; k++)   // same face only on a cube: an extension may not cross a seam
+                    TryExpansionSite(b, info, SurfGrid.NbSameFace(b.surface, c, k), occupied, pending, sites);
         }
         return sites;
     }
@@ -1040,6 +1039,7 @@ public static class SurfaceBuildManager
     public static bool ForcePlace(CelestialBody b, SurfaceBuildingType t, int x, int y, int rotation)
     {
         if (b?.surface == null) return false;
+        if (!SurfGrid.ShapeFits(b.surface, x, y, SurfaceBuildingDatabase.CellsOf(t, rotation))) return false;   // a cube face edge
         var occupied = Occupied(b);
         var info = SurfaceBuildingDatabase.Get(t);
         foreach (var c in SurfaceBuildingDatabase.Footprint(t, x, y, rotation))
@@ -1116,6 +1116,28 @@ public static class SurfaceBuildManager
         var shape = SurfaceBuildingDatabase.CellsOf(t, 0);
         var verdict = new byte[w * h];
         var cells = new List<Vector2Int>(shape.Length);
+
+        // A CUBE-SPHERE (2026-12-18): no east-west box and no flat rings. Candidates are the cells of the
+        // city limits (CapitalRange.LimitsCells, which crosses face seams) or, with no limits, every cell
+        // in rings outward over the ball (SurfGrid.Rings); each anchor's footprint must stay on its face.
+        if (SphereGrid.IsCube(b.surface))
+        {
+            List<Vector2Int> cand = limited ? CapitalRange.LimitsCells(b) : null;
+            if (cand == null)
+            {
+                cand = new List<Vector2Int>(w * h);
+                SurfGrid.Rings(b.surface, Mathf.Clamp(cx, 0, w - 1), Mathf.Clamp(cy, 0, h - 1), w + h, cand);
+            }
+            for (int ci = 0; ci < cand.Count; ci++)
+            {
+                int x = cand[ci].x, y = cand[ci].y;
+                if (!SurfGrid.ShapeFits(b.surface, x, y, shape)) continue;
+                if (limited && CapitalRange.Excess(b, x, y) > skipBeyond) continue;
+                if (SpotOk(b, info, t, rule, limited, occupied, shape, verdict, cells, x, y)) { fx = x; fy = y; return true; }
+            }
+            return false;
+        }
+
         for (int r = 0; r < rMax; r++)
             for (int dy = -r; dy <= r; dy++)
                 for (int dx = -r; dx <= r; dx++)
@@ -1150,6 +1172,33 @@ public static class SurfaceBuildManager
                     if (ok) { fx = x; fy = y; return true; }
                 }
         return false;
+    }
+
+    /// FindSpot's test of one anchor on a cube-sphere (the lat/long loop keeps its own inline copy, unchanged).
+    /// The footprint is known to sit on one face, so x + o.x is a real neighbour there.
+    static bool SpotOk(CelestialBody b, SurfaceBuildingInfo info, SurfaceBuildingType t, SpotRule rule, bool limited,
+                       HashSet<Vector2Int> occupied, Vector2Int[] shape, byte[] verdict, List<Vector2Int> cells, int x, int y)
+    {
+        int w = b.surface.width, h = b.surface.height;
+        cells.Clear();
+        foreach (var o in shape)
+        {
+            int cxx = x + o.x, cyy = y + o.y;
+            if (cxx < 0 || cyy < 0 || cxx >= w || cyy >= h) return false;
+            int i = cyy * w + cxx;
+            if (verdict[i] == 0)
+            {
+                var c = new Vector2Int(cxx, cyy);
+                bool cellOk = CellBuildable(b, info, cxx, cyy, out _) && !occupied.Contains(c)
+                    && (!limited || CapitalRange.InsideLimits(b, info, cxx, cyy));
+                verdict[i] = cellOk ? (byte)1 : (byte)2;
+            }
+            if (verdict[i] != 1) return false;
+            cells.Add(new Vector2Int(cxx, cyy));
+        }
+        if (rule == SpotRule.SiteRules && !GameMode.DevMode && !WaterSupply.SiteOk(b, t, cells, false, out _)) return false;
+        if (rule == SpotRule.NearWater && WaterSupply.IsSeat(t) && !WaterSupply.SeatNearWater(b, cells)) return false;
+        return true;
     }
 
     /// Make sure a settled world has its seat of government standing on the surface grid.
@@ -1216,8 +1265,8 @@ public static class SurfaceBuildManager
             for (int x = 0; x < w; x++)
             {
                 int cost = 0;
-                bool ok = true;
-                foreach (var o in shape)
+                bool ok = SurfGrid.ShapeFits(b.surface, x, y, shape);   // one cube face (always true on lat/long)
+                if (ok) foreach (var o in shape)
                 {
                     int cx = x + o.x, cy = y + o.y;
                     if (cx >= w || cy >= h) { ok = false; break; }
@@ -1377,6 +1426,13 @@ public static class SurfaceBuildManager
     {
         var cells = SurfaceBuildingDatabase.Footprint(seat);
         if (cells == null || cells.Count == 0) return new Vector2Int(seat.x, seat.y);
+        // A cube footprint on two faces (an old save's): average on the ball, not in the atlas.
+        if (!SurfGrid.OneFace(b.surface, cells))
+        {
+            Vector3 sum = Vector3.zero;
+            foreach (var c in cells) if (InBounds(b, c.x, c.y)) sum += SphereGrid.CellDir(b.surface, c.x, c.y);
+            return sum.sqrMagnitude > 1e-8f ? SphereGrid.CellAt(b.surface, sum) : new Vector2Int(seat.x, seat.y);
+        }
         int sx = 0, sy = 0;
         foreach (var c in cells) { sx += c.x; sy += c.y; }
         return new Vector2Int(sx / cells.Count, sy / cells.Count);
@@ -1413,6 +1469,20 @@ public static class SurfaceBuildManager
         var occupied = Occupied(b);
         var pending = SurfaceBuildQueue.PendingCells(b);
 
+        // A cube-sphere: the same rings, walked over the ball so they cross face seams.
+        if (SurfGrid.Cube(b) && InBounds(b, near.x, near.y))
+        {
+            var ring = new List<Vector2Int>();
+            SurfGrid.Rings(b.surface, near.x, near.y, radius, ring);
+            foreach (var start in ring)
+            {
+                if (!Usable(b, info, occupied, pending, start)) continue;
+                var grown = Grow(b, info, occupied, pending, start, want);
+                if (grown != null) return grown;
+            }
+            return null;
+        }
+
         for (int r = 0; r <= radius; r++)
             for (int dy = -r; dy <= r; dy++)
                 for (int dx = -r; dx <= r; dx++)
@@ -1446,9 +1516,10 @@ public static class SurfaceBuildManager
         while (taken.Count < want && frontier.Count > 0)
         {
             var cur = frontier.Dequeue();
-            foreach (var n in new[] { new Vector2Int(cur.x + 1, cur.y), new Vector2Int(cur.x - 1, cur.y),
-                                      new Vector2Int(cur.x, cur.y + 1), new Vector2Int(cur.x, cur.y - 1) })
+            // +x, -x, +y, -y (the old order); on a cube the same face only, as a drawn building must be.
+            for (int kk = 0; kk < 4; kk++)
             {
+                var n = SurfGrid.NbSameFace(b.surface, cur, GrowOrder[kk]);
                 if (taken.Count >= want) break;
                 if (!seen.Add(n)) continue;
                 if (!Usable(b, info, occupied, pending, n)) continue;
@@ -1459,6 +1530,8 @@ public static class SurfaceBuildManager
 
         return taken.Count >= want ? taken : null;
     }
+
+    static readonly int[] GrowOrder = { 0, 2, 1, 3 };
 
     /// Lay pylons from the seat toward the plant until the two are on one grid.
     ///
@@ -1474,14 +1547,20 @@ public static class SurfaceBuildManager
         Vector2Int from = SeatCell(b, seat), to = SeatCell(b, plant);
         var node = SurfaceBuildingDatabase.Get(SurfaceBuildingType.PowerNode);
 
-        float span = Vector2.Distance(from, to);
+        bool cube = SurfGrid.Cube(b);
+        Vector3 fromDir = cube ? SphereGrid.CellDir(b.surface, from.x, from.y) : Vector3.zero;
+        Vector3 toDir = cube ? SphereGrid.CellDir(b.surface, to.x, to.y) : Vector3.zero;
+        float span = cube ? SphereGrid.CellDistance(b.surface, from, to) : Vector2.Distance(from, to);
         int steps = Mathf.CeilToInt(span / FoundingNodeStride);
 
         for (int i = 1; i <= steps + 2 && !SameGrid(b, seat, plant); i++)
         {
             float f = Mathf.Clamp01(i / (float)Mathf.Max(1, steps));
-            var want = new Vector2Int(Mathf.RoundToInt(Mathf.Lerp(from.x, to.x, f)),
-                                      Mathf.RoundToInt(Mathf.Lerp(from.y, to.y, f)));
+            var want = cube
+                // A cube-sphere: along the great circle between them (it may cross a face seam).
+                ? SphereGrid.CellAt(b.surface, Vector3.Slerp(fromDir, toDir, f))
+                : new Vector2Int(Mathf.RoundToInt(Mathf.Lerp(from.x, to.x, f)),
+                                 Mathf.RoundToInt(Mathf.Lerp(from.y, to.y, f)));
 
             if (!PlantNodeNear(b, node, want)) break;   // nowhere legal left; stop rather than loop
         }
@@ -1497,6 +1576,19 @@ public static class SurfaceBuildManager
     {
         var occupied = Occupied(b);
         var pending = SurfaceBuildQueue.PendingCells(b);
+        if (SurfGrid.Cube(b) && InBounds(b, want.x, want.y))
+        {
+            // A cube-sphere: the same three rings, over the ball.
+            var ring = new List<Vector2Int>();
+            SurfGrid.Rings(b.surface, want.x, want.y, 3, ring);
+            foreach (var c in ring)
+            {
+                if (!Usable(b, node, occupied, pending, c)) continue;
+                if (!PowerGrid.CanPlantNodeAt(b, new List<Vector2Int> { c }, out _)) continue;
+                if (ForcePlace(b, SurfaceBuildingType.PowerNode, c.x, c.y, 0)) return true;
+            }
+            return false;
+        }
         for (int r = 0; r <= 3; r++)
             for (int dy = -r; dy <= r; dy++)
                 for (int dx = -r; dx <= r; dx++)

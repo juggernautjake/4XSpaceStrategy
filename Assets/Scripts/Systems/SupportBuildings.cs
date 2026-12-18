@@ -147,6 +147,21 @@ public static class SupportBuildings
     {
         if (cells == null || into == null) return;
         int r = Radius(tier);
+        // A CUBE-SPHERE (2026-12-18): the same square "r tiles all round", walked with SphereGrid.Offset
+        // so it carries on round a face seam (turning with the frame). Nothing wraps or clips there.
+        if (SphereGrid.IsCube(w, h))
+        {
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var f = cells[i];
+                if (f.x < 0 || f.y < 0 || f.x >= w || f.y >= h) continue;
+                for (int dy = -r; dy <= r; dy++)
+                    for (int dx = -r; dx <= r; dx++)
+                        if (SphereGrid.Offset(w, h, f.x, f.y, dx, dy, out int nx, out int ny))
+                            into.Add(new Vector2Int(nx, ny));
+            }
+            return;
+        }
         for (int i = 0; i < cells.Count; i++)
         {
             var f = cells[i];
@@ -322,8 +337,9 @@ public static class SupportBuildings
             AddArea(w, h, SurfaceBuildingDatabase.Footprint(s), tier, true, scratchCells);
             bool hit = false;
             // The ghost's cells may run past the seam unwrapped (Footprint(t, x, y, rot)); the area is wrapped.
+            // (SphereGrid.WrapX: the old wrap on lat/long, unchanged on a cube, which has none.)
             foreach (var c in cells)
-                if (scratchCells.Contains(w > 0 ? new Vector2Int(((c.x % w) + w) % w, c.y) : c)) { hit = true; break; }
+                if (scratchCells.Contains(w > 0 ? new Vector2Int(SphereGrid.WrapX(w, h, c.x), c.y) : c)) { hit = true; break; }
             if (!hit) continue;
             float v = From(b, fam, s, strength);
             if (v > best) { best = v; from = s; }

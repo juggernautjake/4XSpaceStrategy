@@ -247,6 +247,8 @@ public class CityGrowth : MonoBehaviour
 
         float bestScore = float.MinValue;
         int tries = 0;
+        // A cube-sphere measures "near" along the ball: every built cell's direction, once per search.
+        List<Vector3> builtDirs = SphereGrid.IsCube(b.surface) ? BuiltDirs(b) : null;
 
         for (int x = 0; x < b.surface.width; x++)
             for (int y = 0; y < b.surface.height; y++)
@@ -255,7 +257,7 @@ public class CityGrowth : MonoBehaviour
                 if (occupied.Contains(new Vector2Int(x, y))) continue;
                 if (!CanFitAt(b, SurfaceBuildingType.Settlement, x, y, 0, null)) continue;
 
-                float dist = NearestBuiltDistance(b, x, y);
+                float dist = builtDirs != null ? NearestBuiltDistance(b, builtDirs, x, y) : NearestBuiltDistance(b, x, y);
                 if (dist > 9f) continue;                          // don't found a town on the far side
 
                 // Close to civilisation, on ground worth living on.
@@ -276,10 +278,31 @@ public class CityGrowth : MonoBehaviour
         return best == float.MaxValue ? 999f : best;
     }
 
+    static List<Vector3> BuiltDirs(CelestialBody b)
+    {
+        var dirs = new List<Vector3>();
+        foreach (var p in b.placedBuildings)
+            foreach (var c in SurfaceBuildingDatabase.Footprint(p))
+                if (SphereGrid.Valid(b.surface, c.x, c.y)) dirs.Add(SphereGrid.CellDir(b.surface, c.x, c.y));
+        return dirs;
+    }
+
+    /// Cube-sphere: great-circle distance in cells to the nearest built cell (directions from BuiltDirs).
+    static float NearestBuiltDistance(CelestialBody b, List<Vector3> dirs, int x, int y)
+    {
+        if (dirs.Count == 0) return 999f;
+        var d = SphereGrid.CellDir(b.surface, x, y);
+        float best = -1f;
+        for (int i = 0; i < dirs.Count; i++) { float dot = Vector3.Dot(d, dirs[i]); if (dot > best) best = dot; }
+        return Mathf.Acos(Mathf.Clamp(best, -1f, 1f)) * SphereGrid.CellsPerRadian(b.surface);
+    }
+
     // Would this footprint fit here? `ignore` lets a settlement grow into its own current tiles.
     static bool CanFitAt(CelestialBody b, SurfaceBuildingType t, int x, int y, int rot, PlacedBuilding ignore)
     {
         var info = SurfaceBuildingDatabase.Get(t);
+        // One cube face (always true on lat/long, where the per-cell bounds checks decide as before).
+        if (!SurfGrid.ShapeFits(b.surface, x, y, SurfaceBuildingDatabase.CellsOf(t, rot))) return false;
         var own = new HashSet<Vector2Int>();
         if (ignore != null) foreach (var c in SurfaceBuildingDatabase.Footprint(ignore)) own.Add(c);
 

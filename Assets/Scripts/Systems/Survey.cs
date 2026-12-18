@@ -40,6 +40,12 @@ using UnityEngine;
 // Several ships SPLIT the work: each takes the next unclaimed band (BandForShip), so two ships are two
 // sweep lines on two latitudes.
 //
+// ON A CUBE-SPHERE (2026-12-18) the bands stay LATITUDE bands swept west to east, exactly as on the
+// globe's scan effect: a cell is asked about at its place on a virtual lat/long grid of the same W x H
+// (SweepCell: its centre's longitude and latitude, SphereGrid.CellUV), so rows, bands, the save format and
+// FrontBandOf are unchanged, and the atlas cells light up wherever that band crosses them. The Block
+// rectangles (ActiveBlocks / DeepFrontBlocks) are in those virtual rows, not atlas rows, on a cube.
+//
 // LEVEL 2 is ONE sweep over the world in the same band order, reading every index at once as the line
 // passes (it used to be one sweep per index per pass — fifteen full sweeps, which with two-row bands
 // would have been a line crossing the map in a third of a second). State is still `deepProgress`
@@ -456,12 +462,44 @@ public static class Survey
         SyncAggregate(b);
     }
 
+    // ---- Cube-sphere: where a cell sits in the sweep's lat/long bands ----
+    sealed class SweepMap { public PlanetSurface s; public int w, h; public int[] vx, vy; }
+    static SweepMap sweepMap;
+
+    /// The cell's place in the sweep's W x H lat/long grid: itself on lat/long; on a cube-sphere the
+    /// column and row its centre's longitude and latitude fall in. Cached per surface (one int pair per
+    /// cell, built once), so the per-tile fog test stays allocation- and trig-free.
+    public static void SweepCell(CelestialBody b, int x, int y, int w, int h, out int vx, out int vy)
+    {
+        vx = x; vy = y;
+        var s = b?.surface;
+        if (s == null || !SphereGrid.IsCube(s) || !SphereGrid.Valid(s, x, y)) return;
+        var m = sweepMap;
+        if (m == null || !ReferenceEquals(m.s, s) || m.w != w || m.h != h)
+        {
+            m = new SweepMap { s = s, w = w, h = h, vx = new int[s.width * s.height], vy = new int[s.width * s.height] };
+            for (int cy = 0; cy < s.height; cy++)
+                for (int cx = 0; cx < s.width; cx++)
+                {
+                    var uv = SphereGrid.CellUV(s, cx, cy);
+                    int i = cy * s.width + cx;
+                    m.vx[i] = Mathf.Clamp(Mathf.FloorToInt(uv.x * w), 0, w - 1);
+                    m.vy[i] = Mathf.Clamp(Mathf.FloorToInt(uv.y * h), 0, h - 1);
+                }
+            sweepMap = m;
+        }
+        int k = y * s.width + x;
+        vx = m.vx[k]; vy = m.vy[k];
+    }
+
     /// Has the ground survey uncovered this cell? A column is uncovered once the sweep line has passed
     /// its right edge. No unit walk, no allocation — asked per tile by the fog and the hover readout.
     public static bool ReachedGround(CelestialBody b, int x, int y)
     {
         if (b == null) return false;
         if (GameMode.DevMode || b.Surveyed) return true;
+        if (SphereGrid.IsCube(b.surface))
+            SweepCell(b, x, y, Mathf.Max(1, MapMetrics.SurfW(b)), Mathf.Max(1, MapMetrics.SurfH(b)), out x, out y);
         var rows = Rows(b);
         if (y < 0 || y >= rows.Length) return false;
         if (rows[y] >= 1f) return true;
@@ -522,6 +560,7 @@ public static class Survey
         if (progress <= 0f) return false;
         int w = Mathf.Max(1, MapMetrics.SurfW(b));
         int h = Mathf.Max(1, MapMetrics.SurfH(b));
+        SweepCell(b, x, y, w, h, out x, out y);   // a cube-sphere cell's place in the lat/long bands
         BandOfRow(h, BandRows(b), y, out _, out _, out int rows, out int before);
         float done = progress * w * h;
         return done + 1e-3f >= (float)before * w + (float)(x + 1) * rows;
@@ -557,8 +596,9 @@ public static class Survey
     {
         if (b == null || ships <= 0) return false;
         if (!DeepFrontAt(b, progress, out _, out int y0, out int rows, out float s)) return false;
-        if (y < y0 || y >= y0 + rows) return false;
         int w = Mathf.Max(1, MapMetrics.SurfW(b));
+        SweepCell(b, x, y, w, Mathf.Max(1, MapMetrics.SurfH(b)), out x, out y);   // cube-sphere: lat/long place
+        if (y < y0 || y >= y0 + rows) return false;
         float line = s * w;
         return x < line && x >= line - Mathf.Clamp(ships, 1, MaxHeads);
     }

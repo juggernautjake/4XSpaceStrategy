@@ -353,6 +353,22 @@ public static class WaterSupply
     static bool TouchesSea(CelestialBody b, List<Vector2Int> cells)
     {
         int w = b.surface.width, h = b.surface.height;
+        if (SphereGrid.IsCube(w, h))
+        {
+            // A cube-sphere: the 8 around each cell, across face seams.
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var c = cells[i];
+                if (!SphereGrid.Valid(b.surface, c.x, c.y)) continue;
+                SphereGrid.Neighbours8(w, h, c.x, c.y, scratch8);
+                foreach (var n in scratch8)
+                {
+                    var t = b.surface.tiles[n.x, n.y];
+                    if (t != null && IsSea(t.type)) return true;
+                }
+            }
+            return false;
+        }
         for (int i = 0; i < cells.Count; i++)
         {
             var c = cells[i];
@@ -374,6 +390,24 @@ public static class WaterSupply
     {
         int w = b.surface.width, h = b.surface.height;
         int r2 = reach * reach + reach;
+        if (SphereGrid.IsCube(w, h))
+        {
+            // A cube-sphere: the same circle (radius sqrt(r^2 + r)) measured along the ball.
+            float rad = Mathf.Sqrt(r2);
+            for (int i = 0; i < cells.Count; i++)
+            {
+                var c = cells[i];
+                if (!SphereGrid.Valid(b.surface, c.x, c.y)) continue;
+                scratchDisc.Clear();
+                SurfGrid.Disc(b.surface, c.x, c.y, rad, scratchDisc);
+                foreach (var n in scratchDisc)
+                {
+                    var t = b.surface.tiles[n.x, n.y];
+                    if (t != null && IsFresh(t.type)) return true;
+                }
+            }
+            return false;
+        }
         for (int i = 0; i < cells.Count; i++)
         {
             var c = cells[i];
@@ -403,6 +437,9 @@ public static class WaterSupply
     }
 
     const float Far = 1e9f;
+
+    static readonly List<Vector2Int> scratch8 = new List<Vector2Int>(8);
+    static readonly List<Vector2Int> scratchDisc = new List<Vector2Int>();
 
     // Keyed on the body object, like SurfaceIndex's water field (body ids are not unique across systems).
     static readonly Dictionary<CelestialBody, Sites> sites = new Dictionary<CelestialBody, Sites>();
@@ -441,6 +478,9 @@ public static class WaterSupply
                 s.dist[y * w + x] = wet ? 0f : Far;
             }
         if (!any) return s;
+
+        // A cube-sphere: the same chamfer distances, by a search that crosses face seams.
+        if (SphereGrid.IsCube(w, h)) { SurfGrid.ChamferField(b.surface, s.dist, Far); return s; }
 
         // Chamfer distance transform, the same two-sweep shape as SurfaceIndex's Hydro field; run twice
         // because longitude wraps and one forward/back pair cannot carry a distance across the seam.

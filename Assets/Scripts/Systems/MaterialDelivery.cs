@@ -40,7 +40,7 @@ public static class MaterialDelivery
         foreach (var c in cells)
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++)
-                    if (roads.Contains(new Vector2Int(c.x + dx, c.y + dy))) return true;
+                    if (roads.Contains(Near(c, dx, dy))) return true;
         return false;
     }
 
@@ -51,6 +51,19 @@ public static class MaterialDelivery
     // own walk is private and groups CITIES, not arbitrary sites, so this is a small local copy.
     static readonly Vector2Int[] RoadDirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
 
+    // A CUBE-SPHERE world (2026-12-18): the walks and the "within one tile" rings go round face seams
+    // (SphereGrid.Offset / Step) and the haul distance is measured along the ball. Set by Plan for the
+    // world being planned; null on lat/long, where everything is exactly as before.
+    static PlanetSurface gridSurf;
+    static readonly int[] RoadK = { 0, 2, 1, 3 };   // RoadDirs as SphereGrid directions
+
+    static Vector2Int Near(Vector2Int c, int dx, int dy)
+    {
+        if (gridSurf != null && SphereGrid.Valid(gridSurf, c.x, c.y)
+            && SphereGrid.Offset(gridSurf, c.x, c.y, dx, dy, out int nx, out int ny)) return new Vector2Int(nx, ny);
+        return new Vector2Int(c.x + dx, c.y + dy);
+    }
+
     static bool RoadConnects(List<Vector2Int> from, List<Vector2Int> to, HashSet<Vector2Int> roads)
     {
         // Road tiles "near" a footprint: within one tile, diagonals included (as RoadNear).
@@ -59,7 +72,7 @@ public static class MaterialDelivery
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    var n = new Vector2Int(c.x + dx, c.y + dy);
+                    var n = Near(c, dx, dy);
                     if (roads.Contains(n)) goal.Add(n);
                 }
         if (goal.Count == 0) return false;
@@ -70,16 +83,16 @@ public static class MaterialDelivery
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++)
                 {
-                    var n = new Vector2Int(c.x + dx, c.y + dy);
+                    var n = Near(c, dx, dy);
                     if (roads.Contains(n) && seen.Add(n)) q.Enqueue(n);
                 }
         while (q.Count > 0)
         {
             var cur = q.Dequeue();
             if (goal.Contains(cur)) return true;
-            foreach (var d in RoadDirs)
+            for (int k = 0; k < 4; k++)
             {
-                var n = cur + d;
+                var n = gridSurf != null ? SurfGrid.Nb(gridSurf, cur, RoadK[k]) : cur + RoadDirs[k];
                 if (roads.Contains(n) && seen.Add(n)) q.Enqueue(n);
             }
         }
@@ -92,6 +105,7 @@ public static class MaterialDelivery
         job.deliveryLeft = 0f;
         if (b == null || job.cells == null || job.cells.Count == 0 || GameMode.DevMode) return;
 
+        gridSurf = SphereGrid.IsCube(b.surface) ? b.surface : null;
         var roads = new HashSet<Vector2Int>();
         PlacedBuilding best = null; int bestD = int.MaxValue; List<Vector2Int> bestCells = null;
         foreach (var p in SurfaceBuildManager.On(b))
@@ -101,6 +115,9 @@ public static class MaterialDelivery
             if (CityFreight.IsRoad(p.Type)) { foreach (var c in cells) roads.Add(c); continue; }
             if (!IsStoragePoint(p.Type)) continue;
             int d = int.MaxValue;
+            if (gridSurf != null)
+                foreach (var s in job.cells) { int cd = CityLogistics.CubeDist(gridSurf, cells, s); if (cd < d) d = cd; }
+            else
             foreach (var c in cells)
                 foreach (var s in job.cells)
                 {

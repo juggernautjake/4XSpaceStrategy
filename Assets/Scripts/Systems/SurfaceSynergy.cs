@@ -224,10 +224,11 @@ public static class SurfaceSynergy
         var nbrs = new List<PlacedBuilding>();
         foreach (var c in mine)
         {
-            AddNeighbour(b, c + Vector2Int.up, mine, extending, nbrs);
-            AddNeighbour(b, c + Vector2Int.down, mine, extending, nbrs);
-            AddNeighbour(b, c + Vector2Int.left, mine, extending, nbrs);
-            AddNeighbour(b, c + Vector2Int.right, mine, extending, nbrs);
+            // SurfGrid.Nb: raw +/-1 on lat/long as before, across face seams on a cube-sphere.
+            AddNeighbour(b, SurfGrid.Nb(b.surface, c, 1), mine, extending, nbrs);
+            AddNeighbour(b, SurfGrid.Nb(b.surface, c, 3), mine, extending, nbrs);
+            AddNeighbour(b, SurfGrid.Nb(b.surface, c, 2), mine, extending, nbrs);
+            AddNeighbour(b, SurfGrid.Nb(b.surface, c, 0), mine, extending, nbrs);
         }
         if (extending != null)
             foreach (var q in PowerGrid.NeighboursOf(b, extending))

@@ -51,6 +51,9 @@ public static class CityFreight
         public float roadShare;              // fraction of the route's TILES on road / interstate
         public List<Vector2> path = new List<Vector2>();   // tile centres, x unwrapped (continuous)
         public List<float> at = new List<float>();         // travel days to reach path[i]
+        // CUBE-SPHERE only (2026-12-18): path is atlas cell centres (no unwrapping; a step across a face
+        // seam jumps in the atlas), segLen[i] the true length of the step into path[i] (segLen[0] = 0).
+        public List<float> segLen = new List<float>();
 
         public float DaysLeft => Mathf.Max(0f, duration - elapsed);
         public float Progress => duration > 0f ? Mathf.Clamp01(elapsed / duration) : 1f;
@@ -69,9 +72,24 @@ public static class CityFreight
             float a = at[i], bb = at[i + 1];
             float k = bb > a ? Mathf.Clamp01((t - a) / (bb - a)) : 1f;
             var d = path[i + 1] - path[i];
+            var surf = body?.surface;
+            if (surf != null && SphereGrid.IsCube(surf) && !SameFace(surf, path[i], path[i + 1]))
+            {
+                // A step across a cube face seam: travel along the ball, not across the atlas. The heading
+                // keeps the previous step's (each face has its own frame).
+                if (i > 0 && SameFace(surf, path[i - 1], path[i])) { var pd = path[i] - path[i - 1]; if (pd.sqrMagnitude > 1e-6f) heading = Mathf.Atan2(pd.x, pd.y); }
+                var da = SurfGrid.PointDir(surf, path[i].x, path[i].y);
+                var db = SurfGrid.PointDir(surf, path[i + 1].x, path[i + 1].y);
+                return SphereGrid.GridPos(surf.width, surf.height, Vector3.Slerp(da, db, k));
+            }
             if (d.sqrMagnitude > 1e-6f) heading = Mathf.Atan2(d.x, d.y);
             return Vector2.Lerp(path[i], path[i + 1], k);
         }
+
+        /// Are two grid points (cell centres) on one cube face, where the atlas is continuous?
+        internal static bool SameFace(PlanetSurface s, Vector2 a, Vector2 c)
+            => SphereGrid.FaceOf(s.width, Mathf.Clamp((int)a.x, 0, s.width - 1), Mathf.Clamp((int)a.y, 0, s.height - 1), out _, out _)
+            == SphereGrid.FaceOf(s.width, Mathf.Clamp((int)c.x, 0, s.width - 1), Mathf.Clamp((int)c.y, 0, s.height - 1), out _, out _);
 
         /// How far along its route the vehicle is, by DISTANCE (0..1) — for the traffic layer's route dots.
         public float DistanceFraction()
@@ -81,7 +99,7 @@ public static class CityFreight
             float total = 0f, done = 0f;
             for (int i = 1; i < path.Count && i < at.Count; i++)
             {
-                float seg = (path[i] - path[i - 1]).magnitude;
+                float seg = i < segLen.Count ? segLen[i] : (path[i] - path[i - 1]).magnitude;
                 float a = at[i - 1], bb = at[i];
                 if (t >= bb) done += seg;
                 else if (t > a && bb > a) done += seg * (t - a) / (bb - a);
@@ -220,6 +238,7 @@ public static class CityFreight
                            road = new HashSet<Vector2Int>(), fast = new HashSet<Vector2Int>() };
         RoadSets(b, t.road, t.fast);
         var dist = t.dist; var prev = t.prev;
+        bool cube = SphereGrid.IsCube(surf);
         for (int i = 0; i < N; i++) { dist[i] = float.PositiveInfinity; prev[i] = -1; }
 
         hn = 0;
@@ -239,10 +258,21 @@ public static class CityFreight
             bool rA = t.road.Contains(cc), fA = rA && t.fast.Contains(cc);
             for (int k = 0; k < 8; k++)
             {
-                int ny = cy + DY[k];
-                if (ny < 0 || ny >= H) continue;
-                int nx = cx + DX[k];
-                if (nx < 0) nx += W; else if (nx >= W) nx -= W;   // the world wraps east-west
+                int nx, ny;
+                if (cube)
+                {
+                    // A cube-sphere: the 8 around the cell, turning with the frame across face seams. At a
+                    // cube corner two diagonals land on the same cell (or back home): harmless here.
+                    SphereGrid.Offset(W, H, cx, cy, DX[k], DY[k], out nx, out ny);
+                    if (nx == cx && ny == cy) continue;
+                }
+                else
+                {
+                    ny = cy + DY[k];
+                    if (ny < 0 || ny >= H) continue;
+                    nx = cx + DX[k];
+                    if (nx < 0) nx += W; else if (nx >= W) nx -= W;   // the world wraps east-west
+                }
                 var nc = new Vector2Int(nx, ny);
                 bool rB = t.road.Contains(nc), fB = rB && t.fast.Contains(nc);
                 float nd = d + StepDays(k < 4, rA, rB, fA, fB);
@@ -259,7 +289,7 @@ public static class CityFreight
     /// SpeedMult).
     static float Route(CelestialBody b, Vector2Int key, List<Vector2Int> from, List<Vector2Int> to, Shipment s)
     {
-        s.path.Clear(); s.at.Clear(); s.roadShare = 0f;
+        s.path.Clear(); s.at.Clear(); s.segLen.Clear(); s.roadShare = 0f;
         if (b?.surface == null || from == null || to == null || from.Count == 0 || to.Count == 0) return 0f;
         var t = Search(b, key, from);
         int W = t.W, H = t.H;
@@ -278,9 +308,26 @@ public static class CityFreight
         cells.Reverse();
         float ux = cells[0] % W;
         int onRoad = 0;
+        bool cube = SphereGrid.IsCube(b.surface);
         for (int i = 0; i < cells.Count; i++)
         {
             int x = cells[i] % W, y = cells[i] / W;
+            if (cube)
+            {
+                // Atlas cell centres as they are; the true step lengths beside them (see Shipment.segLen).
+                var here = new Vector2(x + 0.5f, y + 0.5f);
+                float len = 0f;
+                if (i > 0)
+                {
+                    var d = here - s.path[i - 1];
+                    len = Shipment.SameFace(b.surface, s.path[i - 1], here) ? d.magnitude : SurfGrid.PointDistance(b.surface, s.path[i - 1], here);
+                }
+                s.path.Add(here);
+                s.segLen.Add(len);
+                s.at.Add(t.dist[cells[i]]);
+                if (t.road.Contains(new Vector2Int(x, y))) onRoad++;
+                continue;
+            }
             if (i > 0)
             {
                 int px = cells[i - 1] % W;

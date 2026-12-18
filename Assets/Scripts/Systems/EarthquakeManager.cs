@@ -224,7 +224,10 @@ public class EarthquakeManager : MonoBehaviour
 
         DamageRange(severity, out float dmgLo, out float dmgHi);
         float quakeTech = b.owner == FactionManager.Player ? 1f - TechEffects.QuakeDamageCut : 1f;
-        float radius = Mathf.Clamp(RadiusFrac(severity) * w, MinQuakeRadius, MaxQuakeRadius);
+        // A fraction of the way round the world: the map width on lat/long, four faces on a cube-sphere.
+        bool cube = SphereGrid.IsCube(b.surface);
+        int round = cube ? 4 * SphereGrid.FaceN(w) : w;
+        float radius = Mathf.Clamp(RadiusFrac(severity) * round, MinQuakeRadius, MaxQuakeRadius);
 
         int destroyed = 0, damaged = 0;
         // Copy the list first: destroying a building mutates b.placedBuildings.
@@ -241,7 +244,9 @@ public class EarthquakeManager : MonoBehaviour
             if (geo < DangerousGround) continue;
 
             float dx = pb.x - epicentre.x, dy = pb.y - epicentre.y;
-            float dist = Mathf.Sqrt(dx * dx + dy * dy);
+            float dist = cube   // along the ball on a cube-sphere (across face seams)
+                ? SphereGrid.CellDistance(b.surface, new Vector2Int(pb.x, pb.y), new Vector2Int((int)epicentre.x, (int)epicentre.y))
+                : Mathf.Sqrt(dx * dx + dy * dy);
             if (dist > radius) continue;
 
             float falloff = 1f - dist / radius;                       // 1 at the epicentre, 0 at the edge

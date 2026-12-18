@@ -141,7 +141,8 @@ public static class SurfaceLens
     static void Put(Color32[] px, int w, int h, Vector2Int c, Color col, bool over)
     {
         if (c.y < 0 || c.y >= h) return;
-        int x = ((c.x % w) + w) % w;
+        int x = SphereGrid.WrapX(w, h, c.x);   // the longitude wrap on lat/long; a cube-sphere has none
+        if (x < 0 || x >= w) return;
         int i = c.y * w + x;
         if (!over && px[i].a > 0) return;
         px[i] = col;
