@@ -8,32 +8,59 @@ using UnityEngine;
 // ONE warm billboard instead of six LineRenderers rebuilding their beaming gradients every frame.
 //
 // CLOSE adds, cross-faded in by screen size (LodBand), only when shaderComplexity > 0:
-//   * a star:  "StarSurface" — a shell a hair outside the sphere with animated granulation and limb
-//              darkening (Space/StarSurface); and "CoronaFx" — a billboard with slowly turning coronal
-//              streamers (Space/Corona), inside the same radius as the Corona so it never reaches ring 1.
+//   * a star:  "StarSurface" — a shell a hair outside the sphere with boiling cellular granulation,
+//              supergranulation, sunspots on cool stars, faculae and per-channel limb darkening
+//              (Space/StarSurface); and "CoronaFx" — a billboard with a layered glow, slowly turning
+//              coronal streamers and (Full) looping prominences on the limb (Space/Corona), inside the
+//              same radius as the Corona so it never reaches ring 1.
 //   * a black hole: the full BlackHoleVisual (disc, photon ring, halo) as before, plus at close range a
 //              lensed-glow billboard (Space/Corona in ring mode) round the horizon.
+//
+// VERY FAR (2026-12-18), also only when shaderComplexity > 0: "StarPoint" — a billboard (Space/Corona in
+// point mode) that draws the star as a crisp coloured point with a short soft halo instead of a smeared
+// blob, held at a minimum on-screen size (MinPointFrac) so a sun never shrinks to a flickering sub-pixel
+// speck. It fades out as the star grows on screen (PointFrom..PointTo), before the corona detail takes over.
+// (The galaxy-map proxies are GalaxyLOD's, not this.)
+//
+// Every star gets a stable seed from its name (Fnv), so its granulation, spots, streamers and
+// prominences are its own and the same every time it is drawn.
 //
 // RULES every LOD component here keeps:
 //   * Children are created lazily, the first time they are wanted, and shown/hidden with SetActive —
 //     never Renderer.enabled, which belongs to ConcealBinding (a hidden star must stay hidden).
 //   * If the base renderer is disabled (concealed, undiscovered) the extras are hidden too.
 //   * Nothing here runs during the genesis film, which drives the forming star's look itself.
+//   * No per-frame allocation: property ids are cached, materials made once.
 // ============================================================================================
 public class StarLod : MonoBehaviour, LodBand.IClient
 {
     StarData star;
     Renderer baseRend;
+    float seed;
 
     GameObject surface; Material surfaceMat;
     GameObject coronaFx; Material coronaMat;
-    LodFade surfaceFade, coronaFade;
-    float shownSurface = -1f, shownCorona = -1f;
+    GameObject point; Material pointMat;
+    LodFade surfaceFade, coronaFade, pointFade;
+    float shownSurface = -1f, shownCorona = -1f, shownPoint = -1f, shownLimb = -1f;
 
     // Thresholds: biased screen fraction of the star's DIAMETER (0.05 ~ 54 px at 1080p).
     const float SurfaceFrom = 0.05f, SurfaceTo = 0.12f;
     const float CoronaFrom = 0.03f, CoronaTo = 0.08f;
+    const float PointFrom = 0.045f, PointTo = 0.018f;   // a fade OUT as the star grows
+    const float MinPointFrac = 0.014f;                  // the point quad is never under ~15 px at 1080p
     const float FadeSeconds = 0.25f;
+
+    static readonly int EmissionId = Shader.PropertyToID("_Emission");
+    static readonly int DetailId = Shader.PropertyToID("_Detail");
+    static readonly int TempId = Shader.PropertyToID("_Temp");
+    static readonly int SeedId = Shader.PropertyToID("_Seed");
+    static readonly int SpotsId = Shader.PropertyToID("_Spots");
+    static readonly int FaculaeId = Shader.PropertyToID("_Faculae");
+    static readonly int LimbId = Shader.PropertyToID("_Limb");
+    static readonly int StreamersId = Shader.PropertyToID("_Streamers");
+    static readonly int PromId = Shader.PropertyToID("_Prom");
+    static readonly int PointId = Shader.PropertyToID("_Point");
 
     public static void Attach(GameObject starGo, StarData s)
     {
@@ -42,6 +69,15 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         if (l == null) return;
         l.star = s;
         l.baseRend = starGo.GetComponent<Renderer>();
+        l.seed = (Fnv(s.name) % 10000u) * 0.01f;   // 0..100: small, so shader hashes keep precision
+    }
+
+    static uint Fnv(string str)
+    {
+        uint h = 2166136261u;
+        if (string.IsNullOrEmpty(str)) return h;
+        for (int i = 0; i < str.Length; i++) { h ^= str[i]; h *= 16777619u; }
+        return h;
     }
 
     void OnEnable() => LodBand.Register(this);
@@ -51,6 +87,7 @@ public class StarLod : MonoBehaviour, LodBand.IClient
     {
         if (surfaceMat != null) Destroy(surfaceMat);
         if (coronaMat != null) Destroy(coronaMat);
+        if (pointMat != null) Destroy(pointMat);
     }
 
     public void LodTick(float dt)
@@ -59,13 +96,16 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         int cx = GraphicsQuality.D.shaderComplexity;
         bool off = cx <= 0 || baseRend == null || !baseRend.enabled || GenesisSequence.Running;
 
-        float size = off ? 0f : LodBand.Size(transform.position, transform.lossyScale.x * 0.5f);
+        float radius = transform.lossyScale.x * 0.5f;
+        float size = off ? 0f : LodBand.Size(transform.position, radius);
         float ws = surfaceFade.Step(off ? 0f : LodBand.Ramp(size, SurfaceFrom, SurfaceTo), dt, FadeSeconds);
         float wc = coronaFade.Step(off ? 0f : LodBand.Ramp(size, CoronaFrom, CoronaTo), dt, FadeSeconds);
-        if (off) { ws = 0f; wc = 0f; }
+        float wp = pointFade.Step(off ? 0f : LodBand.Ramp(size, PointFrom, PointTo), dt, FadeSeconds);
+        if (off) { ws = 0f; wc = 0f; wp = 0f; }
 
         ApplySurface(ws, cx);
-        ApplyCorona(wc, cx);
+        ApplyCorona(wc, cx, radius);
+        ApplyPoint(wp, radius);
     }
 
     void ApplySurface(float w, int cx)
@@ -88,8 +128,12 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         // Colour every tick while visible: the Inspector's star editor can retint a sun live.
         float emK = StarDatabase.EmissionStrength(star);
         surfaceMat.SetColor(SpaceShaders.ColorId, star.color);
-        surfaceMat.SetFloat("_Emission", emK);
-        surfaceMat.SetFloat("_Detail", cx);
+        surfaceMat.SetFloat(EmissionId, emK);
+        surfaceMat.SetFloat(DetailId, cx);
+        surfaceMat.SetFloat(TempId, Mathf.Clamp(star.temperatureK > 0f ? star.temperatureK : 5700f, 2000f, 45000f));
+        surfaceMat.SetFloat(SeedId, seed);
+        surfaceMat.SetFloat(SpotsId, 1f);
+        surfaceMat.SetFloat(FaculaeId, 1f);
         if (Mathf.Abs(w - shownSurface) > 0.002f)
         {
             shownSurface = w;
@@ -97,7 +141,7 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         }
     }
 
-    void ApplyCorona(float w, int cx)
+    void ApplyCorona(float w, int cx, float radius)
     {
         bool on = w > 0.003f;
         float scale = StarDatabase.CoronaScale(star);   // same reach as the Corona: never over ring 1
@@ -106,6 +150,7 @@ public class StarLod : MonoBehaviour, LodBand.IClient
             var sh = SpaceShaders.Corona;
             if (sh == null) return;
             coronaMat = new Material(sh) { name = "StarCoronaFx" };
+            coronaMat.SetFloat(SeedId, seed);
             coronaFx = SpaceShaders.Billboard(transform, "CoronaFx", scale, coronaMat);
         }
         if (coronaFx == null) return;
@@ -113,8 +158,18 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         if (!on) { shownCorona = 0f; return; }
 
         coronaFx.transform.localScale = Vector3.one * scale;
-        coronaMat.SetFloat("_Limb", Mathf.Clamp(1f / Mathf.Max(1.01f, scale), 0.05f, 0.95f));
-        coronaMat.SetFloat("_Streamers", cx >= 2 ? 1f : 0.55f);
+
+        // The limb in quad units is where the star's SILHOUETTE meets the quad (which stands through the
+        // star's centre): up close in perspective that is R / cos(a), a little outside R, so the glow's
+        // bright skin hugs the visible edge instead of hiding behind the sphere.
+        float dist = Vector3.Distance(LodBand.CamPos, transform.position);
+        float k = dist > radius * 1.02f ? radius / dist : 0.98f;
+        float limb = Mathf.Clamp(1f / Mathf.Sqrt(1f - k * k) / Mathf.Max(1.01f, scale), 0.05f, 0.95f);
+        if (Mathf.Abs(limb - shownLimb) > 0.001f) { shownLimb = limb; coronaMat.SetFloat(LimbId, limb); }
+
+        coronaMat.SetFloat(StreamersId, cx >= 2 ? 1f : 0.6f);
+        coronaMat.SetFloat(PromId, cx >= 2 ? 1f : 0.5f);
+        coronaMat.SetFloat(SeedId, seed);
         var c = star.color * (1.1f + StarDatabase.EmissionStrength(star) * 0.15f);
         c.a = Mathf.Clamp01(StarDatabase.CoronaAlpha(star) * 1.8f);
         coronaMat.SetColor(SpaceShaders.ColorId, c);
@@ -122,6 +177,39 @@ public class StarLod : MonoBehaviour, LodBand.IClient
         {
             shownCorona = w;
             coronaMat.SetFloat(SpaceShaders.FadeId, w);
+        }
+    }
+
+    // The far point: a crisp core + short halo, at least MinPointFrac of the screen across.
+    void ApplyPoint(float w, float radius)
+    {
+        bool on = w > 0.003f;
+        if (on && point == null)
+        {
+            var sh = SpaceShaders.Corona;
+            if (sh == null) return;
+            pointMat = new Material(sh) { name = "StarPoint" };
+            pointMat.SetFloat(PointId, 1f);
+            point = SpaceShaders.Billboard(transform, "StarPoint", 3f, pointMat);
+        }
+        if (point == null) return;
+        if (point.activeSelf != on) point.SetActive(on);
+        if (!on) { shownPoint = 0f; return; }
+
+        // Quad size in the star's local units (1 = its diameter): 3 diameters, or the minimum screen size.
+        float raw = LodBand.ScreenFraction(transform.position, radius);
+        float local = Mathf.Clamp(raw > 1e-6f ? MinPointFrac / raw : 400f, 3f, 400f);
+        point.transform.localScale = Vector3.one * local;
+
+        // Brighter and a touch whiter for the luminous classes; a dim ember stays a dim ember.
+        float lumK = Mathf.InverseLerp(0.45f, 3.2f, star.lightIntensity);
+        var c = star.color * (1.25f + StarDatabase.EmissionStrength(star) * 0.22f);
+        c.a = Mathf.Lerp(0.6f, 1f, lumK);
+        pointMat.SetColor(SpaceShaders.ColorId, c);
+        if (Mathf.Abs(w - shownPoint) > 0.002f)
+        {
+            shownPoint = w;
+            pointMat.SetFloat(SpaceShaders.FadeId, w);
         }
     }
 }
