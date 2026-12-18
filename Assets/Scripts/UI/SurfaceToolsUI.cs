@@ -39,7 +39,7 @@ public class SurfaceToolsUI : MonoBehaviour
     /// Lets one PlanetViewWindow.ShowFor through to the classic window (the "Classic panel" button).
     static bool allowLegacyOnce;
 
-    public enum Tab { Build, Lens, World, Terraform }
+    public enum Tab { Build, Survey, Overview, Terraform }   // Q18 (Jacob 12-17)
 
     /// Called at the top of PlanetViewWindow.ShowFor. True when the request was taken by the globe.
     public static bool RedirectToGlobe(CelestialBody b, PlanetViewWindow.Tab? openOn)
@@ -55,7 +55,7 @@ public class SurfaceToolsUI : MonoBehaviour
             PlanetViewWindow.Tab.Build => Tab.Build,
             PlanetViewWindow.Tab.Terraform => Tab.Terraform,
             null => Tab.Build,
-            _ => Tab.World,
+            _ => Tab.Overview,
         };
         Show(b);
         Instance?.OpenPanel(tab);
@@ -141,6 +141,15 @@ public class SurfaceToolsUI : MonoBehaviour
         titleText = UIFactory.Text(bar, "", 20, UITheme.Text, TextAlignmentOptions.Left);
         Width(titleText.gameObject, 320);
 
+        // Hop row (Q17, Jacob 12-17): jump the surface view straight to this planet's moons, or from a moon
+        // back to its planet. Generic icons: a white moon; a planet disc tinted by world type.
+        var hopRt = UIFactory.NewUI(root.transform, "HopBar").GetComponent<RectTransform>();
+        hopRt.anchorMin = hopRt.anchorMax = new Vector2(0, 1); hopRt.pivot = new Vector2(0, 1);
+        hopRt.anchoredPosition = new Vector2(360, -84); hopRt.sizeDelta = new Vector2(700, 34);
+        var hh = hopRt.gameObject.AddComponent<HorizontalLayoutGroup>();
+        hh.spacing = 6; hh.childControlWidth = true; hh.childControlHeight = true; hh.childForceExpandWidth = false;
+        hopBar = hopRt;
+
         // The left-docked panel.
         var bg = UIFactory.Panel(root.transform, "SurfacePanel", UITheme.PanelBg);
         panel = bg.gameObject;
@@ -202,6 +211,7 @@ public class SurfaceToolsUI : MonoBehaviour
         if (!SurfaceCamera.Active || SurfaceCamera.Body != body) { Hide(); return; }
 
         titleText.text = $"<b>{body.name}</b>  <size=15><color=#9fb6d0>{WorldLine(body)}</color></size>";
+        if (hopFor != body) RebuildHops();
         foreach (var kv in tabButtons)
             kv.Value.image.color = kv.Key == tab ? UITheme.ButtonActive : UITheme.ButtonBg;
 
@@ -452,7 +462,7 @@ public class SurfaceToolsUI : MonoBehaviour
     void Select(Vector2Int cell)
     {
         selected = SurfaceBuildManager.At(body, cell.x, cell.y);
-        if (selected != null) { tab = Tab.World; panelOpen = true; panel.SetActive(true); }
+        if (selected != null) { tab = Tab.Overview; panelOpen = true; panel.SetActive(true); }
         dirty = true;
     }
 
@@ -500,8 +510,8 @@ public class SurfaceToolsUI : MonoBehaviour
         switch (tab)
         {
             case Tab.Build: BuildTab(); break;
-            case Tab.Lens: LensTab(); break;
-            case Tab.World: WorldTab(); break;
+            case Tab.Survey: SurveyTab(); break;
+            case Tab.Overview: OverviewTab(); break;
             case Tab.Terraform: TerraformTab(); break;
         }
     }
@@ -546,7 +556,7 @@ public class SurfaceToolsUI : MonoBehaviour
         }
     }
 
-    void LensTab()
+    void SurveyTab()
     {
         UIFactory.WrapText(content, "One lens at a time. It tints the ground on the globe.", 14, UITheme.SubText);
         foreach (SurfaceLens.Kind k in System.Enum.GetValues(typeof(SurfaceLens.Kind)))
@@ -559,7 +569,7 @@ public class SurfaceToolsUI : MonoBehaviour
         UIFactory.WrapText(content, SurfaceLens.Blurb(lens), 14, UITheme.Text);
     }
 
-    void WorldTab()
+    void OverviewTab()
     {
         if (selected != null && SurfaceBuildManager.On(body) != null && SurfaceBuildManager.On(body).Contains(selected))
         {
@@ -589,6 +599,42 @@ public class SurfaceToolsUI : MonoBehaviour
         }, 30);
         UIFactory.Toggle(content, "Always use the classic 2D map", UseLegacyWindow, v => UseLegacyWindow = v, 28);
         UIFactory.WrapText(content, "Controls: WASD pan · wheel zoom · Q/E or middle-drag to turn · N face north · Tab hide this panel · Esc back to orbit.", 13, UITheme.SubText);
+    }
+
+    // ---- moon / planet hop (Q17) --------------------------------------------------------------------
+
+    RectTransform hopBar;
+    CelestialBody hopFor;
+
+    void RebuildHops()
+    {
+        hopFor = body;
+        for (int i = hopBar.childCount - 1; i >= 0; i--) Destroy(hopBar.GetChild(i).gameObject);
+        if (body == null) return;
+        if (body.parentBody != null && SurfaceCamera.CanLand(body.parentBody))
+            HopButton(body.parentBody, BodyIcons.Planet(body.parentBody.type), "Planet: ");
+        if (body.moons != null)
+            foreach (var m in body.moons)
+                if (m != null && SurfaceCamera.CanLand(m)) HopButton(m, BodyIcons.Moon(), "Moon: ");
+    }
+
+    void HopButton(CelestialBody target, Sprite icon, string prefix)
+    {
+        var t = target;
+        var btn = UIFactory.Button(hopBar, "      " + t.name, () => Hop(t), 30);
+        Width(btn.gameObject, Mathf.Clamp(60 + t.name.Length * 9, 110, 240));
+        var ic = UIFactory.NewUI(btn.transform, "Icon").AddComponent<Image>();
+        ic.sprite = icon; ic.raycastTarget = false; ic.preserveAspect = true;
+        var irt = ic.rectTransform;
+        irt.anchorMin = irt.anchorMax = new Vector2(0, 0.5f); irt.pivot = new Vector2(0, 0.5f);
+        irt.anchoredPosition = new Vector2(8, 0); irt.sizeDelta = new Vector2(22, 22);
+        UIFactory.Tooltip(btn.gameObject, prefix + t.name + " — jump the surface view there.");
+    }
+
+    void Hop(CelestialBody target)
+    {
+        CancelHeld(); ClearSelection();
+        if (SurfaceCamera.Enter(target)) { body = target; dirty = true; }
     }
 
     void TerraformTab()

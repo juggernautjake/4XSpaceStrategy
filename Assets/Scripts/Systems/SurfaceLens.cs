@@ -16,14 +16,15 @@ using UnityEngine;
 /// Each returns one Color32 per cell (index y * W + x) for GlobeSurface.SetLens. Alpha is the strength.
 public static class SurfaceLens
 {
-    public enum Kind { None, Terrain, Resources, Power, CityLimits }
+    // Q19 (Jacob 12-17): power and city support range are ONE system, Power Infrastructure (CapitalRange has
+    // treated city limits and power reach as one circle since 12-09), so they are one lens.
+    public enum Kind { None, Terrain, Resources, PowerInfrastructure }
 
     public static string Name(Kind k) => k switch
     {
         Kind.Terrain => "Terrain & Height",
         Kind.Resources => "Resources",
-        Kind.Power => "Power",
-        Kind.CityLimits => "City limits",
+        Kind.PowerInfrastructure => "Power Infrastructure",
         _ => "None",
     };
 
@@ -31,8 +32,7 @@ public static class SurfaceLens
     {
         Kind.Terrain => "Ground height from the sea floor (deep blue) to the peaks (white).",
         Kind.Resources => "Ore deposits in their codex colours; brighter = richer.",
-        Kind.Power => "Where your power grids reach. Each grid has its own colour.",
-        Kind.CityLimits => "Green: inside city limits. Amber: outside (reduced output). Red: too far to work.",
+        Kind.PowerInfrastructure => "Where your cities' power reaches: green is supported, amber is past the lines (reduced output), red is too far to work. Buildings on a grid are drawn in that grid's colour.",
         _ => "No lens. Building shows its own placement marks.",
     };
 
@@ -46,8 +46,7 @@ public static class SurfaceLens
         {
             case Kind.Terrain: Terrain(b, s, px); break;
             case Kind.Resources: Resources(s, px); break;
-            case Kind.Power: Power(b, s, px); break;
-            case Kind.CityLimits: City(b, s, px); break;
+            case Kind.PowerInfrastructure: City(b, s, px); Power(b, s, px, membersOnly: true); break;
         }
         return px;
     }
@@ -100,7 +99,7 @@ public static class SurfaceLens
         new Color(1.00f, 0.50f, 0.85f), new Color(0.70f, 0.60f, 1.00f), new Color(1.00f, 0.55f, 0.40f),
     };
 
-    static void Power(CelestialBody b, PlanetSurface s, Color32[] px)
+    static void Power(CelestialBody b, PlanetSurface s, Color32[] px, bool membersOnly = false)
     {
         int w = s.width;
         var nets = PowerGrid.Nets(b);
@@ -110,7 +109,7 @@ public static class SurfaceLens
             Color c = NetColours[n % NetColours.Length];
             Color reach = c; reach.a = 0.38f;
             Color member = c; member.a = 0.85f;
-            foreach (var p in nets[n].projectors)
+            if (!membersOnly) foreach (var p in nets[n].projectors)
             {
                 var cov = PowerGrid.CoverageOf(b, p);
                 if (cov == null) continue;

@@ -23,7 +23,7 @@ using UnityEngine;
 public static class RingRules
 {
     // ---- Incidence ----
-    public const float GiantChance = 0.70f;
+    public const float GiantChance = 0.60f;   // Jacob 12-17: ~60%; size still varies per planet (Faint / Saturn / Wide)
     public const float IceGiantChance = 0.35f;
     public const float RockyChance = 0.05f;
 

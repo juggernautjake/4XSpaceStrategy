@@ -94,11 +94,16 @@ public class SurfaceCamera : MonoBehaviour
         if (cam == null) cam = GetComponent<Camera>();
         var t = b.visualObject.transform;
         bool already = Active && Body == b;
+        // HOP: already on one surface and going straight to another (moon <-> planet button). The orbit
+        // camera's clip planes and reveal alpha were saved when we first landed; keep them, and hand the
+        // old world's clouds back before taking the new one's.
+        bool hop = Active && Body != null && Body != b;
+        if (hop) { SetCloudFade(1f); cloudMat = null; if (GlobeSurface.GridForcedOn == Body) GlobeSurface.GridForcedOn = null; }
         Body = b;
         Active = true;
         if (!already)
         {
-            savedNear = cam.nearClipPlane; savedFar = cam.farClipPlane;
+            if (!hop) { savedNear = cam.nearClipPlane; savedFar = cam.farClipPlane; }
             Vector3 from = towards ?? cam.transform.position;
             look = t.InverseTransformPoint(from).normalized;
             if (look.sqrMagnitude < 0.5f) look = Vector3.forward;
@@ -110,7 +115,7 @@ public class SurfaceCamera : MonoBehaviour
         }
         if (!already)
         {
-            savedReveal = OrbitController.RevealAlpha;
+            if (!hop) savedReveal = OrbitController.RevealAlpha;
             var clouds = t.Find("Clouds");
             var cloudRend = clouds != null ? clouds.GetComponent<Renderer>() : null;
             cloudMat = cloudRend != null ? cloudRend.material : null;
