@@ -530,8 +530,8 @@ public class SurfaceTraffic : MonoBehaviour
         float a = vcum[b0 + v.seg], bb = vcum[b0 + v.seg + 1];
         float t = bb > a ? (s - a) / (bb - a) : 0f;
         var p0 = vpath[b0 + v.seg]; var p1 = vpath[b0 + v.seg + 1];
-        // Over a seam: at one end, then the other (the map has no in-between there).
-        v.pos = SeamJump(p0, p1) ? (t < 0.5f ? p0 : p1) : Vector2.Lerp(p0, p1, t);
+        // Over a seam: along the ball, off one face's edge and on at the other (SurfaceGridUI.PointAlong).
+        v.pos = SeamJump(p0, p1) ? SurfaceGridUI.PointAlong(W, H, p0, p1, t) : Vector2.Lerp(p0, p1, t);
     }
 
     float HeadingAt(Veh v, int seg)
@@ -1568,7 +1568,10 @@ public class SurfaceTraffic : MonoBehaviour
             while (seg < v.count - 2 && vcum[b0 + seg + 1] < s) seg++;
             while (seg > 0 && vcum[b0 + seg] > s) seg--;
             float a = vcum[b0 + seg], bb = vcum[b0 + seg + 1];
-            var p = Vector2.Lerp(vpath[b0 + seg], vpath[b0 + seg + 1], bb > a ? (s - a) / (bb - a) : 0f);
+            // A seam-jump segment is dotted along the ball (each dot on its own face), not across the atlas.
+            float u = bb > a ? (s - a) / (bb - a) : 0f;
+            var q0 = vpath[b0 + seg]; var q1 = vpath[b0 + seg + 1];
+            var p = SeamJump(q0, q1) ? SurfaceGridUI.PointAlong(W, H, q0, q1, u) : Vector2.Lerp(q0, q1, u);
             Quad(SurfaceTrafficArt.CellDot, p.x, p.y, Px(0.13f, 3f), Px(0.13f, 3f), 0f, new Color(1f, 0.92f, 0.45f, 0.75f));
             s += dir * step; dots++;
         }
