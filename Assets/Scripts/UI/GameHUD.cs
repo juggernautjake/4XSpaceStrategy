@@ -9,7 +9,7 @@ public class GameHUD : MonoBehaviour
 {
     TMP_Text statusText;
     TMP_Text speedReadout;
-    Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn, sandboxBtn;
+    Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn, sandboxBtn, researchBtn;
     Slider timeSlider;
     bool suppress;
     // 2026-12-14 (race identity): a 2 px stripe along the bottom of the bar and the status strip's outline in
@@ -43,7 +43,8 @@ public class GameHUD : MonoBehaviour
         BarButton(bar.transform, "Species", 72, () => SpeciesWindow.Instance?.Toggle());
         // "Research" (was "Ore Codex"): the window is the tech tree first now — three pools, the core-
         // systems tree — with the ore codex below it. Same width, so the bar's budget is unchanged.
-        BarButton(bar.transform, "Research", 84, () => ResearchWindow.Instance?.Toggle());
+        // Hidden in Sandbox Mode (2026-12-18): everything is researched there, so there is no tree to use.
+        researchBtn = BarButton(bar.transform, "Research", 84, () => ResearchWindow.Instance?.Toggle());
         BarButton(bar.transform, "Tiles", 54, () => TileCatalogWindow.Instance?.Toggle());
         BarButton(bar.transform, "Codex", 58, () => AncientClueWindow.Instance?.Toggle());
         BarButton(bar.transform, "Notices", 70, () => NotificationManager.Instance?.ToggleHistory());
@@ -235,6 +236,7 @@ public class GameHUD : MonoBehaviour
         // Needs no selection — it lists the whole galaxy — but it does need Dev Mode, because it deletes.
         // Appears and disappears rather than greying; see the note where it is built.
         if (objectsBtn != null && objectsBtn.gameObject.activeSelf != dev) objectsBtn.gameObject.SetActive(dev);
+        if (researchBtn != null && researchBtn.gameObject.activeSelf == SandboxMode.On) researchBtn.gameObject.SetActive(!SandboxMode.On);
         if (sandboxBtn != null && sandboxBtn.gameObject.activeSelf != dev)
         {
             sandboxBtn.gameObject.SetActive(dev);

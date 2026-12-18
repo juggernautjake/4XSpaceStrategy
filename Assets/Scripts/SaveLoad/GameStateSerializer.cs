@@ -86,6 +86,7 @@ public static class GameStateSerializer
         game.factionAI = FactionAI.ToDTOs();   // rival civilisations' races + personalities (their worlds save via body ownerId)
         game.secretDiscovery = TechDiscovery.Export();   // secret-tech discovery stages (tech tree v2 A5)
         game.core = CoreSystems.Capture();     // 2026-12-08 core systems (see CoreSystems.cs)
+        game.sandbox = SandboxMode.On;         // 2026-12-18 Sandbox Mode
 
         int bodyCount = 0;
         if (galaxy != null)
@@ -579,6 +580,10 @@ public static class GameStateSerializer
         // so leaving Dev Mode restores THIS save rather than whatever was on screen before it. Last,
         // after every Import above, because it snapshots the state they just wrote.
         DevCheats.OnGameReplaced();
+        // A sandbox save comes back a sandbox (2026-12-18): everything unlocked again (techs added to the game
+        // since the save included), with Dev Mode and its tools on, as the Sandbox start leaves them.
+        SandboxMode.Set(game.sandbox);
+        if (game.sandbox) GameMode.SetDev(true);
         // Same reason: the deleted systems sitting in the object bin came out of the galaxy this save
         // just replaced.
         GalaxyTrash.OnGameReplaced();

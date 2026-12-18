@@ -137,6 +137,8 @@ public class SaveGame
     /// 2026-12-10 secret techs v2 (TechDiscovery): per-faction discovery stages, clue hits, met species.
     /// An older save lacks it and loads empty; the first poll then catches up silently.
     public SecretDiscoveryDTO secretDiscovery = new SecretDiscoveryDTO();
+    /// 2026-12-18 Sandbox Mode (SandboxMode): everything unlocked, no research tree. An older save reads false.
+    public bool sandbox;
 
     // Space background settings (kept constant per map).
     public int bgSeed = 12345;
@@ -599,6 +601,8 @@ public class UnitDTO
     public int designHealth, designArmor, designAttack, designSpeed, designSensor, designShield;
     public string designWeapons = "";
     public string designLayout = "";
+    /// 2026-12-18: spawned by a Dev / Sandbox tool (Unit.devSpawned), so it never counts toward secret techs.
+    public bool devSpawned;
     /// 2026-12-10 FTL progression (FtlRules): 1 = keeps FTL for good (Unit.ftlGrandfathered), 0 = follows the
     /// rules. -1 (the initializer, which every older save reads) = written before the rules: grandfathered.
     public int ftl = -1;

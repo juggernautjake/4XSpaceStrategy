@@ -460,7 +460,7 @@ public static class TechContent
         var um = UnitManager.Instance;
         if (um == null) return false;
         foreach (var u in um.Units)
-            if (u != null && u.type == type && u.owner == FactionManager.Player) return true;
+            if (u != null && u.type == type && u.owner == FactionManager.Player && !u.devSpawned) return true;   // dev spawns are not builds (2026-12-18)
         return false;
     }
 

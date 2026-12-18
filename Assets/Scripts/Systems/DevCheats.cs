@@ -154,6 +154,11 @@ public class DevCheats : MonoBehaviour
 //
 // The spawned hulls are ordinary units: they are saved, they can be selected and destroyed, and they
 // stay when Dev Mode is switched off. Press again for another wave.
+//
+// 2026-12-18 (decisions item 2): every spawn here is marked Unit.devSpawned, so it never counts as a
+// build for secret techs (Monolith Armor Hull's "You built a dreadnought" and the like), and the PLAYER's
+// spawns use only hulls the player's research has unlocked — every hull in Sandbox Mode (SandboxMode.
+// HullAllowed). SpawnHull / SpawnEveryHull take an owner, for the Sandbox window's friendly / hostile teams.
 // ============================================================================================
 public static class DevBattle
 {
@@ -225,7 +230,7 @@ public static class DevBattle
         float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
         Vector3 dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
         Place(um, enemy, Hostiles, centre + dir * Standoff, dir);
-        if (!armed) Place(um, FactionManager.Player, Escort, centre - dir * 2f, -dir);
+        if (!armed) Place(um, FactionManager.Player, Array.FindAll(Escort, PlayerMayHave), centre - dir * 2f, -dir);
 
         um.NotifyUnitsChanged();
         Notify("Dev: hostile fleet inbound",
@@ -250,51 +255,88 @@ public static class DevBattle
             float s = (i % 2 == 0 ? 1f : -1f) * row;
             Vector3 p = at + side * (s * 1.6f) - facing * (row * 1.2f);
             var u = um.CreateUnit(types[i], owner, null);
+            u.devSpawned = true;
             u.inSpace = true;
             u.parkPosition = p;
             u.status = UnitStatus.Idle;
         }
     }
 
+    /// May the player be handed a catalogue hull of this class? Only if some hull drawn as it is allowed
+    /// (SandboxMode.HullAllowed); a class no designer hull draws is left alone.
+    static bool PlayerMayHave(UnitType t)
+    {
+        bool drawn = false;
+        foreach (var h in DesignBalance.Current.hulls)
+        {
+            if (h == null || h.modelType != t.ToString()) continue;
+            if (SandboxMode.HullAllowed(h)) return true;
+            drawn = true;
+        }
+        return !drawn;
+    }
+
     /// Dev (2026-12-18, Q14 far-ship markers): one ship of EVERY designer hull — its standard generated design,
     /// built with that design's stats and layout like a finished build order — parked in a row where the camera
-    /// looks, yours. Zoom out to system view to see each one's outline marker and size-class symbol.
-    public static void SpawnEveryHull()
+    /// looks. Zoom out to system view to see each one's outline marker and size-class symbol.
+    /// 2026-12-18 (decisions item 2): the player's row holds only unlocked hulls (all of them in Sandbox Mode);
+    /// `owner` null = the player. A hostile row parks a little ahead of the camera's focus, a friendly one behind.
+    public static void SpawnEveryHull(Faction owner = null)
     {
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null || FactionManager.Player == null) return;
-        Vector3 centre = CameraFocus(); centre.y = 0f;
-        var hulls = DesignBalance.Current.hulls;
+        owner ??= FactionManager.Player;
+        bool mine = owner == FactionManager.Player;
+        Vector3 centre = TeamSpot(mine);
+        var hulls = new List<HullBalance>();
+        foreach (var h in DesignBalance.Current.hulls) if (h != null && (!mine || SandboxMode.HullAllowed(h))) hulls.Add(h);
         int n = 0;
         for (int i = 0; i < hulls.Count; i++)
-        {
-            var h = hulls[i];
-            if (h == null) continue;
-            ShipDesign d;
-            try { d = ShipDesignLibrary.Generate(h); } catch (Exception e) { Debug.LogWarning($"[DevBattle] {h.id}: {e.Message}"); continue; }
-            if (d == null || !UnitManager.DesignModelType(d, out var type)) continue;
-            d.name = "Dev " + h.name;
-            var s = ShipDesignStats.Of(d, FactionManager.Player);
-            s.ToUnit(out int hp, out int armor, out int attack, out int spd, out int sensor);
-            var u = um.CreateUnit(type, FactionManager.Player, null);
-            u.name = $"{h.name} {u.id}";
-            u.designName = d.name;
-            u.designHealth = hp; u.designArmor = armor; u.designAttack = attack;
-            u.designSpeed = spd; u.designSensor = sensor; u.designShield = s.ShieldToUnit();
-            u.designWeapons = s.WeaponsSnapshot();
-            u.designLayout = d.LayoutSnapshot();
-            u.hp = -1f; u.shield = -1f;
-            u.inSpace = true;
-            u.parkPosition = centre + Vector3.right * ((n - hulls.Count * 0.5f) * 2.5f);
-            u.status = UnitStatus.Idle;
-            n++;
-        }
+            if (SpawnHull(hulls[i], owner, centre + Vector3.right * ((i - hulls.Count * 0.5f) * 2.5f)) != null) n++;
         um.NotifyUnitsChanged();
-        Notify("Dev: one of every hull", $"{n} designed ships spawned where the camera looks. Zoom out to see their outline markers.", null, NotifKind.Info);
+        Notify("Dev: one of every hull", $"{n} designed {owner.name} ships spawned where the camera looks." +
+               (mine && !SandboxMode.On ? " Only hulls your research has unlocked." : ""), null, NotifKind.Info);
+    }
+
+    /// One ship of a designer hull, built to its standard design for `owner`, parked at `at`. Null if the hull
+    /// has no buildable model, or (for the player, outside Sandbox Mode) is not unlocked yet. The caller calls
+    /// UnitManager.NotifyUnitsChanged.
+    public static Unit SpawnHull(HullBalance h, Faction owner, Vector3 at)
+    {
+        var um = UnitManager.Instance;
+        if (um == null || h == null || owner == null) return null;
+        if (owner == FactionManager.Player && !SandboxMode.HullAllowed(h)) return null;
+        ShipDesign d;
+        try { d = ShipDesignLibrary.Generate(h); } catch (Exception e) { Debug.LogWarning($"[DevBattle] {h.id}: {e.Message}"); return null; }
+        if (d == null || !UnitManager.DesignModelType(d, out var type)) return null;
+        d.name = "Dev " + h.name;
+        var s = ShipDesignStats.Of(d, owner);
+        s.ToUnit(out int hp, out int armor, out int attack, out int spd, out int sensor);
+        var u = um.CreateUnit(type, owner, null);
+        u.devSpawned = true;
+        u.name = $"{h.name} {u.id}";
+        u.designName = d.name;
+        u.designHealth = hp; u.designArmor = armor; u.designAttack = attack;
+        u.designSpeed = spd; u.designSensor = sensor; u.designShield = s.ShieldToUnit();
+        u.designWeapons = s.WeaponsSnapshot();
+        u.designLayout = d.LayoutSnapshot();
+        u.hp = -1f; u.shield = -1f;
+        u.inSpace = true;
+        u.parkPosition = at;
+        u.status = UnitStatus.Idle;
+        return u;
+    }
+
+    /// Where a team's spawns park: the camera's focus, friendly a few units behind it, hostile a few ahead,
+    /// close enough that the two open fire on each other.
+    public static Vector3 TeamSpot(bool friendly)
+    {
+        Vector3 c = CameraFocus(); c.y = 0f;
+        return c + Vector3.forward * (friendly ? -5f : 5f);
     }
 
     /// Where the camera is looking, on the plane of play.
-    static Vector3 CameraFocus()
+    public static Vector3 CameraFocus()
     {
         var cam = Camera.main;
         if (cam == null) return Vector3.zero;

@@ -183,6 +183,9 @@ public class Unit
     /// (2026-12-09 review). Empty on ships from before it existed: those fall back to the live design.
     public string designLayout = "";
     public bool FromDesign => !string.IsNullOrEmpty(designName);
+    /// 2026-12-18: put here by a Dev / Sandbox spawn (DevBattle), not built. Never counts as "you built / own
+    /// a ..." for secret techs (TechDiscovery own:, TechContent.PlayerHas) or as a kill clue. Saved (UnitDTO).
+    public bool devSpawned;
 
     /// 2026-12-10 FTL progression (FtlRules): a ship from a save written before the rules existed keeps FTL
     /// for good — every ship could cross between stars then, so none is stranded. Saved (UnitDTO.ftl).

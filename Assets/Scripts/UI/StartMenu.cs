@@ -7,12 +7,11 @@ using UnityEngine.Rendering.Universal;
 // The main menu shown when the game launches (over the nebula backdrop, time paused):
 // New Game / Load Game / Sandbox / Options / Exit. Starting or loading a game closes it and resumes time.
 //
-// SANDBOX (2026-12-14). "Sandbox button on main menu under New Game / Load Game." It starts a new game
-// exactly as New Game does — the same GenerationMenu wizard and its Start — but marks the start as a
-// sandbox one: once GameManager has finished generating that galaxy, Dev Mode goes on and the Sandbox
-// window opens. Watched from Update (IsGenerating seen true, then false) so neither the wizard nor the
-// generator needs to know about it. New Game, Load Game and reopening this menu cancel a pending sandbox
-// start, so backing out of the wizard and choosing New Game gives an ordinary game.
+// SANDBOX (2026-12-14; reworked 2026-12-18). "Sandbox button on main menu under New Game / Load Game."
+// Since 2026-12-18 ("Sandbox mode should not generate a whole galaxy. Just load into a basic star system
+// with no planets") it no longer runs the New Game wizard: it closes the menu, GameManager.GenerateSandbox
+// builds one star with no planets and switches SandboxMode on (everything researched), Dev Mode goes on and
+// the Sandbox window opens to add planets, systems and friendly / hostile ships.
 //
 // LAYOUT (2026-12-13). "Main Menu shift to the left side of the screen and have it anchored to the left
 // side of the screen and reach the top and bottom of the screen. Keep the width enough to fit the buttons
@@ -95,10 +94,10 @@ public class StartMenu : MonoBehaviour
         stack.anchoredPosition = new Vector2(96f, 10f);
 
         firstButton = AddButton(stack, 0, "New Game", "Forge a new empire in a freshly generated galaxy",
-                                () => { CancelSandboxStart(); GenerationMenu.Instance?.Open(); }, false);
+                                () => GenerationMenu.Instance?.Open(), false);
         AddButton(stack, 1, "Load Game", "Continue a saved empire",
-                  () => { CancelSandboxStart(); SaveLoadMenu.Instance?.Open(); }, false);
-        AddButton(stack, 2, "Sandbox", "A new galaxy with Dev Mode and the sandbox tools on", StartSandbox, false);
+                  () => SaveLoadMenu.Instance?.Open(), false);
+        AddButton(stack, 2, "Sandbox", "One empty star system, everything unlocked, Dev Mode and the sandbox tools on", StartSandbox, false);
         AddButton(stack, 3, "Options", "Video, audio, controls and music", () => SettingsWindow.Instance?.Open(), false);
         AddButton(stack, 4, "Exit", "Quit to desktop", Exit, true);
 
@@ -203,7 +202,6 @@ public class StartMenu : MonoBehaviour
     void Update()
     {
         if (IsOpen) TickMenu();
-        TickSandbox();
     }
 
     void TickMenu()
@@ -242,35 +240,19 @@ public class StartMenu : MonoBehaviour
         }
     }
 
-    // ---- Sandbox start (2026-12-14) ----
-    bool sandboxPending;        // the next generated galaxy is a sandbox one
-    bool sandboxSawGenerating;  // ...and its generation has started
-
+    // ---- Sandbox start (2026-12-14; 2026-12-18: one empty system, see the header) ----
     void StartSandbox()
     {
-        sandboxPending = true;
-        sandboxSawGenerating = false;
-        GenerationMenu.Instance?.Open();
-    }
-
-    void CancelSandboxStart() { sandboxPending = false; sandboxSawGenerating = false; }
-
-    void TickSandbox()
-    {
-        if (!sandboxPending) return;
         var gm = GameManager.Instance;
-        if (gm == null) return;
-        if (gm.IsGenerating) { sandboxSawGenerating = true; return; }
-        if (!sandboxSawGenerating) return;
-        // Generation finished: the galaxy exists.
-        CancelSandboxStart();
+        if (gm == null || gm.IsGenerating) return;
+        Close();
+        gm.GenerateSandbox();
         GameMode.SetDev(true);
         SandboxWindow.Instance?.Open();
     }
 
     public void Open()
     {
-        CancelSandboxStart();
         TimeControl.Pause();
         root.SetActive(true);
         root.GetComponent<RectTransform>().SetAsLastSibling();
