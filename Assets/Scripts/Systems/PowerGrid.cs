@@ -362,6 +362,12 @@ public static class PowerGrid
 
     static void AddDisc(CelestialBody b, List<Vector2Int> cells, float r, HashSet<Vector2Int> into)
     {
+        // A cube-sphere: the disc measured along the ball, across face seams (SphereGrid.Disc).
+        if (SphereGrid.IsCube(b.surface))
+        {
+            foreach (var cell in cells) SurfGrid.Disc(b.surface, cell.x, cell.y, r, into);
+            return;
+        }
         int ri = Mathf.CeilToInt(r);
         float r2 = r * r;
         int w = b.surface.width, h = b.surface.height;
@@ -412,12 +418,13 @@ public static class PowerGrid
             nbr[i] = new List<int>();
             t.neighbours[i] = new List<PlacedBuilding>();
             seen.Clear();
+            // SurfGrid.Nb: the raw +/-1 on lat/long as before; across face seams on a cube.
             foreach (var c in own[i])
             {
-                TryNeighbour(t, i, c + Vector2Int.up, seen, nbr[i]);
-                TryNeighbour(t, i, c + Vector2Int.down, seen, nbr[i]);
-                TryNeighbour(t, i, c + Vector2Int.left, seen, nbr[i]);
-                TryNeighbour(t, i, c + Vector2Int.right, seen, nbr[i]);
+                TryNeighbour(t, i, SurfGrid.Nb(b.surface, c, 1), seen, nbr[i]);
+                TryNeighbour(t, i, SurfGrid.Nb(b.surface, c, 3), seen, nbr[i]);
+                TryNeighbour(t, i, SurfGrid.Nb(b.surface, c, 2), seen, nbr[i]);
+                TryNeighbour(t, i, SurfGrid.Nb(b.surface, c, 0), seen, nbr[i]);
             }
             foreach (int j in nbr[i]) t.neighbours[i].Add(all[j]);
         }
@@ -791,12 +798,13 @@ public static class PowerGrid
                 { r.net = net; r.hop = 0; return r; }
 
         int farHop = int.MaxValue; PowerNet farNet = null;
+        var surf = b.surface;
         foreach (var c in mine)
         {
-            Consider(t, c + Vector2Int.up, mine, extending, ref r, ref farHop, ref farNet);
-            Consider(t, c + Vector2Int.down, mine, extending, ref r, ref farHop, ref farNet);
-            Consider(t, c + Vector2Int.left, mine, extending, ref r, ref farHop, ref farNet);
-            Consider(t, c + Vector2Int.right, mine, extending, ref r, ref farHop, ref farNet);
+            Consider(t, SurfGrid.Nb(surf, c, 1), mine, extending, ref r, ref farHop, ref farNet);
+            Consider(t, SurfGrid.Nb(surf, c, 3), mine, extending, ref r, ref farHop, ref farNet);
+            Consider(t, SurfGrid.Nb(surf, c, 2), mine, extending, ref r, ref farHop, ref farNet);
+            Consider(t, SurfGrid.Nb(surf, c, 0), mine, extending, ref r, ref farHop, ref farNet);
         }
         if (r.net == null && farNet != null) { r.near = farNet; r.nearHop = farHop; }
         return r;

@@ -146,6 +146,8 @@ public static class CityStock
     public static int Distance(CelestialBody b, CityLogistics.City c, Vector2Int at)
     {
         if (c == null || c.cells == null) return int.MaxValue;
+        // A cube-sphere (2026-12-18): tiles along the ball, across face seams, rounded.
+        if (b?.surface != null && SphereGrid.IsCube(b.surface)) return CityLogistics.CubeDist(b.surface, c.cells, at);
         int w = b?.surface != null ? b.surface.width : 0;
         int best = int.MaxValue;
         foreach (var cell in c.cells)

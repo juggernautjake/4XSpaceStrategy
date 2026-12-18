@@ -263,7 +263,29 @@ public static class BuildShapeRules
     /// Always includes the anchor, so a click with no drag is simply a single pylon, and always includes
     /// the far end, because the one thing this control promises is reach to where you dragged.
     public static List<Vector2Int> NodeChain(Vector2Int anchor, Vector2Int cursor, float powerRange)
+        => NodeChain(null, anchor, cursor, powerRange);
+
+    /// As above, on a known surface. On a CUBE-SPHERE (2026-12-18) the chain follows the great circle from
+    /// the anchor to the cursor, so it can cross a face seam, and is spaced by distance along the ball.
+    /// Lat/long (or no surface): exactly the flat chain above.
+    public static List<Vector2Int> NodeChain(PlanetSurface s, Vector2Int anchor, Vector2Int cursor, float powerRange)
     {
+        if (SphereGrid.IsCube(s) && SphereGrid.Valid(s, anchor.x, anchor.y) && SphereGrid.Valid(s, cursor.x, cursor.y))
+        {
+            var chain = new List<Vector2Int> { anchor };
+            float span = SphereGrid.CellDistance(s, anchor, cursor);
+            if (span < 0.5f) return chain;
+            float gap = Mathf.Max(1f, powerRange * ChainSafety);
+            int n = Mathf.Max(1, Mathf.CeilToInt(span / gap));
+            Vector3 da = SphereGrid.CellDir(s, anchor.x, anchor.y), db = SphereGrid.CellDir(s, cursor.x, cursor.y);
+            for (int i = 1; i <= n; i++)
+            {
+                var cell = i == n ? cursor : SphereGrid.CellAt(s, Vector3.Slerp(da, db, i / (float)n));
+                if (cell != chain[chain.Count - 1]) chain.Add(cell);
+            }
+            return chain;
+        }
+
         var outCells = new List<Vector2Int> { anchor };
 
         float dx = cursor.x - anchor.x, dy = cursor.y - anchor.y;

@@ -201,7 +201,9 @@ public static class AnomalyResurvey
             var poi = new PointOfInterest
             {
                 type = POIType.Mystery,
-                u = (x + 0.5f) / w, v = (y + 0.5f) / h,
+                // The cell centre on the lat/long map: (x + 0.5) / w, (y + 0.5) / h on lat/long as before;
+                // on a cube-sphere, where that cell's centre falls in longitude / latitude.
+                u = SphereGrid.CellUV(w, h, x, y).x, v = SphereGrid.CellUV(w, h, x, y).y,
                 title = "Sensor anomaly",
                 description = "Improved sensors picked up something the first survey missed.",
                 kind = Kind,

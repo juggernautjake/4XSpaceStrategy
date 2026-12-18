@@ -72,6 +72,11 @@ using UnityEngine;
 //     city the two are the same thing, and counting per world keeps the circles independent of the power
 //     derivation that is itself built FROM the circles.
 //
+// ON A CUBE-SPHERE (2026-12-18, docs/cube-sphere-plan.md) the same circles are measured along the ball
+// (great-circle distance in cells, SurfGrid.PointDistance) instead of on the flat lat/long map, so they
+// cross face seams; the cells inside come from a flood out over SphereGrid.Step (SurfGrid.DiscAtPoint).
+// Every lat/long answer is computed exactly as before.
+//
 // COST: the circles are rebuilt only when what they are a function of changes (Signature: the anchor
 // buildings, the ranges, the map width) — checked at most once a frame per world, without allocating —
 // and each building's distance to them is cached against the same signature (Fit).
@@ -81,7 +86,7 @@ public enum RangeZone { Unrestricted, Inside, Outside, NonFunctional }
 
 public static class CapitalRange
 {
-    struct Anchor { public float cx, cy, radius; }
+    struct Anchor { public float cx, cy, radius; public Vector3 dir; }   // dir: the centre on the ball (cube only)
 
     /// A building's place relative to the circles: its nearest tile's signed distance past the limits
     /// (tiles, <= 0 inside) and its best distance / radius (0 at a centre, 1 on an edge).
@@ -94,6 +99,10 @@ public static class CapitalRange
         public int frame = -1;
         public bool seat;
         public int width;
+        public PlanetSurface surf;   // the surface the circles were built on
+        public bool cube;            // a cube-sphere grid: distances along the ball (see the header)
+        public float cpr;            // cells per radian (cube)
+        public List<Vector2Int> limitCells;   // cube: cells inside the limits + a margin (LimitsCells), lazily
         public readonly List<Anchor> list = new List<Anchor>();
         public readonly Dictionary<PlacedBuilding, Fit> fits = new Dictionary<PlacedBuilding, Fit>();
         // Power Nodes that are linked to power, and the wires that link them (see Links).
@@ -221,10 +230,10 @@ public static class CapitalRange
         if (p == null || !CarriesLimits(p)) return false;
         int range = RangeOf(b, p, SeatRange(b), HardRange(b));
         if (range < 0) return false;
-        return CircleFor(p, range, out centre, out radius);
+        return CircleFor(b, p, range, out centre, out radius);
     }
 
-    static bool CircleFor(PlacedBuilding p, int range, out Vector2 centre, out float radius)
+    static bool CircleFor(CelestialBody b, PlacedBuilding p, int range, out Vector2 centre, out float radius)
     {
         centre = Vector2.zero; radius = 0f;
         var cells = SurfaceBuildingDatabase.Footprint(p);
@@ -240,6 +249,23 @@ public static class CapitalRange
         }
         centre = new Vector2((minX + maxX + 1) * 0.5f, (minY + maxY + 1) * 0.5f);
         float half = Mathf.Max(maxX - minX + 1, maxY - minY + 1) * 0.5f;
+        // A cube footprint that straddles faces (placement refuses one, but a converted old save may hold
+        // one): its atlas box means nothing, so centre on the mean direction and size by the farthest cell.
+        var surf = b?.surface;
+        if (surf != null && SphereGrid.IsCube(surf) && !SurfGrid.OneFace(surf, cells))
+        {
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < cells.Count; i++)
+                if (SphereGrid.Valid(surf, cells[i].x, cells[i].y)) sum += SphereGrid.CellDir(surf, cells[i].x, cells[i].y);
+            if (sum.sqrMagnitude > 1e-8f)
+            {
+                centre = SphereGrid.GridPos(surf.width, surf.height, sum.normalized);
+                float far = 0f;
+                for (int i = 0; i < cells.Count; i++)
+                    far = Mathf.Max(far, SurfGrid.PointDistance(surf, centre, new Vector2(cells[i].x + 0.5f, cells[i].y + 0.5f)));
+                half = far + 0.5f;
+            }
+        }
         radius = range + half;
         return true;
     }
@@ -250,6 +276,8 @@ public static class CapitalRange
         if (b == null || b.surface == null || into == null || radius <= 0f) return;
         int w = b.surface.width, h = b.surface.height;
         if (w <= 0 || h <= 0) return;
+        // A cube-sphere: the cells whose centres are within `radius` along the ball, across seams.
+        if (SphereGrid.IsCube(b.surface)) { SurfGrid.DiscAtPoint(b.surface, centre, radius, into); return; }
         float r2 = radius * radius;
         int x0 = Mathf.FloorToInt(centre.x - radius - 1f), x1 = Mathf.CeilToInt(centre.x + radius + 1f);
         int y0 = Mathf.Max(0, Mathf.FloorToInt(centre.y - radius - 1f)), y1 = Mathf.Min(h - 1, Mathf.CeilToInt(centre.y + radius + 1f));
@@ -287,6 +315,7 @@ public static class CapitalRange
         var d = DesignBalance.Current;
         long h = 1469598103934665603L;
         h = Mix(h, b.surface != null ? b.surface.width : 0);
+        h = Mix(h, b.surface != null ? b.surface.height : 0);   // tells a cube-sphere from a lat/long grid
         h = Mix(h, hard);
         h = Mix(h, HubBonus(b));
         h = Mix(h, d.townRange);
@@ -335,6 +364,10 @@ public static class CapitalRange
         s.built = true;
         s.seat = false;
         s.width = b.surface != null ? b.surface.width : 0;
+        s.surf = b.surface;
+        s.cube = SphereGrid.IsCube(b.surface);
+        s.cpr = s.cube ? SphereGrid.CellsPerRadian(b.surface) : 0f;
+        s.limitCells = null;
         s.list.Clear();
         s.fits.Clear();
         s.linked.Clear();
@@ -353,8 +386,8 @@ public static class CapitalRange
             if (p.Type == SurfaceBuildingType.PowerNode && !s.linked.Contains(p)) continue;
             int r = RangeOf(b, p, seat, hard);
             if (r < 0) continue;
-            if (CircleFor(p, r, out var c, out float rad))
-                s.list.Add(new Anchor { cx = c.x, cy = c.y, radius = rad });
+            if (CircleFor(b, p, r, out var c, out float rad))
+                s.list.Add(MakeAnchor(s, c.x, c.y, rad));
         }
         return s;
     }
@@ -386,21 +419,21 @@ public static class CapitalRange
             if (p == null || p.Info == null) continue;
             if (p.Type == SurfaceBuildingType.PowerNode)
             {
-                if (CircleFor(p, 0, out var nc, out _)) nodes.Add((p, nc));
+                if (CircleFor(b, p, 0, out var nc, out _)) nodes.Add((p, nc));
                 continue;
             }
-            if (IsProducer(p.Info) && CircleFor(p, 0, out var pc, out float half))
+            if (IsProducer(p.Info) && CircleFor(b, p, 0, out var pc, out float half))
             {
                 sources.Add((p, pc, half));
-                s.linkPoints.Add(new Anchor { cx = pc.x, cy = pc.y, radius = reach + half });
+                s.linkPoints.Add(MakeAnchor(s, pc.x, pc.y, reach + half));
             }
             // Only circles whose building makes power itself (the capitol, the colony base, a City
             // Center): a node must never be linked to something with no power behind it.
             int r = IsProducer(p.Info) ? RangeOf(b, p, seatRange, hard) : -1;
-            if (r >= 0 && CircleFor(p, r, out var sc, out float srad))
+            if (r >= 0 && CircleFor(b, p, r, out var sc, out float srad))
             {
                 seeds.Add((p, sc, srad));
-                s.linkPoints.Add(new Anchor { cx = sc.x, cy = sc.y, radius = srad });
+                s.linkPoints.Add(MakeAnchor(s, sc.x, sc.y, srad));
             }
         }
         if ((sources.Count == 0 && seeds.Count == 0) || nodes.Count == 0) return;
@@ -416,14 +449,14 @@ public static class CapitalRange
             bool linked = false;
             for (int k = 0; k < sources.Count; k++)
             {
-                if (Dist(nodes[n].c, sources[k].c, s.width) > reach + sources[k].half) continue;
+                if (Dist(s, nodes[n].c, sources[k].c) > reach + sources[k].half) continue;
                 linked = true;
                 s.wires.Add(new Wire { a = sources[k].c, b = nodes[n].c, from = sources[k].p, to = nodes[n].p, fromProducer = true });
             }
             if (!linked)
                 for (int k = 0; k < seeds.Count; k++)
                 {
-                    if (Dist(nodes[n].c, seeds[k].c, s.width) > seeds[k].r) continue;
+                    if (Dist(s, nodes[n].c, seeds[k].c) > seeds[k].r) continue;
                     linked = true;
                     s.wires.Add(new Wire { a = seeds[k].c, b = nodes[n].c, from = seeds[k].p, to = nodes[n].p, fromProducer = true });
                     break;
@@ -440,7 +473,7 @@ public static class CapitalRange
             for (int n = 0; n < nodes.Count; n++)
             {
                 if (done[n]) continue;
-                if (Dist(nodes[n].c, nodes[u].c, s.width) > reach) continue;
+                if (Dist(s, nodes[n].c, nodes[u].c) > reach) continue;
                 done[n] = true;
                 frontier.Enqueue(n);
                 s.wires.Add(new Wire { a = nodes[u].c, b = nodes[n].c, from = nodes[u].p, to = nodes[n].p, fromProducer = false });
@@ -451,7 +484,7 @@ public static class CapitalRange
             if (done[n])
             {
                 s.linked.Add(nodes[n].p);
-                s.linkPoints.Add(new Anchor { cx = nodes[n].c.x, cy = nodes[n].c.y, radius = reach });
+                s.linkPoints.Add(MakeAnchor(s, nodes[n].c.x, nodes[n].c.y, reach));
             }
 
         // Node-to-node wires between linked nodes in reach that the walk did not need (a loop in the
@@ -461,7 +494,7 @@ public static class CapitalRange
             if (!done[i]) continue;
             for (int j = i + 1; j < nodes.Count; j++)
             {
-                if (!done[j] || Dist(nodes[i].c, nodes[j].c, s.width) > reach) continue;
+                if (!done[j] || Dist(s, nodes[i].c, nodes[j].c) > reach) continue;
                 if (HasWire(s, nodes[i].p, nodes[j].p)) continue;
                 s.wires.Add(new Wire { a = nodes[i].c, b = nodes[j].c, from = nodes[i].p, to = nodes[j].p, fromProducer = false });
             }
@@ -475,11 +508,28 @@ public static class CapitalRange
         return false;
     }
 
-    static float Dist(Vector2 a, Vector2 c, int width)
+    /// Distance in tiles between two points (cell units): flat with longitude wrap on lat/long, along
+    /// the ball on a cube-sphere.
+    static float Dist(AnchorSet s, Vector2 a, Vector2 c)
     {
-        float dx = WrapDx(a.x - c.x, width), dy = a.y - c.y;
+        if (s.cube) return SurfGrid.PointDistance(s.surf, a, c);
+        float dx = WrapDx(a.x - c.x, s.width), dy = a.y - c.y;
         return Mathf.Sqrt(dx * dx + dy * dy);
     }
+
+    static Anchor MakeAnchor(AnchorSet s, float cx, float cy, float radius)
+        => new Anchor { cx = cx, cy = cy, radius = radius, dir = s.cube ? SurfGrid.PointDir(s.surf, cx, cy) : Vector3.zero };
+
+    /// Distance in tiles from a query point to an anchor's centre. `q` is the query's direction on a cube
+    /// (QueryDir, computed once per query), unused on lat/long.
+    static float AnchorDist(AnchorSet s, in Anchor a, float px, float py, Vector3 q)
+    {
+        if (s.cube) return Mathf.Acos(Mathf.Clamp(Vector3.Dot(q, a.dir), -1f, 1f)) * s.cpr;
+        float dx = WrapDx(px - a.cx, s.width), dy = py - a.cy;
+        return Mathf.Sqrt(dx * dx + dy * dy);
+    }
+
+    static Vector3 QueryDir(AnchorSet s, float px, float py) => s.cube ? SurfGrid.PointDir(s.surf, px, py) : Vector3.zero;
 
     /// Is this Power Node linked to power (and so carrying city limits)?
     public static bool NodeLinked(CelestialBody b, PlacedBuilding p)
@@ -498,6 +548,14 @@ public static class CapitalRange
         foreach (var c in cells)
         {
             float px = c.x + 0.5f, py = c.y + 0.5f;
+            if (s.cube)
+            {
+                if (!SphereGrid.Valid(s.surf, c.x, c.y)) continue;
+                var q = QueryDir(s, px, py);
+                foreach (var a in s.linkPoints)
+                    if (AnchorDist(s, a, px, py, q) <= a.radius) return true;
+                continue;
+            }
             foreach (var a in s.linkPoints)
             {
                 float dx = WrapDx(px - a.cx, s.width), dy = py - a.cy;
@@ -520,11 +578,11 @@ public static class CapitalRange
     static float Signed(AnchorSet s, float px, float py)
     {
         float best = float.MaxValue;
+        var q = QueryDir(s, px, py);
         for (int i = 0; i < s.list.Count; i++)
         {
             var a = s.list[i];
-            float dx = WrapDx(px - a.cx, s.width), dy = py - a.cy;
-            float e = Mathf.Sqrt(dx * dx + dy * dy) - a.radius;
+            float e = AnchorDist(s, a, px, py, q) - a.radius;
             if (e < best) best = e;
         }
         return best;
@@ -533,12 +591,12 @@ public static class CapitalRange
     static float Frac(AnchorSet s, float px, float py)
     {
         float best = float.MaxValue;
+        var q = QueryDir(s, px, py);
         for (int i = 0; i < s.list.Count; i++)
         {
             var a = s.list[i];
             if (a.radius <= 0.0001f) continue;
-            float dx = WrapDx(px - a.cx, s.width), dy = py - a.cy;
-            float f = Mathf.Sqrt(dx * dx + dy * dy) / a.radius;
+            float f = AnchorDist(s, a, px, py, q) / a.radius;
             if (f < best) best = f;
         }
         return best;
@@ -563,6 +621,8 @@ public static class CapitalRange
         if (b?.surface == null) return false;
         var s = Anchors(b);
         if (!s.seat || s.list.Count == 0) return false;
+        // A cube-sphere's circles cross face seams, so no atlas rectangle holds them: use LimitsCells.
+        if (s.cube) return false;
         // Just the margin (2026-12-14: was softBand + 1). The game's own searches stay INSIDE the limits
         // even though the player may build past them (InsideLimits), so the box needs nothing more.
         float pad = 1f;
@@ -581,6 +641,27 @@ public static class CapitalRange
         if (iy1 < iy0) return false;
         box = new RectInt(ix0, iy0, ix1 - ix0 + 1, iy1 - iy0 + 1);
         return true;
+    }
+
+    /// CUBE-SPHERE counterpart of LimitsBounds: every cell within three tiles of the city limits (the union
+    /// of the circles, each padded by three tiles, so a footprint's corner anchor is never missed), circle by circle in building order. Cached with the circles;
+    /// read-only. Null when there is no seat. Works on lat/long too, but the old box search is kept there.
+    public static List<Vector2Int> LimitsCells(CelestialBody b)
+    {
+        if (b?.surface == null) return null;
+        var s = Anchors(b);
+        if (!s.seat || s.list.Count == 0) return null;
+        if (s.limitCells != null) return s.limitCells;
+        var set = new HashSet<Vector2Int>();
+        var list = new List<Vector2Int>();
+        foreach (var a in s.list)
+        {
+            var tmp = new List<Vector2Int>();
+            SurfGrid.DiscAtPoint(b.surface, new Vector2(a.cx, a.cy), a.radius + 3f, tmp);
+            foreach (var c in tmp) if (set.Add(c)) list.Add(c);
+        }
+        s.limitCells = list;
+        return list;
     }
 
     // ---- Outside the limits: the penalty curve (2026-12-14, see the header) ----

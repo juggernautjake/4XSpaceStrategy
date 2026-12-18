@@ -224,6 +224,8 @@ public static class SurfaceBuildQueue
                 if (have.Add(c)) shape.Add(c);
         }
         if (!BuildShapeRules.Validate(info, shape, out why)) return null;
+        // A cube-sphere: one face only (SurfaceBuildManager.PlaceDrawn would refuse it at completion).
+        if (!SurfGrid.OneFace(b.surface, shape)) { why = SurfGrid.FaceEdgeWhy; return null; }
 
         // Nor may two queued jobs claim the same ground. `Occupied` only knows about buildings that are
         // already standing, so without this both jobs are charged and whichever finishes second is

@@ -268,6 +268,9 @@ public static class BuildPlacement
             return false;
         }
 
+        // A CUBE-SPHERE FACE EDGE (2026-12-18): a drawn building stays on the face it was started on.
+        if (!OnShapeFace(cell)) { why = SurfGrid.FaceEdgeWhy; return false; }
+
         if (!SurfaceBuildManager.CanPlaceType(Body, Type, out why)) return false;
         if (!SurfaceBuildManager.CellBuildable(Body, Info, cell.x, cell.y, out why)) return false;
 
@@ -283,6 +286,19 @@ public static class BuildPlacement
             return false;
         }
         return true;
+    }
+
+    /// On a cube-sphere, is this cell on the same face as the shape so far (the painted tiles, or the
+    /// building being extended)? Always true on lat/long and for the first tile of a fresh building.
+    static bool OnShapeFace(Vector2Int cell)
+    {
+        var s = Body?.surface;
+        if (!SurfGrid.Cube(s)) return true;
+        Vector2Int? first = null;
+        if (cells.Count > 0) first = cells[0];
+        else if (Expanding != null)
+            foreach (var c in SurfaceBuildingDatabase.Footprint(Expanding)) { first = c; break; }
+        return first == null || SurfGrid.FaceOf(s, first.Value) == SurfGrid.FaceOf(s, cell);
     }
 
     /// Is this cell a legal place for the NEXT tile, ignoring ground and cost?
@@ -507,12 +523,15 @@ public static class BuildPlacement
         var frontier = new List<Vector2Int>(cells);
         if (Expanding != null) frontier.AddRange(SurfaceBuildingDatabase.Footprint(Expanding));
 
+        // SurfGrid.NbSameFace: the raw +/-1 on lat/long; on a cube-sphere never across a face edge,
+        // which a drawn building may not cross.
+        var surf = Body.surface;
         foreach (var c in frontier)
         {
-            TryGuide(c + Vector2Int.up, info, occupied, pending);
-            TryGuide(c + Vector2Int.down, info, occupied, pending);
-            TryGuide(c + Vector2Int.left, info, occupied, pending);
-            TryGuide(c + Vector2Int.right, info, occupied, pending);
+            TryGuide(SurfGrid.NbSameFace(surf, c, 1), info, occupied, pending);
+            TryGuide(SurfGrid.NbSameFace(surf, c, 3), info, occupied, pending);
+            TryGuide(SurfGrid.NbSameFace(surf, c, 2), info, occupied, pending);
+            TryGuide(SurfGrid.NbSameFace(surf, c, 0), info, occupied, pending);
         }
 
         return guidance;
@@ -582,6 +601,7 @@ public static class BuildPlacement
                 if (!set.Contains(c)) shape.Add(c);
 
         if (!BuildShapeRules.Validate(info, shape, out why)) return false;
+        if (!SurfGrid.OneFace(Body.surface, shape)) { why = SurfGrid.FaceEdgeWhy; return false; }
 
         var occupied = SurfaceBuildManager.Occupied(Body);
         var pending = SurfaceBuildQueue.PendingCells(Body);

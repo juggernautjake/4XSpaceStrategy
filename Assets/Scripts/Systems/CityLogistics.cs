@@ -115,6 +115,8 @@ public static class CityLogistics
         // 2026-12-14 auto-roads: the world wraps east-west (freight drives across the seam), so a road running
         // off the right edge joins one at the left edge; 0 = no surface grid, no wrap.
         wrapW = b.surface != null ? b.surface.width : 0;
+        // A cube-sphere (2026-12-18): no east-west wrap; neighbours and distances go over the ball.
+        cubeSurf = SphereGrid.IsCube(b.surface) ? b.surface : null;
 
         // ---- districts: every building to its nearest city ----
         var catTiles = new Dictionary<City, Dictionary<SurfaceBuildingCategory, int>>();
@@ -126,7 +128,7 @@ public static class CityLogistics
             City best = null; int bestD = int.MaxValue;
             foreach (var c in st.cities)
             {
-                int d = Dist(c.cells, cells[0]);
+                int d = cubeSurf != null ? CubeDist(cubeSurf, c.cells, cells[0]) : Dist(c.cells, cells[0]);
                 if (d < bestD || (d == bestD && c.isCapital)) { bestD = d; best = c; }
             }
             if (best == null) continue;
@@ -218,14 +220,42 @@ public static class CityLogistics
 
     static readonly Vector2Int[] Dirs = { new Vector2Int(1, 0), new Vector2Int(-1, 0), new Vector2Int(0, 1), new Vector2Int(0, -1) };
     static int wrapW;   // width of the world being built (Build sets it); main thread only
+    static PlanetSurface cubeSurf;   // the cube-sphere world being built, or null (lat/long); main thread only
     static IEnumerable<Vector2Int> Neighbours(Vector2Int c)
     {
+        if (cubeSurf != null)
+        {
+            // The same four, in the same order (+x, -x, +y, -y), across face seams.
+            if (!SphereGrid.Valid(cubeSurf, c.x, c.y)) yield break;
+            for (int i = 0; i < 4; i++)
+                if (SphereGrid.Step(cubeSurf, c.x, c.y, CubeDirs[i], out int nx, out int ny)) yield return new Vector2Int(nx, ny);
+            yield break;
+        }
         foreach (var d in Dirs)
         {
             var n = c + d;
             if (wrapW > 0) { if (n.x < 0) n.x += wrapW; else if (n.x >= wrapW) n.x -= wrapW; }
             yield return n;
         }
+    }
+
+    static readonly int[] CubeDirs = { 0, 2, 1, 3 };
+
+    /// Tiles from the nearest of `cells` to `at` along the ball (cube-sphere), rounded.
+    internal static int CubeDist(PlanetSurface s, List<Vector2Int> cells, Vector2Int at)
+    {
+        int best = int.MaxValue;
+        if (cells == null || !SphereGrid.Valid(s, at.x, at.y)) return best;
+        var a = SphereGrid.CellDir(s, at.x, at.y);
+        float bestDot = -2f;
+        foreach (var c in cells)
+        {
+            if (!SphereGrid.Valid(s, c.x, c.y)) continue;
+            float dot = Vector3.Dot(a, SphereGrid.CellDir(s, c.x, c.y));
+            if (dot > bestDot) bestDot = dot;
+        }
+        if (bestDot < -1.5f) return best;
+        return Mathf.RoundToInt(Mathf.Acos(Mathf.Clamp(bestDot, -1f, 1f)) * SphereGrid.CellsPerRadian(s));
     }
 
     static int Dist(List<Vector2Int> cells, Vector2Int at)

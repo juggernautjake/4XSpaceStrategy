@@ -21,7 +21,8 @@ using UnityEngine;
 //      and volcanic ground 8). Water and molten rock are impassable (a road can't stand there,
 //      SurfaceBuildManager.CellBuildable), and so is every building, every non-road construction site and
 //      every tile the player told us not to rebuild: auto-roads never bulldoze anything. The map's x wraps
-//      (as CityFreight's routes do), so a link may cross the seam.
+//      (as CityFreight's routes do), so a link may cross the seam. On a CUBE-SPHERE (2026-12-18) every
+//      neighbour is SphereGrid.Step, so links cross face seams, and distances are measured along the ball.
 //   2. SPURS. A production building (Industry, Agriculture, or a power plant) standing OUTSIDE the city
 //      limits (CapitalRange.TilesBeyond > 0 — the "build outside limits" penalty) gets a short spur to the
 //      nearest network tile, when one of at most autoRoadSpurMaxLen new tiles reaches it. A rival builds only
@@ -523,6 +524,8 @@ public static class AutoRoads
     class RoadGrid
     {
         public int W, H, N;
+        public PlanetSurface surf;   // the world's grid
+        public bool cube;            // a cube-sphere: neighbours by SphereGrid.Step (see Neighbour)
         public byte[] kind;
         public float[] cost;      // a Free cell's terrain cost
         public int[] city;        // the city a CityCell belongs to
@@ -544,6 +547,12 @@ public static class AutoRoads
     /// The i-th 4-neighbour of cell `id`, x wrapping east-west; -1 off the top or bottom.
     static int Neighbour(RoadGrid g, int id, int k)
     {
+        if (g.cube)
+        {
+            // +x, -x, +y, -y as below, across face seams (SphereGrid.Step's 0 = +x, 1 = +y, 2 = -x, 3 = -y).
+            int sk = k == 0 ? 0 : k == 1 ? 2 : k == 2 ? 1 : 3;
+            return SphereGrid.Step(g.W, g.H, id % g.W, id / g.W, sk, out int sx, out int sy) ? sy * g.W + sx : -1;
+        }
         int x = id % g.W + DX4[k], y = id / g.W + DY4[k];
         if (y < 0 || y >= g.H) return -1;
         if (x < 0) x += g.W; else if (x >= g.W) x -= g.W;
@@ -565,7 +574,7 @@ public static class AutoRoads
     static RoadGrid BuildGrid(CelestialBody b, WorldRoads w, List<CityLogistics.City> cities)
     {
         var surf = b.surface;
-        var g = new RoadGrid { W = surf.width, H = surf.height };
+        var g = new RoadGrid { W = surf.width, H = surf.height, surf = surf, cube = SphereGrid.IsCube(surf) };
         g.N = g.W * g.H;
         g.kind = new byte[g.N]; g.cost = new float[g.N]; g.city = new int[g.N]; g.fast = new bool[g.N];
         g.planned = new bool[g.N]; g.roadComp = new int[g.N]; g.dist = new float[g.N]; g.prev = new int[g.N];
@@ -878,7 +887,7 @@ public static class AutoRoads
         foreach (var p in SurfaceBuildManager.On(b))
         {
             if (p == null || CityLogistics.IsCity(p.Type) || !IsProduction(p.Info)) continue;
-            bool outlying = player ? CapitalRange.TilesBeyond(b, p) > 0 : FarFromCities(p, cities, bal.autoRoadRivalSpurMin);
+            bool outlying = player ? CapitalRange.TilesBeyond(b, p) > 0 : FarFromCities(b.surface, p, cities, bal.autoRoadRivalSpurMin);
             if (outlying) outliers.Add(p);
         }
         int maxLen = Mathf.Max(1, bal.autoRoadSpurMaxLen);
@@ -922,11 +931,19 @@ public static class AutoRoads
         return info.category == SurfaceBuildingCategory.Electrical && info.energyPerSec > 0f;
     }
 
-    static bool FarFromCities(PlacedBuilding p, List<CityLogistics.City> cities, int min)
+    static bool FarFromCities(PlanetSurface s, PlacedBuilding p, List<CityLogistics.City> cities, int min)
     {
         var fp = SurfaceBuildingDatabase.Footprint(p);
         if (fp == null || fp.Count == 0) return false;
         var at = fp[0];
+        // A cube-sphere: tiles along the ball (CityLogistics.CubeDist), not atlas Chebyshev.
+        var surf = SphereGrid.IsCube(s) ? s : null;
+        if (surf != null)
+        {
+            foreach (var c in cities)
+                if (c.cells != null && CityLogistics.CubeDist(surf, c.cells, at) < min) return false;
+            return true;
+        }
         foreach (var c in cities)
         {
             if (c.cells == null) continue;
@@ -1031,6 +1048,7 @@ public static class AutoRoads
 
     static int WrapDist(RoadGrid g, Vector2Int a, Vector2Int c)
     {
+        if (g.cube) return Mathf.RoundToInt(SphereGrid.CellDistance(g.surf, a, c));
         int dx = Mathf.Abs(a.x - c.x);
         dx = Mathf.Min(dx, g.W - dx);
         return dx + Mathf.Abs(a.y - c.y);
