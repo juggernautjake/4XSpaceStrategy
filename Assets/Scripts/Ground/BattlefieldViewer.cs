@@ -1,0 +1,254 @@
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+/// BATTLEFIELD DEV VIEWER (2026-12-18, docs/ground-warfare-design.md §12 stage G3: "a dev viewer to
+/// fly over it").
+///
+/// Jacob: "How would we zoom into battle and join the fray?" Before the G4 battle scene exists, this
+/// shows the ground a battle would be fought on. BattlefieldViewer.Open builds the region far below the
+/// galaxy (BattlefieldScale.WorldOrigin, y = -30000: no galaxy camera ever looks there), takes the main
+/// camera the way FreeFlyCamera and SurfaceCamera do (CameraController stands down while Active), and
+/// gives it an orbit view over the field. Close() throws the field away and puts the camera, sky, fog
+/// and lights back exactly as they were.
+///
+///   WASD / arrows   pan the look point (speed grows with distance)    Shift x3 faster
+///   Right/middle drag   orbit (yaw, pitch)     Q / E  turn     R / F  tilt
+///   Wheel           zoom in / out
+///   [ / ]           time of day -1 h / +1 h
+///   Backspace       close (or the Close button top-left)
+///
+/// Open from the Sandbox window ("View battlefield at selected world") or in code:
+///   BattlefieldViewer.Open(body, cx, cy, 12);   BattlefieldViewer.Shot(yaw, pitch, dist);   BattlefieldViewer.Close();
+[DefaultExecutionOrder(10000)]
+public class BattlefieldViewer : MonoBehaviour
+{
+    public static BattlefieldViewer Instance { get; private set; }
+    public static bool Active => Instance != null;
+    /// The field on show (null when closed). G4 and tests can read its grids.
+    public static BattlefieldData Current => Instance != null && Instance.build != null ? Instance.build.data : null;
+
+    BattlefieldBuilder.Result build;
+    BattlefieldAtmosphere.Saved savedAtmo;
+    Light sun;
+    Camera cam;
+    Vector3 savedPos; Quaternion savedRot;
+    float savedNear, savedFar, savedFov;
+    CameraClearFlags savedClear; Color savedBg;
+    bool hidSpaceBackground;
+
+    // Orbit state (local metres; y of the focus follows the ground).
+    Vector2 focus;
+    float yaw = 30f, pitch = 38f, dist = 420f;
+    float hour = 14f;
+    Vector3 lastMouse; bool dragging;
+    Bounds bounds;
+    GUIStyle hud;
+
+    /// Build the battlefield for `body` around cell (cx, cy) and view it. Radius in cells (12 = ~25 x 25 cells).
+    public static bool Open(CelestialBody body, int cx, int cy, int radius = BattlefieldScale.DefaultRadius)
+    {
+        if (body == null || body.surface == null || body.surface.tiles == null) { Debug.LogWarning("[Battlefield] that world has no surface grid."); return false; }
+        if (SurfaceCamera.Active) { Debug.LogWarning("[Battlefield] leave the surface view first (scroll out to orbit)."); return false; }
+        if (FreeFlyCamera.Active) FreeFlyCamera.Land();
+        Close();
+        var cam = Camera.main;
+        if (cam == null) { Debug.LogWarning("[Battlefield] no main camera."); return false; }
+
+        BattlefieldBuilder.Result res;
+        try { res = BattlefieldBuilder.Build(body, cx, cy, radius); }
+        catch (System.Exception e) { Debug.LogError($"[Battlefield] build failed: {e}"); return false; }
+
+        var go = new GameObject("BattlefieldViewer");
+        var v = go.AddComponent<BattlefieldViewer>();
+        Instance = v;
+        v.build = res;
+        v.cam = cam;
+        v.savedPos = cam.transform.position; v.savedRot = cam.transform.rotation;
+        v.savedNear = cam.nearClipPlane; v.savedFar = cam.farClipPlane; v.savedFov = cam.fieldOfView;
+        v.savedClear = cam.clearFlags; v.savedBg = cam.backgroundColor;
+        v.savedAtmo = BattlefieldAtmosphere.Save();
+        if (SpaceBackground.Instance != null && SpaceBackground.Instance.gameObject.activeSelf)
+        {
+            SpaceBackground.Instance.gameObject.SetActive(false);
+            v.hidSpaceBackground = true;
+        }
+        var d = res.data;
+        v.sun = BattlefieldAtmosphere.Apply(d, res.root.transform, cam, v.hour);
+        v.bounds = new Bounds(d.origin + new Vector3(d.sizeMetres * 0.5f, 0f, d.sizeMetres * 0.5f), new Vector3(d.sizeMetres + 400f, 2000f, d.sizeMetres + 400f));
+        v.focus = new Vector2(d.sizeMetres * 0.5f, d.sizeMetres * 0.5f);
+        v.dist = d.sizeMetres * 0.55f;
+        v.ApplyCamera();
+        return true;
+    }
+
+    /// Destroy the battlefield and give the camera back.
+    public static void Close()
+    {
+        if (Instance == null) return;
+        var v = Instance;
+        Instance = null;
+        v.build?.Dispose();
+        v.build = null;
+        BattlefieldAtmosphere.Restore(v.savedAtmo);
+        if (v.cam != null)
+        {
+            v.cam.transform.SetPositionAndRotation(v.savedPos, v.savedRot);
+            v.cam.nearClipPlane = v.savedNear; v.cam.farClipPlane = v.savedFar; v.cam.fieldOfView = v.savedFov;
+            v.cam.clearFlags = v.savedClear; v.cam.backgroundColor = v.savedBg;
+        }
+        if (v.hidSpaceBackground && SpaceBackground.Instance != null) SpaceBackground.Instance.gameObject.SetActive(true);
+        Destroy(v.gameObject);
+    }
+
+    /// Place the camera for a screenshot: yaw (degrees, 0 = looking north), pitch (degrees down), distance
+    /// (metres) from the field's centre.
+    public static void Shot(float yaw, float pitch, float dist)
+    {
+        if (Instance == null || Instance.build == null) return;
+        var v = Instance;
+        var d = v.build.data;
+        v.focus = new Vector2(d.sizeMetres * 0.5f, d.sizeMetres * 0.5f);
+        v.yaw = yaw; v.pitch = Mathf.Clamp(pitch, 2f, 89f); v.dist = Mathf.Clamp(dist, 8f, 4000f);
+        v.ApplyCamera();
+    }
+
+    /// Time of day, 0..24 (sun angle, sky, ambient).
+    public static void SetHour(float hour)
+    {
+        if (Instance == null || Instance.build == null) return;
+        Instance.hour = Mathf.Repeat(hour, 24f);
+        BattlefieldAtmosphere.SetHour(Instance.build.data, Instance.sun, Instance.cam, Instance.hour);
+    }
+
+    /// The Sandbox button: the selected world, centred on its capital (or seat, or any town), else the
+    /// middle of its first face.
+    public static bool OpenAtCapital(CelestialBody body, int radius = BattlefieldScale.DefaultRadius)
+    {
+        if (body == null || body.surface == null) return false;
+        Vector2Int at = DefaultCentre(body);
+        return Open(body, at.x, at.y, radius);
+    }
+
+    public static Vector2Int DefaultCentre(CelestialBody body)
+    {
+        var s = body.surface;
+        SurfaceBuildingType[] order =
+        {
+            SurfaceBuildingType.PlanetCapitol, SurfaceBuildingType.CityCenter, SurfaceBuildingType.PlanetaryAdministration,
+            SurfaceBuildingType.ColonyShipBase, SurfaceBuildingType.City, SurfaceBuildingType.Town, SurfaceBuildingType.Settlement,
+        };
+        if (body.placedBuildings != null)
+        {
+            foreach (var want in order)
+                foreach (var p in body.placedBuildings)
+                    if (p != null && p.Type == want) return Middle(p, s);
+            foreach (var p in body.placedBuildings)
+                if (p != null) return Middle(p, s);
+        }
+        return new Vector2Int(Mathf.Clamp(s.width / 6, 0, s.width - 1), Mathf.Clamp(s.height / 4, 0, s.height - 1));
+    }
+
+    static Vector2Int Middle(PlacedBuilding p, PlanetSurface s)
+    {
+        var fp = SurfaceBuildingDatabase.Footprint(p);
+        if (fp == null || fp.Count == 0) return new Vector2Int(Mathf.Clamp(p.x, 0, s.width - 1), Mathf.Clamp(p.y, 0, s.height - 1));
+        var c = fp[fp.Count / 2];
+        return new Vector2Int(Mathf.Clamp(c.x, 0, s.width - 1), Mathf.Clamp(c.y, 0, s.height - 1));
+    }
+
+    // ---- per frame ----------------------------------------------------------------------------
+
+    void Update()
+    {
+        if (build == null) return;
+        if (cam == null) { Close(); return; }
+        bool typing = UIFactory.IsTypingInField();
+        bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+        float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+
+        if (!typing)
+        {
+            if (Input.GetKeyDown(KeyCode.Backspace)) { Close(); return; }
+            float fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 3f : 1f;
+            float pan = dist * 0.9f * fast * dt;
+            Vector2 move = Vector2.zero;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) move.y += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) move.y -= 1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x += 1f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) move.x -= 1f;
+            if (move != Vector2.zero)
+            {
+                float yr = yaw * Mathf.Deg2Rad;
+                Vector2 fwd = new Vector2(Mathf.Sin(yr), Mathf.Cos(yr)), right = new Vector2(Mathf.Cos(yr), -Mathf.Sin(yr));
+                focus += (fwd * move.y + right * move.x).normalized * pan;
+            }
+            if (Input.GetKey(KeyCode.Q)) yaw -= 70f * dt * fast;
+            if (Input.GetKey(KeyCode.E)) yaw += 70f * dt * fast;
+            if (Input.GetKey(KeyCode.R)) pitch += 40f * dt * fast;
+            if (Input.GetKey(KeyCode.F)) pitch -= 40f * dt * fast;
+            if (Input.GetKeyDown(KeyCode.LeftBracket)) SetHour(hour - 1f);
+            if (Input.GetKeyDown(KeyCode.RightBracket)) SetHour(hour + 1f);
+        }
+        if (!overUI)
+        {
+            float wheel = Input.mouseScrollDelta.y;
+            if (Mathf.Abs(wheel) > 0.01f) dist *= Mathf.Pow(0.88f, wheel);
+            if ((Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2))) { dragging = true; lastMouse = Input.mousePosition; }
+        }
+        if (!Input.GetMouseButton(1) && !Input.GetMouseButton(2)) dragging = false;
+        if (dragging)
+        {
+            var dm = Input.mousePosition - lastMouse;
+            lastMouse = Input.mousePosition;
+            yaw += dm.x * 0.25f;
+            pitch -= dm.y * 0.2f;
+        }
+    }
+
+    void LateUpdate()
+    {
+        if (build == null || cam == null) return;
+        ApplyCamera();
+        build.instancer.Draw(bounds, true);
+    }
+
+    void ApplyCamera()
+    {
+        var d = build.data;
+        pitch = Mathf.Clamp(pitch, 2f, 89f);
+        dist = Mathf.Clamp(dist, 8f, 4000f);
+        focus.x = Mathf.Clamp(focus.x, 0f, d.sizeMetres);
+        focus.y = Mathf.Clamp(focus.y, 0f, d.sizeMetres);
+        Vector3 f = d.World(focus.x, focus.y);
+        var rot = Quaternion.Euler(pitch, yaw, 0f);
+        Vector3 pos = f - rot * Vector3.forward * dist;
+        // Never under the ground.
+        float lx = pos.x - d.origin.x, lz = pos.z - d.origin.z;
+        if (d.InField(lx, lz))
+        {
+            float g = d.origin.y + d.HeightAt(lx, lz) + 2f;
+            if (pos.y < g) pos.y = g;
+        }
+        cam.transform.SetPositionAndRotation(pos, Quaternion.LookRotation(f - pos, Vector3.up));
+        cam.nearClipPlane = Mathf.Clamp(dist * 0.004f, 0.3f, 5f);
+        cam.farClipPlane = Mathf.Max(3000f, dist * 3f + d.sizeMetres * 2f);
+    }
+
+    void OnGUI()
+    {
+        if (build == null) return;
+        if (hud == null) hud = new GUIStyle(GUI.skin.label) { fontSize = 13, richText = true };
+        var d = build.data;
+        if (GUI.Button(new Rect(12, 12, 150, 28), "Close battlefield")) { Close(); return; }
+        string text = $"<b>{d.body.name}</b>  cell ({d.cx},{d.cy})  r {d.radius}  ·  {d.tilesX}×{d.tilesX} tiles ({d.sizeMetres:F0} m)\n" +
+                      $"{d.summary}\n" +
+                      $"{d.structureCount} structure parts · {d.propCount} props · built in {d.buildMs:F0} ms  ·  {hour:F0}:00\n" +
+                      "<size=11>WASD pan · right-drag orbit · wheel zoom · Q/E turn · R/F tilt · [ ] time · Backspace close</size>";
+        GUI.Label(new Rect(172, 8, 900, 80), text, hud);
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Close();
+    }
+}
