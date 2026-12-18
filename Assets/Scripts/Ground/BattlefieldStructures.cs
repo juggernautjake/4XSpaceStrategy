@@ -27,8 +27,22 @@ using UnityEngine;
 /// replace a generator's boxes with a model (the instancer takes any matrix). Everything is placed in
 /// the CELL'S OWN FRAME (BattlefieldCell.axisX/axisY), so a town across a cube-face seam still lines up
 /// with its own cells.
+///
+/// 2026-12-18 REAL MODELS (Jacob: "We will need to work on the 3D representations of cities and
+/// utilities and stuff."): every plot now stands the full-detail BuildingModels model for its cell
+/// (the shared procedural library the globe draws too) — towers with window bands and setbacks, the
+/// capitol's colonnade and spire, crop rows, barns and silos, cooling towers, tokamaks, pylons, pads.
+/// One instance per cell: on the lowest ground under the cell, in the cell's own frame, turned by the
+/// building's rotation, owner-tinted; damaged buildings use the library's broken variants (health under
+/// 0.8 damaged, under 0.4 wrecked) with rubble heaped round them. Solid parts of the model still mark
+/// the Structure tiles. The plan and ground paint (streets, plaza, crop rows, the mine pit) are
+/// unchanged and the models leave room for them. `UseModelLibrary = false` brings back the box
+/// generators below for comparison.
 public static class BattlefieldStructures
 {
+    /// Stand BuildingModels' models (true) or the original box generators (false).
+    public static bool UseModelLibrary = true;
+
     public enum Kind
     {
         None, Road, Urban, Seat, Farm, Tanks, CoolingPlant, StackPlant, Fusion, Geothermal, Hydro, Solar, Wind,
@@ -476,10 +490,60 @@ public static class BattlefieldStructures
             g.cellY = pl.cell.axisY.magnitude * BattlefieldScale.CellMetres;
             g.damage = 1f - Mathf.Clamp01(pl.building.health);
             g.level = Mathf.Clamp(pl.building.level, 1, PlacedBuilding.MaxLevel);
-            try { Build(g, pl); }
+            try { if (UseModelLibrary) PlaceModel(g, pl); else Build(g, pl); }
             catch (System.Exception e) { Debug.LogWarning($"[Battlefield] structure {pl.type} at {pl.cell.cell}: {e.Message}"); }
         }
+        BuildingModels.LogBuildReport("battlefield " + d.body.name);
         return g.count;
+    }
+
+    /// One library model on this plot's cell.
+    static void PlaceModel(Gen g, Plot pl)
+    {
+        var role = BuildingModels.RoleFor(pl.anchor, pl.index, pl.cells);
+        var cell = pl.cell.cell;
+        int variant = BuildingModels.VariantOf(cell.x, cell.y, (int)pl.type);
+        if (pl.type == SurfaceBuildingType.Farm)
+        {
+            // keep the crop colour of the painted rows (CropColour: green on even hashes, gold on odd)
+            uint h = (uint)(pl.building.x * 7919 + pl.building.y * 104729);
+            variant = (variant & ~1) | (int)(h & 1);
+        }
+        int ruin = BuildingModels.RuinOf(pl.building.health);
+        var model = BuildingModels.Get(pl.type, g.level, variant, role, false, ruin);
+        if (model == null || model.mesh == null) return;
+
+        // Urban cells turn by variant too (their street grid is symmetric), so blocks never line up.
+        float rot = ((pl.building.rotation % 4 + 4) % 4) * 90f;
+        var k = pl.style.kind;
+        if (k == Kind.Urban) rot += (variant >> 1) * 90f;
+
+        // Ground: the lowest of the middle and four inner corners (a mine's anchor skips its own pit).
+        bool pit = k == Kind.Mine && pl.anchor;
+        float gr = float.MaxValue;
+        if (!pit) gr = g.Ground(0.5f, 0.5f);
+        gr = Mathf.Min(gr, g.Ground(0.12f, 0.12f)); gr = Mathf.Min(gr, g.Ground(0.88f, 0.12f));
+        gr = Mathf.Min(gr, g.Ground(0.12f, 0.88f)); gr = Mathf.Min(gr, g.Ground(0.88f, 0.88f));
+
+        float sx = g.cellX / BuildingModels.CellMetres, sz = g.cellY / BuildingModels.CellMetres;
+        var mid = g.M(0.5f, 0.5f);
+        var mtx = Matrix4x4.TRS(g.d.World(mid.x, gr, mid.y), Quaternion.Euler(0f, g.yaw, 0f), Vector3.one)
+                * Matrix4x4.Scale(new Vector3(sx, 1f, sz))
+                * Matrix4x4.Rotate(Quaternion.Euler(0f, rot, 0f));
+        var owner = g.d.body.owner;
+        var tint = owner != null ? owner.color : Color.white;
+        tint.a = owner != null ? 0.85f : 0f;
+        g.inst.AddModel(model.mesh, BuildingModels.Material, mtx, tint);
+        g.count += model.parts;
+
+        // Cover and blocking: the model's ground-standing solid parts mark their tiles.
+        var rq = Quaternion.Euler(0f, rot, 0f);
+        foreach (var so in model.solids)
+        {
+            var r = rq * new Vector3(so.centre.x, 0f, so.centre.y);
+            var m = g.M(0.5f + r.x / BuildingModels.CellMetres, 0.5f + r.z / BuildingModels.CellMetres);
+            g.Mark(m, so.w * sx, so.d * sz, g.yaw + rot + so.yaw);
+        }
     }
 
     static void Build(Gen g, Plot pl)

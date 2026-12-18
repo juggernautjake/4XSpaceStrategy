@@ -25,7 +25,30 @@ public sealed class BattlefieldInstancer
     readonly Dictionary<int, Material> mats = new Dictionary<int, Material>();
     readonly Dictionary<long, Matrix4x4[]> frozen = new Dictionary<long, Matrix4x4[]>();
     public int Count { get; private set; }
-    public int Batches => batches.Count;
+    public int Batches => batches.Count + models.Count;
+
+    // 2026-12-18: whole building models from BuildingModels (one shared mesh per model, instanced per
+    // (mesh, owner tint)). The meshes and the material belong to the library: never destroyed here.
+    sealed class ModelBatch { public Mesh mesh; public Material mat; public MaterialPropertyBlock mpb; public List<Matrix4x4> list = new List<Matrix4x4>(); public Matrix4x4[] frozen; }
+    readonly Dictionary<long, ModelBatch> models = new Dictionary<long, ModelBatch>();
+
+    /// Add one instance of a library model (BuildingModels) with the owner's tint (a = strength).
+    public void AddModel(Mesh mesh, Material mat, Matrix4x4 m, Color tint)
+    {
+        if (mesh == null || mat == null) return;
+        int tk = (Mathf.RoundToInt(Mathf.Clamp01(tint.r) * 63) << 18) | (Mathf.RoundToInt(Mathf.Clamp01(tint.g) * 63) << 12)
+               | (Mathf.RoundToInt(Mathf.Clamp01(tint.b) * 63) << 6) | Mathf.RoundToInt(Mathf.Clamp01(tint.a) * 63);
+        long key = ((long)mesh.GetInstanceID() << 32) | (uint)tk;
+        if (!models.TryGetValue(key, out var b))
+        {
+            b = new ModelBatch { mesh = mesh, mat = mat, mpb = new MaterialPropertyBlock() };
+            b.mpb.SetColor(BuildingModels.TintId, tint);
+            b.mpb.SetVector(BuildingModels.GlobeCentreId, Vector4.zero);
+            models[key] = b;
+        }
+        b.list.Add(m);
+        Count++;
+    }
 
     static void EnsureMeshes()
     {
@@ -141,10 +164,25 @@ public sealed class BattlefieldInstancer
         EnsureMeshes();
         frozen.Clear();
         foreach (var kv in batches) frozen[kv.Key] = kv.Value.ToArray();
+        foreach (var b in models.Values) b.frozen = b.list.ToArray();
     }
 
     public void Draw(Bounds bounds, bool shadows)
     {
+        foreach (var b in models.Values)
+        {
+            var arr = b.frozen;
+            if (arr == null || arr.Length == 0 || b.mesh == null) continue;
+            var rp = new RenderParams(b.mat)
+            {
+                worldBounds = bounds,
+                shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                receiveShadows = true,
+                matProps = b.mpb,
+            };
+            for (int start = 0; start < arr.Length; start += 1023)
+                Graphics.RenderMeshInstanced(rp, b.mesh, 0, arr, Mathf.Min(1023, arr.Length - start), start);
+        }
         if (frozen.Count == 0) return;
         EnsureMeshes();
         foreach (var kv in frozen)
@@ -166,7 +204,7 @@ public sealed class BattlefieldInstancer
     public void Dispose()
     {
         foreach (var m in mats.Values) if (m != null) Object.Destroy(m);
-        mats.Clear(); batches.Clear(); frozen.Clear();
+        mats.Clear(); batches.Clear(); frozen.Clear(); models.Clear();
     }
 
     /// Start building (meshes are needed before the first Seal; primitives come from the engine).
