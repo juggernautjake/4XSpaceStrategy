@@ -540,7 +540,8 @@ public class SpaceBackground : MonoBehaviour
         var px = new Color[w * h];
         float so = (float)rng.NextDouble() * 100f;
         Color warm = new Color(1f, 0.86f, 0.7f), cool = new Color(0.72f, 0.8f, 1f);
-        for (int y = 0; y < h; y++)
+        ForRows(h, y =>   // rows are independent and draw nothing from rng (see GenerateNebula)
+        {
             for (int x = 0; x < w; x++)
             {
                 float u = x / (float)(w - 1), v = y / (float)(h - 1);
@@ -558,6 +559,7 @@ public class SpaceBackground : MonoBehaviour
                 c.a = Mathf.Clamp01(a * 0.6f);
                 px[y * w + x] = c;
             }
+        });
         // Speckle: unresolved stars, densest where the band is bright.
         int specks = w * h / 10;
         for (int i = 0; i < specks; i++)
@@ -642,7 +644,13 @@ public class SpaceBackground : MonoBehaviour
         Color baseCol = new Color(0.012f, 0.016f, 0.032f);
         Color hueA = RandomNebulaHue(rng), hueB = RandomNebulaHue(rng), hueC = RandomNebulaHue(rng);
         float so = seed % 1000 * 0.01f;
-        for (int y = 0; y < h; y++)
+        // ON EVERY CORE (2026-12-18, docs/performance-2026-12-18.md): ~16 Perlin lookups a texel, a quarter
+        // of a million texels at 512 — most of Load.Apply.Background. Every row is independent of every
+        // other and draws nothing from `rng` (the hues are rolled above, the baked stars below), and
+        // Mathf.PerlinNoise is native and thread-safe, so the rows share out over the thread pool with an
+        // identical result. Serial wherever threads are not available.
+        ForRows(h, y =>
+        {
             for (int x = 0; x < w; x++)
             {
                 float u = x / (float)w, v = y / (float)h;
@@ -667,6 +675,7 @@ public class SpaceBackground : MonoBehaviour
                 c += Color.Lerp(hueA, Color.white, 0.55f) * ridge * 0.30f;
                 px[y * w + x] = new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
             }
+        });
         // Faint baked background stars (small/dim; the sparkle comes from the near-layer sprites).
         int baked = Mathf.RoundToInt(700f * (w * h) / (512f * 512f));   // same density at every resolution
         for (int i = 0; i < baked; i++)
@@ -836,6 +845,22 @@ public class SpaceBackground : MonoBehaviour
             new Color(0.2f, 0.7f, 0.7f), new Color(0.7f, 0.4f, 0.2f), new Color(0.5f, 0.3f, 0.7f)
         };
         return hues[rng.Next(hues.Length)];
+    }
+
+    /// body(y) for every y in [0, h): on the thread pool where there is one, else in order.
+    static void ForRows(int h, System.Action<int> body)
+    {
+#if !(UNITY_WEBGL && !UNITY_EDITOR)
+        if (System.Environment.ProcessorCount >= 2)
+        {
+            try { System.Threading.Tasks.Parallel.For(0, h, body); return; }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[SpaceBackground] parallel nebula failed, building serially: {e.GetBaseException().Message}");
+            }
+        }
+#endif
+        for (int y = 0; y < h; y++) body(y);
     }
 
     static float FBm(float x, float y, int oct)

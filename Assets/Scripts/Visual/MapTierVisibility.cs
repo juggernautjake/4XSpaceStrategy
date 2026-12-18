@@ -49,7 +49,7 @@ public class MapTierVisibility : MonoBehaviour
             // Never hide a self-destructing effect. A DestroyFlash removes itself from its own LateUpdate;
             // deactivate it and that never runs, so the quad becomes immortal — a kill resolved at galaxy
             // zoom would leak one forever, and they would all flash at once when the player zoomed in.
-            if (c.GetComponent<DestroyFlash>() != null) continue;
+            if (c.TryGetComponent<DestroyFlash>(out _)) continue;
 
             if (c.gameObject.activeSelf != visible) c.gameObject.SetActive(visible);
         }

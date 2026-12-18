@@ -135,10 +135,10 @@ Changed:
 
 - **Belt/ring debris LOD**, which the rings agent owns. They read `beltDensity` and should use `LodBand.Size` / `Ramp` / an `IClient` for their rock clusters.
 - **Planet mesh LOD and surface grid LOD**, which the lead owns. `sphereSegments` and `surfaceGridDetail` are in place. A globe can become a client and swap meshes on `LodBand.Size`.
-- **Cloud shell:** at far range the cloud sphere still draws. It could be hidden below ~3 px the way the atmosphere shell is. Cloud shadows at `atmosphereQuality` 2 are not built. Both belong with the lead's texture work in `AddClouds`.
+- **Cloud shell:** done 2026-12-18 (`CloudLod`, see `docs/performance-2026-12-18.md`). The shell is hidden below about 3 px, and its map is built lazily on a worker thread. Cloud shadows at `atmosphereQuality` 2 are still not built.
 - **BodyFog's FogRim shell** has no far stand-in. It is one sphere per unidentified world, which is cheap, but it could get the same glow treatment.
 - **ZoomFieldRenderer** still uses its own NearRatio/FarRatio. Its fade is a look, not a detail budget, so it was left alone.
-- **Particles:** only ExplosionRenderer's spark and chunk counts follow the dial. ShipLights damage smoke, GenesisFx dust and the combat-effects setting (`CombatFx`, its own High/Medium/Low) do not. The combat setting could be folded into the presets later.
+- **Particles:** ExplosionRenderer's spark and chunk counts follow the dial, and since 2026-12-18 so does the hull damage smoke, venting and sparks (`ShipCombatFx`: the interval is divided by the dial, floored at 0.4, so Medium is unchanged). GenesisFx dust (the cinematic's look) and the combat-effects setting (`CombatFx`, its own High/Medium/Low) still do not. The combat setting could be folded into the presets later.
 - **MenuBackdrop** (title screen) and the deep-view spiral (`GalaxySpiralVisual`) are untouched.
 - **Ultra** does not supersample (render scale stays 1). The Advanced slider allows up to 1.5.
 

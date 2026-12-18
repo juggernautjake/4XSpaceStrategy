@@ -79,7 +79,13 @@ public class GlobeSurface : MonoBehaviour
     }
 
     public static GlobeSurface Of(CelestialBody b)
-        => b != null && b.visualObject != null ? b.visualObject.GetComponent<GlobeSurface>() : null;
+    {
+        if (b == null || b.visualObject == null) return null;
+        if (b.visualObject.TryGetComponent<GlobeSurface>(out var g)) return g;
+        // A revealed world whose face was left until it is seen (BodyFog.DeferFace): build it now, since
+        // whoever is asking needs the globe (landing, the surface tools).
+        return BodyFog.EnsureFace(b) && b.visualObject.TryGetComponent<GlobeSurface>(out g) ? g : null;
+    }
 
     void Bind(CelestialBody body, Material m)
     {
@@ -93,24 +99,23 @@ public class GlobeSurface : MonoBehaviour
         if (resized)
         {
             Free();
+            markPx = null;
             // rgb = the cut corner's colour, a = the code. sRGB like _BaseMap (BuildGrid's texture), so the
             // corner comes out the same colour as a whole cell of that terrain; alpha is never converted.
             splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false);
-            lensTex = NewTex("GlobeLens", TextureFormat.RGBA32);
-            markTex = NewTex("GlobeMarks", TextureFormat.RGBA32);
             // RELIEF (2026-12-18): R = ground height, G = water, B = city lights. Bilinear, so the shader
             // can take a smooth slope from it (bump shading) and a soft coastline.
             reliefTex = NewTex("GlobeRelief", TextureFormat.RGBA32);
             reliefTex.filterMode = FilterMode.Bilinear;
-            markPx = new Color32[w * h];
-            lensTex.SetPixels32(markPx); lensTex.Apply(false);
-            markTex.SetPixels32(markPx); markTex.Apply(false);
         }
-        RebuildSplits();
+        mat = m;
+        RebuildSplits();   // rebuilds the relief too
         m.SetTexture("_SplitTex", splitTex);
-        m.SetTexture("_OverlayTex", lensTex);
-        m.SetTexture("_MarkTex", markTex);
-        RebuildRelief();
+        // LAZY (2026-12-18): the lens and mark maps are made the first time a lens or a mark is drawn on
+        // this world; until then the shader reads one clear texel, which draws exactly what an all-clear
+        // map did. Most worlds never get either, and each was a w x h texture (a CPU and a GPU copy).
+        m.SetTexture("_OverlayTex", lensTex != null ? lensTex : Clear());
+        m.SetTexture("_MarkTex", markTex != null ? markTex : Clear());
         m.SetTexture("_ReliefTex", reliefTex);
         m.SetFloat("_Relief", ReliefFor(body));
         m.SetVector("_GridSize", new Vector4(w, h, SphereGrid.CapRows(s), 0));   // no caps on a cube
@@ -129,6 +134,45 @@ public class GlobeSurface : MonoBehaviour
             filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Clamp,
         };
+
+    Material mat;   // the material Bind dressed (the lazy lens/mark maps are set on it)
+    static Texture2D clearTex;
+
+    /// The material on the globe now (what LateUpdate drives), else the one Bind dressed.
+    Material LiveMaterial => rend != null && rend.sharedMaterial != null ? rend.sharedMaterial : mat;
+
+    /// One fully transparent texel: what an unused lens or mark map reads as.
+    static Texture2D Clear()
+    {
+        if (clearTex != null) return clearTex;
+        clearTex = new Texture2D(1, 1, TextureFormat.RGBA32, false, true)
+        {
+            name = "GlobeClear", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+        };
+        clearTex.SetPixel(0, 0, new Color(0f, 0f, 0f, 0f));
+        clearTex.Apply(false, true);
+        return clearTex;
+    }
+
+    Texture2D EnsureLens()
+    {
+        if (lensTex == null && w > 0 && h > 0)
+        {
+            lensTex = NewTex("GlobeLens", TextureFormat.RGBA32);
+            var lm = LiveMaterial; if (lm != null) lm.SetTexture("_OverlayTex", lensTex);
+        }
+        return lensTex;
+    }
+
+    Texture2D EnsureMarks()
+    {
+        if (markTex == null && w > 0 && h > 0)
+        {
+            markTex = NewTex("GlobeMarks", TextureFormat.RGBA32);
+            var lm = LiveMaterial; if (lm != null) lm.SetTexture("_MarkTex", markTex);
+        }
+        return markTex;
+    }
 
     void OnEnable() { if (!All.Contains(this)) All.Add(this); }
     void OnDisable() { All.Remove(this); }
@@ -238,7 +282,10 @@ public class GlobeSurface : MonoBehaviour
     /// One tint per cell (index y * W + x), alpha = strength. Null clears the lens.
     public void SetLens(Color32[] perCell)
     {
-        if (lensTex == null) return;
+        if (w <= 0 || h <= 0) return;
+        // Clearing a lens that was never drawn: nothing to do (the shader already reads it as clear).
+        if (lensTex == null && (perCell == null || perCell.Length != w * h)) return;
+        if (EnsureLens() == null) return;
         if (perCell == null || perCell.Length != w * h) perCell = new Color32[w * h];
         lensTex.SetPixels32(perCell);
         lensTex.Apply(false);
@@ -253,7 +300,9 @@ public class GlobeSurface : MonoBehaviour
 
     public void Mark(int x, int y, Color32 c)
     {
-        if (markPx == null || y < 0 || y >= h) return;
+        if (w <= 0 || h <= 0) return;
+        if (markPx == null) markPx = new Color32[w * h];
+        if (y < 0 || y >= h) return;
         x = SphereGrid.WrapX(w, h, x);   // lat/long wraps; a cube cell off the atlas is just dropped
         if (x < 0 || x >= w) return;
         markPx[y * w + x] = c;
@@ -342,6 +391,9 @@ public class GlobeSurface : MonoBehaviour
     // ---- per frame: light, LOD ------------------------------------------------------------------
 
     static readonly int AmbientId = Shader.PropertyToID("_Ambient");
+    static readonly int Time2Id = Shader.PropertyToID("_Time2");
+    static readonly int SplitsId = Shader.PropertyToID("_Splits");
+    static readonly int GridAlphaId = Shader.PropertyToID("_GridAlpha");
     /// From orbit the night side is near black (2026-12-18): starlight and a little skyglow only.
     public const float OrbitAmbient = 0.03f;
 
@@ -350,7 +402,7 @@ public class GlobeSurface : MonoBehaviour
         if (rend == null || Body == null) return;
         if (splitsDirty) RebuildSplits();
         else if (Body.placedBuildings != null && Body.placedBuildings.Count != litBuildings) RebuildRelief();
-        if (marksDirty && markTex != null) { marksDirty = false; markTex.SetPixels32(markPx); markTex.Apply(false); }
+        if (marksDirty && markPx != null && EnsureMarks() != null) { marksDirty = false; markTex.SetPixels32(markPx); markTex.Apply(false); }
         if (!rend.isVisible) return;
         var cam = Camera.main;
         if (cam == null) return;
@@ -362,9 +414,10 @@ public class GlobeSurface : MonoBehaviour
         // enough to read terrain and buildings. From orbit the planet keeps its real day/night look.
         float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : OrbitAmbient;
         m.SetFloat(AmbientId, fill);
-        m.SetFloat("_Time2", Time.unscaledTime);
+        m.SetFloat(Time2Id, Time.unscaledTime);
         // While the genesis morph owns _BaseMap its colours are not the grid's: no split corners.
-        m.SetFloat("_Splits", GetComponent<TerrainMorph>() != null ? 0f : 1f);
+        // (TryGetComponent: no allocation for the usual "none", which GetComponent makes in the Editor.)
+        m.SetFloat(SplitsId, TryGetComponent<TerrainMorph>(out _) ? 0f : 1f);
 
         // How big the world and one of its cells are on screen.
         float diameter = transform.lossyScale.x;
@@ -379,7 +432,7 @@ public class GlobeSurface : MonoBehaviour
         else if (q.surfaceGridDetail <= 0 || Body.type == CelestialBodyType.GasGiant) grid = 0f;
         else if (q.surfaceGridDetail == 1) grid = Mathf.SmoothStep(0f, 0.8f, Mathf.InverseLerp(14f, 30f, cellPx));
         else grid = Mathf.SmoothStep(0f, 0.8f, Mathf.InverseLerp(6f, 18f, cellPx));
-        m.SetFloat("_GridAlpha", grid);
+        m.SetFloat(GridAlphaId, grid);
 
         // Mesh LOD by on-screen radius, scaled by the quality's LOD distance.
         float lodR = radiusPx / Mathf.Max(0.3f, q.lodDistance);

@@ -404,6 +404,48 @@ public static class PlanetTerrainGenerator
 #endif
     }
 
+    /// Would BuildParallel take this world? (The same tests, minus the cache warm-up.)
+    static bool ParallelEligible(CelestialBody body, int width, int height)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return false;
+#else
+        return ParallelBuild && !LegacyFlatNoise && body != null && System.Environment.ProcessorCount >= 2
+               && width * height >= ParallelMinCells;
+#endif
+    }
+
+    /// Sample columns [x0, x1) on the thread pool, exactly as BuildStepped's serial loop would. False if a
+    /// worker threw (the caller samples those columns again serially; every cell is overwritten).
+    static bool SampleColumns(CelestialBody body, NoiseParams p, int octaves, PlanetSurface surface,
+                              TerrainType[,] inland, int x0, int x1)
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        return false;
+#else
+        int width = surface.width, height = surface.height;
+        try
+        {
+            System.Threading.Tasks.Parallel.For(x0, x1, x =>
+            {
+                for (int y = 0; y < height; y++)
+                {
+                    var uv = SphereGrid.CellUV(width, height, x, y);
+                    Sample s = SampleNormalized(body, uv.x, uv.y, p, octaves);
+                    surface.tiles[x, y] = new TerrainTile(s.terrain, s.ground, s.shade, s.elevation);
+                    inland[x, y] = s.inland;
+                }
+            });
+            return true;
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogWarning($"[PlanetTerrainGenerator] parallel slice failed for {body.name}, sampling serially: {e.GetBaseException().Message}");
+            return false;
+        }
+#endif
+    }
+
     /// Check: build this world's surface both ways and count the cells that differ in any field the
     /// build sets (type, ground, shade, elevation, split, splitType). Should always be 0. Leaves
     /// body.surface alone. For the Editor (unity-pipeline eval) after a change to the sampler.
@@ -748,7 +790,35 @@ public static class PlanetTerrainGenerator
         var inland = new TerrainType[width, height];
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        for (int x = 0; x < width; x++)
+
+        // ON EVERY CORE, STILL IN SLICES (2026-12-18, docs/performance-2026-12-18.md). New-game generation
+        // builds every world through here, and it sampled on one core inside a 6 ms slice per frame, so the
+        // other cores sat idle for the whole galaxy. Each slice now samples a run of columns with
+        // Parallel.For — the same per-cell code BuildParallel runs at load — and the main thread waits for
+        // the slice inside its own budget, so nothing else runs while workers read the world's caches (the
+        // caches are re-warmed before every slice, because the main thread may build another world between
+        // two of this one's slices). Identical grid: every cell is sampled by the same code with the same
+        // inputs, and writes only its own tile.
+        int col = 0;
+        if (ParallelEligible(body, width, height))
+        {
+            int run = Mathf.Max(1, System.Environment.ProcessorCount / 2);   // first slice: a guess, then measured
+            while (col < width)
+            {
+                if (!WarmForWorkers(body)) break;                            // a cache would not hold: serial below
+                int start = col, end = Mathf.Min(width, col + run);
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (!SampleColumns(body, p, octaves, surface, inland, start, end)) break;   // failed: serial below
+                double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                col = end;
+                // Size the next run to fill the budget (columns are near enough the same cost each).
+                double perCol = ms / (end - start);
+                run = Mathf.Clamp((int)(StepBudgetMs / System.Math.Max(0.001, perCol)), 1, width);
+                if (col < width) { yield return null; clock.Restart(); }
+            }
+        }
+
+        for (int x = col; x < width; x++)
         {
             for (int y = 0; y < height; y++)
             {

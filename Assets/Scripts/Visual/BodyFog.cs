@@ -133,9 +133,68 @@ public class BodyFog : MonoBehaviour
         => PaintSilhouette(gameObject, body,
                            body == null || (body.type != CelestialBodyType.Asteroid && body.beltId == 0));
 
+    // ---- A FACE LEFT FOR LATER (2026-12-18, docs/performance-2026-12-18.md) ----------------------
+    // A load used to build the face (PlanetAppearance.Apply: textures, atmosphere, clouds) of every
+    // revealed world in the galaxy before its first frame, though only the focused system is on screen.
+    // SystemVisualizer now leaves the others wearing this silhouette with DeferFace set, and they put
+    // their real face on the first time they are at least FacePx across on screen — at that size a
+    // silhouette and a face are the same dot — through the same per-frame reveal budget as above. Their
+    // system's objects are switched off at galaxy zoom, so a world nobody visits never pays for one.
+    // Anything that needs the globe of such a world before then asks EnsureFace (GlobeSurface.Of does).
+    bool deferFace;
+    bool presence;
+
+    /// Below this many pixels across, a world whose face was deferred keeps its silhouette.
+    public const float FacePx = 0.5f;
+
+    /// Leave this revealed world's face until it is seen (SystemVisualizer, at load and rebuild).
+    public void DeferFace() { deferFace = true; presence = true; }
+
+    /// The world's real face now, if it is only waiting to be seen. True if it was built.
+    public static bool EnsureFace(CelestialBody b)
+    {
+        if (b == null || b.visualObject == null) return false;
+        if (!b.visualObject.TryGetComponent<BodyFog>(out var f) || !f.deferFace || f.revealed) return false;
+        if (!SystemPresence.Revealed(b)) return false;
+        f.Reveal();
+        return true;
+    }
+
+    void Reveal()
+    {
+        revealed = true;
+        PlanetAppearance.Apply(body, gameObject);   // full reveal (texture + atmosphere)
+        Destroy(this);
+    }
+
+    bool TakeRevealSlot()
+    {
+        if (revealFrame != Time.frameCount) { revealFrame = Time.frameCount; revealsThisFrame = 0; }
+        if (revealsThisFrame >= MaxRevealsPerFrame) return false;
+        revealsThisFrame++;
+        return true;
+    }
+
     void Update()
     {
         if (revealed || body == null) return;
+
+        if (deferFace)
+        {
+            // Presence is re-asked on the usual poll; being seen is checked every frame (cheap), so the
+            // face goes on as the world comes into view rather than up to a quarter-second later.
+            nextPoll -= Time.unscaledDeltaTime;
+            if (nextPoll <= 0f)
+            {
+                nextPoll = PollSeconds;
+                using (PerfUpdate.Measure()) presence = SystemPresence.Revealed(body);
+            }
+            if (!presence) return;
+            if (LodBand.ScreenPixels(transform.position, transform.lossyScale.x * 0.5f) < FacePx) return;
+            if (!TakeRevealSlot()) return;
+            Reveal();
+            return;
+        }
 
         nextPoll -= Time.unscaledDeltaTime;
         if (nextPoll > 0f) return;
@@ -144,12 +203,7 @@ public class BodyFog : MonoBehaviour
         if (!SystemPresence.Revealed(body)) { nextPoll = PollSeconds; return; }
 
         // Over this frame's reveal budget: leave nextPoll at or below zero so the very next frame asks again.
-        if (revealFrame != Time.frameCount) { revealFrame = Time.frameCount; revealsThisFrame = 0; }
-        if (revealsThisFrame >= MaxRevealsPerFrame) return;
-        revealsThisFrame++;
-
-        revealed = true;
-        PlanetAppearance.Apply(body, gameObject);   // full reveal (texture + atmosphere)
-        Destroy(this);
+        if (!TakeRevealSlot()) return;
+        Reveal();
     }
 }
