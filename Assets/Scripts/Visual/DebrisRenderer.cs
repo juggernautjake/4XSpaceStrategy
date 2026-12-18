@@ -18,6 +18,13 @@ using UnityEngine.Rendering;
 // WINDOW = WindowBase x GraphicsQuality.lodDistance world units. MaxInstances caps the total (scaled by
 // beltDensity) so a camera parked in the densest part of a wide ring cannot run away with the frame.
 // PerfProbe section "DebrisRenderer.LateUpdate".
+//
+// ROCK LOOK (2026-12-18). The meshes are AsteroidMesh's rock library (RockVariants shapes: chunky,
+// elongated, flat shards, fractured blocks, cratered; 642 verts near, 162 verts for small/far rocks), and
+// the material is Debris/AsteroidRock (Resources/Shaders/AsteroidRock): lit by the system's star
+// (_SunPos) with a rim light, procedural object-space detail, and a per-rock palette hashed from the
+// rock's place in its zone (_ZoneInv), icy past the frost line (_Ice). Falls back to URP/Lit with the
+// zone colour if the shader is missing. Still one instanced draw per (variant, LOD) per zone.
 // ============================================================================================
 public class DebrisRenderer : MonoBehaviour
 {
@@ -29,18 +36,25 @@ public class DebrisRenderer : MonoBehaviour
     /// Fraction of the window over which rocks grow in.
     const float FadeInner = 0.7f;
     const int MaxInstancesBase = 6000;
-    const int Variants = 4;
+    const int Variants = AsteroidMesh.RockVariants;
+    const int Lods = 2;
+    /// A rock uses the near mesh while its radius over its distance is above this (~2.5 px-ish detail).
+    const float NearMeshRatio = 0.035f;
     const int Chunk = 1023;
 
     static readonly PerfSection Perf = PerfProbe.Section("DebrisRenderer.LateUpdate");
 
-    Mesh[] meshes;
+    Mesh[] meshes;               // [lod * Variants + variant]
     Material mat;
+    bool customShader;
     MaterialPropertyBlock mpb;
-    readonly List<Matrix4x4>[] batches = new List<Matrix4x4>[Variants];
+    readonly List<Matrix4x4>[] batches = new List<Matrix4x4>[Variants * Lods];
     readonly RockField.Rock[] cellBuf = new RockField.Rock[RockField.CoverTries + RockField.DustMaxTries + 4];
     static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     static readonly int ColorId = Shader.PropertyToID("_Color");
+    static readonly int ZoneInvId = Shader.PropertyToID("_ZoneInv");
+    static readonly int SunPosId = Shader.PropertyToID("_SunPos");
+    static readonly int IceId = Shader.PropertyToID("_Ice");
 
     /// Rocks drawn last frame (for the perf overlay and the doc's numbers).
     public static int LastDrawn { get; private set; }
@@ -59,7 +73,7 @@ public class DebrisRenderer : MonoBehaviour
     void Awake()
     {
         Instance = this;
-        for (int i = 0; i < Variants; i++) batches[i] = new List<Matrix4x4>(512);
+        for (int i = 0; i < batches.Length; i++) batches[i] = new List<Matrix4x4>(256);
         mpb = new MaterialPropertyBlock();
         GraphicsQuality.Changed += OnQualityChanged;
     }
@@ -78,11 +92,20 @@ public class DebrisRenderer : MonoBehaviour
     {
         if (meshes == null)
         {
-            meshes = new Mesh[Variants];
-            for (int i = 0; i < Variants; i++) meshes[i] = RockMesh.Build(0x5EEDu + (uint)i * 7919u);
+            meshes = new Mesh[Variants * Lods];
+            for (int l = 0; l < Lods; l++)
+                for (int i = 0; i < Variants; i++) meshes[l * Variants + i] = AsteroidMesh.Rock(i, l);
         }
         if (mat == null)
         {
+            var rock = Resources.Load<Shader>("Shaders/AsteroidRock");
+            if (rock != null && rock.isSupported)
+            {
+                mat = new Material(rock) { name = "DebrisAsteroidRock", enableInstancing = true };
+                customShader = true;
+                return;
+            }
+            customShader = false;
             var sh = Shader.Find("Universal Render Pipeline/Lit");
             if (sh == null) sh = Shader.Find("Universal Render Pipeline/Simple Lit");
             if (sh == null) return;
@@ -123,7 +146,7 @@ public class DebrisRenderer : MonoBehaviour
             if (cr + window < z.inner || cr - window > z.outer) continue;
             if (!z.Visible()) continue;
 
-            for (int v = 0; v < Variants; v++) batches[v].Clear();
+            for (int v = 0; v < batches.Length; v++) batches[v].Clear();
             Matrix4x4 l2w = Matrix4x4.TRS(z.center, z.rot, Vector3.one);
             float reach = window + RockField.Cell;
             int x0 = Mathf.FloorToInt((c.x - window) / RockField.Cell), x1 = Mathf.FloorToInt((c.x + window) / RockField.Cell);
@@ -144,22 +167,39 @@ public class DebrisRenderer : MonoBehaviour
                         float f = d <= fadeIn ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (d - fadeIn) / (window - fadeIn));
                         if (f <= 0.01f) continue;
                         uint h = rk.h;
-                        // A stable orientation from the hash, plus a slow tumble.
+                        // A stable orientation from the hash, plus a slow tumble about the rock's own
+                        // hashed axis (small rocks turn a little faster).
                         var q = Quaternion.Euler((h & 0x3FF) * 0.352f, ((h >> 10) & 0x3FF) * 0.352f, ((h >> 20) & 0x3FF) * 0.352f);
-                        float tumble = (((h >> 3) & 0xFF) / 255f - 0.5f) * 24f;
-                        q = Quaternion.AngleAxis(t * tumble, new Vector3(0.3f, 1f, 0.2f)) * q;
-                        // Slightly elongated, per rock.
-                        float e = 1f + ((h >> 12) & 0x7F) / 127f * 0.6f;
-                        Vector3 s = new Vector3(rk.r * e, rk.r, rk.r * (2f - e * 0.5f)) * f;
-                        batches[(int)(h % Variants)].Add(l2w * Matrix4x4.TRS(rk.p, q, s));
+                        float tumble = (((h >> 3) & 0xFF) / 255f - 0.5f) * 24f / Mathf.Sqrt(Mathf.Max(0.05f, rk.r * 2f));
+                        var axis = new Vector3(((h >> 5) & 0x1F) - 15.5f, 12f, ((h >> 15) & 0x1F) - 15.5f);
+                        q = Quaternion.AngleAxis(t * tumble, axis) * q;
+                        // The library carries the shape; a light per-rock stretch keeps two rocks of one
+                        // variant from looking like twins.
+                        float e = 1f + (((h >> 12) & 0x7F) / 127f - 0.5f) * 0.3f;
+                        Vector3 s = new Vector3(rk.r * e, rk.r, rk.r / e) * f;
+                        int lod = rk.r > NearMeshRatio * d ? 0 : 1;
+                        batches[lod * Variants + (int)(DebrisHash.Mix(h ^ 0x51u) % (uint)Variants)].Add(l2w * Matrix4x4.TRS(rk.p, q, s));
                         budget--;
                     }
                 }
 
-            // One colour per zone; draw every variant.
-            Color col = z.color * (z.IsRing ? 0.78f : 0.7f); col.a = 1f;
-            mpb.SetColor(BaseColorId, col);
-            mpb.SetColor(ColorId, col);
+            // Per zone: colour, frame (for the shader's per-rock hash), star, ice; draw every variant.
+            if (customShader)
+            {
+                Color tint = z.color; tint.a = 1f;
+                mpb.SetColor(BaseColorId, tint);
+                mpb.SetMatrix(ZoneInvId, l2w.inverse);
+                Vector4 sun = Vector4.zero;
+                if (z.sys?.pivot != null) { Vector3 sp = z.sys.pivot.position; sun = new Vector4(sp.x, sp.y, sp.z, 1f); }
+                mpb.SetVector(SunPosId, sun);
+                mpb.SetFloat(IceId, IceOf(z));
+            }
+            else
+            {
+                Color col = z.color * (z.IsRing ? 0.78f : 0.7f); col.a = 1f;
+                mpb.SetColor(BaseColorId, col);
+                mpb.SetColor(ColorId, col);
+            }
             var rp = new RenderParams(mat)
             {
                 shadowCastingMode = ShadowCastingMode.Off,
@@ -168,7 +208,7 @@ public class DebrisRenderer : MonoBehaviour
                 layer = gameObject.layer,
                 worldBounds = new Bounds(z.ToWorld(new Vector3(c.x, 0f, c.z)), Vector3.one * (window * 2f + 8f)),
             };
-            for (int v = 0; v < Variants; v++)
+            for (int v = 0; v < batches.Length; v++)
             {
                 var list = batches[v];
                 for (int start = 0; start < list.Count; start += Chunk)
@@ -177,82 +217,23 @@ public class DebrisRenderer : MonoBehaviour
             }
         }
     }
-}
 
-/// Low-poly rocks: an icosphere (one subdivision, 80 faces) pushed in and out by hashed noise, with
-/// flat-ish normals so the facets catch the light. Built once per variant.
-public static class RockMesh
-{
-    public static Mesh Build(uint seed)
+    /// How icy a zone's rocks are, 0..1: past the frost line (by the belt's or the ringed planet's
+    /// distance), and for rings also by how pale the ring is (Saturn's are nearly pure water ice).
+    static float IceOf(DebrisZone z)
     {
-        // Icosahedron.
-        float t = (1f + Mathf.Sqrt(5f)) * 0.5f;
-        var v = new List<Vector3>
+        var b = z.planet ?? z.beltLead;
+        float frost = 0f;
+        if (b != null)
         {
-            new Vector3(-1, t, 0), new Vector3(1, t, 0), new Vector3(-1, -t, 0), new Vector3(1, -t, 0),
-            new Vector3(0, -1, t), new Vector3(0, 1, t), new Vector3(0, -1, -t), new Vector3(0, 1, -t),
-            new Vector3(t, 0, -1), new Vector3(t, 0, 1), new Vector3(-t, 0, -1), new Vector3(-t, 0, 1),
-        };
-        int[] f =
-        {
-            0,11,5, 0,5,1, 0,1,7, 0,7,10, 0,10,11, 1,5,9, 5,11,4, 11,10,2, 10,7,6, 7,1,8,
-            3,9,4, 3,4,2, 3,2,6, 3,6,8, 3,8,9, 4,9,5, 2,4,11, 6,2,10, 8,6,7, 9,8,1,
-        };
-        for (int i = 0; i < v.Count; i++) v[i] = v[i].normalized;
-
-        // One subdivision.
-        var mid = new Dictionary<long, int>();
-        var faces = new List<int>();
-        int Mid(int a, int b)
-        {
-            long k = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
-            if (mid.TryGetValue(k, out int idx)) return idx;
-            v.Add(((v[a] + v[b]) * 0.5f).normalized);
-            mid[k] = v.Count - 1;
-            return v.Count - 1;
+            float rel = WorldClassifier.RelOf(b) / WorldClassifier.FrostLineRel;
+            frost = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.85f, 1.5f, rel)) * 0.85f;
         }
-        for (int i = 0; i < f.Length; i += 3)
+        if (z.IsRing)
         {
-            int a = f[i], b = f[i + 1], c = f[i + 2];
-            int ab = Mid(a, b), bc = Mid(b, c), ca = Mid(c, a);
-            faces.AddRange(new[] { a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca });
+            float lum = z.color.grayscale;
+            frost = Mathf.Max(frost, Mathf.Clamp01((lum - 0.6f) * 3f) * 0.6f);
         }
-
-        // Lumps: a few hashed bumps.
-        uint s = seed;
-        var bumps = new Vector3[5];
-        var amp = new float[5];
-        for (int i = 0; i < bumps.Length; i++)
-        {
-            bumps[i] = new Vector3(DebrisHash.U01(ref s) - 0.5f, DebrisHash.U01(ref s) - 0.5f, DebrisHash.U01(ref s) - 0.5f).normalized;
-            amp[i] = (DebrisHash.U01(ref s) - 0.45f) * 0.5f;
-        }
-        for (int i = 0; i < v.Count; i++)
-        {
-            float k = 1f;
-            for (int j = 0; j < bumps.Length; j++) k += amp[j] * Mathf.Max(0f, Vector3.Dot(v[i], bumps[j])) * Mathf.Max(0f, Vector3.Dot(v[i], bumps[j]));
-            k += (DebrisHash.U01(ref s) - 0.5f) * 0.12f;
-            v[i] *= Mathf.Max(0.55f, k);
-        }
-
-        // Faceted: unshared vertices per face.
-        var pos = new Vector3[faces.Count];
-        var tri = new int[faces.Count];
-        for (int i = 0; i < faces.Count; i += 3)
-        {
-            Vector3 a = v[faces[i]], b = v[faces[i + 1]], c = v[faces[i + 2]];
-            // Unity's front face is the one whose cross(b - a, c - a) points at the viewer: make every
-            // face point outward whatever winding the table above used.
-            if (Vector3.Dot(Vector3.Cross(b - a, c - a), a + b + c) < 0f) { var tmp = b; b = c; c = tmp; }
-            pos[i] = a; pos[i + 1] = b; pos[i + 2] = c;
-            tri[i] = i; tri[i + 1] = i + 1; tri[i + 2] = i + 2;
-        }
-        var m = new Mesh { name = "DebrisRock" };
-        m.vertices = pos;
-        m.triangles = tri;
-        m.RecalculateNormals();
-        m.RecalculateBounds();
-        m.UploadMeshData(true);
-        return m;
+        return frost;
     }
 }

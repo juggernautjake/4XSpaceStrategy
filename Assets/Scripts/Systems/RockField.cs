@@ -116,6 +116,9 @@ public static class RockField
         var g = SystemContext.Galaxy;
         if (!dirty && g == builtFor) return;
         dirty = false;
+        // A different galaxy: the previous one's asteroid body meshes can go (AsteroidMesh also checks
+        // this itself when asked for a mesh, so the order of the two does not matter).
+        if (g != null && g != builtFor) AsteroidMesh.GalaxyChanged(g);
         builtFor = g;
         zones.Clear();
         if (g?.systems == null) return;
