@@ -430,10 +430,11 @@ public static class PlanetTerrainGenerator
         for (int x = 0; x < width; x++)
             for (int y = 0; y < height; y++)
             {
-                float u = (x + 0.5f) / width;
-                float v = (y + 0.5f) / height;
+                // Where the cell is on the ball: the lat/long map coordinate of its centre (on a cube
+                // atlas the row is not a latitude). Exactly (x + 0.5) / w, (y + 0.5) / h on lat/long.
+                var uv = SphereGrid.CellUV(width, height, x, y);
                 i = y * width + x;
-                Sample s = SampleClimate(body, u, v, p, in f.geo[i], f.memo);
+                Sample s = SampleClimate(body, uv.x, uv.y, p, in f.geo[i], f.memo);
                 var t = scratch.tiles[x, y];
                 // Exactly what `new TerrainTile(s.terrain, s.ground, s.shade, s.elevation)` holds.
                 t.type = s.terrain; t.ground = s.ground; t.shade = s.shade; t.elevation = s.elevation;
@@ -523,9 +524,8 @@ public static class PlanetTerrainGenerator
         for (int x = 0; x < width; x++)
             for (int y = 0; y < height; y++)
             {
-                float u = (x + 0.5f) / width;
-                float v = (y + 0.5f) / height;
-                f.geo[y * width + x] = SampleGeo(body, u, v, p, Octaves);
+                var uv = SphereGrid.CellUV(width, height, x, y);
+                f.geo[y * width + x] = SampleGeo(body, uv.x, uv.y, p, Octaves);
             }
     }
 
@@ -547,7 +547,10 @@ public static class PlanetTerrainGenerator
                     if (f.indexGeo == null || f.indexGeo.Length != f.w * f.h) f.indexGeo = new GeoSample[f.w * f.h];
                     for (int ix = 0; ix < f.w; ix++)
                         for (int iy = 0; iy < f.h; iy++)
-                            f.indexGeo[iy * f.w + ix] = SampleGeo(body, (ix + 0.5f) / f.w, (iy + 0.5f) / f.h, p, octaves);
+                        {
+                            var uv = SphereGrid.CellUV(f.w, f.h, ix, iy);
+                            f.indexGeo[iy * f.w + ix] = SampleGeo(body, uv.x, uv.y, p, octaves);
+                        }
                     f.indexOctaves = octaves;
                 }
                 return SampleClimate(body, u, v, p, in f.indexGeo[y * f.w + x], null);
@@ -618,9 +621,10 @@ public static class PlanetTerrainGenerator
         {
             for (int y = 0; y < height; y++)
             {
-                float u = (x + 0.5f) / width;
-                float v = (y + 0.5f) / height;
-                Sample s = SampleNormalized(body, u, v, p, octaves);
+                // The lat/long map coordinate of the cell's centre on the ball (SphereGrid.CellUV): exactly
+                // (x + 0.5) / w, (y + 0.5) / h on a lat/long grid; on a cube atlas, where the cell really is.
+                var uv = SphereGrid.CellUV(width, height, x, y);
+                Sample s = SampleNormalized(body, uv.x, uv.y, p, octaves);
                 // The ground under any water/ice and the tile's elevation travel with it: the readout
                 // wants both every frame the cursor moves, and re-deriving them means re-running the
                 // whole noise field for one cell.
@@ -671,7 +675,8 @@ public static class PlanetTerrainGenerator
     // mountains, just because I like that aesthetic."
     //
     // A post-pass on the finished grid: open temperate ground (Grassland, Plains) within two tiles of a
-    // mountain tile — Chebyshev distance, longitude wrapping — has a chance to become Forest: ~60% of
+    // mountain tile — Chebyshev distance, walked with SphereGrid.Offset (longitude wrapping on lat/long,
+    // across face seams on a cube) — has a chance to become Forest: ~60% of
     // the band right against the range, ~35% one tile further out. The mountains themselves are never
     // touched, and neither is anything wet, frozen, arid or already wooded.
     //
@@ -706,8 +711,9 @@ public static class PlanetTerrainGenerator
             }
         if (!any) return;
 
-        // Stands a few tiles across: about a quarter as many blobs round the equator as there are columns.
-        float blobs = Mathf.Max(4f, w / 4f);
+        // Stands a few tiles across: about a quarter as many blobs round the equator as there are cells
+        // round it (the width on lat/long, four faces on a cube).
+        float blobs = Mathf.Max(4f, GridWalk.EquatorCells(w, h) / 4f);
         for (int x = 0; x < w; x++)
             for (int y = 0; y < h; y++)
             {
@@ -718,11 +724,11 @@ public static class PlanetTerrainGenerator
                 int d = 3;
                 for (int dy = -2; dy <= 2 && d > 1; dy++)
                 {
-                    int ny = y + dy;
-                    if (ny < 0 || ny >= h) continue;
                     for (int dx = -2; dx <= 2; dx++)
                     {
-                        if (!mountain[((x + dx) % w + w) % w, ny]) continue;
+                        // Exactly the old wrap and pole test on lat/long; across seams on a cube.
+                        if (!SphereGrid.Offset(w, h, x, y, dx, dy, out int mx, out int my)) continue;
+                        if (!mountain[mx, my]) continue;
                         int cd = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
                         if (cd < d) d = cd;
                         if (d == 1) break;
@@ -731,7 +737,8 @@ public static class PlanetTerrainGenerator
                 if (d > 2) continue;
 
                 float chance = d == 1 ? FoothillForestNear : FoothillForestFar;
-                float roll = WorldNoise(body, (x + 0.5f) / w, (y + 0.5f) / h, blobs, 401f, 2);
+                var uv = SphereGrid.CellUV(w, h, x, y);
+                float roll = WorldNoise(body, uv.x, uv.y, blobs, 401f, 2);
                 // WorldNoise sits around 0.5 with most of its mass in ~0.3..0.7; spread it to 0..1 so the
                 // chances above mean roughly what they say.
                 roll = Mathf.Clamp01((roll - 0.5f) * 2.2f + 0.5f);
@@ -766,6 +773,7 @@ public static class PlanetTerrainGenerator
         // original pass: Mono has no default comparer for a user enum, so a dictionary boxes every key.
         int typeCount = System.Enum.GetValues(typeof(TerrainType)).Length;
         var counts = new int[typeCount];
+        bool cube = SphereGrid.IsCube(w, h);
 
         for (int x = 0; x < w; x++)
         {
@@ -775,8 +783,6 @@ public static class PlanetTerrainGenerator
                 if (IsWater(t)) continue;
                 if (IsRareFeature(t)) continue;
 
-                // Longitude wraps, latitude does not — the same asymmetry the flood fill uses.
-                int xl = (x - 1 + w) % w, xr = (x + 1) % w;
                 System.Array.Clear(counts, 0, counts.Length);
 
                 bool anySame = false;
@@ -787,10 +793,13 @@ public static class PlanetTerrainGenerator
                     counts[(int)n]++;
                 }
 
-                Consider(src[xl, y]);
-                Consider(src[xr, y]);
-                if (y > 0) Consider(src[x, y - 1]);
-                if (y < h - 1) Consider(src[x, y + 1]);
+                // The four edge neighbours (GridWalk): longitude wraps and latitude does not on lat/long —
+                // the same asymmetry the flood fill uses — and a cube's face seams are crossed.
+                for (int k = 0; k < 4; k++)
+                {
+                    int j = GridWalk.Step(w, h, cube, x, y, k);
+                    if (j >= 0) Consider(src[j % w, j / w]);
+                }
 
                 if (anySame) continue;                   // not isolated — leave it alone
 
@@ -857,7 +866,8 @@ public static class PlanetTerrainGenerator
     //      back to the land biome the classifier would have given it without the beach band (`inland`,
     //      from Sample.inland). The classifier's band is an ELEVATION band, so on a gentle coast it ran
     //      several tiles inland; this trims it to the one-tile strip that touches the water.
-    // Longitude wraps in x (a 2:1 map); latitude does not (the poles are edges). Deterministic — the same
+    // Neighbours are the grid's own (GridWalk): longitude wraps in x and latitude does not on a lat/long
+    // map (the poles are edges); a cube-sphere's face seams are crossed. Deterministic — the same
     // grid in gives the same grid out — so save/load and terraform re-runs reproduce it exactly.
     static void ApplyWaterAndShores(PlanetSurface surf, TerrainType[,] inland)
     {
@@ -881,6 +891,7 @@ public static class PlanetTerrainGenerator
         // Lowering the floor from 10 to 3 changes behaviour only below ~180 cells — grids that could not
         // exist before and now can.
         int seaMin = Mathf.Max(3, (w * h) / 18);
+        bool cube = SphereGrid.IsCube(w, h);
         var stack = new Stack<int>();
         var bodyCells = new List<int>();
 
@@ -898,10 +909,11 @@ public static class PlanetTerrainGenerator
                     int packed = stack.Pop();
                     int cx = packed / h, cy = packed % h;
                     bodyCells.Add(packed);
-                    PushWater(tiles, visited, stack, (cx + 1) % w, cy, h);
-                    PushWater(tiles, visited, stack, (cx - 1 + w) % w, cy, h);
-                    if (cy + 1 < h) PushWater(tiles, visited, stack, cx, cy + 1, h);
-                    if (cy - 1 >= 0) PushWater(tiles, visited, stack, cx, cy - 1, h);
+                    for (int k = 0; k < 4; k++)
+                    {
+                        int j = GridWalk.Step(w, h, cube, cx, cy, k);
+                        if (j >= 0) PushWater(tiles, visited, stack, j % w, j / w, h);
+                    }
                 }
 
                 bool sea = bodyCells.Count >= seaMin;
@@ -926,8 +938,12 @@ public static class PlanetTerrainGenerator
             for (int y = 0; y < h; y++)
             {
                 if (!BeachEligible(tiles[x, y].type)) continue;
-                bool coastal = isOcean[(x + 1) % w, y] || isOcean[(x - 1 + w) % w, y]
-                            || (y + 1 < h && isOcean[x, y + 1]) || (y - 1 >= 0 && isOcean[x, y - 1]);
+                bool coastal = false;
+                for (int k = 0; k < 4 && !coastal; k++)
+                {
+                    int j = GridWalk.Step(w, h, cube, x, y, k);
+                    coastal = j >= 0 && isOcean[j % w, j / w];
+                }
                 if (coastal) tiles[x, y].type = TerrainType.Beach;
             }
 
@@ -960,18 +976,18 @@ public static class PlanetTerrainGenerator
                 if (!IsCover(tiles[x, y].type)) tiles[x, y].ground = tiles[x, y].type;
     }
 
-    /// Is any of the 8 neighbours (Chebyshev distance 1, longitude wrapping) LIQUID water — sea, reef,
-    /// lake or river? The same set WaterSupply.IsLiquid calls drinkable; sea ice does not make a beach.
+    /// Is any of the 8 neighbours (Chebyshev distance 1: longitude wrapping on lat/long, across face
+    /// seams on a cube) LIQUID water — sea, reef, lake or river? The same set WaterSupply.IsLiquid calls
+    /// drinkable; sea ice does not make a beach.
     static bool BesideLiquid(TerrainTile[,] tiles, int w, int h, int x, int y)
     {
         for (int dy = -1; dy <= 1; dy++)
         {
-            int ny = y + dy;
-            if (ny < 0 || ny >= h) continue;
             for (int dx = -1; dx <= 1; dx++)
             {
                 if (dx == 0 && dy == 0) continue;
-                var n = tiles[((x + dx) % w + w) % w, ny];
+                if (!SphereGrid.Offset(w, h, x, y, dx, dy, out int nx, out int ny)) continue;
+                var n = tiles[nx, ny];
                 if (n == null) continue;
                 var nt = n.type;
                 if (nt == TerrainType.Ocean || nt == TerrainType.Reef
@@ -1094,7 +1110,8 @@ public static class PlanetTerrainGenerator
     static void BaseFrequency(CelestialBody body, NoiseParams p, out float freq, out float cellsPerPeriod)
     {
         freq = Mathf.Max(1f, body.continentFrequency) * p.scale;
-        int gridW = MapMetrics.SurfW(body);
+        // Cells round the equator: the grid width on lat/long, four faces on a cube-sphere.
+        int gridW = GridWalk.EquatorCells(MapMetrics.SurfW(body), MapMetrics.SurfH(body));
         freq = Mathf.Min(freq, gridW / (2f * MinBasePeriodCells));
         cellsPerPeriod = gridW / Mathf.Max(0.001f, freq * 2f);
     }

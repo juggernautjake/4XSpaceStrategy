@@ -167,13 +167,14 @@ public static class SurfaceIndex
     // Read straight from the generator, so the index and the pixel you're looking at can never disagree.
     static PlanetTerrainGenerator.Sample Field(CelestialBody b, int x, int y)
     {
-        float u = (x + 0.5f) / Mathf.Max(1, b.surface.width);
-        float v = (y + 0.5f) / Mathf.Max(1, b.surface.height);
+        // Where the cell is on the ball (SphereGrid.CellUV): (x + 0.5) / w, (y + 0.5) / h on lat/long,
+        // the cell centre's longitude and latitude on a cube atlas.
+        var uv = SphereGrid.CellUV(b.surface, x, y);
         // Through the generator's cached-geology path while the world is being terraformed (identical
         // to SampleNormalized, which it falls back to everywhere else): every terraform step drops the
         // index statistics, and rebuilding them re-sampled the full noise field for every cell of the
         // world, per index, every step.
-        return PlanetTerrainGenerator.SampleForIndex(b, x, y, u, v, b.terrainParams, 4);
+        return PlanetTerrainGenerator.SampleForIndex(b, x, y, uv.x, uv.y, b.terrainParams, 4);
     }
 
     // ============================================================================================
@@ -268,13 +269,12 @@ public static class SurfaceIndex
         var f = Field(b, x, y);
         var t = b.surface.tiles[x, y];
 
-        float u = (x + 0.5f) / Mathf.Max(1, b.surface.width);
-        float v = (y + 0.5f) / Mathf.Max(1, b.surface.height);
+        var uv = SphereGrid.CellUV(b.surface, x, y);
 
         switch (kind)
         {
             case SurfaceIndexKind.Mineral: return Mineral(f, t);
-            case SurfaceIndexKind.Geothermal: return Geothermal(b, f, u, v);
+            case SurfaceIndexKind.Geothermal: return Geothermal(b, f, uv.x, uv.y);
             case SurfaceIndexKind.Fertile: return Fertile(b, f);
             case SurfaceIndexKind.Wind: return Wind(b, f, x, y);
             default: return 0f;
@@ -1065,9 +1065,9 @@ public static class SurfaceIndex
                     for (int dx = -1; dx <= 1; dx++)
                     {
                         if (dx == 0 && dy == 0) continue;
-                        int ny = y + dy;
-                        if (ny < 0 || ny >= h) continue;                 // latitude does not wrap
-                        int nx = ((x + dx) % w + w) % w;                 // longitude does
+                        // Latitude does not wrap and longitude does on lat/long; a cube's face seams are
+                        // crossed (SphereGrid.Offset).
+                        if (!SphereGrid.Offset(w, h, x, y, dx, dy, out int nx, out int ny)) continue;
                         var o = b.surface.tiles[nx, ny];
                         if (o == null) continue;
                         diff = Mathf.Max(diff, Mathf.Abs(o.elevation - t.elevation));
@@ -1098,15 +1098,16 @@ public static class SurfaceIndex
 
         var field = new float[n];
         float eqExp = EquatorialExponent(b);
+        bool cube = SphereGrid.IsCube(w, h);
         for (int y = 0; y < h; y++)
         {
             // 0 at the equator, 1 at the poles. The belt is broad — the tropics, not a line — and broader
-            // still under thick air.
-            float lat = Mathf.Abs((y + 0.5f) / h - 0.5f) * 2f;
-            float equatorial = Mathf.Pow(1f - lat, eqExp);
+            // still under thick air. A lat/long row is one latitude; on a cube atlas every cell has its own.
+            float equatorial = cube ? 0f : Mathf.Pow(1f - Mathf.Abs((y + 0.5f) / h - 0.5f) * 2f, eqExp);
             for (int x = 0; x < w; x++)
             {
                 int i = y * w + x;
+                if (cube) equatorial = Mathf.Pow(1f - Mathf.Abs(SphereGrid.CellUV(w, h, x, y).y - 0.5f) * 2f, eqExp);
                 field[i] = equatorial * (0.4f + 0.6f * contrast[i] * cinv);
             }
         }
@@ -1114,9 +1115,15 @@ public static class SurfaceIndex
     }
 
     /// Separable box blur, in place. Longitude wraps, latitude clamps — the map's own topology.
+    ///
+    /// On a CUBE-SPHERE atlas the same two passes run in each cell's own frame, walking across face
+    /// seams with SphereGrid.Offset (a plain index step inside a face). Where a seam turns the frame the
+    /// two passes are not exactly perpendicular for the few cells beside it, which in a storm field
+    /// smoothed twice is invisible.
     static void BoxBlur(float[] a, int w, int h, int r)
     {
         if (r <= 0) return;
+        if (SphereGrid.IsCube(w, h)) { BoxBlurCube(a, w, h, r); return; }
         var tmp = new float[a.Length];
         float norm = 1f / (2 * r + 1);
         for (int y = 0; y < h; y++)
@@ -1133,6 +1140,38 @@ public static class SurfaceIndex
                 for (int k = -r; k <= r; k++) sum += tmp[Mathf.Clamp(y + k, 0, h - 1) * w + x];
                 a[y * w + x] = sum * norm;
             }
+    }
+
+    static void BoxBlurCube(float[] a, int w, int h, int r)
+    {
+        var tmp = new float[a.Length];
+        float norm = 1f / (2 * r + 1);
+        int n = w / 3;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            float[] src = pass == 0 ? a : tmp, dst = pass == 0 ? tmp : a;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = x % n, j = y % n;
+                    float sum = 0f;
+                    // Fast path: the whole run stays on this face.
+                    if (pass == 0 ? (i - r >= 0 && i + r < n) : (j - r >= 0 && j + r < n))
+                    {
+                        if (pass == 0) for (int k = -r; k <= r; k++) sum += src[y * w + x + k];
+                        else for (int k = -r; k <= r; k++) sum += src[(y + k) * w + x];
+                    }
+                    else
+                    {
+                        for (int k = -r; k <= r; k++)
+                        {
+                            int c = pass == 0 ? GridWalk.Offset(w, h, x, y, k, 0) : GridWalk.Offset(w, h, x, y, 0, k);
+                            sum += src[c];
+                        }
+                    }
+                    dst[y * w + x] = sum * norm;
+                }
+        }
     }
 
     // ---- What the air does to the weather -------------------------------------------------------
@@ -1330,8 +1369,9 @@ public static class SurfaceIndex
     /// few degrees to the terminator, and nothing at all on the night side.
     public static float SolarDaySide(CelestialBody b, int x, int y)
     {
-        float u = (x + 0.5f) / Mathf.Max(1, b.surface.width);
-        float v = (y + 0.5f) / Mathf.Max(1, b.surface.height);
+        // The cell centre's longitude and latitude (SphereGrid.CellUV), on either grid layout.
+        var uv = SphereGrid.CellUV(b.surface, x, y);
+        float u = uv.x, v = uv.y;
         float lon = (u - 0.5f) * 2f * Mathf.PI;
         float lat = (v - 0.5f) * Mathf.PI;
         float cosZ = Mathf.Cos(lat) * Mathf.Cos(lon);
@@ -1444,6 +1484,11 @@ public static class SurfaceIndex
     // LONGITUDE WRAPS, so the sweeps run twice: a single forward-and-back pair cannot propagate a
     // distance the long way around the seam. Two pairs is enough for any feature narrower than the map,
     // which every water body is.
+    //
+    // A CUBE-SPHERE atlas has no single scan order that sweeps every face the same way round (the faces
+    // are turned against each other), so there the same chamfer costs (1 straight, sqrt 2 diagonal) are
+    // relaxed outward from the water through a queue, across face seams, and stop a tile past
+    // HydroReach: beyond it Water reads 0 whatever the distance, so nothing further is ever read.
     // ============================================================================================
     class WaterField
     {
@@ -1483,6 +1528,7 @@ public static class SurfaceIndex
         for (int i = 0; i < n; i++) label[i] = -1;
         var sizes = new List<int>();
         var stack = new Stack<int>();
+        bool cube = SphereGrid.IsCube(w, h);
 
         for (int start = 0; start < n; start++)
         {
@@ -1500,12 +1546,13 @@ public static class SurfaceIndex
                 count++;
                 int cx = cur % w, cy = cur / w;
 
-                // Orthogonal only, and longitude wraps — the same connectivity every other rule in the
-                // project uses, so "one body of water" means the same thing here as everywhere else.
-                PushWater(b, label, stack, id, cx + 1, cy);
-                PushWater(b, label, stack, id, cx - 1, cy);
-                PushWater(b, label, stack, id, cx, cy + 1);
-                PushWater(b, label, stack, id, cx, cy - 1);
+                // Orthogonal only, and longitude wraps (lat/long) or face seams are crossed (cube) — the
+                // same connectivity every other rule in the project uses, so "one body of water" means the
+                // same thing here as everywhere else. Order +x, -x, +y, -y as it always was.
+                PushWater(b, label, stack, id, GridWalk.Step(w, h, cube, cx, cy, 0));
+                PushWater(b, label, stack, id, GridWalk.Step(w, h, cube, cx, cy, 2));
+                PushWater(b, label, stack, id, GridWalk.Step(w, h, cube, cx, cy, 1));
+                PushWater(b, label, stack, id, GridWalk.Step(w, h, cube, cx, cy, 3));
             }
             sizes.Add(count);
         }
@@ -1527,6 +1574,11 @@ public static class SurfaceIndex
         }
 
         const float D1 = 1f, D2 = 1.41421356f;
+        if (cube)
+        {
+            RelaxCube(field, label, w, h, D1, D2);
+            return field;
+        }
         for (int pass = 0; pass < 2; pass++)
         {
             for (int y = 0; y < h; y++)
@@ -1556,15 +1608,44 @@ public static class SurfaceIndex
         return t != null && PlanetTerrainGenerator.IsWater(t.type);
     }
 
-    static void PushWater(CelestialBody b, int[] label, Stack<int> stack, int id, int x, int y)
+    /// `i` is a flat index from GridWalk.Step, -1 past a lat/long pole (latitude does not wrap).
+    static void PushWater(CelestialBody b, int[] label, Stack<int> stack, int id, int i)
     {
-        int w = b.surface.width, h = b.surface.height;
-        if (y < 0 || y >= h) return;                 // latitude does not wrap; the poles are edges
-        x = ((x % w) + w) % w;                       // longitude does
-        int i = y * w + x;
-        if (label[i] >= 0 || !IsWaterAt(b, x, y)) return;
+        if (i < 0) return;
+        int w = b.surface.width;
+        if (label[i] >= 0 || !IsWaterAt(b, i % w, i / w)) return;
         label[i] = id;
         stack.Push(i);
+    }
+
+    /// The cube-sphere distance field: chamfer costs relaxed outward from every wet cell through a queue,
+    /// 8 neighbours each (SphereGrid.Offset, across seams), no further than a tile past HydroReach.
+    static void RelaxCube(WaterField f, int[] label, int w, int h, float d1, float d2)
+    {
+        int n = w * h;
+        float limit = HydroReach + 1f;
+        var queue = new Queue<int>();
+        var queued = new bool[n];
+        for (int i = 0; i < n; i++) if (label[i] >= 0) { queue.Enqueue(i); queued[i] = true; }
+        while (queue.Count > 0)
+        {
+            int cur = queue.Dequeue();
+            queued[cur] = false;
+            float dc = f.distance[cur];
+            int cx = cur % w, cy = cur / w;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    int j = GridWalk.Offset(w, h, cx, cy, dx, dy);
+                    if (j < 0 || j == cur) continue;
+                    float d = dc + (dx != 0 && dy != 0 ? d2 : d1);
+                    if (d > limit || d >= f.distance[j]) continue;
+                    f.distance[j] = d;
+                    f.nearestBody[j] = f.nearestBody[cur];
+                    if (!queued[j]) { queued[j] = true; queue.Enqueue(j); }
+                }
+        }
     }
 
     /// One step of the chamfer sweep: can (nx,ny) offer (x,y) a shorter route to water?

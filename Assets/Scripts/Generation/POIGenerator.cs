@@ -82,8 +82,9 @@ public static class POIGenerator
                 pois.Add(new PointOfInterest
                 {
                     type = POIType.SpecialResource,
-                    u = (x + 0.5f) / body.surface.width,
-                    v = (y + 0.5f) / body.surface.height,
+                    // The deposit cell's lat/long map coordinate (SphereGrid.CellUV), the space POI u/v live in.
+                    u = SphereGrid.CellUV(body.surface, x, y).x,
+                    v = SphereGrid.CellUV(body.surface, x, y).y,
                     kind = "Deposit",
                     title = $"{oi.displayName} Deposit",
                     description = "A concentration far above normal background levels.",

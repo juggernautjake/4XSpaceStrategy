@@ -40,13 +40,22 @@ public static class PlanetTemperature
     public const float MinCelsius = -270f;
     public const float MaxCelsius = 1000f;
 
+    /// The latitude-only reading for ROW y of a LAT/LONG grid. A cube-sphere atlas row is not a
+    /// latitude: use CelsiusAt(b, x, y), or CelsiusAtLatitude with the cell's SphereGrid.CellUV(...).y.
     public static float CelsiusAt(CelestialBody b, int y)
+    {
+        int h = b?.surface != null ? Mathf.Max(1, b.surface.height) : 1;
+        return CelsiusAtLatitude(b, (y + 0.5f) / h);
+    }
+
+    /// The latitude-only reading at lat/long map coordinate v (0 south pole, 0.5 equator, 1 north pole),
+    /// the v of SphereGrid.CellUV on either grid layout.
+    public static float CelsiusAtLatitude(CelestialBody b, float v)
     {
         if (b == null) return 0f;
         float baseC = BaseCelsius(b);
 
-        int h = b.surface != null ? Mathf.Max(1, b.surface.height) : 1;
-        float latAbs = Mathf.Abs((y + 0.5f) / h - 0.5f) * 2f;   // 0 at the equator, 1 at the poles
+        float latAbs = Mathf.Abs(v - 0.5f) * 2f;   // 0 at the equator, 1 at the poles
         float swing = LatitudeSwingC(b.atmospheres);
         float latitudeSwingC = Mathf.Lerp(swing, -swing, Mathf.Clamp01(latAbs));
 
@@ -94,8 +103,11 @@ public static class PlanetTemperature
         if (x < 0 || y < 0 || x >= b.surface.width || y >= b.surface.height) return CelsiusAt(b, y);
 
         float altDelta = b.surface.tiles[x, y].elevation - 0.5f;
-        float tidal = TidalOffsetC(b, (x + 0.5f) / b.surface.width, (y + 0.5f) / b.surface.height);
-        return Mathf.Clamp(CelsiusAt(b, y) - altDelta * PlanetTerrainGenerator.AltitudeLapseC + tidal,
+        // Where the cell is on the ball (SphereGrid.CellUV): on lat/long exactly (x + 0.5) / w and
+        // (y + 0.5) / h, on a cube atlas the cell centre's longitude and latitude.
+        var uv = SphereGrid.CellUV(b.surface, x, y);
+        float tidal = TidalOffsetC(b, uv.x, uv.y);
+        return Mathf.Clamp(CelsiusAtLatitude(b, uv.y) - altDelta * PlanetTerrainGenerator.AltitudeLapseC + tidal,
                            MinCelsius, MaxCelsius);
     }
 
