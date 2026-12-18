@@ -38,7 +38,8 @@
 // coastlines and biome edges read as natural shapes rather than staircases.
 //
 // LOOK (2026-12-18, Jacob: "make the planets look really good"):
-//   _ReliefTex   per cell: R = ground height (water held at shore level), G = water, B = city lights.
+//   _ReliefTex   per cell: R = ground height (water held at shore level), G = water, B = city lights,
+//                A = water depth (0 at the shore .. 1 deep; 0 on land).
 //                Built by GlobeSurface.RebuildRelief. Bilinear.
 //   _Relief      bump strength: the height's screen-space slope tilts the normal (surface gradient,
 //                no tangents needed, so it is right on both layouts), plus fine noise relief on land.
@@ -312,11 +313,67 @@ Shader "Planet/Surface"
                 half3 warm = lerp(_TermTint.rgb, half3(1, 1, 1), smoothstep(0.0, 0.35, nlGeo));
                 float3 V = normalize(_WorldSpaceCameraPos.xyz - i.positionWS);
                 float3 Hh = normalize(Lw + V);
-                // Water: glint toward the camera, sharper on a smooth sea, plus a broad sheen.
-                float nh = saturate(dot(nGeo, Hh));
-                float fres = 0.04 + 0.96 * pow(1 - saturate(dot(nGeo, V)), 5);
-                float glint = (pow(nh, 500) * 1.6 + pow(nh, 60) * 0.10) * (0.3 + _Smoothness) * isWater * day;
-                float3 lit = col.rgb * (_Ambient + sun * warm) + glint * warm * (0.6 + fres);
+                float3 lit = col.rgb * (_Ambient + sun * warm);
+
+                // ---- WATER (2026-12-18, Jacob: "really work on how water is rendered at every level of
+                // play"). relief.a = depth (0 shore .. 1 deep, GlobeSurface). From orbit: depth colour
+                // (turquoise shelves, dark deeps), a broad sun-glint patch and a sky-tinted Fresnel rim.
+                // Closer in: moving wave facets break the glint into glitter, and a foam line works the
+                // shore. Waves fade in with the cell's size on screen so nothing shimmers from afar.
+                if (isWater > 0.001)
+                {
+                    float depthW = saturate(relief.a);
+                    float t = _Time.y;
+                    // Depth colour from the cell's own sea colour, so alien seas keep their hue.
+                    half3 shallow = col.rgb * 1.55 + half3(0.02, 0.07, 0.06);
+                    half3 deep = col.rgb * 0.62;
+                    half3 seaCol = lerp(shallow, deep, smoothstep(0.0, 0.8, depthW));
+                    lit = lerp(lit, seaCol * (_Ambient + sun * warm), isWater * 0.75);
+
+                    // Wave normal: noise slope on the sphere (object space -> world), two octaves drifting.
+                    // Sized to the grid (about three waves a cell) and faded in by how many pixels a wave
+                    // covers, so it never goes finer than a pixel (that read as white salt from orbit).
+                    float cellsPerRad = cube ? size.y * 0.5 * 2.0 / PI : size.y / PI;
+                    float f1 = cellsPerRad * 3.0, f2 = f1 * 2.7;
+                    float px1 = cellPx / 3.0;
+                    float amp1 = saturate((px1 - 4.0) / 8.0), amp2 = saturate((px1 / 2.7 - 4.0) / 8.0);
+                    float waveAmp = amp1;
+                    float3 nW = nGeo;
+                    if (amp1 > 0.001)
+                    {
+                        float3 p1 = d * f1 + float3(t * 0.35, t * 0.22, -t * 0.28);
+                        float3 p2 = d * f2 + float3(-t * 0.6, t * 0.45, t * 0.5);
+                        const float e = 0.3;
+                        float b1 = Noise3(p1), b2 = Noise3(p2);
+                        float3 gr = amp1 * float3(Noise3(p1 + float3(e, 0, 0)) - b1, Noise3(p1 + float3(0, e, 0)) - b1, Noise3(p1 + float3(0, 0, e)) - b1)
+                                  + amp2 * 0.5 * float3(Noise3(p2 + float3(e, 0, 0)) - b2, Noise3(p2 + float3(0, e, 0)) - b2, Noise3(p2 + float3(0, 0, e)) - b2);
+                        float3 gw = TransformObjectToWorldDir(gr, false);
+                        gw -= nGeo * dot(gw, nGeo);
+                        nW = normalize(nGeo - gw * (0.6 * lerp(0.4, 1.0, depthW)));
+                    }
+
+                    // Sky reflection: Fresnel, blue by day, warm at the terminator, gone at night.
+                    float fres = 0.02 + 0.98 * pow(1 - saturate(dot(nW, V)), 5);
+                    half3 skyC = lerp(_TermTint.rgb * 0.55, half3(0.42, 0.6, 0.86), smoothstep(0.0, 0.35, nlGeo)) * day;
+                    lit = lerp(lit, skyC * (0.35 + 0.65 * sun), fres * 0.55 * isWater);
+
+                    // Sun: a broad glint patch (a rough sea seen from orbit) plus sharp glitter on the facets.
+                    float nhG = saturate(dot(nGeo, Hh));
+                    float nhW = saturate(dot(nW, Hh));
+                    float glint = pow(nhG, 90) * 0.22 + pow(nhG, 700) * 1.2
+                                + pow(nhW, 160) * 0.45 * waveAmp;
+                    lit += glint * (0.3 + _Smoothness) * isWater * day * warm * (0.6 + fres);
+
+                    // Shore foam, once cells are big enough on screen to hold it.
+                    float foamFade = saturate((cellPx - 5.0) / 12.0);
+                    if (foamFade > 0.001)
+                    {
+                        float band = 1 - smoothstep(0.0, 0.14 + 0.05 * sin(t * 0.9 + Noise3(d * cellsPerRad) * 6.0), depthW);
+                        float fn = Noise3(d * cellsPerRad * 7.0 + float3(t * 0.2, -t * 0.15, t * 0.1)) * 0.6 + Noise3(d * cellsPerRad * 2.5 - t * 0.1) * 0.6;
+                        float foam = band * smoothstep(0.55, 0.85, fn) * foamFade * isWater * saturate(isWater * 3.0);
+                        lit = lerp(lit, half3(0.92, 0.95, 0.97) * (_Ambient + sun * warm), foam * 0.85);
+                    }
+                }
                 // Night side: city lights in warm sodium colours, flickering faintly by district.
                 float night = 1 - smoothstep(-0.12, 0.05, nlGeo);
                 float cityGlow = relief.b * night;

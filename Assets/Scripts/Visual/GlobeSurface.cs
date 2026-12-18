@@ -103,7 +103,7 @@ public class GlobeSurface : MonoBehaviour
             // rgb = the cut corner's colour, a = the code. sRGB like _BaseMap (BuildGrid's texture), so the
             // corner comes out the same colour as a whole cell of that terrain; alpha is never converted.
             splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false);
-            // RELIEF (2026-12-18): R = ground height, G = water, B = city lights. Bilinear, so the shader
+            // RELIEF (2026-12-18): R = ground height, G = water, B = city lights, A = water depth. Bilinear, so the shader
             // can take a smooth slope from it (bump shading) and a soft coastline.
             reliefTex = NewTex("GlobeRelief", TextureFormat.RGBA32);
             reliefTex.filterMode = FilterMode.Bilinear;
@@ -233,7 +233,9 @@ public class GlobeSurface : MonoBehaviour
                 if (t == null) continue;
                 bool water = PlanetTerrainGenerator.IsWater(t.type);
                 float e = water ? sea : Mathf.Max(t.elevation, sea);
-                px[y * w + x] = new Color32((byte)(Mathf.Clamp01(e) * 255f), (byte)(water ? 255 : 0), 0, 255);
+                // A = water depth below the shoreline (shader: depth colour, waves, shore foam).
+                byte depth = water ? (byte)(Mathf.Clamp01((sea - t.elevation) / 0.22f) * 230f + 25f) : (byte)0;
+                px[y * w + x] = new Color32((byte)(Mathf.Clamp01(e) * 255f), (byte)(water ? 255 : 0), 0, depth);
             }
         var list = Body.placedBuildings;
         if (list != null)

@@ -48,7 +48,8 @@ public class BattlefieldViewer : MonoBehaviour
     public static bool Open(CelestialBody body, int cx, int cy, int radius = BattlefieldScale.DefaultRadius)
     {
         if (body == null || body.surface == null || body.surface.tiles == null) { Debug.LogWarning("[Battlefield] that world has no surface grid."); return false; }
-        if (SurfaceCamera.Active) { Debug.LogWarning("[Battlefield] leave the surface view first (scroll out to orbit)."); return false; }
+        // Leave the landed view first instead of refusing (2026-12-18 play-test: the button just did nothing).
+        if (SurfaceCamera.Active) SurfaceCamera.Exit();
         if (FreeFlyCamera.Active) FreeFlyCamera.Land();
         Close();
         var cam = Camera.main;
@@ -239,12 +240,15 @@ public class BattlefieldViewer : MonoBehaviour
         if (build == null) return;
         if (hud == null) hud = new GUIStyle(GUI.skin.label) { fontSize = 13, richText = true };
         var d = build.data;
-        if (GUI.Button(new Rect(12, 12, 150, 28), "Close battlefield")) { Close(); return; }
+        // Below the game's top bar (it was drawn over the menu buttons).
+        const float top = 66f;
+        GUI.Box(new Rect(8, top - 4, 760, 86), GUIContent.none);
+        if (GUI.Button(new Rect(12, top, 150, 28), "Close battlefield")) { Close(); return; }
         string text = $"<b>{d.body.name}</b>  cell ({d.cx},{d.cy})  r {d.radius}  ·  {d.tilesX}×{d.tilesX} tiles ({d.sizeMetres:F0} m)\n" +
                       $"{d.summary}\n" +
                       $"{d.structureCount} structure parts · {d.propCount} props · built in {d.buildMs:F0} ms  ·  {hour:F0}:00\n" +
                       "<size=11>WASD pan · right-drag orbit · wheel zoom · Q/E turn · R/F tilt · [ ] time · Backspace close</size>";
-        GUI.Label(new Rect(172, 8, 900, 80), text, hud);
+        GUI.Label(new Rect(172, top - 4, 600, 84), text, hud);
     }
 
     void OnDestroy()
