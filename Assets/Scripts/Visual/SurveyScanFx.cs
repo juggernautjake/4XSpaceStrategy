@@ -113,8 +113,7 @@ public class SurveyScanFx : MonoBehaviour
                 var b = u.location;
                 if (b == null || b.visualObject == null || !b.visualObject.activeInHierarchy) continue;
                 if (!VisibilityService.ShownToPlayer(u)) continue;
-                var bind = b.visualObject.GetComponent<ConcealBinding>();
-                if (bind != null && bind.Concealed) continue;
+                if (ConcealBinding.IsConcealed(b.visualObject)) continue;
                 var ship = UnitVisuals.TransformOf(u);
                 if (ship == null) continue;
                 if (!Survey.FrontBandOf(b, u, out float lo01, out float hi01, out float along01)) continue;

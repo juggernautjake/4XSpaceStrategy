@@ -81,6 +81,11 @@ public class ConcealBinding : MonoBehaviour
 
     public bool Concealed => concealed;
 
+    /// Is this object concealed right now? For per-frame loops over every body: TryGetComponent does not
+    /// allocate when the component is missing (the usual case), where GetComponent does in the Editor.
+    public static bool IsConcealed(GameObject go)
+        => go != null && go.TryGetComponent<ConcealBinding>(out var b) && b.concealed;
+
     /// Conceal or reveal a whole object. Safe to call every frame and safe to call on a null object —
     /// a body whose visual has not been built yet is simply not concealed yet, and ApplyAll will catch
     /// it once the visualizer has run.

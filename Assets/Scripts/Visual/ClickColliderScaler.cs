@@ -25,6 +25,10 @@ public class ClickColliderScaler : MonoBehaviour
         float height = Mathf.Max(0f, cam.transform.position.y);
         float lossy = Mathf.Max(0.0001f, transform.lossyScale.x);
         float extraWorld = Mathf.Clamp(height * 0.015f, 0f, 12f);   // world units added when far out
-        sc.radius = baseRadius + extraWorld / lossy;
+        // Only when it moved (2026-12-18): every body in the galaxy runs this every frame, and writing a
+        // collider's radius makes PhysX update that shape even when the value is the same. The camera is
+        // still for most frames, so most frames now touch no collider at all.
+        float r = baseRadius + extraWorld / lossy;
+        if (sc.radius != r) sc.radius = r;
     }
 }

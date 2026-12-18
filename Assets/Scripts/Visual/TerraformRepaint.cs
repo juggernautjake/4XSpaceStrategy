@@ -110,7 +110,10 @@ public class TerraformRepaint : MonoBehaviour
             if (rend == null) { drop.Add(kv.Key); continue; }
             // The genesis sequence owns the globe's texture while a world is forming; leave it alone and
             // pick the changes up afterwards.
-            if (b.visualObject.GetComponent<TerrainMorph>() != null) continue;
+            if (b.visualObject.TryGetComponent<TerrainMorph>(out _)) continue;
+            // Still wearing its silhouette (a face deferred until the world is seen, BodyFog): pending cells
+            // keep, and the face, when it is built, is painted from the current grid anyway.
+            if (b.visualObject.TryGetComponent<BodyFog>(out _)) continue;
             // NOT SEEN, NOT DRAWN. Pending cells keep; the first visible frame applies them (without a fade
             // — nobody watched it change).
             if (!rend.isVisible) { if (g.fading.Count > 0) FinishFade(g); continue; }

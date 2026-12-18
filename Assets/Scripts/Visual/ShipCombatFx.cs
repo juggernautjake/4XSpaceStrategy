@@ -696,11 +696,14 @@ public class ShipCombatFx : MonoBehaviour
         }
 
         float sev = Mathf.InverseLerp(0.6f, 0.0f, hf);
+        // The graphics quality's particle dial (2026-12-18, docs/lod-and-graphics.md "Particles"): smoke,
+        // vents and sparks come this much more (or less) often. 1 at Medium, so Medium is unchanged.
+        float puffRate = Mathf.Max(0.4f, GraphicsQuality.D.particles);
         // ---- smoke: wisps from 60%, a heavy pall under 25% ----
         smokeT -= dt;
         if (smokeT <= 0f)
         {
-            smokeT = Mathf.Lerp(0.7f, 0.1f, sev) * Random.Range(0.7f, 1.3f) / Mathf.Max(0.4f, CombatFx.BreachRate);
+            smokeT = Mathf.Lerp(0.7f, 0.1f, sev) * Random.Range(0.7f, 1.3f) / Mathf.Max(0.4f, CombatFx.BreachRate) / puffRate;
             Vector3 p = transform.TransformPoint(points[hf < 0.5f ? breach[Random.Range(0, 3)] : Random.Range(0, points.Length)]);
             Color smoke = vfx.damageSmoke;
             if (vfx.damageStyle == RaceDamage.Shatter) er.Glint(p, vfx.damageColour, len * 0.05f, 0.3f);
@@ -714,7 +717,7 @@ public class ShipCombatFx : MonoBehaviour
             ventT -= dt;
             if (ventT <= 0f)
             {
-                ventT = Mathf.Lerp(0.45f, 0.14f, sev) * Random.Range(0.7f, 1.3f) / Mathf.Max(0.4f, CombatFx.BreachRate);
+                ventT = Mathf.Lerp(0.45f, 0.14f, sev) * Random.Range(0.7f, 1.3f) / Mathf.Max(0.4f, CombatFx.BreachRate) / puffRate;
                 Vector3 p = transform.TransformPoint(points[breach[Random.Range(0, nb)]]);
                 Vector3 outward = (p - centre).sqrMagnitude > 1e-8f ? (p - centre).normalized : Vector3.up;
                 Vent(er, p, outward, len);
@@ -723,7 +726,7 @@ public class ShipCombatFx : MonoBehaviour
             sparkT -= dt;
             if (sparkT <= 0f)
             {
-                sparkT = Mathf.Lerp(0.5f, 0.15f, sev) * Random.Range(0.6f, 1.4f) / Mathf.Max(0.4f, CombatFx.BreachRate);
+                sparkT = Mathf.Lerp(0.5f, 0.15f, sev) * Random.Range(0.6f, 1.4f) / Mathf.Max(0.4f, CombatFx.BreachRate) / puffRate;
                 Vector3 p = transform.TransformPoint(points[breach[Random.Range(0, nb)]]);
                 if (vfx.damageStyle == RaceDamage.Shatter)
                     er.Shards(p, (p - centre), vfx.damageColour, 2, len * 0.025f, len * 0.6f);

@@ -17,6 +17,9 @@ public class SystemVisualizer : MonoBehaviour
     /// Drain the stepped version. ONE implementation, two entry points — the same pattern the galaxy and
     /// terrain generators use. A second copy of this would be a second place for the galaxy's visuals to
     /// drift from the galaxy's data.
+    /// Off = every revealed world's face is built during the load, as before. For A/B checks.
+    public static bool DeferFaces = true;
+
     public void VisualizeGalaxy(Galaxy galaxy)
     {
         var it = VisualizeGalaxyStepped(galaxy, null);
@@ -63,10 +66,26 @@ public class SystemVisualizer : MonoBehaviour
         yield return null;
 
         // ---- The faces of the worlds that have one ----
+        // LAZY (2026-12-18, docs/performance-2026-12-18.md): only the focused system's worlds, and any
+        // world already on screen, get their face now. Every other revealed world keeps its silhouette and
+        // builds its face the first time it is seen (BodyFog.DeferFace) — at a load that is most of the
+        // galaxy, light-years from the camera.
+        var focus = GameManager.Instance != null && GameManager.Instance.FocusedSystem != null
+            ? GameManager.Instance.FocusedSystem : galaxy.Home;
         var all = new List<CelestialBody>();
         foreach (var sys in galaxy.systems)
             foreach (var b in sys.AllBodies())
-                if (b != null) all.Add(b);
+            {
+                if (b == null) continue;
+                if (!DeferFaces || sys == focus || b.visualObject == null || !SystemPresence.Revealed(b)
+                    || LodBand.ScreenPixels(b.visualObject.transform.position, b.visualObject.transform.lossyScale.x * 0.5f) >= BodyFog.FacePx)
+                {
+                    all.Add(b);
+                    continue;
+                }
+                if (b.visualObject.TryGetComponent<BodyFog>(out var fog)) fog.DeferFace();
+                else all.Add(b);
+            }
 
         var faces = FacesStepped(all, f => report?.Invoke(0.55f + 0.45f * f, "Lighting the worlds"));
         while (faces.MoveNext()) yield return faces.Current;

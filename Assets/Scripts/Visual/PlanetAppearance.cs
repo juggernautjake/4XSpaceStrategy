@@ -54,8 +54,18 @@ public static class PlanetAppearance
         if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
     }
 
+    // Where a world's face goes (2026-12-18, docs/performance-2026-12-18.md): inclusive timings, shown by
+    // the perf overlay and the Unity Profiler under these names.
+    static readonly PerfSection PerfApply = PerfProbe.Section("Face.Apply");
+    static readonly PerfSection PerfGrid = PerfProbe.Section("Face.Apply.GridTexture");
+    static readonly PerfSection PerfGlobe = PerfProbe.Section("Face.Apply.Globe");
+    static readonly PerfSection PerfLava = PerfProbe.Section("Face.Apply.Lava");
+    static readonly PerfSection PerfAir = PerfProbe.Section("Face.Apply.Atmosphere");
+    static readonly PerfSection PerfClouds = PerfProbe.Section("Face.Apply.Clouds");
+
     public static void Apply(CelestialBody body, GameObject go)
     {
+        using var perf = PerfApply.Measure();
         // Rock shape first: GlobeSurface.Install records the mesh on the object as its original.
         AsteroidMesh.Apply(body, go);
         var rend = go.GetComponent<Renderer>();
@@ -63,14 +73,15 @@ public static class PlanetAppearance
         {
             // Grid-based (BuildGrid) so the globe matches the Planet View map exactly — same connected
             // oceans, lakes and beaches — instead of a noise render that skips the grid clean-up.
-            Texture2D tex = SurfaceTextureRenderer.BuildGrid(body) ?? SurfaceTextureRenderer.Build(body);
+            Texture2D tex;
+            using (PerfGrid.Measure()) tex = SurfaceTextureRenderer.BuildGrid(body) ?? SurfaceTextureRenderer.Build(body);
             if (tex == null) return;
             tex.wrapMode = TextureWrapMode.Repeat; // wraps cleanly around longitude
             tex.filterMode = FilterMode.Bilinear;  // smooth on the sphere (the 2D map keeps its own crisp point-filtered texture)
             var m = rend.material;
             // THE GLOBE IS THE MAP (2026-12-17): the surface shader draws the grid, sloped corners, lens,
             // marks and grid lines on the sphere (GlobeSurface). Stays URP/Lit if the shader is missing.
-            m = GlobeSurface.Install(body, go, m);
+            using (PerfGlobe.Measure()) m = GlobeSurface.Install(body, go, m);
             m.mainTexture = tex;
             if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
             FallbackToLatLong(body, m, ref tex);
@@ -87,7 +98,7 @@ public static class PlanetAppearance
             // fire in its cracks. The emission is now a MAP: magma fields, molten rock and volcanoes in
             // their own colours, black everywhere else. Bloom (PostFxController) picks up the hot texels.
             // Any world with lava gets it, whatever its type; a world with none gets no emission at all.
-            ApplyLavaGlow(body, go, m);
+            using (PerfLava.Measure()) ApplyLavaGlow(body, go, m);
 
             // Optionally layer in a dropped-in CC0 detail pack (no-op if none present).
             AssetIntegration.ApplyPlanetDetail(m, body.type);
@@ -97,8 +108,8 @@ public static class PlanetAppearance
         var fogRim = go.transform.Find(BodyFog.RimName);
         if (fogRim != null) DestroyShell(fogRim.gameObject);
 
-        AddAtmosphere(body, go);
-        AddClouds(body, go);
+        using (PerfAir.Measure()) AddAtmosphere(body, go);
+        using (PerfClouds.Measure()) AddClouds(body, go);
 
         // RE-ASSERT CONCEALMENT LAST.
         //
@@ -121,10 +132,12 @@ public static class PlanetAppearance
         if (existing != null)
         {
             // Free the cloud texture + material too (destroying the GameObject alone would orphan them).
+            // ...except a cloud map CloudLod owns: it keeps it for the next shell (same world, same map).
             var oldMr = existing.GetComponent<MeshRenderer>();
             if (oldMr != null && oldMr.sharedMaterial != null)
             {
-                if (oldMr.sharedMaterial.mainTexture != null) Object.Destroy(oldMr.sharedMaterial.mainTexture);
+                var oldTex = oldMr.sharedMaterial.mainTexture;
+                if (oldTex != null && !CloudLod.Owns(go, oldTex)) Object.Destroy(oldTex);
                 Object.Destroy(oldMr.sharedMaterial);
             }
             Object.Destroy(existing.gameObject);
@@ -151,13 +164,21 @@ public static class PlanetAppearance
         mat.color = AtmosphereRules.IsRunawayGreenhouse(body) ? GreenhouseCloud
             : body.type == CelestialBodyType.VolcanicPlanet ? new Color(0.55f, 0.5f, 0.48f, 1f)
             : Color.white;
-        mat.mainTexture = CloudTexture(body);
         if (lit) SetRimSun(mat, body, shell.transform);
         mr.material = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
 
         shell.AddComponent<SelfSpin>().speed = 3.5f;   // gentle weather drift on top of the planet's own spin
+
+        // LAZY ON THE MAP (2026-12-18, docs/performance-2026-12-18.md). The cloud map is the most expensive
+        // part of a world's face (~2 million Perlin lookups). A world's REAL map visual gets it from CloudLod:
+        // built on a worker thread the first time the world comes near being seen, kept across re-applies,
+        // and the shell hidden below ~3 px. Previews (Inspector, loading screen, menu) build it here, now.
+        if (CloudLod.Enabled && body.visualObject == go)
+            CloudLod.Bind(body, go, shell, mat, CloudKey.Of(body));
+        else
+            mat.mainTexture = CloudTexture(body);
     }
 
     // A wrapping cloud texture: soft FBm noise as white with a varying alpha, thresholded so there are real
@@ -171,19 +192,38 @@ public static class PlanetAppearance
     /// stormy mid-latitudes; and a domain warp curls the cloud into swirls and streaks.
     static Texture2D CloudTexture(CelestialBody body)
     {
-        const int w = 384, h = 192;
-        var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
+        var tex = NewCloudTexture();
+        tex.SetPixels32(CloudPixels(CloudKey.Of(body)));
+        tex.Apply(true);
+        return tex;
+    }
+
+    public const int CloudW = 384, CloudH = 192;
+
+    /// An empty cloud map texture with the cloud deck's sampling settings.
+    public static Texture2D NewCloudTexture()
+    {
+        var tex = new Texture2D(CloudW, CloudH, TextureFormat.RGBA32, true)
         {
+            name = "Clouds",
             wrapMode = TextureWrapMode.Repeat,
             filterMode = FilterMode.Trilinear,
             anisoLevel = 4,
         };
         tex.wrapModeV = TextureWrapMode.Clamp;
-        float seed = (body.terrainSeed % 10007) * 0.0137f + 13f;
-        float coverage = Mathf.Clamp01(body.atmosphereThickness) * 0.5f + 0.15f;   // 0.15..0.65
+        return tex;
+    }
+
+    /// The cloud map's texels. PURE: reads only the key (no body, no Unity objects) and Mathf, whose
+    /// PerlinNoise is native and marked thread-safe, so CloudLod runs it on a worker thread.
+    public static Color32[] CloudPixels(CloudKey key)
+    {
+        const int w = CloudW, h = CloudH;
+        float seed = (key.terrainSeed % 10007) * 0.0137f + 13f;
+        float coverage = Mathf.Clamp01(key.atmosphere) * 0.5f + 0.15f;   // 0.15..0.65
         // A greenhouse world is overcast pole to pole — the surface is never seen through it. Banding in
         // the deck still shows, so it reads as weather rather than a painted ball.
-        bool greenhouse = AtmosphereRules.IsRunawayGreenhouse(body);
+        bool greenhouse = key.greenhouse;
         if (greenhouse) coverage = 0.97f;
         var px = new Color32[w * h];
         for (int y = 0; y < h; y++)
@@ -211,9 +251,7 @@ public static class PlanetAppearance
                 px[y * w + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 215f));
             }
         }
-        tex.SetPixels32(px);
-        tex.Apply(true);
-        return tex;
+        return px;
     }
 
     /// Three-plane Perlin fBm on a 3D point, 0..1: seamless on a sphere.

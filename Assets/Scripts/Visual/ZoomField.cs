@@ -242,8 +242,7 @@ public class ZoomFieldRenderer : MonoBehaviour
             var b = kv.Key; var f = kv.Value;
             if (f.go == null || b.visualObject == null) continue;
             // Concealed worlds keep their secrets: no field drawn round nothing.
-            var bind = b.visualObject.GetComponent<ConcealBinding>();
-            bool show = b.visualObject.activeInHierarchy && (bind == null || !bind.Concealed) && !GenesisCamera.Active
+            bool show = b.visualObject.activeInHierarchy && !ConcealBinding.IsConcealed(b.visualObject) && !GenesisCamera.Active
                         && !SurfaceCamera.Active;   // the flat well disc would slice through the ground in surface view
             if (f.go.activeSelf != show) f.go.SetActive(show);
             if (!show) continue;
