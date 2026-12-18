@@ -56,7 +56,10 @@ public partial class PlanetViewWindow
         Note(card, $"<color=#9FB4C8>Habitability{(sp != null ? $" for {sp.name}" : "")}:</color> " +
                    $"<color={hex}><b>{b.habitability:F0}%</b></color>");
         int w = b.surface != null ? b.surface.width : 0, h = b.surface != null ? b.surface.height : 0;
-        Note(card, $"<color=#9FB4C8>Size:</color> {MassRules.Format(b.mass)} Earths · {w} × {h} tiles");
+        string tiles = SphereGrid.IsCube(w, h)
+            ? $"6 faces of {SphereGrid.FaceN(w)} × {SphereGrid.FaceN(w)} tiles"   // cube-sphere grid
+            : $"{w} × {h} tiles";
+        Note(card, $"<color=#9FB4C8>Size:</color> {MassRules.Format(b.mass)} Earths · {tiles}");
         Note(card, $"<color=#9FB4C8>Atmosphere:</color> {b.atmospheres:0.#} atm");
 
         int moonCount = 0;

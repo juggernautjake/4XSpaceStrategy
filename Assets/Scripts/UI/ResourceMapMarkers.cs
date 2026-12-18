@@ -181,7 +181,7 @@ public class ResourceMapMarkers : MonoBehaviour
                 if (taken >= perKind || chosen.Count >= MaxIcons) break;
                 var c = candidates[i];
                 if (c.v < cut) break;   // sorted: everything after is lower still
-                if (!FarEnough(c, minSep, w)) continue;
+                if (!FarEnough(c, minSep, w, h)) continue;
                 chosen.Add(c);
                 taken++;
             }
@@ -193,14 +193,16 @@ public class ResourceMapMarkers : MonoBehaviour
         => ResourceIcons.ForIndex(k, out _) && Survey.RevealOf(b, k).complete;
 
     /// Spacing test, horizontal distance measured across the wrap. Markers of different indexes may sit
-    /// a little closer than two of the same one.
-    bool FarEnough(Cand c, float minSep, int w)
+    /// a little closer than two of the same one. A cube-sphere atlas does not wrap: the spacing is in
+    /// the picture (markers are drawn where their cells are drawn).
+    bool FarEnough(Cand c, float minSep, int w, int h)
     {
+        bool wraps = !SphereGrid.IsCube(w, h);
         for (int i = 0; i < chosen.Count; i++)
         {
             var o = chosen[i];
             float dx = Mathf.Abs(c.x - o.x);
-            dx = Mathf.Min(dx, w - dx);
+            if (wraps) dx = Mathf.Min(dx, w - dx);
             float dy = c.y - o.y;
             float need = o.kind == c.kind ? minSep : minSep * 0.6f;
             if (dx * dx + dy * dy < need * need) return false;

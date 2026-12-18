@@ -463,7 +463,7 @@ public class BuildingAnimator : MonoBehaviour
                 for (int i = 0; i < n && i < 16; i++)
                 {
                     var c = cells[i];
-                    float wind = cur != null ? SurfaceIndex.Get(cur, SurfaceIndexKind.Wind, ((c.x % W) + W) % W, c.y) : 0.5f;
+                    float wind = cur != null ? SurfaceIndex.Get(cur, SurfaceIndexKind.Wind, SphereGrid.WrapX(W, H, c.x), c.y) : 0.5f;
                     var e = Add(Kind.Spin, st, new Vector2(c.x + 0.5f, c.y + 0.62f), Color.white, 1f, 0.85f, i < 4, i * 0.37f);
                     if (e != null) e.extra = Mathf.Lerp(60f, 420f, Mathf.Clamp01(wind));
                 }
@@ -1021,11 +1021,22 @@ public class BuildingAnimator : MonoBehaviour
             var from = e.cell;
             e.cell = e.next;
             int n = 0;
-            int w = W;
+            int w = W, h = H;
+            bool cube = SphereGrid.IsCube(w, h);
             for (int k = 0; k < 4; k++)
             {
-                var c = new Vector2Int(e.cell.x + (k == 0 ? 1 : k == 1 ? -1 : 0), e.cell.y + (k == 2 ? 1 : k == 3 ? -1 : 0));
-                var wrapped = new Vector2Int(((c.x % w) + w) % w, c.y);
+                Vector2Int wrapped;
+                if (cube)
+                {
+                    // Cube-sphere: the true neighbour, across a face seam (the car jumps there below).
+                    if (!SphereGrid.Step(w, h, e.cell.x, e.cell.y, k, out int sx, out int sy)) continue;
+                    wrapped = new Vector2Int(sx, sy);
+                }
+                else
+                {
+                    var c = new Vector2Int(e.cell.x + (k == 0 ? 1 : k == 1 ? -1 : 0), e.cell.y + (k == 2 ? 1 : k == 3 ? -1 : 0));
+                    wrapped = new Vector2Int(((c.x % w) + w) % w, c.y);
+                }
                 if (!roadCells.Contains(wrapped) || wrapped == from) continue;
                 roadScratch[n++] = wrapped;
             }
@@ -1033,7 +1044,8 @@ public class BuildingAnimator : MonoBehaviour
         }
         var a = new Vector2(e.cell.x + 0.5f, e.cell.y + 0.5f);
         var b = new Vector2(e.next.x + 0.5f, e.next.y + 0.5f);
-        if (Mathf.Abs(a.x - b.x) > 1.5f) b = a;   // across the seam: jump rather than streak over the map
+        // Across the seam (or, on a cube-sphere, any face seam): jump rather than streak over the map.
+        if (Mathf.Abs(a.x - b.x) > 1.5f || Mathf.Abs(a.y - b.y) > 1.5f) b = a;
         Place(e.img, Vector2.Lerp(a, b, e.prog), e.size * px, e.color, 1f);
     }
 

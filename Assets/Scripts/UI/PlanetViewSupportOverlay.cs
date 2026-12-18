@@ -194,7 +194,7 @@ public partial class PlanetViewWindow
         int tw = w * sub, th = h * sub;
         if (supportPx == null || supportPx.Length != tw * th) supportPx = new Color32[tw * th];
         else System.Array.Clear(supportPx, 0, supportPx.Length);
-        PaintSupportCells(supportCells, supportPx, tw, sub, 0, 0, w, true, SupportFill(fam));
+        PaintSupportCells(supportCells, supportPx, tw, sub, 0, 0, w, true, SupportFill(fam), h);
 
         if (supportTex == null || supportTex.width != tw || supportTex.height != th)
         {
@@ -209,18 +209,33 @@ public partial class PlanetViewWindow
 
     /// Fill every cell, and draw a one-texel edge wherever the area ends — on each open side, and at an
     /// inner corner (both sides closed, the diagonal open) so the stair-step line never has a gap.
-    /// `ox, oy` = the cell at texel (0, 0); `wrapW` > 0 with `wrap` makes longitude wrap.
+    /// `ox, oy` = the cell at texel (0, 0); `wrapW` > 0 with `wrap` makes longitude wrap. With the grid's
+    /// height `gridH` given and the grid a cube-sphere atlas (`wrapW` x `gridH`), each side's neighbour is
+    /// the TRUE one across a face seam (SphereGrid.Offset), so an area carrying on over a seam has no line
+    /// there and two cells merely side by side in the atlas picture do not merge.
     static void PaintSupportCells(HashSet<Vector2Int> cells, Color32[] px, int tw, int sub, int ox, int oy,
-                                  int wrapW, bool wrap, Color32 fill)
+                                  int wrapW, bool wrap, Color32 fill, int gridH = 0)
     {
+        bool cube = gridH > 0 && SphereGrid.IsCube(wrapW, gridH);
         foreach (var c in cells)
         {
-            int xl = c.x - 1, xr = c.x + 1;
-            if (wrap && wrapW > 0) { xl = (xl + wrapW) % wrapW; xr = xr % wrapW; }
-            bool l = cells.Contains(new Vector2Int(xl, c.y)), r = cells.Contains(new Vector2Int(xr, c.y));
-            bool d = cells.Contains(new Vector2Int(c.x, c.y - 1)), u = cells.Contains(new Vector2Int(c.x, c.y + 1));
-            bool dl = cells.Contains(new Vector2Int(xl, c.y - 1)), dr = cells.Contains(new Vector2Int(xr, c.y - 1));
-            bool ul = cells.Contains(new Vector2Int(xl, c.y + 1)), ur = cells.Contains(new Vector2Int(xr, c.y + 1));
+            bool l, r, d, u, dl, dr, ul, ur;
+            if (cube)
+            {
+                l = Has(-1, 0); r = Has(1, 0); d = Has(0, -1); u = Has(0, 1);
+                dl = Has(-1, -1); dr = Has(1, -1); ul = Has(-1, 1); ur = Has(1, 1);
+            }
+            else
+            {
+                int xl = c.x - 1, xr = c.x + 1;
+                if (wrap && wrapW > 0) { xl = (xl + wrapW) % wrapW; xr = xr % wrapW; }
+                l = cells.Contains(new Vector2Int(xl, c.y)); r = cells.Contains(new Vector2Int(xr, c.y));
+                d = cells.Contains(new Vector2Int(c.x, c.y - 1)); u = cells.Contains(new Vector2Int(c.x, c.y + 1));
+                dl = cells.Contains(new Vector2Int(xl, c.y - 1)); dr = cells.Contains(new Vector2Int(xr, c.y - 1));
+                ul = cells.Contains(new Vector2Int(xl, c.y + 1)); ur = cells.Contains(new Vector2Int(xr, c.y + 1));
+            }
+            bool Has(int dx, int dy)
+                => SphereGrid.Offset(wrapW, gridH, c.x, c.y, dx, dy, out int nx, out int ny) && cells.Contains(new Vector2Int(nx, ny));
             int bx = (c.x - ox) * sub, by = (c.y - oy) * sub;
             for (int sy = 0; sy < sub; sy++)
                 for (int sx = 0; sx < sub; sx++)
@@ -273,9 +288,11 @@ public partial class PlanetViewWindow
         }
         if (supportGhostFoot.Count == 0) return;
 
-        // Unwrap round the first cell, so a shape over the date line is one contiguous patch.
+        // Unwrap round the first cell, so a shape over the date line is one contiguous patch. A cube-sphere
+        // atlas does not wrap: its cells stay where they are and the area is the standing supports' rule.
+        bool cube = SphereGrid.IsCube(w, h);
         int x0 = supportGhostFoot[0].x;
-        for (int i = 0; i < supportGhostFoot.Count; i++)
+        for (int i = 0; i < supportGhostFoot.Count && !cube; i++)
         {
             int dx = supportGhostFoot[i].x - x0;
             if (w > 0)
@@ -286,7 +303,7 @@ public partial class PlanetViewWindow
             supportGhostFoot[i] = new Vector2Int(x0 + dx, supportGhostFoot[i].y);
         }
         supportGhostCells.Clear();
-        SupportBuildings.AddArea(w, h, supportGhostFoot, tier, false, supportGhostCells);
+        SupportBuildings.AddArea(w, h, supportGhostFoot, tier, cube, supportGhostCells);
         if (supportGhostCells.Count == 0) return;
 
         int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
@@ -300,7 +317,7 @@ public partial class PlanetViewWindow
         int tw = bw * sub, th = bh * sub;
         if (supportGhostPx == null || supportGhostPx.Length != tw * th) supportGhostPx = new Color32[tw * th];
         else System.Array.Clear(supportGhostPx, 0, supportGhostPx.Length);
-        PaintSupportCells(supportGhostCells, supportGhostPx, tw, sub, minX, minY, 0, false, SupportFill(fam));
+        PaintSupportCells(supportGhostCells, supportGhostPx, tw, sub, minX, minY, w, false, SupportFill(fam), h);
 
         if (supportGhostTex == null || supportGhostTex.width != tw || supportGhostTex.height != th)
         {

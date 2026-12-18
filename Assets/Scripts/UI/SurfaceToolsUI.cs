@@ -309,7 +309,14 @@ public class SurfaceToolsUI : MonoBehaviour
         if (pb != null) sb.Append("  ·  <color=#7fdcff>").Append(pb.Info.name).Append("</color>");
         else if (SurfaceBuildQueue.JobAt(b, c.x, c.y) != null) sb.Append("  ·  <color=#cfd6de>construction site</color>");
         if (SphereGrid.InPolarCap(b.surface, c.y)) sb.Append("  ·  <color=#9fb6d0>polar cap</color>");
-        sb.Append("  <color=#6f8399>(").Append(c.x).Append(", ").Append(c.y).Append(")</color>");
+        sb.Append("  <color=#6f8399>(").Append(c.x).Append(", ").Append(c.y);
+        if (SphereGrid.IsCube(b.surface))
+        {
+            // Which face of the cube the cell is on, since the atlas coordinate alone does not say.
+            int face = SphereGrid.FaceOf(b.surface.width, c.x, c.y, out _, out _);
+            sb.Append(", face ").Append(face + 1);
+        }
+        sb.Append(")</color>");
         return sb.ToString();
     }
 
@@ -587,7 +594,10 @@ public class SurfaceToolsUI : MonoBehaviour
         var sb = new StringBuilder();
         sb.Append($"<b>{b.name}</b>\n");
         sb.Append($"{Nice(b.type.ToString())}, grid {b.surface.width} x {b.surface.height}\n");
-        sb.Append($"Polar caps: {SphereGrid.CapRows(b.surface.height)} rows at each pole (no construction)\n");
+        if (SphereGrid.IsCube(b.surface))
+            sb.Append($"Cube-sphere grid: 6 faces of {SphereGrid.FaceN(b.surface.width)} x {SphereGrid.FaceN(b.surface.width)}\n");
+        else
+            sb.Append($"Polar caps: {SphereGrid.CapRows(b.surface.height)} rows at each pole (no construction)\n");
         int n = SurfaceBuildManager.On(b)?.Count ?? 0;
         sb.Append($"{n} structures, {SurfaceBuildQueue.Count(b)} under construction\n");
         sb.Append(b.Surveyed ? "Surveyed" : "Not surveyed").Append(b.deepSurveyed ? " (deep)" : "").Append('\n');

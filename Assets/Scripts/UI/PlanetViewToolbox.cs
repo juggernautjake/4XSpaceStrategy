@@ -477,6 +477,13 @@ public partial class PlanetViewWindow
     {
         why = null;
         int s = StampSide(SurfaceBuildingDatabase.Get(t));
+        // Cube-sphere: a footprint stays on one face (docs/cube-sphere-plan.md, rule 3).
+        if (body?.surface != null && SphereGrid.IsCube(body.surface)
+            && !SphereGrid.FootprintFits(body.surface.width, body.surface.height, origin.x, origin.y, s, s))
+        {
+            why = SeamWhy;
+            return false;
+        }
         for (int j = 0; j < s; j++)
             for (int i = 0; i < s; i++)
                 if (!SurfaceBuildManager.CanStartAt(body, t, new Vector2Int(origin.x + i, origin.y + j), out why))
