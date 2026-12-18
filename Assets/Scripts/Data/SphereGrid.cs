@@ -31,7 +31,7 @@ public static class SphereGrid
     // ============================================================================================
 
     /// New worlds are built as cube-spheres. Off = the old lat/long grid (kept for comparison).
-    public static bool CubeWorlds = true;
+    public static bool CubeWorlds = false;   // ON once all four migration groups are merged and play-tested
 
     /// True when a W x H grid is a cube-sphere atlas (3N x 2N).
     public static bool IsCube(int w, int h) => w > 0 && h > 0 && w * 2 == h * 3 && w % 3 == 0;
