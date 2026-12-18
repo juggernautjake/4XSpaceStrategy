@@ -133,21 +133,24 @@ public static class PlanetAppearance
         if (body.type == CelestialBodyType.GasGiant) return;
         if (body.atmosphereThickness < 0.14f) return;
 
-        var shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        shell.name = "Clouds";
-        var col = shell.GetComponent<Collider>();
-        if (col != null) Object.Destroy(col);
+        // 2026-12-18: a smooth sphere (no facets on the limb) and a deck LIT by the star (Planet/Clouds),
+        // so the night side is dark and the terminator warms. Sprites/Default stays as the fallback.
+        var shell = new GameObject("Clouds");
+        shell.AddComponent<MeshFilter>().sharedMesh = GlobeSurface.SphereMesh(96);
+        var mr = shell.AddComponent<MeshRenderer>();
         shell.transform.SetParent(go.transform, false);
-        shell.transform.localScale = Vector3.one * 1.03f;   // hugs the surface, under the atmosphere shell
+        shell.transform.localScale = Vector3.one * 1.018f;   // hugs the surface, under the air
 
-        var mr = shell.GetComponent<MeshRenderer>();
-        var mat = new Material(Shader.Find("Sprites/Default"));   // reliable unlit transparent
+        if (!cloudLooked) { cloudLooked = true; cloudShader = Resources.Load<Shader>("Shaders/PlanetClouds"); }
+        bool lit = cloudShader != null && cloudShader.isSupported;
+        var mat = new Material(lit ? cloudShader : Shader.Find("Sprites/Default"));   // fallback: unlit transparent
         // Volcanic worlds get a dirty ash-grey haze; a runaway greenhouse a sulphur-cream overcast (see
         // AddAtmosphere); everything else, white water cloud.
         mat.color = AtmosphereRules.IsRunawayGreenhouse(body) ? GreenhouseCloud
             : body.type == CelestialBodyType.VolcanicPlanet ? new Color(0.55f, 0.5f, 0.48f, 1f)
             : Color.white;
         mat.mainTexture = CloudTexture(body);
+        if (lit) SetRimSun(mat, body, shell.transform);
         mr.material = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
@@ -158,43 +161,73 @@ public static class PlanetAppearance
     // A wrapping cloud texture: soft FBm noise as white with a varying alpha, thresholded so there are real
     // gaps of clear sky. Thicker air -> more coverage. Sized modestly (clouds are soft, so they don't need
     // the surface's resolution) and bilinear so they read as soft weather rather than pixels.
+    static Shader cloudShader; static bool cloudLooked;
+
+    /// The cloud map (2026-12-18 rewrite). Sampled on the 3D direction of each texel (three-plane noise),
+    /// so it has no seam at the date line and no pinch at the poles, which the old 128 x 64 map had both
+    /// of. Weather is banded the way real circulation bands it: a cloudy equator, clear subtropics,
+    /// stormy mid-latitudes; and a domain warp curls the cloud into swirls and streaks.
     static Texture2D CloudTexture(CelestialBody body)
     {
-        const int w = 128, h = 64;
-        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false)
+        const int w = 384, h = 192;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, true)
         {
             wrapMode = TextureWrapMode.Repeat,
-            filterMode = FilterMode.Bilinear
+            filterMode = FilterMode.Trilinear,
+            anisoLevel = 4,
         };
-        float seed = body.terrainSeed * 0.137f + 13f;
-        float coverage = Mathf.Clamp01(body.atmosphereThickness) * 0.55f + 0.12f;   // 0.12..0.67
+        tex.wrapModeV = TextureWrapMode.Clamp;
+        float seed = (body.terrainSeed % 10007) * 0.0137f + 13f;
+        float coverage = Mathf.Clamp01(body.atmosphereThickness) * 0.5f + 0.15f;   // 0.15..0.65
         // A greenhouse world is overcast pole to pole — the surface is never seen through it. Banding in
         // the deck still shows, so it reads as weather rather than a painted ball.
         bool greenhouse = AtmosphereRules.IsRunawayGreenhouse(body);
         if (greenhouse) coverage = 0.97f;
         var px = new Color32[w * h];
         for (int y = 0; y < h; y++)
+        {
+            float vv = (y + 0.5f) / h;
+            float lat = (vv - 0.5f) * 180f;
+            float alat = Mathf.Abs(lat);
+            // Circulation bands: +equatorial convergence, -subtropical highs, +storm tracks near 55.
+            float band = greenhouse ? 0f
+                : 0.16f * Mathf.Exp(-alat * alat / 120f) - 0.14f * Mathf.Exp(-(alat - 25f) * (alat - 25f) / 90f)
+                  + 0.12f * Mathf.Exp(-(alat - 55f) * (alat - 55f) / 160f) - 0.06f * Mathf.Clamp01((alat - 75f) / 15f);
             for (int x = 0; x < w; x++)
             {
-                float u = (float)x / w, vv = (float)y / h;
-                // Two octaves of Perlin, stretched 2:1 like the surface so bands read east-west.
-                float n = CloudFBm(u * 5f + seed, vv * 2.5f + seed);
-                // Fade cloud out toward the poles a little so caps aren't permanently overcast.
-                float polar = greenhouse ? 1f : 1f - Mathf.Pow(Mathf.Abs(vv - 0.5f) * 2f, 3f) * 0.35f;
-                float a = Mathf.Clamp01((n - (1f - coverage)) * 3.2f) * polar;
-                px[y * w + x] = new Color32(255, 255, 255, (byte)(a * 205f));
+                Vector3 d = SphereNoise.Dir((x + 0.5f) / w, vv);
+                // Domain warp: bend the sampling point by a low-frequency field for swirls; stretch east-west.
+                Vector3 q = d * 2.2f;
+                Vector3 warp = new Vector3(Tri(q + new Vector3(seed, 0, 0), 1) - 0.5f, Tri(q + new Vector3(0, seed, 0), 1) - 0.5f, Tri(q + new Vector3(0, 0, seed), 1) - 0.5f);
+                Vector3 p = d * 3.4f + warp * 1.1f;
+                p.y *= 1.8f;
+                float n = Tri(p + new Vector3(seed, seed * 0.7f, seed * 0.3f), 4);
+                float a = Mathf.Clamp01((n + band - (1f - coverage)) * 3.4f);
+                a = a * a * (3f - 2f * a);
+                // Fine wisps at the edges of decks.
+                if (a > 0.02f && a < 0.9f) a *= 0.8f + 0.4f * Tri(d * 14f + new Vector3(seed, seed, seed), 2);
+                px[y * w + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 215f));
             }
+        }
         tex.SetPixels32(px);
-        tex.Apply();
+        tex.Apply(true);
         return tex;
     }
 
-    static float CloudFBm(float x, float y)
+    /// Three-plane Perlin fBm on a 3D point, 0..1: seamless on a sphere.
+    static float Tri(Vector3 p, int octaves)
     {
-        float a = Mathf.PerlinNoise(x, y);
-        float b = Mathf.PerlinNoise(x * 2.3f + 40f, y * 2.3f + 40f) * 0.5f;
-        float c = Mathf.PerlinNoise(x * 4.7f + 90f, y * 4.7f + 90f) * 0.25f;
-        return (a + b + c) / 1.75f;
+        float sum = 0f, amp = 1f, norm = 0f, f = 1f;
+        for (int o = 0; o < octaves; o++)
+        {
+            float a = Mathf.PerlinNoise(p.x * f + 11.3f * o, p.y * f + 3.1f);
+            float b = Mathf.PerlinNoise(p.y * f + 7.7f, p.z * f + 5.9f * o);
+            float c = Mathf.PerlinNoise(p.z * f + 2.3f * o, p.x * f + 9.4f);
+            sum += (a + b + c) / 3f * amp; norm += amp;
+            amp *= 0.5f; f *= 2.1f;
+        }
+        // Averaging three planes flattens contrast toward 0.5; stretch it back out.
+        return Mathf.Clamp01((sum / norm - 0.5f) * 1.9f + 0.5f);
     }
 
     /// The colour of this kind of world's air, for anything that needs to match it — the survey veil,
@@ -244,6 +277,49 @@ public static class PlanetAppearance
     static bool rimShaderLooked;
 
     /// A new rim material, or null if the shader cannot be had (the caller falls back).
+    /// The scattering mesh is this much larger than the air it draws (Planet/AtmosphereScatter _MeshPad).
+    public const float ScatterPad = 1.06f;
+    static Shader scatterShader; static bool scatterLooked;
+
+    /// The light-scattering atmosphere material (2026-12-18), or null if the shader isn't available.
+    /// The table colour is the sky's colour; scattering strength per channel is that colour raised to 2.5
+    /// (Earth's sky blue comes out near the real Rayleigh ratio), so the complement survives long paths
+    /// and every sky gets its own sunset.
+    public static Material NewScatterMaterial(CelestialBody body, Color sky, float thickness, float air, bool giant, bool greenhouse)
+    {
+        if (!scatterLooked)
+        {
+            scatterLooked = true;
+            scatterShader = Resources.Load<Shader>("Shaders/PlanetAtmosphereScatter");
+            if (scatterShader == null) Debug.LogWarning("[PlanetAppearance] Shaders/PlanetAtmosphereScatter not found; atmospheres use the limb rim.");
+        }
+        if (scatterShader == null || !scatterShader.isSupported) return null;
+        var m = new Material(scatterShader) { name = "PlanetAir" };
+        var beta = new Color(Mathf.Pow(Mathf.Max(0.02f, sky.r), 2.5f), Mathf.Pow(Mathf.Max(0.02f, sky.g), 2.5f), Mathf.Pow(Mathf.Max(0.02f, sky.b), 2.5f), 1f);
+        m.SetColor("_Color", beta);
+        m.SetFloat("_PlanetRatio", 1f / Mathf.Max(1.005f, thickness));
+        m.SetFloat("_MeshPad", ScatterPad);
+        if (giant)
+        {
+            // A giant's visible deck IS its air: a thin, bright limb in the giant's own colour.
+            m.SetFloat("_Density", 1.4f); m.SetFloat("_ScaleHeight", 0.45f); m.SetFloat("_Intensity", 2.4f);
+            m.SetFloat("_Mie", 0.15f);
+        }
+        else if (greenhouse)
+        {
+            m.SetFloat("_Density", 4.5f); m.SetFloat("_ScaleHeight", 0.5f); m.SetFloat("_Intensity", 1.6f);
+            m.SetFloat("_Mie", 0.5f);
+        }
+        else
+        {
+            m.SetFloat("_Density", Mathf.Lerp(0.5f, 2.2f, air));
+            m.SetFloat("_ScaleHeight", 0.3f);
+            m.SetFloat("_Intensity", Mathf.Lerp(1.8f, 2.8f, air));
+            m.SetFloat("_Mie", Mathf.Lerp(0.15f, 0.35f, air));
+        }
+        return m;
+    }
+
     public static Material NewRimMaterial(Color color, float power, float intensity, float haze)
     {
         if (!rimShaderLooked)
@@ -379,32 +455,48 @@ public static class PlanetAppearance
         // says there's nothing there. Planets always sit well above this floor, so they're unaffected.
         if (body.atmosphereThickness < 0.06f) return;
 
-        var shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        shell.name = "Atmosphere";
-        var col = shell.GetComponent<Collider>();
-        if (col != null) Object.Destroy(col);
-        shell.transform.SetParent(go.transform, false);
-        shell.transform.localScale = Vector3.one * thickness;
-
-        var mr = shell.GetComponent<MeshRenderer>();
-        // The limb glow (2026-12-14). Thicker air glows brighter and hazes the disc a little more; a
-        // giant's shell hugs it, so its rim is wider (lower power) to read at 1.02. A greenhouse sky is a
-        // bright overcast and gets a heavy haze. The table colour's own alpha was tuned for a flat wash,
-        // so the rim takes the hue at full strength and sets its own intensity.
         float air = Mathf.Clamp01(body.atmosphereThickness);
         bool giant = body.type == CelestialBodyType.GasGiant;
-        var rimColor = new Color(Mathf.Min(1f, color.r * 1.1f + 0.05f), Mathf.Min(1f, color.g * 1.1f + 0.05f),
-                                 Mathf.Min(1f, color.b * 1.1f + 0.05f), 1f);
-        var mat = NewRimMaterial(rimColor,
+
+        // LIGHT SCATTERING (2026-12-18, Jacob: "make the atmosphere of the planets look really good").
+        // The shell is traced per pixel (Planet/AtmosphereScatter): blue limb on the day side, warm at the
+        // terminator, dark at night, and it hazes the ground under a thick limb. The mesh is a smooth
+        // sphere a little larger than the air (ScatterPad) so its facets never show at the soft edge.
+        var mat = NewScatterMaterial(body, color, thickness, air, giant, greenhouse);
+        GameObject shell;
+        if (mat != null)
+        {
+            shell = new GameObject("Atmosphere");
+            shell.AddComponent<MeshFilter>().sharedMesh = GlobeSurface.SphereMesh(96);
+            shell.AddComponent<MeshRenderer>();
+            shell.transform.SetParent(go.transform, false);
+            shell.transform.localScale = Vector3.one * thickness * ScatterPad;
+            SetRimSun(mat, body, shell.transform);
+        }
+        else
+        {
+            shell = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            shell.name = "Atmosphere";
+            var col = shell.GetComponent<Collider>();
+            if (col != null) Object.Destroy(col);
+            shell.transform.SetParent(go.transform, false);
+            shell.transform.localScale = Vector3.one * thickness;
+
+            // The limb glow (2026-12-14), kept as the fallback when the scattering shader is missing.
+            var rimColor = new Color(Mathf.Min(1f, color.r * 1.1f + 0.05f), Mathf.Min(1f, color.g * 1.1f + 0.05f),
+                                     Mathf.Min(1f, color.b * 1.1f + 0.05f), 1f);
+            mat = NewRimMaterial(rimColor,
                                  giant ? 2.2f : 3.0f,
                                  greenhouse ? 1.5f : Mathf.Lerp(0.75f, 1.45f, air),
                                  greenhouse ? 0.22f : giant ? 0.03f : Mathf.Lerp(0.02f, 0.07f, air));
-        if (mat != null) SetRimSun(mat, body, shell.transform);
-        else
-        {
-            mat = new Material(Shader.Find("Sprites/Default")); // the old flat shell, as a fallback
-            mat.color = color;
+            if (mat != null) SetRimSun(mat, body, shell.transform);
+            else
+            {
+                mat = new Material(Shader.Find("Sprites/Default")); // the old flat shell, as a fallback
+                mat.color = color;
+            }
         }
+        var mr = shell.GetComponent<MeshRenderer>();
         mr.material = mat;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         mr.receiveShadows = false;
