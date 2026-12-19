@@ -411,7 +411,21 @@ public sealed class SbBrain
             }
             s.target = best; t = best;
         }
-        if (t == null) { state = "holding"; goalDir = s.Fwd; throttle = 0.2f; return; }
+        if (t == null)
+        {
+            // 2026-12-18 (strategic battle play-test: frigates sat "holding" while enemy craft were left): no hull
+            // worth a broadside left — close on the nearest enemy craft so the flak and point defence reach it,
+            // then circle it at flak range.
+            var any = NearestEnemy(w, false, false);
+            if (any == null) { state = "holding"; goalDir = s.Fwd; throttle = 0.2f; return; }
+            s.target = any;
+            Vector3 to = any.pos - s.pos;
+            float d = to.magnitude;
+            if (d > 900f) { state = "closing on craft"; goalDir = to / Mathf.Max(1f, d); throttle = 1f; }
+            else { state = "engaging craft"; goalDir = Vector3.Cross(Vector3.up, to / Mathf.Max(1f, d)).normalized; throttle = 0.35f; }
+            Launch(w);
+            return;
+        }
         s.targetSub = SbWorld.PickSub(t, s.targetSub);
         Vector3 toT = t.pos - s.pos;
         float dist = toT.magnitude;

@@ -218,7 +218,9 @@ as terrain, and rocks from real belts are not in it yet (stage 2).
 5. **Fight.** No time limit. A side **loses** when it has no ships left (dead, fled, none in reserve) or its
    combat supply reaches 0; then it **routs**: all its ships run for the edge (30 s at most). Badly hurt ships
    (hull below 25%) of a side holding under 35% of the health in the battle may break off on their own (35%
-   chance every 5 s). **Unit cap** `UnitCap` = 40 a side: the biggest ships make the opening line, the rest
+   chance every 5 s). **Stalemate:** after the first 75 s, if no ship anywhere loses hull for 40 s, the side
+   with less strength left (firepower × its ships' battle hull and shields, through armour) routs, with a
+   notice, so every battle ends. **Unit cap** `UnitCap` = 40 a side: the biggest ships make the opening line, the rest
    wait in **reserve** and enter from their side's edge as slots free (one every 1.5 s), with a notice.
    **Reinforcements:** a ship whose trip ends in the area within the battle's elapsed time (the galaxy clock
    is stopped, so this is when it would have arrived) joins from its edge with a notice at the top
@@ -239,6 +241,19 @@ as terrain, and rocks from real belts are not in it yet (stage 2).
 ratio of damage to toughness. The prompt and `Predict()` show the Lanchester estimate (firepower × toughness)
 that both share. Not yet measured: arcade accuracy differs by hull (fighters miss more than batteries), so the
 two may drift; `Pace` and `HpScale` are the constants to tune once both have been run side by side.
+
+**Play-test fixes (2026-12-19, first Editor run).** DevStart 5 v 6 ran to t = 210 s without ending: fighter
+duels never killed anything (shield regeneration outpaced the few shots that land) and enemy frigates sat
+"holding" once no capital ship of yours was left. Now: battle shields refill only 2% a second once unhurt (the
+map's shields do not refill in combat at all); small craft's damage is ×3 (`SmallCraftAccuracyK`: they land far
+fewer shots than batteries); a capital ship with no capital target closes on the nearest enemy craft and circles
+it at flak range (`SbBrain.ThinkCapital`, sandbox too); the stalemate rule above. `Predict()` / Status now say
+"Odds at the start" (the prompt's estimate) and "Odds now" (ships still in the fight, their battle hull and
+shields) separately. The galaxy's screen HUD (every enabled screen-space root canvas: top bar, income bars,
+tutorial banner, notices) is switched off for the battle and exactly those back on after. The backdrop: the
+star sits just below the horizon ahead-left, where the command camera (now pitched 32°) sees it, and lights
+the hulls from there; a fuller, brighter starfield; with no planets in the system the moon is still shown
+low on the horizon; the clear colour is a faint blue-black.
 
 **Supply.** Each craft brings min(crew, combat) supply (the green bar's rule). Ordnance costs 25% per full
 magazine fired (a torpedo rearm between runs is paid the same way, and refused at 0); energy fire costs 0.17%

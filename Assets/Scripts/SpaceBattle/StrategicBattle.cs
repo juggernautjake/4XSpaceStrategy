@@ -26,6 +26,8 @@ using UnityEngine;
 //   4 FIGHT    No time limit. A side LOSES when it has no ships left in the fight (dead or fled, none in
 //              reserve) or its combat supply runs out (then it ROUTS: every ship of it runs for the edge,
 //              RoutSeconds at most). Badly hurt ships of a side that is losing may break off on their own.
+//              STALEMATE: no hull damage anywhere for StalemateSeconds (after StalemateGrace) — the side with
+//              less strength left (firepower x battle toughness) routs, with a notice; so a battle always ends.
 //              UNIT CAP: past UnitCap ships a side, the rest wait in RESERVE and enter from their edge as
 //              slots free. REINFORCEMENTS: ships whose travel ends in the area within the battle's elapsed
 //              time (the galaxy clock is stopped, so this is when they WOULD have arrived) join from their
@@ -76,6 +78,10 @@ public static class StrategicBattle
     public const float EnergyPerSecond = 0.0017f;   // combat supply per second of continuous energy fire (~10 min)
     public const float RoutSeconds = 30f;
     public const float ArenaR = 6500f;
+    public const float StalemateSeconds = 40f;
+    public const float StalemateGrace = 75f;    // the stalemate clock only runs after this much battle time  // no hull damage for this long: the weaker side breaks off
+    public const float SmallCraftAccuracyK = 3f;   // small craft land far fewer of their shots than batteries do
+    public const float ShieldRegenShare = 0.02f;   // battle shields refill 2% a second once unhurt (the map: none in combat)
     const float StepDt = 0.02f;
 
     public enum Phase { None, Fighting, Rout, Over }
@@ -115,6 +121,9 @@ public static class StrategicBattle
         public readonly float[] reserveT = new float[2];
         public float resumeScale = 1f;
         public bool aborted;
+        public float startRatio = 1f, quietT, lastHull = -1f;
+        public string routWhy;
+        public readonly List<Canvas> hidden = new List<Canvas>();
     }
 
     sealed class Pending
@@ -279,7 +288,9 @@ public static class StrategicBattle
         CurrentView = View.Command;
         Selection.Clear();
         int seed = b.system != null ? Mathf.Abs(b.system.name.GetHashCode()) % 100000 : 4242;
+        b.startRatio = Ratio(mine, enemy);
         bool ok = SpaceBattleSandbox.StartStrategic(Setup, seed);
+        if (ok) HideHud(b);
         if (!ok)
         {
             battle = null;
@@ -330,7 +341,11 @@ public static class StrategicBattle
                 foreach (var body in sys.bodies) if (body != null && body.moons != null && body.moons.Count > 0) { moons = true; break; }
             }
             sky.Backdrop(star, planets, moons);
+            // In the command camera's view (it looks down-range from above): just below the horizon, ahead-left.
+            sky.AimSun(new Vector3(-0.41f, -0.21f, 0.89f));
+            sky.ApplyAmbient(1.1f);
         }
+        if (SpaceBattleSandbox.Cam != null) SpaceBattleSandbox.Cam.backgroundColor = new Color(0.006f, 0.008f, 0.018f);
         // The opening lines: up to UnitCap a side, the rest in reserve.
         for (int team = 0; team < 2; team++)
         {
@@ -347,7 +362,7 @@ public static class StrategicBattle
         foreach (var r in b.recs) if (r.team == 0 && r.s != null) { c += r.s.pos; n++; }
         CamFocus = n > 0 ? c / n + new Vector3(0f, 0f, 900f) : w.origin;
         CamFocus.y = w.origin.y;
-        CamYaw = 0f; CamPitch = 52f; CamDist = 4200f;
+        CamYaw = 0f; CamPitch = 32f; CamDist = 4600f;
     }
 
     /// A side's battle line: capital ships abreast (rows of six, the bigger in front), small craft in
@@ -434,7 +449,7 @@ public static class StrategicBattle
             sub.hp = sub.maxHp;
         }
         float maxSh = Mathf.Max(0f, u.MaxShield) * HpScale;
-        s.regenK = s.spec.shield > 0f ? maxSh / s.spec.shield : 0f;
+        s.regenK = s.spec.shieldRegen > 0f ? maxSh * ShieldRegenShare / s.spec.shieldRegen : 0f;
         s.maxShield = maxSh;
         s.shield = maxSh * r.shield01;
         if (maxSh <= 0f) { s.shield = 0f; s.shieldBroken = true; }
@@ -457,6 +472,7 @@ public static class StrategicBattle
         if (s.spec.spinal > 0f && u.BaseAttack > 0) dps += SbSpecs.Lance.damage / SbSpecs.Lance.interval * 0.3f;
         float want = Mathf.Max(0f, u.EffectiveAttack) * HpScale * Pace;
         s.dmgK = dps > 0f ? want / dps : 0f;
+        if (s.Small) s.dmgK *= SmallCraftAccuracyK;   // play-test: fighter duels never ended (most shots miss)
         r.lastFired = new int[s.guns.Count];
         s.fireK = FireK(r.Supply);
     }
@@ -601,18 +617,33 @@ public static class StrategicBattle
             if (a0 == 0 || a1 == 0) { Over(w, a0 == 0 && a1 == 0 ? -1 : a0 == 0 ? 1 : 0, a0 == 0 && a1 == 0 ? "Both fleets are gone." : a0 == 0 ? "Your fleet is gone." : "The enemy fleet is gone."); return; }
             float s0 = SideSupply(0), s1 = SideSupply(1);
             bool out0 = s0 >= 0f && s0 <= 0.001f, out1 = s1 >= 0f && s1 <= 0.001f;
-            if (out0 || out1) Rout(w, out0 && out1 ? (SideHp(0) < SideHp(1) ? 0 : 1) : out0 ? 0 : 1);
+            if (out0 || out1) { Rout(w, out0 && out1 ? (SideHp(0) < SideHp(1) ? 0 : 1) : out0 ? 0 : 1, null); return; }
+            // STALEMATE: no hull damage anywhere for StalemateSeconds — the side with less strength left breaks off.
+            float hull = SideHp(0) + SideHp(1);
+            // (Not in the first StalemateGrace seconds: battle lines 4.6 km apart take a while to close.)
+            if (b.lastHull < 0f || hull < b.lastHull - 0.5f || b.time < StalemateGrace) b.quietT = 0f; else b.quietT += dt;
+            b.lastHull = hull;
+            if (b.quietT >= StalemateSeconds)
+            {
+                Strength(b, 0, out float f0, out float t0); Strength(b, 1, out float f1, out float t1);
+                float st0 = f0 * t0, st1 = f1 * t1;
+                if (st0 <= 0f && st1 <= 0f) { Over(w, -1, $"Stalemate: neither side can hurt the other ({StalemateSeconds:0} s without hull damage)."); return; }
+                int lo = st0 < st1 ? 0 : 1;
+                Rout(w, lo, lo == 0 ? $"STALEMATE — NO HULL DAMAGE FOR {StalemateSeconds:0} S: YOUR WEAKER FLEET BREAKS OFF" : $"STALEMATE — NO HULL DAMAGE FOR {StalemateSeconds:0} S: THE WEAKER ENEMY BREAKS OFF");
+            }
         }
         else if (b.phase == Phase.Rout)
         {
             b.routT -= dt;
             int left = InArena(b.loser);   // its reserves never come in: they withdraw with it
             if (left == 0 || b.routT <= 0f || (b.loser == 0 ? a1 : a0) == 0)
-                Over(w, 1 - b.loser, b.loser == 0 ? "Your fleet ran out of combat supply and withdrew." : "The enemy ran out of combat supply and fled.");
+                Over(w, 1 - b.loser, b.routWhy != null
+                    ? (b.loser == 0 ? "Stalemate: your weaker fleet broke off." : "Stalemate: the weaker enemy broke off.")
+                    : b.loser == 0 ? "Your fleet ran out of combat supply and withdrew." : "The enemy ran out of combat supply and fled.");
         }
     }
 
-    static void Rout(SbWorld w, int loser)
+    static void Rout(SbWorld w, int loser, string why)
     {
         var b = battle;
         b.phase = Phase.Rout; b.loser = loser; b.winner = 1 - loser; b.routT = RoutSeconds;
@@ -622,7 +653,8 @@ public static class StrategicBattle
             if (r.s.isPlayer) ToCommand();
             if (r.s.brain != null) r.s.brain.cmd = SbCmd.Retreat;
         }
-        string t = loser == 0 ? "OUT OF COMBAT SUPPLY — YOUR FLEET WITHDRAWS" : "ENEMY OUT OF COMBAT SUPPLY — THEY ARE RUNNING";
+        b.routWhy = why;
+        string t = why ?? (loser == 0 ? "OUT OF COMBAT SUPPLY — YOUR FLEET WITHDRAWS" : "ENEMY OUT OF COMBAT SUPPLY — THEY ARE RUNNING");
         w.Banner(t, 4f);
         Note(t, loser == 0 ? Hostile : Gold);
     }
@@ -816,6 +848,7 @@ public static class StrategicBattle
             Selection.Clear();
             CurrentView = View.Command;
             if (SpaceBattleSandbox.Strategic) SpaceBattleSandbox.Stop();
+            RestoreHud(b);
             TimeControl.Set(b.resumeScale);
             Suppress(b.centre);
         }
@@ -895,6 +928,27 @@ public static class StrategicBattle
         CombatFlight.Forget(u);
     }
 
+    /// The galaxy's screen HUD (top bar, income bars, tutorial banner, notices, windows) is uGUI: switch off every
+    /// enabled screen-space root canvas while the battle is open, and switch exactly those back on after
+    /// (play-test: they drew over the battle bars). The battle HUD is IMGUI and is not affected.
+    static void HideHud(Battle b)
+    {
+        b.hidden.Clear();
+        foreach (var c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+        {
+            if (c == null || !c.enabled || !c.isRootCanvas || !c.gameObject.activeInHierarchy) continue;
+            if (c.renderMode == RenderMode.WorldSpace) continue;
+            c.enabled = false;
+            b.hidden.Add(c);
+        }
+    }
+
+    static void RestoreHud(Battle b)
+    {
+        foreach (var c in b.hidden) if (c != null) c.enabled = true;
+        b.hidden.Clear();
+    }
+
     static StarSystemData NearestSystem(Vector3 p)
     {
         var g = SystemContext.Galaxy;
@@ -942,13 +996,30 @@ public static class StrategicBattle
         return $"Estimated odds: {word} (your strength x{r:0.00} the enemy's; auto-resolve uses the same numbers)";
     }
 
+    /// A side's strength NOW, in the battle: firepower of the ships still in it (or in reserve) x their battle
+    /// hull (and shields) back in map hit points, through their armour.
+    static void Strength(Battle b, int team, out float fire, out float tough)
+    {
+        fire = 0f; tough = 0f;
+        foreach (var r in b.recs)
+        {
+            if (r.team != team || r.done || r.u == null) continue;
+            fire += Mathf.Max(0f, r.u.EffectiveAttack);
+            float arm = Mathf.Clamp(CombatManager.ArmouredDamage(1f, r.u.Armor, 1f), 0.05f, 1f);
+            float sh = r.s != null ? r.s.shield : r.shield01 * r.u.MaxShield * HpScale;
+            tough += (r.Hp / arm + Mathf.Max(0f, sh)) / HpScale;
+        }
+    }
+
+    static string Odds(float r) => r > 1.6f ? "favourable" : r > 1.1f ? "slightly favourable" : r > 0.9f ? "even" : r > 0.6f ? "slightly unfavourable" : "unfavourable";
+
     public static string Predict()
     {
         if (pending != null) return PredictLine(pending.mine, pending.enemy);
         if (battle == null) return "Predict: no battle.";
-        var m = new List<Unit>(); var e = new List<Unit>();
-        foreach (var r in battle.recs) if (!r.done && r.u != null) (r.team == 0 ? m : e).Add(r.u);
-        return PredictLine(m, e) + " (at the start of the battle)";
+        Strength(battle, 0, out float f0, out float t0); Strength(battle, 1, out float f1, out float t1);
+        float now = f1 * t1 > 0f ? f0 * t0 / (f1 * t1) : (f0 * t0 > 0f ? 99f : 1f);
+        return $"Odds at the start: x{battle.startRatio:0.00} ({Odds(battle.startRatio)}). Odds now: x{now:0.00} ({Odds(now)}; ships still in the fight, their battle hull and shields). Lanchester: firepower x toughness, the numbers auto-resolve uses.";
     }
 
     // =========================================================================================

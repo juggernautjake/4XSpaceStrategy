@@ -19,6 +19,7 @@ public sealed class SbSky
     public Vector3 sunDir;
     GameObject stars, planet, moon, glow, halo;
     Transform root;
+    int starSeed;
 
     public static Vector3 SunDirection => new Vector3(-0.55f, 0.32f, 0.77f).normalized;
 
@@ -28,6 +29,7 @@ public sealed class SbSky
         root.SetParent(parent, false);
         sunDir = SunDirection;
         var rng = new System.Random(seed);
+        starSeed = seed;
 
         // Light.
         var lg = new GameObject("SbSun");
@@ -92,7 +94,7 @@ public sealed class SbSky
         return go;
     }
 
-    static Mesh StarMesh(System.Random rng, int count)
+    static Mesh StarMesh(System.Random rng, int count, float sizeK = 1f)
     {
         var v = new Vector3[count * 4]; var uv = new Vector2[count * 4]; var c = new Color[count * 4]; var t = new int[count * 6];
         const float R = 30000f;
@@ -104,7 +106,7 @@ public sealed class SbSky
             d = Quaternion.Euler(28f, 0f, 20f) * d;
             d.Normalize();
             float mag = Mathf.Pow((float)rng.NextDouble(), 5f);
-            float size = Mathf.Lerp(26f, 110f, mag);
+            float size = Mathf.Lerp(26f, 110f, mag) * sizeK;
             Vector3 right = Vector3.Cross(d, Mathf.Abs(d.y) > 0.9f ? Vector3.forward : Vector3.up).normalized, up = Vector3.Cross(right, d);
             Vector3 p = d * R;
             v[i * 4] = p + (-right - up) * size; v[i * 4 + 1] = p + (-right + up) * size; v[i * 4 + 2] = p + (right + up) * size; v[i * 4 + 3] = p + (right - up) * size;
@@ -170,7 +172,27 @@ public sealed class SbSky
         if (glow != null) FxKit.SetColour(glow.GetComponent<Renderer>(), new Color(c.r * 3f, c.g * 3f, c.b * 3f, 1f));
         if (halo != null) FxKit.SetColour(halo.GetComponent<Renderer>(), new Color(c.r * 0.7f, c.g * 0.7f, c.b * 0.7f, 0.5f));
         if (planet != null) planet.SetActive(planets);
-        if (moon != null) moon.SetActive(moons);
+        if (moon != null)
+        {
+            moon.SetActive(moons || !planets);   // something on the horizon either way
+            if (!planets) moon.transform.position += new Vector3(2600f, -7000f, 0f);   // down into the command camera's view
+        }
+        // A fuller, brighter starfield than the sandbox's (play-test: the strategic arena read as black).
+        if (stars != null)
+        {
+            var mf = stars.GetComponent<MeshFilter>();
+            var old = mf.sharedMesh;
+            mf.sharedMesh = StarMesh(new System.Random(starSeed), 5200, 1.8f);
+            if (old != null) Object.Destroy(old);
+        }
+    }
+
+    /// 2026-12-18 strategic battles: put the star where the command camera (looking down-range, +z, from above)
+    /// sees it — just below the horizon ahead and to the left — and light the hulls from there.
+    public void AimSun(Vector3 dir)
+    {
+        sunDir = dir.normalized;
+        if (sun != null) sun.transform.rotation = Quaternion.LookRotation(-sunDir);
     }
 
     /// Keep the star sphere and the star's glow round the camera.
