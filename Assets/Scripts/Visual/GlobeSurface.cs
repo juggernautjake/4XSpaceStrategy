@@ -100,9 +100,10 @@ public class GlobeSurface : MonoBehaviour
         {
             Free();
             markPx = null;
-            // rgb = the cut corner's colour, a = the code. sRGB like _BaseMap (BuildGrid's texture), so the
-            // corner comes out the same colour as a whole cell of that terrain; alpha is never converted.
-            splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false);
+            // CUT CORNERS (2026-12-18): 2 x 2 texels per cell, one per corner (x = 2 cx + east, y = 2 cy +
+            // north). rgb = the cut corner's colour, a = 255 when the corner is cut. sRGB like _BaseMap
+            // (BuildGrid's texture), so a cut comes out the same colour as a whole cell of that terrain.
+            splitTex = NewTex("GlobeSplits", TextureFormat.RGBA32, false, 2);
             // RELIEF (2026-12-18): R = ground height, G = water, B = city lights, A = water depth. Bilinear, so the shader
             // can take a smooth slope from it (bump shading) and a soft coastline.
             reliefTex = NewTex("GlobeRelief", TextureFormat.RGBA32);
@@ -129,8 +130,8 @@ public class GlobeSurface : MonoBehaviour
         meshLevel = -1;
     }
 
-    Texture2D NewTex(string name, TextureFormat fmt, bool linear = true)
-        => new Texture2D(w, h, fmt, false, linear)
+    Texture2D NewTex(string name, TextureFormat fmt, bool linear = true, int scale = 1)
+        => new Texture2D(w * scale, h * scale, fmt, false, linear)
         {
             name = name,
             filterMode = FilterMode.Point,
@@ -196,7 +197,7 @@ public class GlobeSurface : MonoBehaviour
 
     // ---- splits ---------------------------------------------------------------------------------
 
-    /// The world's terrain changed: re-derive the sloped corners next frame.
+    /// The world's terrain changed: re-derive the cut corners next frame.
     public static void TerrainChanged(CelestialBody b)
     {
         var g = Of(b);
@@ -260,22 +261,29 @@ public class GlobeSurface : MonoBehaviour
         RebuildRelief();
         var s = Body != null ? Body.surface : null;
         if (s == null || splitTex == null || s.width != w || s.height != h) return;
-        // RGB = the colour the cut corner shows, A = the split code. The corner takes the colour of the
-        // neighbour across the cut (north for the north corners, south for the south), found through
-        // SphereGrid.Step so a cell on a cube seam reads the right cell on the next face. The shader
-        // used to read that neighbour itself at cell + (0, +/-1), which is wrong across a seam.
-        var px = new Color32[w * h];
+        // Per corner (SphereGrid "CUT CORNERS"): the colour the cut shows is the mean of the two cells
+        // across the corner's edges (both of the cut's type), found through SphereGrid.CornerCells so a
+        // corner on a cube seam reads the right cells on the next faces.
+        int tw = w * 2;
+        var px = new Color32[tw * h * 2];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
                 var t = s.tiles[x, y];
-                if (t == null || t.split == CellSplit.None) continue;
-                int k = t.split == CellSplit.NE || t.split == CellSplit.NW ? 1 : 3;
-                Color32 c = SphereGrid.Step(s, x, y, k, out int nx, out int ny)
-                    ? SurfaceTextureRenderer.GridColor32(Body, s.tiles[nx, ny], nx, ny)
-                    : SurfaceTextureRenderer.GridColor32(Body, t, x, y);
-                c.a = (byte)((int)t.split * 50);
-                px[y * w + x] = c;
+                if (t == null || t.cuts == 0) continue;
+                for (int c = 0; c < 4; c++)
+                {
+                    if ((t.cuts & (1 << c)) == 0) continue;
+                    Color32 col;
+                    if (SphereGrid.CornerCells(w, h, x, y, c, out var a, out var b, out _, out _))
+                    {
+                        Color32 ca = SurfaceTextureRenderer.GridColor32(Body, s.tiles[a.x, a.y], a.x, a.y);
+                        Color32 cb = SurfaceTextureRenderer.GridColor32(Body, s.tiles[b.x, b.y], b.x, b.y);
+                        col = new Color32((byte)((ca.r + cb.r + 1) >> 1), (byte)((ca.g + cb.g + 1) >> 1), (byte)((ca.b + cb.b + 1) >> 1), 255);
+                    }
+                    else { col = SurfaceTextureRenderer.GridColor32(Body, t, x, y); col.a = 255; }
+                    px[(y * 2 + (c >> 1)) * tw + x * 2 + (c & 1)] = col;
+                }
             }
         splitTex.SetPixels32(px);
         splitTex.Apply(false);
@@ -419,7 +427,7 @@ public class GlobeSurface : MonoBehaviour
         float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : OrbitAmbient;
         m.SetFloat(AmbientId, fill);
         m.SetFloat(Time2Id, Time.unscaledTime);
-        // While the genesis morph owns _BaseMap its colours are not the grid's: no split corners.
+        // While the genesis morph owns _BaseMap its colours are not the grid's: no cut corners.
         // (TryGetComponent: no allocation for the usual "none", which GetComponent makes in the Editor.)
         m.SetFloat(SplitsId, TryGetComponent<TerrainMorph>(out _) ? 0f : 1f);
 

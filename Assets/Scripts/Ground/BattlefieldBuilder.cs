@@ -19,7 +19,7 @@ using Debug = UnityEngine.Debug;
 ///               hills roll, mountains crag, dunes ripple, ice and salt lie flat, lava sits low.
 ///   3. BLEND    (§3.3) every battle tile reads the cell under it, but through a noise-warped position, so
 ///               near an edge a noise field decides which neighbour it belongs to: ragged treelines and
-///               outlying copses, not a checkerboard. Split cells keep their diagonal (TypeAtPoint).
+///               outlying copses, not a checkerboard. Cut corners keep their smoothed edge (TypeAtPoint).
 ///   4. BUILT    structures (BattlefieldStructures) paint roads, streets, plazas and crop rows, flatten the
 ///               ground they stand on and dig mine pits, then stand up on the finished heights.
 ///   5. PROPS    trees, rocks, reeds, crystals, ice (BattlefieldProps), never on roads, buildings or water.

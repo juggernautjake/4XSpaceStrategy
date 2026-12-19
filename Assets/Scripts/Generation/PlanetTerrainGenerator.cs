@@ -447,7 +447,7 @@ public static class PlanetTerrainGenerator
     }
 
     /// Check: build this world's surface both ways and count the cells that differ in any field the
-    /// build sets (type, ground, shade, elevation, split, splitType). Should always be 0. Leaves
+    /// build sets (type, ground, shade, elevation, cut corners). Should always be 0. Leaves
     /// body.surface alone. For the Editor (unity-pipeline eval) after a change to the sampler.
     public static int CompareParallelToSerial(CelestialBody body)
     {
@@ -467,7 +467,7 @@ public static class PlanetTerrainGenerator
             {
                 var a = serial.tiles[x, y]; var b = par.tiles[x, y];
                 if (a.type != b.type || a.ground != b.ground || a.shade != b.shade || a.elevation != b.elevation ||
-                    a.split != b.split || a.splitType != b.splitType) diff++;
+                    !a.SameCuts(b)) diff++;
             }
         return diff;
     }
@@ -493,7 +493,7 @@ public static class PlanetTerrainGenerator
     {
         ApplyWaterAndShores(surface, inland);
         ForestFoothills(body, surface);
-        // Sloped corners for the globe (SphereGrid): derived from the finished grid, never saved.
+        // Cut corners for the globe (SphereGrid): derived from the finished grid, never saved.
         SphereGrid.ComputeSplits(surface);
     }
 

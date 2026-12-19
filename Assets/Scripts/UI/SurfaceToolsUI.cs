@@ -298,7 +298,14 @@ public class SurfaceToolsUI : MonoBehaviour
         var sb = new StringBuilder();
         sb.Append("<b>").Append(Nice(t.type.ToString())).Append("</b>");
         if (t.HasCover) sb.Append(" over ").Append(Nice(t.ground.ToString()));
-        if (t.split != CellSplit.None) sb.Append(" / ").Append(Nice(t.splitType.ToString()));
+        if (t.cuts != 0)   // the biomes its cut corners show (smoothed edges, SphereGrid "CUT CORNERS")
+            for (int q = 0; q < 4; q++)
+            {
+                var ct = t.CutType(q);
+                bool seen = ct == t.type;
+                for (int k = 0; k < q && !seen; k++) seen = t.CutType(k) == ct;
+                if (!seen) sb.Append(" / ").Append(Nice(ct.ToString()));
+            }
         sb.Append("  ·  ").Append(Mathf.RoundToInt(PlanetTerrainGenerator.ElevationMetres(b, t.elevation))).Append(" m");
         if (t.HasOre)
         {
