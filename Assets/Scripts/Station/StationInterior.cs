@@ -151,7 +151,8 @@ public sealed class StationLayout
     public static StationLayout Generate(int seed)
     {
         var L = new StationLayout { seed = seed };
-        var rng = new System.Random(unchecked(seed * 486187739 + 1013));   // small seeds start alike in System.Random
+        var rng = new System.Random(unchecked(seed * 486187739 + 1013));
+        for (int k = 0; k < 8; k++) rng.Next();   // System.Random's first draws barely depend on the seed
         L.mirror = rng.NextDouble() < 0.5;
         L.westLoop = rng.NextDouble() < 0.5;
         bool breachEast = rng.NextDouble() < 0.6;

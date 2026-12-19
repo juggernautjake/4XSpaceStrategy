@@ -572,7 +572,9 @@ public static class StationAssault
         int sAll = w.shotsBy[0] + w.shotsBy[1], hAll = w.hitsBy[0] + w.hitsBy[1];
         sb.AppendLine($"Soldier accuracy {hAll}/{sAll} (blue {w.hitsBy[0]}/{w.shotsBy[0]}, red {w.hitsBy[1]}/{w.shotsBy[1]}), blockedByCover {w.blockedShots}");
         if (Interior != null) sb.AppendLine($"Deck traces {Interior.rays}: wall {Interior.hitWall}, door {Interior.hitDoor}, prop {Interior.hitProp}, floor {Interior.hitFloor}, ceiling {Interior.hitCeiling}, leaned over cover {Interior.leanedOver}");
-        sb.AppendLine($"Shots {w.shotsFired}, hits {w.hitsLanded}, explosions {w.explosions}, sentries {w.deployables.Count}, turrets {w.turrets.Count}{(Winner >= 0 ? " | " + Result : "")}");
+        sb.AppendLine(AuditText(w.shotAudit, null));
+        foreach (var sq in w.squads) if (sq.team == 0 && sq.AliveCount > 0) sb.AppendLine($"  {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}, in {(Interior != null ? Interior.RoomName(sq.Centroid()) : "field")}, {sq.AliveCount} alive");
+        sb.AppendLine($"Shots (all, incl. turrets/sentries) {w.shotsFired}, player hits {w.hitsLanded}, explosions {w.explosions}, sentries {w.deployables.Count}, turrets {w.turrets.Count}{(Winner >= 0 ? " | " + Result : "")}");
         return sb.ToString();
     }
 
@@ -586,7 +588,9 @@ public static class StationAssault
             return SpaceBattleSandbox.Simulate(seconds);
         var w = World;
         if (w == null) return "Simulate: no station takeover running.";
-        int shots0 = w.shotsFired, hits0 = w.hitsLanded, stage0 = Stage, blocked0 = w.blockedShots;
+        int shots0 = w.shotsFired, stage0 = Stage, blocked0 = w.blockedShots;
+        int sb0 = w.shotsBy[0] + w.shotsBy[1], hb0 = w.hitsBy[0] + w.hitsBy[1];
+        var audit0 = (int[])w.shotAudit.Clone();
         int dead0b = Dead(w, 0), dead0r = Dead(w, 1), all0b = CountAll(w, 0), all0r = CountAll(w, 1);
         var me = w.player;
         bool hadBrain = me != null && me.brain != null;
@@ -612,7 +616,15 @@ public static class StationAssault
             if (mySquad != null) mySquad.order = oldOrder;
         }
         int lossB = Dead(w, 0) - dead0b, lossR = Dead(w, 1) - dead0r;
-        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0}, hits {w.hitsLanded - hits0}, blockedByCover {w.blockedShots - blocked0}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
+        int pts0 = 0; foreach (var p in w.objectives.points) if (p.owner == 0) pts0++;
+        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0} (all), soldier hits {w.hitsBy[0] + w.hitsBy[1] - hb0}/{w.shotsBy[0] + w.shotsBy[1] - sb0}, blockedByCover {w.blockedShots - blocked0}; {AuditText(w.shotAudit, audit0)}; points held by blue {pts0}/{w.objectives.points.Count}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
+    }
+
+    /// The shot audit (GcWorld.shotAudit): where hand-held rounds ended, optionally since a snapshot.
+    static string AuditText(int[] a, int[] since)
+    {
+        int V(int i) => a[i] - (since != null ? since[i] : 0);
+        return $"rounds: enemy hit {V(0)}, cover (enemy behind) {V(1)}, wall/door/prop {V(2)}, floor {V(3)}, ceiling {V(4)}, open air {V(5)}, other {V(6)}; fired without sight of target {V(7)}";
     }
 
     static int Dead(GcWorld w, int team) { int n = 0; foreach (var c in w.all) if (c.team == team && c.life == GcLife.Dead) n++; return n; }

@@ -1114,6 +1114,7 @@ public class GcWorld : MonoBehaviour
             var behind = Trace(origin, dir, Mathf.Min(d0.range, tr.dist + 60f), s.team, s.c, GcMask.Actors);
             if (behind.actor != null && behind.actor.team != s.team && behind.dist > tr.dist) shotBlocked = true;
         }
+        if (s.c != null && s.selfDrivable == null) AuditShot(s, origin, tr, enemyActor);   // [shot audit 2026-12-18]
         if (!tr.hit) return;
         float dmg = d0.damage * d0.Falloff(tr.dist);
         var hit = new CombatHit
@@ -1124,6 +1125,24 @@ public class GcWorld : MonoBehaviour
         if (tr.head && tr.actor != null) hit.damage *= d0.headMult;
         if (tr.head && tr.drivable != null) hit.damage *= 1.5f;
         Apply(tr, hit, d0);
+    }
+
+    /// [shot audit 2026-12-18] Where every hand-held round ended: 0 an enemy soldier, 1 stopped by cover with an
+    /// enemy behind it, 2 a wall / prop side / door, 3 the floor or a prop top, 4 a ceiling, 5 open air
+    /// (missed), 6 something else (a friend, a vehicle, a sentry); 7 counts rounds fired when the shooter's
+    /// target was out of sight (inside an ICombatSpace only: it costs a trace). Read by StationAssault.Status.
+    public readonly int[] shotAudit = new int[8];
+    void AuditShot(in GcShot s, Vector3 origin, in GcTrace tr, bool enemyActor)
+    {
+        int k;
+        if (enemyActor) k = 0;
+        else if (tr.actor != null || tr.drivable != null || tr.deployable != null) k = 6;
+        else if (!tr.hit) k = 5;
+        else if (shotBlocked) k = 1;
+        else k = tr.normal.y > 0.7f ? 3 : tr.normal.y < -0.7f ? 4 : 2;
+        shotAudit[k]++;
+        var tg = s.c.brain != null ? s.c.brain.target : null;
+        if (space != null && tg != null && tg.life != GcLife.Dead && !Sees(origin, tg.Chest, false)) shotAudit[7]++;
     }
 
     /// Route a hit to whatever the trace struck, with its impact effect.

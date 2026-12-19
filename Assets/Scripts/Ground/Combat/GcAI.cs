@@ -439,6 +439,7 @@ public sealed class GcBrain
                 float cv = cov[i];
                 Vector3 p = new Vector3(w.d.origin.x + (tx + 0.5f) * ts, 0f, w.d.origin.z + (tz + 0.5f) * ts);
                 if (w.Blocked(p)) cv = 0f;
+                if (w.space != null && (w.space.Snap(p, c.pos) - p).sqrMagnitude > 0.01f) continue;   // [ICombatSpace 2026-12-18] cover in this room only (not behind a bulkhead)
                 // Next to a structure counts as hard cover.
                 bool wall = false;
                 if (cv < 0.5f)
