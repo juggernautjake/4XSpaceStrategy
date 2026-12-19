@@ -118,6 +118,15 @@ public class SurfaceToolsUI : MonoBehaviour
     HashSet<Vector2Int> guidance;
     int guidanceVersion = -1;
 
+    // Build tab (2026-12-18): the category filter (null = every category, the list as it always was), the
+    // signature that decides when the cards need rebuilding, and the tutorial's "scroll to this card".
+    SurfaceBuildingCategory? buildFilter;
+    int buildSig;
+    float buildForceAt;
+    bool scrollToTarget;
+    SurfaceBuildingType? lastTarget;
+    ScrollRect scroll;
+
     // ---- UI construction ----------------------------------------------------------------------
 
     void BuildUI()
@@ -145,7 +154,7 @@ public class SurfaceToolsUI : MonoBehaviour
         // back to its planet. Generic icons: a white moon; a planet disc tinted by world type.
         var hopRt = UIFactory.NewUI(root.transform, "HopBar").GetComponent<RectTransform>();
         hopRt.anchorMin = hopRt.anchorMax = new Vector2(0, 1); hopRt.pivot = new Vector2(0, 1);
-        hopRt.anchoredPosition = new Vector2(360, -84); hopRt.sizeDelta = new Vector2(700, 34);
+        hopRt.anchoredPosition = new Vector2(360, -104); hopRt.sizeDelta = new Vector2(700, 34);   // -104: under the planet income bar (PlanetIncomeBar)
         var hh = hopRt.gameObject.AddComponent<HorizontalLayoutGroup>();
         hh.spacing = 6; hh.childControlWidth = true; hh.childControlHeight = true; hh.childForceExpandWidth = false;
         hopBar = hopRt;
@@ -171,7 +180,7 @@ public class SurfaceToolsUI : MonoBehaviour
         var body0 = UIFactory.NewUI(panel.transform, "Body").GetComponent<RectTransform>();
         body0.anchorMin = Vector2.zero; body0.anchorMax = Vector2.one;
         body0.offsetMin = new Vector2(4, 4); body0.offsetMax = new Vector2(-4, -44);
-        UIFactory.ScrollView(body0, out content);
+        scroll = UIFactory.ScrollView(body0, out content);
 
         // Bottom readout.
         var rbg = UIFactory.Panel(root.transform, "Readout", new Color(0.03f, 0.05f, 0.09f, 0.82f));
@@ -227,7 +236,22 @@ public class SurfaceToolsUI : MonoBehaviour
             if (Input.GetKeyDown(KeyCode.R) && held.HasValue) { rotation = (rotation + 1) & 3; }
         }
 
-        if (dirty || Time.unscaledTime >= nextRefresh) { dirty = false; nextRefresh = Time.unscaledTime + 1.5f; RebuildPanel(); }
+        // The Build tab's cards are rebuilt only when something they show has changed (BuildSignature,
+        // asked twice a second) — a rebuild under the cursor resets the hover and the tooltip — plus once
+        // every few seconds for the slow-moving figures (tech multipliers). The other tabs keep the plain
+        // 1.5 s refresh.
+        bool rebuild = dirty;
+        if (!rebuild && Time.unscaledTime >= nextRefresh)
+        {
+            if (tab == Tab.Build)
+            {
+                nextRefresh = Time.unscaledTime + 0.5f;
+                FollowTutorial();
+                rebuild = BuildSignature() != buildSig || Time.unscaledTime >= buildForceAt;
+            }
+            else { nextRefresh = Time.unscaledTime + 1.5f; rebuild = true; }
+        }
+        if (rebuild) { dirty = false; RebuildPanel(); }
         if (lens != SurfaceLens.Kind.None && Time.unscaledTime >= lensRefreshAt) ApplyLens();
 
         if (SurfaceCamera.Landed) Interact();
@@ -514,13 +538,28 @@ public class SurfaceToolsUI : MonoBehaviour
 
     void Clear()
     {
-        for (int i = content.childCount - 1; i >= 0; i--) Destroy(content.GetChild(i).gameObject);
+        // Switched off first: Destroy waits for the end of the frame, and a layout pass in between (the
+        // tutorial's scroll-to-card) would otherwise still count the old rows.
+        for (int i = content.childCount - 1; i >= 0; i--)
+        {
+            var go = content.GetChild(i).gameObject;
+            go.SetActive(false);
+            Destroy(go);
+        }
     }
+
+    Tab lastRebuiltTab;
+    SurfaceBuildingCategory? lastRebuiltFilter;
 
     void RebuildPanel()
     {
         if (content == null || body == null) return;
+        // Keep the scroll position across a refresh of the same page; a new page starts at the top.
+        bool samePage = lastRebuiltTab == tab && lastRebuiltFilter == buildFilter;
+        lastRebuiltTab = tab; lastRebuiltFilter = buildFilter;
+        var keep = content.anchoredPosition;
         Clear();
+        if (!samePage) keep = Vector2.zero;
         switch (tab)
         {
             case Tab.Build: BuildTab(); break;
@@ -528,6 +567,83 @@ public class SurfaceToolsUI : MonoBehaviour
             case Tab.Overview: OverviewTab(); break;
             case Tab.Terraform: TerraformTab(); break;
         }
+        content.anchoredPosition = keep;
+        if (tab == Tab.Build && scrollToTarget) ScrollToSpotlight();
+    }
+
+    // ============================================================================================
+    // THE BUILD TAB — building cards (2026-12-18, docs/decisions-2026-12-18b.md "Build panel")
+    //
+    // The 2D tray's cards (PlanetViewWindow.BuildStructureCard), carried into the 3D panel. Each card is
+    // one button: a picture slot (a coloured square for now — category frame, the building's colour and
+    // its footprint — until building art exists), the name, one line on what it is, then three slim lines:
+    //   Makes  what one gives        green "+N" with resource icons
+    //   Takes  what it costs to run  red "-N"
+    //   Build  price, Labor, time    red "-N", the time in game days
+    // All of it is read from the data through BuildCardInfo (shared with the 2D tray), so a building
+    // added, removed or retuned by another pass shows here without touching this file.
+    //
+    // Categories: a coloured strip (ALL + one tab per category) filters the list. ALL is the list as it
+    // has always been, under category headings. The tutorial opens the category holding its next
+    // building and flags both the tab and the card (HomeworldOnboarding.TargetOn).
+    //
+    // Behaviour is the old rows': a card is always clickable and picks the structure up (Hold); one that
+    // can't be built here is dimmed and says why in red; hover gives the full description.
+    // ============================================================================================
+
+    /// Is this structure listed on the Build tab at all? (The filter the list has always used.)
+    bool Listed(SurfaceBuildingInfo info)
+        => info != null && !info.retired && !info.toolboxOnly && SurfaceBuildManager.OfferedOn(body, info.type);
+
+    SortedDictionary<SurfaceBuildingCategory, List<SurfaceBuildingInfo>> Offered()
+    {
+        var byCat = new SortedDictionary<SurfaceBuildingCategory, List<SurfaceBuildingInfo>>();
+        foreach (var info in SurfaceBuildingDatabase.All)
+        {
+            if (!Listed(info)) continue;
+            if (!byCat.TryGetValue(info.category, out var l)) byCat[info.category] = l = new List<SurfaceBuildingInfo>();
+            l.Add(info);
+        }
+        return byCat;
+    }
+
+    /// Everything the cards show that can change while the tab is open, folded into one number.
+    int BuildSignature()
+    {
+        unchecked
+        {
+            int h = 17;
+            if (body == null) return h;
+            h = h * 31 + body.GetHashCode();
+            h = h * 31 + (held.HasValue ? (int)held.Value + 1 : 0);
+            h = h * 31 + (buildFilter.HasValue ? (int)buildFilter.Value + 1 : 0);
+            var target = HomeworldOnboarding.TargetOn(body);
+            h = h * 31 + (target.HasValue ? (int)target.Value + 1 : 0);
+            h = h * 31 + (GameMode.DevMode ? 1 : 0);
+            foreach (var info in SurfaceBuildingDatabase.All)
+            {
+                if (!Listed(info)) continue;
+                bool ok = SurfaceBuildManager.CanPlaceType(body, info.type, out _);
+                SurfaceBuildManager.MinimumCost(info, out int m, out int e);
+                bool afford = GameMode.DevMode || PlayerEconomy.CanAfford(m, e, SpeciesCosts.KindFor(info));
+                h = h * 31 + (int)info.type * 4 + (ok ? 1 : 0) + (afford ? 2 : 0);
+            }
+            return h;
+        }
+    }
+
+    /// The tutorial moved on to a structure in another category: follow it, unless something is in hand.
+    void FollowTutorial()
+    {
+        var target = HomeworldOnboarding.TargetOn(body);
+        if (target == lastTarget) return;
+        lastTarget = target;
+        if (!target.HasValue || held.HasValue) return;
+        var info = SurfaceBuildingDatabase.Get(target.Value);
+        if (info == null || !buildFilter.HasValue || buildFilter.Value == info.category) return;
+        buildFilter = info.category;
+        scrollToTarget = true;
+        dirty = true;
     }
 
     void BuildTab()
@@ -538,36 +654,284 @@ public class SurfaceToolsUI : MonoBehaviour
             UIFactory.Label(content, $"<b>Holding:</b> {hi.name}", 17, UITheme.Accent, 26);
             UIFactory.Button(content, "Stop building (right-click)", CancelHeld, 30);
         }
-        var byCat = new SortedDictionary<SurfaceBuildingCategory, List<SurfaceBuildingInfo>>();
-        foreach (var info in SurfaceBuildingDatabase.All)
-        {
-            if (info == null || info.retired || info.toolboxOnly) continue;
-            if (!SurfaceBuildManager.OfferedOn(body, info.type)) continue;
-            if (!byCat.TryGetValue(info.category, out var l)) byCat[info.category] = l = new List<SurfaceBuildingInfo>();
-            l.Add(info);
-        }
+        var byCat = Offered();
         if (byCat.Count == 0)
         {
             UIFactory.WrapText(content, "Nothing can be built here yet. Settle the world (land a colony ship or found a capital) first.", 15, UITheme.SubText);
+            buildSig = BuildSignature(); buildForceAt = Time.unscaledTime + 5f;
             return;
         }
+
+        var target = HomeworldOnboarding.TargetOn(body);
+        var targetInfo = target.HasValue ? SurfaceBuildingDatabase.Get(target.Value) : null;
+        CategoryStrip(byCat, targetInfo != null ? targetInfo.category : (SurfaceBuildingCategory?)null);
+
+        if (buildFilter.HasValue)
+        {
+            UIFactory.WrapText(content, SurfaceBuildingCategoryStyle.Blurb(buildFilter.Value), 12, UITheme.SubText);
+            if (!byCat.ContainsKey(buildFilter.Value))
+                UIFactory.WrapText(content, "<i>Nothing in this category can be built on this world yet.</i>", 13, UITheme.SubText);
+        }
+
+        spotlightCard = null;
         foreach (var kv in byCat)
         {
-            var head = UIFactory.Label(content, SurfaceBuildingCategoryStyle.Name(kv.Key).ToUpperInvariant(), 14, SurfaceBuildingCategoryStyle.Of(kv.Key), 22);
-            head.fontStyle = FontStyles.Bold;
-            foreach (var info in kv.Value)
+            if (buildFilter.HasValue && kv.Key != buildFilter.Value) continue;
+            if (!buildFilter.HasValue)
             {
-                var t = info.type;
-                bool ok = SurfaceBuildManager.CanPlaceType(body, t, out string why);
-                SurfaceBuildManager.MinimumCost(info, out int m, out int e);
-                string label = $"{info.name}  <size=13><color=#9fb6d0>{m}m {e}e</color></size>";
-                var btn = UIFactory.Button(content, label, () => Hold(t), 30);
-                if (held == t) btn.image.color = UITheme.ButtonActive;
-                var txt = btn.GetComponentInChildren<TMP_Text>();
-                if (txt != null) { txt.alignment = TextAlignmentOptions.Left; txt.margin = new Vector4(10, 0, 6, 0); if (!ok) txt.color = UITheme.Disabled; }
-                UIFactory.Tooltip(btn.gameObject, ok ? info.description : info.description + "\n\n<color=#ff8a80>" + why + "</color>");
+                var head = UIFactory.Label(content, SurfaceBuildingCategoryStyle.Name(kv.Key), 14, SurfaceBuildingCategoryStyle.Of(kv.Key), 22);
+                head.fontStyle = FontStyles.Bold;
             }
+            foreach (var info in kv.Value) BuildCard(info, target.HasValue && target.Value == info.type);
         }
+        buildSig = BuildSignature();
+        buildForceAt = Time.unscaledTime + 5f;
+    }
+
+    // ---- the category strip ----
+
+    void CategoryStrip(SortedDictionary<SurfaceBuildingCategory, List<SurfaceBuildingInfo>> byCat, SurfaceBuildingCategory? flagged)
+    {
+        const int PerRow = 4;
+        var cats = (SurfaceBuildingCategory[])System.Enum.GetValues(typeof(SurfaceBuildingCategory));
+        int total = 0;
+        foreach (var kv in byCat) total += kv.Value.Count;
+
+        Transform row = StripRow();
+        CategoryTab(row, null, total, false);
+        int i = 1;
+        foreach (var c in cats)
+        {
+            if (i % PerRow == 0) row = StripRow();
+            CategoryTab(row, c, byCat.TryGetValue(c, out var l) ? l.Count : 0, flagged.HasValue && flagged.Value == c);
+            i++;
+        }
+    }
+
+    Transform StripRow()
+    {
+        var go = UIFactory.NewUI(content, "CategoryRow");
+        var h = go.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 3;
+        h.childControlWidth = true; h.childControlHeight = true;
+        h.childForceExpandWidth = true; h.childForceExpandHeight = false;
+        var le = go.AddComponent<LayoutElement>();
+        le.minHeight = 22f; le.preferredHeight = 22f; le.flexibleHeight = 0f;
+        return go.transform;
+    }
+
+    void CategoryTab(Transform row, SurfaceBuildingCategory? cat, int count, bool flagged)
+    {
+        bool active = buildFilter == cat;
+        Color tint = cat.HasValue ? SurfaceBuildingCategoryStyle.Of(cat.Value) : UITheme.Accent;
+        string label = cat.HasValue ? SurfaceBuildingCategoryStyle.Name(cat.Value) : "ALL";
+        var btn = UIFactory.Button(row, label, () =>
+        {
+            buildFilter = cat;
+            scrollToTarget = false;
+            dirty = true;
+        }, 22f);
+        var le = btn.GetComponent<LayoutElement>();
+        if (le != null) { le.minWidth = 0f; le.preferredWidth = 0f; le.flexibleWidth = 1f; }
+
+        // The colour is always on (a dim wash when not chosen), as on the 2D tray's tabs: the hue is how
+        // you find "the yellow one" for power without reading. Written on the image, not the ColorBlock,
+        // which only multiplies it (and would turn every hue muddy over ButtonBg).
+        btn.image.color = active ? tint : Dim(tint, count > 0 ? 0.30f : 0.16f);
+        var cb = btn.colors;
+        cb.normalColor = Color.white; cb.highlightedColor = Color.white; cb.selectedColor = Color.white;
+        cb.pressedColor = new Color(0.8f, 0.8f, 0.8f);
+        btn.colors = cb;
+
+        var lbl = btn.GetComponentInChildren<TMP_Text>();
+        if (lbl != null)
+        {
+            lbl.enableAutoSizing = true; lbl.fontSizeMin = 7f; lbl.fontSizeMax = 10f;
+            lbl.textWrappingMode = TextWrappingModes.NoWrap;
+            lbl.margin = new Vector4(2, 0, 2, 0);
+            lbl.color = active ? LabelOn(tint) : count > 0 ? tint : Dim(tint, 0.7f);
+            if (active) lbl.fontStyle = FontStyles.Bold;
+        }
+
+        if (flagged) AlertMarker.Attach(btn.transform as RectTransform);
+        UIFactory.Tooltip(btn.gameObject, cat.HasValue
+            ? $"{SurfaceBuildingCategoryStyle.Name(cat.Value)} — {SurfaceBuildingCategoryStyle.Blurb(cat.Value)}\n{(count == 1 ? "1 structure" : $"{count} structures")} here"
+            : $"Every category, under headings.\n{count} structures here");
+    }
+
+    static Color Dim(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, c.a);
+
+    /// Readable text over a filled tab: dark on the bright hues, light on the dark ones.
+    static Color LabelOn(Color bg)
+        => (bg.r * 0.299f + bg.g * 0.587f + bg.b * 0.114f) > 0.6f ? new Color(0.06f, 0.07f, 0.09f) : Color.white;
+
+    // ---- one card ----
+
+    static readonly Color CardBg = new Color(0.075f, 0.11f, 0.165f, 0.92f);
+    RectTransform spotlightCard;
+
+    void BuildCard(SurfaceBuildingInfo info, bool spotlight)
+    {
+        var t = info.type;
+        bool ok = SurfaceBuildManager.CanPlaceType(body, t, out string why);
+        bool founding = t == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(body);
+        bool afford = true;
+        string price = founding ? "<color=#4DFF6E>free</color>" : BuildCardInfo.Price(info, out afford);
+
+        var plate = UIFactory.Panel(content, "BuildCard", CardBg);
+        var v = plate.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(6, 6, 5, 5); v.spacing = 1;
+        v.childControlWidth = true; v.childControlHeight = true;
+        v.childForceExpandWidth = true; v.childForceExpandHeight = false;
+        var group = plate.gameObject.AddComponent<CanvasGroup>();
+        if (!ok) group.alpha = 0.55f;
+
+        // ---- picture + name + what it is ----
+        var top = UIFactory.NewUI(plate.transform, "Top");
+        var th = top.AddComponent<HorizontalLayoutGroup>();
+        th.spacing = 7; th.childAlignment = TextAnchor.UpperLeft;
+        th.childControlWidth = true; th.childControlHeight = true;
+        th.childForceExpandWidth = false; th.childForceExpandHeight = false;
+        CardPicture(top.transform, info);
+        var col = UIFactory.NewUI(top.transform, "Head");
+        var cv = col.AddComponent<VerticalLayoutGroup>();
+        cv.spacing = 0;
+        cv.childControlWidth = true; cv.childControlHeight = true;
+        cv.childForceExpandWidth = true; cv.childForceExpandHeight = false;
+        var cle = col.AddComponent<LayoutElement>(); cle.flexibleWidth = 1f; cle.minWidth = 0f;
+        string heldTag = held == t ? "  <size=11><color=#4DFF6E>(held)</color></size>" : "";
+        UIFactory.WrapText(col.transform, $"<b>{info.name}</b>{heldTag}", 14, info.color);
+        UIFactory.WrapText(col.transform, BuildCardInfo.WhatItIs(info), 11, UITheme.SubText);
+
+        // ---- Makes / Takes / Build ----
+        var gains = new List<string>();
+        var costs = new List<string>();
+        BuildCardInfo.Flows(info, gains, costs, out string footnote);
+        StatLine(plate.transform, "Makes", gains.Count > 0 ? string.Join("  ", gains) : "<color=#7E8B9C>nothing directly</color>");
+        StatLine(plate.transform, "Takes", costs.Count > 0 ? string.Join("  ", costs) : "<color=#7E8B9C>no upkeep</color>");
+        string build = founding
+            ? $"{price}  <size=10><color=#9FB4C8>· stands at once</color></size>"
+            : $"{price}   {ResourceIcons.Cost(ResourceKind.Labor, BuildCardInfo.BuildLabor(info), "0.#")}<size=10><color=#9FB4C8> Labor</color></size>" +
+              $"   <size=10><color=#9FB4C8>{GameCalendar.Duration(BuildCardInfo.BuildSeconds(info))}</color></size>";
+        StatLine(plate.transform, "Build", build);
+
+        // ---- why not (the old row's red tooltip line, now on the card) ----
+        string problem = null;
+        if (!founding && !ok) problem = why;
+        else if (!founding && !afford)
+        {
+            SurfaceBuildManager.MinimumCost(info, out int m, out int e);
+            problem = SurfaceBuildManager.ShortfallText(m, e, SpeciesCosts.KindFor(info)) ?? "not enough resources";
+        }
+        if (!string.IsNullOrEmpty(problem))
+            UIFactory.WrapText(plate.transform, $"<color=#FF6659>{char.ToUpper(problem[0])}{problem.Substring(1)}</color>", 11, UITheme.Bad);
+
+        // ---- the card is the button ----
+        var btn = plate.gameObject.AddComponent<Button>();
+        btn.transition = Selectable.Transition.None;   // TrayCardHover owns the colours (no strobe on rebuild)
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+        btn.targetGraphic = plate;
+        btn.onClick.AddListener(() => SimpleAudio.Instance?.PlayClick());
+        btn.onClick.AddListener(() => { if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null); });
+        btn.onClick.AddListener(() => Hold(t));
+        plate.gameObject.AddComponent<ButtonHoverSound>();
+        plate.gameObject.AddComponent<TrayCardHover>().Init(plate, btn, () => held == t);
+
+        // ---- hover: the whole story ----
+        var tip = new StringBuilder();
+        tip.Append("<b>").Append(info.name).Append("</b>\n").Append(info.description);
+        string wet = SurfaceBuildManager.WaterBuildNote(body, info);
+        if (wet != null) tip.Append("\n").Append(wet).Append('.');
+        tip.Append("\n\n<color=#9FB4C8>").Append(PlanetViewWindow.FootprintWords(info));
+        if (info.index != SurfaceIndexKind.None) tip.Append(" · best on ").Append(SurfaceIndex.ShortName(info.index)).Append(" ground");
+        tip.Append("</color>");
+        if (footnote != null) tip.Append("\n<size=11><color=#7E8B9C>Figures ").Append(footnote).Append(".</color></size>");
+        if (!ok) tip.Append("\n\n<color=#ff8a80>").Append(why).Append("</color>");
+        UIFactory.Tooltip(plate.gameObject, tip.ToString());
+
+        if (spotlight)
+        {
+            AlertMarker.Attach(plate.rectTransform);
+            SpotlightFrame.Attach(plate.rectTransform);
+            spotlightCard = plate.rectTransform;
+        }
+    }
+
+    static void StatLine(Transform parent, string word, string body)
+        => UIFactory.WrapText(parent, $"<color=#9FB4C8><size=10>{word}</size></color>  {body}", 12, UITheme.Text);
+
+    /// The picture slot: a coloured square until building art exists — framed in the category's colour,
+    /// filled with the building's own, and its footprint drawn on it. (BuildingArt.CardArt is the 2D
+    /// tray's pixel art, if a pass wants to drop that in here instead.)
+    static void CardPicture(Transform parent, SurfaceBuildingInfo info)
+    {
+        const float S = 42f;
+        var frame = UIFactory.Panel(parent, "Picture", SurfaceBuildingCategoryStyle.Of(info.category));
+        frame.raycastTarget = false;
+        var le = frame.gameObject.AddComponent<LayoutElement>();
+        le.minWidth = S; le.preferredWidth = S; le.minHeight = S; le.preferredHeight = S;
+        le.flexibleWidth = 0f; le.flexibleHeight = 0f;
+        var fill = UIFactory.Panel(frame.transform, "Fill", Dim(info.color, 0.42f));
+        fill.raycastTarget = false;
+        UIFactory.Stretch(fill.rectTransform, 2, 2, 2, 2);
+
+        var cells = SurfaceBuildingDatabase.CellsOf(info.type, 0);
+        if (cells == null || cells.Length == 0) return;
+        int mx = 1, my = 1;
+        foreach (var c in cells) { mx = Mathf.Max(mx, c.x + 1); my = Mathf.Max(my, c.y + 1); }
+        float cell = Mathf.Min(9f, 30f / Mathf.Max(mx, my));
+        float w = mx * cell, h = my * cell;
+        var lit = Color.Lerp(info.color, Color.white, 0.25f);
+        foreach (var c in cells)
+        {
+            var q = UIFactory.Panel(fill.transform, "c", lit);
+            q.raycastTarget = false;
+            var r = q.rectTransform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
+            r.pivot = Vector2.zero;
+            r.sizeDelta = new Vector2(cell - 1f, cell - 1f);
+            r.anchoredPosition = new Vector2(-w * 0.5f + c.x * cell, -h * 0.5f + c.y * cell);
+        }
+    }
+
+    /// Bring the tutorial's card into view (after OpenBuildFor, or when the step moved on).
+    void ScrollToSpotlight()
+    {
+        scrollToTarget = false;
+        if (spotlightCard == null || scroll == null) return;
+        Canvas.ForceUpdateCanvases();
+        LayoutRebuilder.ForceRebuildLayoutImmediate(content);
+        float top = -spotlightCard.anchoredPosition.y - spotlightCard.rect.height * (1f - spotlightCard.pivot.y);
+        var p = content.anchoredPosition;
+        p.y = Mathf.Max(0f, top - 40f);
+        content.anchoredPosition = p;
+    }
+
+    // ---- the tutorial's way in ----
+
+    /// "Show me": fly down to `b` if the view isn't there, open the Build tab on the category holding
+    /// `focus`, and bring its card into view (it carries the tutorial's flag). The founding capitol is
+    /// put straight into the player's hand, as the classic window did. False when the 3D view can't take
+    /// it (the legacy switch, a world with no surface) — the caller falls back to the classic window.
+    public static bool OpenBuildFor(CelestialBody b, SurfaceBuildingType? focus)
+    {
+        if (b == null || UseLegacyWindow || !SurfaceCamera.CanLand(b)) return false;
+        if (!(SurfaceCamera.Active && SurfaceCamera.Body == b) && !SurfaceCamera.Enter(b)) return false;
+        if (Instance != null && Instance.body != null && Instance.body != b) { Instance.CancelHeld(); Instance.ClearSelection(); }
+        Show(b);
+        var ui = Instance;
+        ui.OpenPanel(Tab.Build);
+        var info = focus.HasValue ? SurfaceBuildingDatabase.Get(focus.Value) : null;
+        if (info != null)
+        {
+            ui.buildFilter = info.category;
+            ui.scrollToTarget = true;
+            ui.lastTarget = focus;
+            if (focus.Value == SurfaceBuildingType.PlanetCapitol && HomeworldOnboarding.AwaitingCapitol(b) && ui.held != focus)
+                ui.Hold(focus.Value);
+        }
+        ui.dirty = true;
+        return true;
     }
 
     void SurveyTab()
@@ -663,5 +1027,42 @@ public class SurfaceToolsUI : MonoBehaviour
         UIFactory.WrapText(content, "Terraforming runs from its own console. Changes appear on the globe as they happen.", 14, UITheme.SubText);
         var b = body;
         UIFactory.Button(content, "Open terraforming console »", () => TerraformWindow.Instance?.ShowFor(b), 32);
+    }
+}
+
+/// The tutorial's pulsing yellow frame round the card it wants (SurfaceToolsUI.BuildCard): four 2px edges
+/// outside the card's layout, breathing so the eye finds it without it shouting.
+public class SpotlightFrame : MonoBehaviour
+{
+    CanvasGroup group;
+
+    public static SpotlightFrame Attach(RectTransform card)
+    {
+        var go = UIFactory.NewUI(card, "Spotlight");
+        go.AddComponent<LayoutElement>().ignoreLayout = true;
+        UIFactory.Stretch(go.GetComponent<RectTransform>(), -2, -2, -2, -2);
+        var f = go.AddComponent<SpotlightFrame>();
+        f.group = go.AddComponent<CanvasGroup>();
+        f.group.blocksRaycasts = false; f.group.interactable = false;
+        var col = new Color(1f, 0.85f, 0.1f);
+        Edge(go.transform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -2), Vector2.zero, col);
+        Edge(go.transform, new Vector2(0, 0), new Vector2(1, 0), Vector2.zero, new Vector2(0, 2), col);
+        Edge(go.transform, new Vector2(0, 0), new Vector2(0, 1), Vector2.zero, new Vector2(2, 0), col);
+        Edge(go.transform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-2, 0), Vector2.zero, col);
+        return f;
+    }
+
+    static void Edge(Transform parent, Vector2 aMin, Vector2 aMax, Vector2 oMin, Vector2 oMax, Color c)
+    {
+        var e = UIFactory.Panel(parent, "Edge", c);
+        e.raycastTarget = false;
+        var rt = e.rectTransform;
+        rt.anchorMin = aMin; rt.anchorMax = aMax;
+        rt.offsetMin = oMin; rt.offsetMax = oMax;
+    }
+
+    void Update()
+    {
+        if (group != null) group.alpha = 0.45f + 0.55f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 5f));
     }
 }

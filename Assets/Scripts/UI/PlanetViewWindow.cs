@@ -4449,50 +4449,17 @@ public partial class PlanetViewWindow : MonoBehaviour
     static string TrayCardStats(SurfaceBuildingInfo info)
     {
         if (info == null) return "";
-        bool drawn = info.drawMode != BuildDrawMode.Fixed;
-        int tiles = drawn ? Mathf.Max(1, info.minTiles) : 1;
-        float outMult = drawn ? BuildScaling.OutputMultiplier(tiles) : 1f;
-
+        // The figures themselves live in BuildCardInfo (2026-12-18), shared with the 3D surface panel's cards.
         var gains = new List<string>();
         var costs = new List<string>();
-        // Symbol + number (ResourceIcons, 2026-12-09): "Gives [metal]+1.6 [labor]+0.5 / Upkeep [energy]-0.4".
-        // Flows are per day; Food is people fed, Storage and Labor are capacities — the footnote says so.
-        if (info.metalPerSec > 0f) gains.Add(TrayGain(ResourceKind.Metal, info.metalPerSec * outMult * TechEffects.OreYieldMult
-            * SpeciesEconomy.OutputMult(SpeciesEconomy.Player, info.type)));
-        if (info.energyPerSec > 0f) gains.Add(TrayGain(ResourceKind.Energy, info.energyPerSec * outMult));
-        if (info.waterPerSec > 0f) gains.Add(TrayGain(ResourceKind.Water, info.waterPerSec * outMult));
-        if (info.researchPerSec > 0f) gains.Add(TrayGain(ResourceKind.Research, info.researchPerSec * outMult * TechEffects.ResearchRateMult));
-        if (info.type == SurfaceBuildingType.Farm)
-            gains.Add(TrayGain(ResourceKind.Food, Carrying.FoodPerFarm * outMult * Carrying.FarmTechMult()
-                * SpeciesEconomy.OutputMult(SpeciesEconomy.Player, info.type), "0.#"));
-        else if (SpeciesEconomy.Player.buildingFood > 0f && !SpeciesEconomy.Player.noFood.Contains(info.type))   // a race of plants (SpeciesEconomy)
-            gains.Add(TrayGain(ResourceKind.Food, (SpeciesEconomy.Player.foodOf.TryGetValue(info.type, out float seatFood) ? seatFood
-                : SpeciesEconomy.Player.buildingFood * outMult) * Carrying.FarmTechMult(), "0.#"));
-        if (info.type == SurfaceBuildingType.Factory)
-            gains.Add(TrayGain(ResourceKind.Industry, Industry.PerFactory * outMult));
-        string supportGain = SupportBuildings.TrayGain(info);   // Refinery / Power Distribution / Irrigation Hub
-        if (supportGain != null) gains.Add(supportGain);
-        if (info.popGrowthPerSec > 0f) gains.Add(TrayGain(ResourceKind.Population, info.popGrowthPerSec));
-        float storage = info.type == SurfaceBuildingType.StorageFacility
-            ? DesignBalance.Current.storageFacilityStorage : info.storageCapacity;
-        if (storage > 0f) gains.Add(TrayGain(ResourceKind.Storage, storage, "0"));
-        float labor = LaborOf(info, tiles);
-        if (labor > 0f) gains.Add(TrayGain(ResourceKind.Labor, labor, "0.#"));
-
-        float draw = PowerGrid.DrawFor(info, tiles, drawn);
-        if (draw > 0f) costs.Add(TrayCost(ResourceKind.Energy, draw));
-        if (info.type == SurfaceBuildingType.Factory)
-            costs.Add(TrayCost(ResourceKind.Metal, Industry.PerFactory * outMult * Industry.MetalPerPoint) + " <size=10><color=#7E8B9C>while building</color></size>");
+        BuildCardInfo.Flows(info, gains, costs, out string footnote);
 
         var sb = new System.Text.StringBuilder();
         sb.Append("<color=#9FB4C8>Gives</color> ");
         sb.Append(gains.Count > 0 ? string.Join("  ", gains) : "<color=#7E8B9C>nothing directly</color>");
         sb.Append("\n<color=#9FB4C8>Upkeep</color> ");
         sb.Append(costs.Count > 0 ? string.Join("  ", costs) : "<color=#7E8B9C>none</color>");
-        if (drawn && tiles > 1) sb.Append($"\n<size=10><color=#7E8B9C>per day, at its smallest ({tiles} tiles), ideal ground; bigger builds give more</color></size>");
-        else if (drawn) sb.Append("\n<size=10><color=#7E8B9C>per day, per tile on ideal ground; bigger builds give more</color></size>");
-        else if (info.index != SurfaceIndexKind.None) sb.Append("\n<size=10><color=#7E8B9C>per day, on ideal ground</color></size>");
-        else if (gains.Count > 0 || costs.Count > 0) sb.Append("\n<size=10><color=#7E8B9C>rates per day</color></size>");
+        if (footnote != null) sb.Append($"\n<size=10><color=#7E8B9C>{footnote}</color></size>");
         return sb.ToString();
     }
 
@@ -4502,30 +4469,10 @@ public partial class PlanetViewWindow : MonoBehaviour
     /// The Labor one finished building of this class adds (SurfaceLabor.BaseMax's table, at full condition).
     /// Kept case-for-case with BaseMax: the City block, City Center and Storage Depot were missing, so their
     /// cards said they gave no Labor when they do.
-    static float LaborOf(SurfaceBuildingInfo info, int tiles)
-    {
-        switch (info.type)
-        {
-            case SurfaceBuildingType.PlanetCapitol: return SurfaceLabor.CapitolBase;
-            case SurfaceBuildingType.ColonyShipBase: return SurfaceLabor.CapitolBase;
-            case SurfaceBuildingType.Settlement:
-            case SurfaceBuildingType.Town:
-            case SurfaceBuildingType.City:
-            case SurfaceBuildingType.Habitat:
-            case SurfaceBuildingType.CityBlock:
-            case SurfaceBuildingType.Arcology:
-            case SurfaceBuildingType.SpawningReef:
-            case SurfaceBuildingType.MotherTree: return SurfaceLabor.HousingEach;
-            case SurfaceBuildingType.CityCenter: return SurfaceLabor.CapitolBase * 0.85f;
-            case SurfaceBuildingType.StorageFacility: return DesignBalance.Current.storageFacilityLabor;
-            case SurfaceBuildingType.LogisticsHub: return 1f;
-            case SurfaceBuildingType.StorageDepot: return SurfaceLabor.DepotPerTile * Mathf.Max(1, tiles);
-            default: return 0f;
-        }
-    }
+    static float LaborOf(SurfaceBuildingInfo info, int tiles) => BuildCardInfo.LaborProvided(info, tiles);
 
     /// The card's description of a footprint: what shape it has to be and how small it can go.
-    static string FootprintWords(SurfaceBuildingInfo info)
+    internal static string FootprintWords(SurfaceBuildingInfo info)
     {
         switch (info.drawMode)
         {

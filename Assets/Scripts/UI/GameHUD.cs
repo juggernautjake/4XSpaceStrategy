@@ -150,6 +150,11 @@ public class GameHUD : MonoBehaviour
         TimeControl.OnChanged += UpdateSpeed;
         GameMode.OnChanged += UpdateContext;
 
+        // The planet income bar (PlanetIncomeBar.cs, 2026-12-18): this strip's twin, hung under it while the
+        // surface view is on one of your settled worlds. Guarded like the music player below.
+        try { PlanetIncomeBar.Create(canvas, strip.color, sol.effectColor); }
+        catch (System.Exception ex) { Debug.LogException(ex); }
+
         ApplyRaceAccent();
         UpdateContext();
         UpdateStatus();
@@ -267,6 +272,7 @@ public class GameHUD : MonoBehaviour
         raceHex = ColorUtility.ToHtmlStringRGB(pal.ui);
         if (raceStripe != null) raceStripe.color = new Color(pal.ui.r, pal.ui.g, pal.ui.b, 0.85f);
         if (stripOutline != null) stripOutline.effectColor = new Color(pal.uiDim.r, pal.uiDim.g, pal.uiDim.b, 0.8f);
+        PlanetIncomeBar.Instance?.SetAccent(new Color(pal.uiDim.r, pal.uiDim.g, pal.uiDim.b, 0.8f));
     }
 
     void UpdateStatus()

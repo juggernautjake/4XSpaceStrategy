@@ -87,10 +87,7 @@ public static class Carrying
         // x the race's farm output (2026-12-10, SpeciesEconomy — the Sylvans' Grove Gardens feed more).
         float farmMult = SpeciesEconomy.OutputMult(SpeciesEconomy.OfWorld(b), SurfaceBuildingType.Farm);
         foreach (var p in SurfaceBuildManager.On(b))
-            if (p.Type == SurfaceBuildingType.Farm)
-                // x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
-                // x the race's ground under it (2026-12-14, RaceResources: Sylvan soil, Aquarii shallows).
-                supply += FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p)) * RaceResources.GroundMult(b, p);
+            if (p.Type == SurfaceBuildingType.Farm) supply += FarmFood(b, p, farmMult);
 
         // A race whose buildings are plants (the Sylvans): each feeds a few people, its seats more
         // (2026-12-10, SpeciesEconomy.BuildingFood; 0 for races without it).
@@ -102,6 +99,21 @@ public static class Carrying
             supply += FoodPerFarm * 0.8f;
 
         return supply * FarmTechMult();
+    }
+
+    /// What one farm feeds, before FarmTechMult (FoodSupply applies that to the whole sum).
+    /// x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
+    /// x the race's ground under it (2026-12-14, RaceResources: Sylvan soil, Aquarii shallows).
+    static float FarmFood(CelestialBody b, PlacedBuilding p, float farmMult)
+        => FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p)) * RaceResources.GroundMult(b, p);
+
+    /// People one placed farm feeds, tech included — 0 for anything that is not a farm. The per-city
+    /// figure the planet income bar's drop-down quotes (PlanetIncomeBar); FoodSupply is these summed,
+    /// plus subsistence and the race's building food.
+    public static float FoodOf(CelestialBody b, PlacedBuilding p)
+    {
+        if (b == null || p == null || p.Type != SurfaceBuildingType.Farm) return 0f;
+        return FarmFood(b, p, SpeciesEconomy.OutputMult(SpeciesEconomy.OfWorld(b), SurfaceBuildingType.Farm)) * FarmTechMult();
     }
 
     /// Population units one well-sited, level-1 farm feeds. Sets the whole scale of the food economy:

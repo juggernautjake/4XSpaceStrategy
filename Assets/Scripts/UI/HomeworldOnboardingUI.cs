@@ -264,11 +264,9 @@ public class HomeworldOnboardingUI : MonoBehaviour
         if (!DialogOpen && catcher != null) catcher.SetActive(false);
     }
 
-    void OpenWorld()
-    {
-        var w = HomeworldOnboarding.World;
-        if (w != null) PlanetViewWindow.Instance?.ShowFor(w, PlanetViewWindow.Tab.Build);
-    }
+    /// "Open <world>" / "Show me": land on the world's surface view, Build tab, on the step's category
+    /// with its building's card flagged (HomeworldOnboarding.OpenStep; the classic window as fallback).
+    void OpenWorld() => HomeworldOnboarding.OpenStep();
 
     // ---- Every frame ----
 
@@ -290,15 +288,16 @@ public class HomeworldOnboardingUI : MonoBehaviour
         {
             // Closing the surface view part-way through a build step is safe (PlanetViewWindow.ResetOnHide
             // drops the held piece and every gesture); the banner then says how to pick the step back up.
+            // "Looking at the world" is its 3D surface view now (or the classic window, behind the switch).
             string line = HomeworldOnboarding.Instruction();
-            var pv = PlanetViewWindow.Instance;
-            bool viewShut = pv == null || !pv.IsOpen;
-            if (viewShut && step >= OnboardingStep.PlaceCapitol && HomeworldOnboarding.World != null)
+            bool there = HomeworldOnboarding.ViewingWorld;
+            if (!there && step >= OnboardingStep.PlaceCapitol && HomeworldOnboarding.World != null)
                 line += $"  <color=#9FB4C8>(Open {HomeworldOnboarding.World.name} to continue.)</color>";
             bannerText.text = line;
             bool canOpen = HomeworldOnboarding.World != null;
             bannerButton.gameObject.SetActive(canOpen);
-            if (canOpen && bannerButtonText != null) bannerButtonText.text = $"Open {HomeworldOnboarding.World.name}";
+            // On the world already, the button finds the building for you: the right category, its card framed.
+            if (canOpen && bannerButtonText != null) bannerButtonText.text = there ? "Show me" : $"Open {HomeworldOnboarding.World.name}";
         }
 
         // A load or a new game mid-naming ends the choice; the dialog must not outlive it.
