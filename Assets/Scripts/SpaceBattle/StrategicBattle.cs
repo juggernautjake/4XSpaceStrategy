@@ -90,9 +90,9 @@ public static partial class StrategicBattle
     // fighter, or a fighter in a turning fight, lands a small share, while anything shooting a 180-420 m hull
     // lands most. So a craft's damage is x this by (its size, the target's size). Replaces the flat
     // SmallCraftAccuracyK = 3 of the first play-test (it also tripled fighters against capital ships).
-    public static float AccSmallVsSmall = 4f;   // fighters in a dogfight (was 3)
-    public static float AccSmallVsCap = 1.25f;  // fighters / bombers strafing a capital hull (was 3)
-    public static float AccCapVsSmall = 5f;     // batteries, flak and PD on small craft (was 1)
+    public static float AccSmallVsSmall = 1.3f; // fighters in a dogfight (2026-12-19 matched to the map by Compare)
+    public static float AccSmallVsCap = 4.5f;   // fighters / bombers strafing a capital hull (Compare 12-19)
+    public static float AccCapVsSmall = 2.5f;   // batteries, flak and PD on small craft (Compare 12-19)
     public static float AccCapVsCap = 1f;       // broadsides on capital hulls (was 1)
     // The map's point defence kills EVERY interceptable round (missiles, torpedoes, plasma) aimed at a ship that
     // carries PD (ProjectileRenderer.InterceptIncoming: 2 a mount every 0.2 s). True: a craft whose Unit has PD
