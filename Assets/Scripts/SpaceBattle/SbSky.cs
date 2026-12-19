@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // ============================================================================================
 // SPACE BATTLE SKY — the arena's backdrop: a star sphere, a banded gas giant, its moon and the system's star,
@@ -12,6 +13,19 @@ using UnityEngine;
 // nebula sheets, a lit gas giant and moon (GroundUnit shader, vertex-colour bands) far out on one side,
 // and the star as an additive glow with the arena's one directional light pointing away from it.
 // Built once per arena; RenderSettings are saved and restored by SpaceBattleSandbox.
+//
+// DRAWN LIKE A SKYBOX (2026-12-19, play-test: "the arena backdrop is pure black in the strategic battle"). The
+// sky used to sit at its true distances (stars on a 30 km sphere, the sun's glow at 29 km, the gas giant
+// ~31 km out) and be depth-sorted with the fight, so it hung on the far plane, on the sorting of large
+// transparent quads against the opaque pass, on the scene lighting reaching the planet, and on Follow running
+// after whatever moved the camera last. Now every piece is SCALED ABOUT THE CAMERA by SkyK into a ~1.5 km
+// shell (a homothety about the eye: same direction, same angular size, same parallax as the camera moves),
+// drawn first (Background queue, own material instances), writing no depth, so every hull, rock and effect
+// lands on top of it at any distance. The worlds use FX/SkyBody (Resources/Shaders/SkyBody.shader: lit from
+// the sun direction by hand, Cull Back, ZWrite Off); if that shader is missing they fall back to the old
+// true-distance GroundUnit bodies. Placement runs in LateUpdate (Follow) AND again just before the arena
+// camera renders (beginCameraRendering), so a late camera move cannot leave the sky behind. Probe() lists
+// every sky renderer's state for the test API (SpaceBattleSandbox.SkyStatus).
 // ============================================================================================
 public sealed class SbSky
 {
@@ -20,6 +34,38 @@ public sealed class SbSky
     GameObject stars, planet, moon, glow, halo;
     Transform root;
     int starSeed;
+
+    /// The sky's shell scale: everything is drawn at SkyK of its true distance from the camera (30 km -> 1.5 km),
+    /// well inside any far plane and outside the near plane (the gas giant's near side ends up ~1.1 km away).
+    public const float SkyK = 0.05f;
+    // True (unscaled) places and sizes of the bodies; their GameObjects are the scaled proxies.
+    Vector3 planetAt, moonAt;
+    readonly System.Collections.Generic.List<Material> owned = new System.Collections.Generic.List<Material>();
+    Material bodyMat;          // FX/SkyBody, shared by planet and moon (null = fallback to GroundUnit, true distance)
+    Camera followCam;
+    bool hooked;
+
+    static Shader skyBodyShader;
+    static Shader SkyBodyShader()
+    {
+        if (skyBodyShader != null) return skyBodyShader;
+        skyBodyShader = Resources.Load<Shader>("Shaders/SkyBody");
+        if (skyBodyShader == null) skyBodyShader = Shader.Find("FX/SkyBody");
+        if (skyBodyShader != null && !skyBodyShader.isSupported) skyBodyShader = null;
+        return skyBodyShader;
+    }
+
+    Material Own(Material m) { owned.Add(m); return m; }
+
+    /// An additive sky material of our own, drawn in the Background queue (before every opaque).
+    Material SkyAdditive(int queueOffset)
+    {
+        var m = new Material(FxKit.AdditiveShader()) { name = "SbSky Additive " + queueOffset };
+        m.mainTexture = FxKit.Dot();
+        if (m.HasProperty(FxKit.ColorId)) m.SetColor(FxKit.ColorId, Color.white);
+        m.renderQueue = 1000 + queueOffset;
+        return Own(m);
+    }
 
     public static Vector3 SunDirection => new Vector3(-0.55f, 0.32f, 0.77f).normalized;
 
@@ -48,19 +94,36 @@ public sealed class SbSky
         stars.transform.SetParent(root, false);
         stars.AddComponent<MeshFilter>().sharedMesh = StarMesh(rng, 3200);
         var sr = stars.AddComponent<MeshRenderer>();
-        sr.sharedMaterial = FxKit.SharedAdditive(FxKit.Dot());
+        sr.sharedMaterial = SkyAdditive(0);
         sr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; sr.receiveShadows = false;
         FxKit.SetColour(sr, Color.white);
 
-        // The gas giant and a moon, far out.
-        planet = Body("SbPlanet", origin + new Vector3(-16000f, -5200f, 21000f), 9000f, rng, true);
-        moon = Body("SbMoon", origin + new Vector3(9000f, 3000f, 26000f), 1600f, rng, false);
+        // The gas giant and a moon, far out (drawn after the stars and the star's glow, so they hide both).
+        var sh = SkyBodyShader();
+        if (sh != null)
+        {
+            bodyMat = Own(new Material(sh) { name = "SbSky Body", renderQueue = 1003 });
+            bodyMat.SetVector("_SunDir", sunDir);
+        }
+        planetAt = origin + new Vector3(-16000f, -5200f, 21000f);
+        moonAt = origin + new Vector3(9000f, 3000f, 26000f);
+        planet = Body("SbPlanet", planetAt, 9000f, rng, true);
+        moon = Body("SbMoon", moonAt, 1600f, rng, false);
 
-        // The star.
-        glow = FxKit.MakeQuad(root, "SbStarGlow", FxKit.SharedAdditive(FxKit.Dot())).gameObject;
-        FxKit.SetColour(glow.GetComponent<Renderer>(), new Color(3f, 2.7f, 2.2f, 1f));
-        halo = FxKit.MakeQuad(root, "SbStarHalo", FxKit.SharedAdditive(FxKit.Dot())).gameObject;
+        // The star: the halo first, the hot core over it.
+        halo = FxKit.MakeQuad(root, "SbStarHalo", SkyAdditive(1)).gameObject;
         FxKit.SetColour(halo.GetComponent<Renderer>(), new Color(0.7f, 0.55f, 0.35f, 0.5f));
+        glow = FxKit.MakeQuad(root, "SbStarGlow", SkyAdditive(2)).gameObject;
+        FxKit.SetColour(glow.GetComponent<Renderer>(), new Color(3f, 2.7f, 2.2f, 1f));
+
+        // Placed again just before the arena camera draws, whatever moved the camera after LateUpdate.
+        RenderPipelineManager.beginCameraRendering += OnBeginCamera;
+        hooked = true;
+    }
+
+    void OnBeginCamera(ScriptableRenderContext ctx, Camera c)
+    {
+        if (c != null && c == followCam) Place(c);
     }
 
     /// Fill light for everything lit by the GroundUnit shader (hulls, the planet, soldiers): its ambient is
@@ -88,9 +151,19 @@ public sealed class SbSky
         go.transform.rotation = Quaternion.Euler(18f, 30f, gas ? 12f : 0f);
         go.AddComponent<MeshFilter>().sharedMesh = BandedSphere(r, rng, gas);
         var mr = go.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = GroundUnitModels.Material;
         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        GroundUnitModels.SetTint(mr, Color.white);
+        mr.receiveShadows = false;
+        if (bodyMat != null)
+        {
+            mr.sharedMaterial = bodyMat;
+            mr.lightProbeUsage = LightProbeUsage.Off;
+            mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+        }
+        else
+        {
+            mr.sharedMaterial = GroundUnitModels.Material;
+            GroundUnitModels.SetTint(mr, Color.white);
+        }
         return go;
     }
 
@@ -175,7 +248,7 @@ public sealed class SbSky
         if (moon != null)
         {
             moon.SetActive(moons || !planets);   // something on the horizon either way
-            if (!planets) moon.transform.position += new Vector3(2600f, -7000f, 0f);   // down into the command camera's view
+            if (!planets) { moonAt += new Vector3(2600f, -7000f, 0f); moon.transform.position = moonAt; }   // down into the command camera's view
         }
         // A fuller, brighter starfield than the sandbox's (play-test: the strategic arena read as black).
         if (stars != null)
@@ -193,19 +266,64 @@ public sealed class SbSky
     {
         sunDir = dir.normalized;
         if (sun != null) sun.transform.rotation = Quaternion.LookRotation(-sunDir);
+        if (bodyMat != null) bodyMat.SetVector("_SunDir", sunDir);
     }
 
-    /// Keep the star sphere and the star's glow round the camera.
+    /// Keep the sky round the camera (LateUpdate; placed again just before that camera renders).
     public void Follow(Camera cam)
     {
         if (cam == null) return;
-        Vector3 cp = cam.transform.position;
+        followCam = cam;
+        Place(cam);
+    }
+
+    /// Scale every piece of the sky about the camera into the SkyK shell (see the header).
+    void Place(Camera cam)
+    {
+        if (stars == null) return;
+        var ct = cam.transform;
+        Vector3 cp = ct.position;
         stars.transform.position = cp;
-        Vector3 sp = cp + sunDir * 29000f;
-        glow.transform.SetPositionAndRotation(sp, cam.transform.rotation);
-        glow.transform.localScale = Vector3.one * 2600f;
-        halo.transform.SetPositionAndRotation(sp, cam.transform.rotation);
-        halo.transform.localScale = Vector3.one * 9000f;
+        stars.transform.localScale = Vector3.one * SkyK;
+        Vector3 sp = cp + sunDir * (29000f * SkyK);
+        glow.transform.SetPositionAndRotation(sp, ct.rotation);
+        glow.transform.localScale = Vector3.one * (2600f * SkyK);
+        halo.transform.SetPositionAndRotation(sp, ct.rotation);
+        halo.transform.localScale = Vector3.one * (9000f * SkyK);
+        PlaceBody(planet, planetAt, cp);
+        PlaceBody(moon, moonAt, cp);
+    }
+
+    void PlaceBody(GameObject go, Vector3 at, Vector3 cp)
+    {
+        if (go == null) return;
+        if (bodyMat == null) { go.transform.position = at; go.transform.localScale = Vector3.one; return; }   // fallback: true distance
+        go.transform.position = cp + (at - cp) * SkyK;
+        go.transform.localScale = Vector3.one * SkyK;
+    }
+
+    /// Every sky renderer's state, for the test API (SpaceBattleSandbox.SkyStatus): active, enabled, layer,
+    /// shader and queue, distance from the camera, inside its frustum, and whether Unity drew it last frame.
+    public string Probe(Camera cam)
+    {
+        var sb = new System.Text.StringBuilder(512);
+        var planes = cam != null ? GeometryUtility.CalculateFrustumPlanes(cam) : null;
+        sb.AppendLine($"Sky: shell x{SkyK}, bodies {(bodyMat != null ? "FX/SkyBody (skybox pass)" : "GroundUnit fallback (true distance)")}, sun dir {sunDir}" +
+                      (cam != null ? $", camera {cam.name} at {cam.transform.position} far {cam.farClipPlane:0} near {cam.nearClipPlane:0.##} mask {cam.cullingMask} clear {cam.clearFlags}" : ", no camera") +
+                      $", RenderOrigin {(RenderOrigin.Active ? "ACTIVE" : "off")}");
+        foreach (var go in new[] { stars, halo, glow, planet, moon })
+        {
+            if (go == null) continue;
+            var r = go.GetComponent<Renderer>();
+            if (r == null) { sb.AppendLine($"  {go.name}: no renderer"); continue; }
+            var m = r.sharedMaterial;
+            float d = cam != null ? Vector3.Distance(cam.transform.position, r.bounds.center) : -1f;
+            bool inView = planes != null && GeometryUtility.TestPlanesAABB(planes, r.bounds);
+            sb.AppendLine($"  {go.name}: active {go.activeInHierarchy}, enabled {r.enabled}, forceOff {r.forceRenderingOff}, layer {go.layer}, " +
+                          $"shader {(m != null && m.shader != null ? m.shader.name + (m.shader.isSupported ? "" : " UNSUPPORTED") : "none")} q{(m != null ? m.renderQueue : -1)}, " +
+                          $"dist {d:0} m, bounds r {r.bounds.extents.magnitude:0}, in frustum {inView}, drawn last frame {r.isVisible}");
+        }
+        return sb.ToString();
     }
 
     public void Dispose()
@@ -214,5 +332,9 @@ public sealed class SbSky
         if (planet != null) { var m = planet.GetComponent<MeshFilter>().sharedMesh; if (m != null) Object.Destroy(m); }
         if (moon != null) { var m = moon.GetComponent<MeshFilter>().sharedMesh; if (m != null) Object.Destroy(m); }
         if (root != null) Object.Destroy(root.gameObject);
+        foreach (var m in owned) if (m != null) Object.Destroy(m);
+        owned.Clear();
+        if (hooked) { RenderPipelineManager.beginCameraRendering -= OnBeginCamera; hooked = false; }
+        followCam = null;
     }
 }

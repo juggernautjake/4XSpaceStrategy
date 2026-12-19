@@ -30,6 +30,9 @@ using UnityEngine.SceneManagement;
 ///
 /// Off switch for A/B checks: RenderOrigin.Enabled (Ctrl + ` in the surface view).
 ///
+/// BATTLE ARENAS (2026-12-19): never active while SpaceBattleSandbox.OwnsCamera (the space battle sandbox, a
+/// strategic battle, the station assault): those own the camera and their sky follows it.
+///
 /// CLOSE FOLLOW (2026-12-18, docs/camera.md). The same shift is used in the orbit view while the camera
 /// follows something so closely that float rounding would show (a ship followed at full zoom:
 /// CameraController.PreciseFollow decides, with hysteresis). The followed subject goes to (0, 0, 0) and the
@@ -114,6 +117,15 @@ public class RenderOrigin : MonoBehaviour
         if (Shifted) Unshift();
         var b = SurfaceCamera.Active ? SurfaceCamera.Body : null;
         var cc = CameraController.Instance;
+        // 2026-12-19: a battle arena (SpaceBattleSandbox / StationAssault, y -60,000 .. -95,000) owns the main
+        // camera and draws its own camera-following sky: no shift while it runs, so nothing in it is ever moved
+        // out from under that sky (and no arena trail or particle is hidden for a frame).
+        if (SpaceBattleSandbox.OwnsCamera)
+        {
+            Active = false; followMode = false; Offset = Vector3.zero;
+            if (focus != null) { focus = null; ClearLists(); }
+            return;
+        }
         if (Enabled && b != null && b.visualObject != null && SurfaceCamera.Instance != null)
         {
             Active = true;

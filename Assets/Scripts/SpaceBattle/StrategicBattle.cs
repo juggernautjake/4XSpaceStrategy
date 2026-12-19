@@ -1165,6 +1165,9 @@ public static class StrategicBattle
 
     static string Pct(float f) => f < 0f ? "n/a" : (f * 100f).ToString("0") + "%";
 
+    /// The arena sky's renderers and the camera (SpaceBattleSandbox.SkyStatus), for backdrop checks.
+    public static string SkyStatus() => SpaceBattleSandbox.SkyStatus();
+
     public static string Status()
     {
         if (pending != null)
