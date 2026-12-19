@@ -83,6 +83,9 @@ public class SurfaceToolsUI : MonoBehaviour
         Instance.body = null;
     }
 
+    /// A building is in hand (clicks place it): the surface camera's double-click glide stands down.
+    public static bool Holding => Instance != null && Instance.held.HasValue;
+
     public static bool PointerOverPanel()
         => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
@@ -300,7 +303,7 @@ public class SurfaceToolsUI : MonoBehaviour
         // Clicks.
         if (!overUI && hit)
         {
-            if (Input.GetMouseButtonDown(1)) { if (held.HasValue) CancelHeld(); else ClearSelection(); }
+            if (RightDrag.Clicked) { if (held.HasValue) CancelHeld(); else ClearSelection(); }   // a right-drag pans (2026-12-18)
             if (held.HasValue) HeldClicks(cell);
             else if (Input.GetMouseButtonDown(0)) Select(cell);
         }
@@ -312,7 +315,7 @@ public class SurfaceToolsUI : MonoBehaviour
         if (Time.unscaledTime < flashUntil) h = flash;
         else if (BuildPlacement.IsFor(body) && BuildPlacement.RefusalShowing) h = BuildPlacement.RefusalText;
         else if (held.HasValue) h = !hoverValid && why != null ? why : HeldHint();
-        else h = "WASD pan · wheel zoom · middle-drag turn/tilt · click a building to select it";
+        else h = "WASD or right-drag pan · wheel zoom · Q/E or middle-drag turn/tilt · double-click glides there · click a building to select it";
         hint.text = h ?? "";
         hint.color = held.HasValue && !hoverValid ? UITheme.Bad : UITheme.Warn;
     }
@@ -981,7 +984,7 @@ public class SurfaceToolsUI : MonoBehaviour
             PlanetViewWindow.Instance?.ShowFor(b, PlanetViewWindow.Tab.Overview);
         }, 30);
         UIFactory.Toggle(content, "Always use the classic 2D map", UseLegacyWindow, v => UseLegacyWindow = v, 28);
-        UIFactory.WrapText(content, "Controls: WASD pan · wheel zoom · Q/E or middle-drag to turn · N face north · Tab hide this panel · Esc back to orbit.", 13, UITheme.SubText);
+        UIFactory.WrapText(content, "Controls: WASD or right-drag pan · wheel zoom · Q/E or middle-drag to turn/tilt · double-click to glide · N face north · Tab hide this panel · Esc back to orbit.", 13, UITheme.SubText);
     }
 
     // ---- moon / planet hop (Q17) --------------------------------------------------------------------

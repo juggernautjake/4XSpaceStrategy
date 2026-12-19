@@ -674,7 +674,7 @@ public class SpaceFx : MonoBehaviour
             float fade = Mathf.Clamp01((p.life - t) / 3f) * Mathf.Clamp01(t / 0.15f);
             float wpp = FxKit.WorldPerPixel(p.pos);
             float body = Mathf.Max(p.size, 2.2f * wpp) * fade;
-            podMats[nPods++] = Matrix4x4.TRS(p.pos, p.rot, new Vector3(body * 0.5f, body * 0.5f, body * 0.5f));
+            podMats[nPods++] = Matrix4x4.TRS(RenderOrigin.ToRender(p.pos), p.rot, new Vector3(body * 0.5f, body * 0.5f, body * 0.5f));
             // The beacon: amber, a short blink every 1.1 s, out of step pod to pod.
             float blink = Mathf.Repeat(Time.time / 1.1f + p.phase, 1f) < 0.18f ? 1f : 0f;
             // The launch burn: the first 0.6 s the pod's motor shows as a steady white-amber light.
@@ -682,13 +682,13 @@ public class SpaceFx : MonoBehaviour
             float k = Mathf.Max(blink, burn) * fade;
             if (k <= 0.01f) continue;
             float bs = Mathf.Max(p.size * 1.6f, 5f * wpp) * (0.7f + 0.3f * k);
-            beaconMats[nBeacons] = Matrix4x4.TRS(p.pos + p.rot * Vector3.up * body * 0.5f, camRot, new Vector3(bs, bs, bs));
+            beaconMats[nBeacons] = Matrix4x4.TRS(RenderOrigin.ToRender(p.pos + p.rot * Vector3.up * body * 0.5f), camRot, new Vector3(bs, bs, bs));
             Color c = burn > blink ? new Color(2.4f, 2f, 1.4f, k) : new Color(2.6f, 1.3f, 0.3f, k);
             beaconCols[nBeacons++] = c;
         }
         if (!draw || (nPods == 0 && nBeacons == 0)) return;
         EnsurePodAssets();
-        var bounds = new Bounds(FxKit.Cam.transform.position, Vector3.one * 100000f);
+        var bounds = new Bounds(RenderOrigin.ToRender(FxKit.Cam.transform.position), Vector3.one * 100000f);
         if (podMat != null && podMesh != null && nPods > 0)
         {
             var rp = new RenderParams(podMat) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, layer = gameObject.layer, worldBounds = bounds };

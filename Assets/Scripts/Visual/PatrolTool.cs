@@ -98,7 +98,7 @@ public class PatrolTool : MonoBehaviour
             Redraw();
         }
 
-        if (Input.GetMouseButtonDown(1)) Finish();
+        if (RightDrag.Clicked) Finish();   // a right CLICK (a right-drag pans the camera; 2026-12-18)
     }
 
     void Finish()
@@ -199,7 +199,7 @@ public class RallyTool : MonoBehaviour
         if (cam == null) cam = Camera.main;
         if (cam == null) { arming = false; return; }
 
-        if (Input.GetKeyDown(KeyCode.Escape) || Input.GetMouseButtonDown(1)) { arming = false; return; }
+        if (Input.GetKeyDown(KeyCode.Escape) || RightDrag.Clicked) { arming = false; return; }
         if (!Input.GetMouseButtonDown(0)) return;
 
         var um = UnitManager.Instance;

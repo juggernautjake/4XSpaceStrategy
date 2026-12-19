@@ -6,6 +6,7 @@ using UnityEngine;
 //   Ctrl + 1..9   bind the current selection to that group (replacing whatever was there)
 //   1..9          select that group and fly the camera to it
 //   Shift + 1..9  add that group to the current selection without moving the camera
+//   (Alt + 1..5 is not a group: it recalls a camera bookmark, Alt+Shift+1..5 saves one — docs/camera.md)
 //
 // Groups survive ships dying (dead units are pruned on read) and are saved with the game.
 public static class ControlGroups
@@ -290,6 +291,10 @@ public class ControlGroupInput : MonoBehaviour
         // four out of that twelve are going somewhere else", and it is one keystroke because it is
         // common, not because it is important.
         if (ctrl && Input.GetKeyDown(SplitKey)) { SplitSelection(); return; }
+
+        // Alt + a digit (without Ctrl) is a CAMERA BOOKMARK (CameraController, 2026-12-18: Alt+1..5 recall,
+        // Alt+Shift+1..5 save), so the groups stand down for it.
+        if (alt && !ctrl) return;
 
         for (int g = 1; g <= ControlGroups.Count; g++)
         {
