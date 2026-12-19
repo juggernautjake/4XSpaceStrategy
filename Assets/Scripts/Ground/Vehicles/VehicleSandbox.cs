@@ -33,6 +33,7 @@ public static class VehicleSandbox
 {
     public static VehicleKind Selected = VehicleKind.Tank;
     public static bool Running => root != null;
+    internal static bool IsRoot(GameObject g) => g != null && g == root;
     public static VehicleBase PlayerVehicle => playerVehicle;
     public static VehicleKind Kind => kind;
     public static string ShortStatus { get; private set; } = "";
@@ -250,7 +251,13 @@ public static class VehicleSandbox
         ShortStatus = "";
     }
 
-    internal static void HostGone() { root = null; playerVehicle = null; VehicleCamera.Unbind(); VehicleProjectiles.Clear(); VehicleFx.Clear(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true; }
+    internal static void HostGone(GameObject host)
+    {
+        // Only the CURRENT range's host may close it: a stale host (left under an old battlefield that is
+        // torn down when the next range opens it anew) used to kill the fresh range on its first frame.
+        if (host == null || host != root) return;
+        root = null; playerVehicle = null; VehicleCamera.Unbind(); VehicleProjectiles.Clear(); VehicleFx.Clear(); Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+    }
 
     internal static void RefreshShort()
     {
@@ -390,10 +397,10 @@ public class VehicleRangeHost : MonoBehaviour
     float tick;
     void Update()
     {
-        if (BattlefieldViewer.Current == null) { Destroy(gameObject); return; }
+        if (BattlefieldViewer.Current == null || !VehicleSandbox.IsRoot(gameObject)) { Destroy(gameObject); return; }
         tick -= Time.unscaledDeltaTime;
         if (tick <= 0f) { tick = 0.5f; VehicleSandbox.RefreshShort(); }
         if (!UIFactory.IsTypingInField() && Input.GetKeyDown(KeyCode.R)) VehicleSandbox.Respawn();
     }
-    void OnDestroy() { if (VehicleSandbox.Running) VehicleSandbox.HostGone(); }
+    void OnDestroy() { VehicleSandbox.HostGone(gameObject); }
 }
