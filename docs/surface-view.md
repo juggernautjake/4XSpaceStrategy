@@ -28,6 +28,22 @@ Sister notes: `docs/lod-and-graphics.md` (stages 4 and 12) and `docs/rings-and-s
 - On the surface, the night side is lifted enough to build on. From orbit the real day/night look stays.
 - Buildings are coloured blocks sized by footprint: Industry orange, Electrical yellow, Civil blue, Science purple, Military red, Agriculture green.
 
+## Build panel, planet income bar, tutorial (2026-12-18, decisions-2026-12-18b)
+
+- **Build tab cards** (`SurfaceToolsUI.BuildCard`): each structure is one clickable card — picture slot (category-coloured
+  frame, the building's colour, its footprint; swap in art later in `CardPicture`), name, one line from the description,
+  then *Makes* (green `+N`), *Takes* (red `-N` upkeep) and *Build* (red price, Labor, time). Figures come from
+  `BuildCardInfo`, which the 2D tray now uses too. A coloured strip (ALL + each category) filters the list; ALL is the old
+  headed list. Dimmed + red line when it can't be built; hover has the full description. Cards rebuild only when
+  something on them changes (`BuildSignature`, checked twice a second).
+- **Planet income bar** (`PlanetIncomeBar`): the HUD income strip's twin, just under it, only while the surface view is on
+  one of your worlds with a city. Stock/storage and net per day for that world; click for a row per city (its district's
+  output) plus the world-wide upkeep no city owns. Refreshed twice a second. The moon/planet hop row moved down to make room.
+- **Tutorial**: the banner button, the step notifications and the claim go through `HomeworldOnboarding.OpenStep` →
+  `SurfaceToolsUI.OpenBuildFor`: land on the world, Build tab on the step's category, its card framed and flagged (the
+  capitol goes straight into your hand). On the world the button reads "Show me". Category names in the instructions come
+  from the data, and a step whose building is retired, not offered or tech-locked is skipped rather than waited on.
+
 ## Known gaps / next
 
 - Real building models go in `SurfaceBuildings3D.Shape()`.

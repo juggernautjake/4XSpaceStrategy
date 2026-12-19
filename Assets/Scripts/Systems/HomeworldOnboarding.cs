@@ -22,6 +22,12 @@ using UnityEngine;
 //                   structure and on that structure's card. A step counts as soon as the job is on the
 //                   build queue, so the player is not left waiting on construction to be told what next.
 //
+// THE 3D SURFACE VIEW (2026-12-18): the banner's button, the notifications and the claim itself go
+// through OpenStep — the camera lands on the world (SurfaceCamera) and the left panel opens on Build,
+// on the category holding the step's structure, its card flagged and framed (SurfaceToolsUI.OpenBuildFor).
+// Placing there puts the job on the same SurfaceBuildQueue, so Tick sees it exactly as before. The classic
+// 2D window is the fallback (the legacy switch, a world with no surface).
+//
 // RUNTIME-ONLY, like ColonyLanding. Saving is refused until the capitol is down (SaveLoadMenu asks
 // BlocksSaving): a save of an unclaimed home system is a state the loader has no answer for, since it
 // treats the first player world in the home system as the capital. After the capitol the remaining
@@ -201,7 +207,34 @@ public static class HomeworldOnboarding
 
         TimeControl.Set(1f);
         OnChanged?.Invoke();
-        PlanetViewWindow.Instance?.ShowFor(b, PlanetViewWindow.Tab.Build);
+        // The choosing preview was the classic window; when the globe takes over it has to go, or it
+        // would sit over the surface view.
+        if (!SurfaceToolsUI.UseLegacyWindow && SurfaceCamera.CanLand(b)) ClosePreview();
+        OpenStep();
+    }
+
+    /// Take the player to where the current step is done: the world's 3D surface view, Build tab, on the
+    /// category holding the step's structure with its card flagged (the capitol already in hand) — or the
+    /// classic window's Build tab when the 3D view can't take it.
+    public static void OpenStep()
+    {
+        var w = World;
+        if (w == null) return;
+        if (SurfaceToolsUI.OpenBuildFor(w, Step >= OnboardingStep.PlaceCapitol && Step < OnboardingStep.Done ? Target : null)) return;
+        PlanetViewWindow.Instance?.ShowFor(w, PlanetViewWindow.Tab.Build);
+    }
+
+    /// Is the player looking at the world right now — its surface view, or the classic window on it?
+    public static bool ViewingWorld
+    {
+        get
+        {
+            var w = World;
+            if (w == null) return false;
+            if (SurfaceCamera.Active && SurfaceCamera.Body == w) return true;
+            var pv = PlanetViewWindow.Instance;
+            return pv != null && pv.IsOpen && pv.Body == w;
+        }
     }
 
     // ---- Phase 2: the capitol -------------------------------------------------------------------
@@ -219,7 +252,7 @@ public static class HomeworldOnboarding
 
         SimpleAudio.Instance?.PlayNotify(NotifKind.Victory);
         NotificationManager.Instance?.Push($"{b.name} is your capital",
-            Instruction(), () => PlanetViewWindow.Instance?.ShowFor(b, PlanetViewWindow.Tab.Build), NotifKind.Victory);
+            Instruction(), OpenStep, NotifKind.Victory);
         PlanetViewWindow.Instance?.RefreshIfShowing(b);
         OnChanged?.Invoke();
     }
@@ -302,6 +335,10 @@ public static class HomeworldOnboarding
         var info = SurfaceBuildingDatabase.Get(t);
         if (b?.surface == null || info == null) return false;
         if (!SpeciesEconomy.Available(t)) return false;   // a type the player's race never builds (SpeciesEconomy)
+        // ...or one the player can't put up at all right now: retired, not offered on this world, or behind a
+        // tech (2026-12-18: the power roster is being reshuffled — the Combustion Plant may become a
+        // pre-space-age building — and a step asking for something unbuildable would wait forever).
+        if (!Offered(b, t)) return false;
         if (info.index != SurfaceIndexKind.None && !GameMode.DevMode &&
             SurfaceIndex.Best(b, info.index) < SurfaceIndex.Floor(info.index)) return false;
 
@@ -323,6 +360,26 @@ public static class HomeworldOnboarding
         }
         possibleCache[key] = (Time.unscaledTime + PossibleCacheSeconds, ok);
         return ok;
+    }
+
+    /// Is this class on the player's build list for this world at all (not retired, offered here, its tech
+    /// researched)? Read from the data, so a roster change moves the opening along with it.
+    static bool Offered(CelestialBody b, SurfaceBuildingType t)
+    {
+        var info = SurfaceBuildingDatabase.Get(t);
+        if (info == null || info.retired) return false;
+        if (!SurfaceBuildManager.OfferedOn(b, t)) return false;
+        if (!string.IsNullOrEmpty(info.requiredTech) && !GameMode.DevMode && !TechManager.IsResearched(info.requiredTech)) return false;
+        return true;
+    }
+
+    /// "Agriculture tab" — the Build category the structure is listed under (its data, not a fixed word).
+    static string TabOf(SurfaceBuildingType t)
+    {
+        var info = SurfaceBuildingDatabase.Get(t);
+        if (info == null) return "Build tab";
+        string n = SurfaceBuildingCategoryStyle.Name(info.category);
+        return n.Length > 1 ? char.ToUpper(n[0]) + n.Substring(1).ToLowerInvariant() + " tab" : n + " tab";
     }
 
     const float PossibleCacheSeconds = 8f;
@@ -349,7 +406,7 @@ public static class HomeworldOnboarding
         // A race that never builds one (SpeciesEconomy: the Sylvans) goes straight to the fallbacks.
         bool combustionOk = SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant);
         if (b == null && combustionOk) return SurfaceBuildingType.CombustionPlant;
-        if (b != null && combustionOk && Possible(b, SurfaceBuildingType.CombustionPlant)) return SurfaceBuildingType.CombustionPlant;
+        if (b != null && combustionOk && Possible(b, SurfaceBuildingType.CombustionPlant)) return SurfaceBuildingType.CombustionPlant;   // Possible asks Offered too
         if (b == null) return SurfaceBuildingType.WindFarm;
         foreach (var t in PowerFallbacks)
             if (SurfaceBuildManager.CanPlaceType(b, t, out _) && Possible(b, t)) return t;
@@ -389,8 +446,7 @@ public static class HomeworldOnboarding
                 "That's the foundation: food, power, metal, housing and a shipyard. The rest of the galaxy is yours to find.",
                 null, NotifKind.Victory);
         else
-            NotificationManager.Instance?.Push("Next", Instruction(),
-                () => PlanetViewWindow.Instance?.ShowFor(World, PlanetViewWindow.Tab.Build), NotifKind.Info);
+            NotificationManager.Instance?.Push("Next", Instruction(), OpenStep, NotifKind.Info);
         PlanetViewWindow.Instance?.RefreshIfShowing(World);
         OnChanged?.Invoke();
     }
@@ -407,40 +463,44 @@ public static class HomeworldOnboarding
                     : "Your starting world has a green ring: click it to look it over, then settle it.";
             case OnboardingStep.PlaceCapitol:
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
-                    ? $"Choose where to place your capital on {w}: pick the Planet Capitol from the Civil tab. " +
+                    ? $"Choose where to place your capital on {w}: click the ground with the Planet Capitol in hand ({TabOf(SurfaceBuildingType.PlanetCapitol)}). " +
                       $"The {SurfaceBuildManager.BuilderName(World)} can build on water, so open sea is fine."
-                    : $"Choose where to place your capital on {w}: pick the Planet Capitol from the Civil tab.";
+                    : $"Choose where to place your capital on {w}: click the ground with the Planet Capitol in hand ({TabOf(SurfaceBuildingType.PlanetCapitol)}).";
             case OnboardingStep.Farm:
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
-                    ? "Place a Farm (Agriculture tab) — paint as many tiles as you like. On water it is a kelp bed."
-                    : "Place a Farm (Agriculture tab) — paint as many tiles as you like.";
+                    ? $"Place a Farm ({TabOf(SurfaceBuildingType.Farm)}) — paint as many tiles as you like. On water it is a kelp bed."
+                    : $"Place a Farm ({TabOf(SurfaceBuildingType.Farm)}) — paint as many tiles as you like.";
             case OnboardingStep.Water:
                 return WaterStepType(World) == SurfaceBuildingType.HydroPump
-                    ? $"Your people drink water every day. Place a Hydro Pump (Agriculture tab) within {DesignBalance.Current.pumpLakeReach} tiles of a lake or river."
-                    : "Your people drink water every day. Place a Desalination Plant (Agriculture tab) on the coast, with a tile beside the sea.";
+                    ? $"Your people drink water every day. Place a Hydro Pump ({TabOf(SurfaceBuildingType.HydroPump)}) within {DesignBalance.Current.pumpLakeReach} tiles of a lake or river."
+                    : $"Your people drink water every day. Place a Desalination Plant ({TabOf(SurfaceBuildingType.DesalinationPlant)}) on the coast, with a tile beside the sea.";
             case OnboardingStep.Combustion:
             {
                 var plant = PowerStepType(World);
-                if (plant == SurfaceBuildingType.CombustionPlant) return "Place a Combustion Plant (Electrical tab).";
                 string pn = SurfaceBuildingDatabase.Get(plant).name;
-                return $"Place a {pn} (Electrical tab)" +
-                       (SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)
-                           ? " — there is no mineral ground here to fuel a Combustion Plant" : " — your people grow their power from sun, wind and water") +
+                if (plant == SurfaceBuildingType.CombustionPlant) return $"Place a {pn} ({TabOf(plant)}).";
+                // Why not the Combustion Plant: a race that never builds one, a world with no fuel for it — or
+                // (no reason given) it simply isn't on the player's list any more.
+                string why = !SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)
+                    ? " — your people grow their power from sun, wind and water"
+                    : World != null && Offered(World, SurfaceBuildingType.CombustionPlant)
+                        ? " — there is no mineral ground here to fuel a Combustion Plant" : "";
+                return $"Place a {pn} ({TabOf(plant)})" + why +
                        (World != null && SurfaceBuildManager.WaterAllowed(World, SurfaceBuildingDatabase.Get(plant))
                            ? $"; the {SurfaceBuildManager.BuilderName(World)} can build it on water." : ".");
             }
             case OnboardingStep.Mine:
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
-                    ? "Place a Mine (Industry tab) on bright Mineral ground — mines need land, so look to the islands."
-                    : "Place a Mine (Industry tab) on bright Mineral ground.";
+                    ? $"Place a Mine ({TabOf(SurfaceBuildingType.Mine)}) on bright Mineral ground — mines need land, so look to the islands."
+                    : $"Place a Mine ({TabOf(SurfaceBuildingType.Mine)}) on bright Mineral ground.";
             case OnboardingStep.Housing:
             {
                 var ht = HousingType(World);
                 int have = World != null ? Mathf.Min(HousingWanted, Have(World, ht)) : 0;
                 string hn = ht == SurfaceBuildingType.CityBlock ? "City" : "Habitat";
-                return $"Paint {HousingWanted} {hn} tiles for your people (Civil tab) — in one stroke or several — {have}/{HousingWanted}.";
+                return $"Paint {HousingWanted} {hn} tiles for your people ({TabOf(ht)}) — in one stroke or several — {have}/{HousingWanted}.";
             }
-            case OnboardingStep.Shipyard: return "Place a Shipyard (Military tab) — your first ships are built there.";
+            case OnboardingStep.Shipyard: return $"Place a Shipyard ({TabOf(SurfaceBuildingType.SurfaceShipyard)}) — your first ships are built there.";
             default: return "";
         }
     }
