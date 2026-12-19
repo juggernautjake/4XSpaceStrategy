@@ -27,27 +27,27 @@ public static class StationInteriorKit
 
     static Color FloorCol(StationRoomKind k) => k switch
     {
-        StationRoomKind.Hangar => P(0.2f, 0.21f, 0.22f),
-        StationRoomKind.Reactor => P(0.2f, 0.16f, 0.14f),
-        StationRoomKind.Bridge => P(0.14f, 0.16f, 0.22f),
-        StationRoomKind.Cargo => P(0.22f, 0.21f, 0.17f),
-        StationRoomKind.Quarters => P(0.24f, 0.22f, 0.2f),
-        StationRoomKind.Airlock => P(0.18f, 0.18f, 0.18f),
-        _ => P(0.16f, 0.17f, 0.19f),
+        StationRoomKind.Hangar => P(0.30f, 0.32f, 0.33f),
+        StationRoomKind.Reactor => P(0.30f, 0.24f, 0.21f),
+        StationRoomKind.Bridge => P(0.21f, 0.24f, 0.33f),
+        StationRoomKind.Cargo => P(0.33f, 0.32f, 0.26f),
+        StationRoomKind.Quarters => P(0.36f, 0.33f, 0.30f),
+        StationRoomKind.Airlock => P(0.27f, 0.27f, 0.27f),
+        _ => P(0.24f, 0.26f, 0.29f),
     };
 
     static Color WallCol(StationRoom r)
     {
-        if (r == null) return P(0.3f, 0.31f, 0.33f);
-        if (r.vacuum) return P(0.27f, 0.24f, 0.24f);
+        if (r == null) return P(0.43f, 0.45f, 0.48f);
+        if (r.vacuum) return P(0.39f, 0.35f, 0.35f);
         return r.kind switch
         {
-            StationRoomKind.Hangar => P(0.33f, 0.34f, 0.36f),
-            StationRoomKind.Reactor => P(0.3f, 0.24f, 0.21f),
-            StationRoomKind.Bridge => P(0.24f, 0.27f, 0.34f),
-            StationRoomKind.Cargo => P(0.34f, 0.32f, 0.26f),
-            StationRoomKind.Quarters => P(0.38f, 0.36f, 0.33f),
-            _ => P(0.32f, 0.34f, 0.38f),
+            StationRoomKind.Hangar => P(0.48f, 0.49f, 0.52f),
+            StationRoomKind.Reactor => P(0.43f, 0.35f, 0.30f),
+            StationRoomKind.Bridge => P(0.35f, 0.39f, 0.49f),
+            StationRoomKind.Cargo => P(0.49f, 0.46f, 0.38f),
+            StationRoomKind.Quarters => P(0.55f, 0.52f, 0.48f),
+            _ => P(0.46f, 0.49f, 0.55f),
         };
     }
 
@@ -120,7 +120,7 @@ public static class StationInteriorKit
             Vector3 c = new Vector3(rc.center.x * M, 0f, rc.center.y * M);
             Vector3 size = new Vector3(rc.width * M, 0.4f, rc.height * M);
             b.Box(c + Vector3.down * 0.2f, size, FloorCol(r.kind));
-            b.Box(c + Vector3.up * (r.ceiling + 0.2f), size, P(0.13f, 0.13f, 0.15f));
+            b.Box(c + Vector3.up * (r.ceiling + 0.2f), size, P(0.24f, 0.24f, 0.27f));
             if (r.kind == StationRoomKind.Corridor)
             {
                 // Grating seams across the walkway.
@@ -154,7 +154,10 @@ public static class StationInteriorKit
                     b.Box(new Vector3((x0 + x1) * 0.5f, runTop * 0.5f, tz * 2f + 1f), new Vector3(x1 - x0, runTop, 2f), col);
                     // a dark skirting and a trim band
                     b.Box(new Vector3((x0 + x1) * 0.5f, 0.2f, tz * 2f + 1f), new Vector3(x1 - x0 + 0.04f, 0.4f, 2.04f), UnitPaint.Dark(col, 0.5f));
-                    b.Box(new Vector3((x0 + x1) * 0.5f, 2.6f, tz * 2f + 1f), new Vector3(x1 - x0 + 0.04f, 0.12f, 2.04f), UnitPaint.Dark(col, 0.7f));
+                    // a lit strip at shoulder height (the room's light colour, dimmed): walls read in the dark
+                    Color strip = runRoom >= 0 ? UnitPaint.Dark(LightCol(L.rooms[runRoom]), 0.32f) : UnitPaint.Dark(col, 0.7f);
+                    b.Box(new Vector3((x0 + x1) * 0.5f, 2.6f, tz * 2f + 1f), new Vector3(x1 - x0 + 0.04f, 0.14f, 2.04f), strip);
+                    if (runTop > 6f) b.Box(new Vector3((x0 + x1) * 0.5f, runTop - 1.2f, tz * 2f + 1f), new Vector3(x1 - x0 + 0.04f, 0.14f, 2.04f), strip);
                     run = -1;
                 }
                 if (wall && run < 0) { run = tx; runTop = t; runRoom = rr; }

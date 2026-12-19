@@ -61,11 +61,8 @@ public static class SpaceBattleSandbox
     static GameObject host;
     static SbSky sky;
     static Camera cam;
-    static Vector3 savedPos; static Quaternion savedRot;
-    static float savedNear, savedFar, savedFov, savedTimeScale = 1f;
-    static CameraClearFlags savedClear; static Color savedBg;
-    static BattlefieldAtmosphere.Saved savedAtmo;
-    static bool savedKeyboard, hidBackground, stopping;
+    static readonly ArenaIsolation iso = new ArenaIsolation();
+    static bool stopping;
     static bool boardingStart;
 
     // =========================================================================================
@@ -96,16 +93,7 @@ public static class SpaceBattleSandbox
         if (FreeFlyCamera.Active) FreeFlyCamera.Land();
         if (GroundUnitGallery.Active) GroundUnitGallery.Close();
 
-        savedPos = cam.transform.position; savedRot = cam.transform.rotation;
-        savedNear = cam.nearClipPlane; savedFar = cam.farClipPlane; savedFov = cam.fieldOfView;
-        savedClear = cam.clearFlags; savedBg = cam.backgroundColor;
-        savedAtmo = BattlefieldAtmosphere.Save();
-        savedTimeScale = TimeControl.Current;
-        TimeControl.Pause();
-        savedKeyboard = UIFactory.KeyboardCaptured;
-        UIFactory.KeyboardCaptured = true;
-        hidBackground = false;
-        if (SpaceBackground.Instance != null && SpaceBackground.Instance.gameObject.activeSelf) { SpaceBackground.Instance.gameObject.SetActive(false); hidBackground = true; }
+        iso.Save(cam);   // camera, RenderSettings, time scale, keyboard, space background, the scene's own directional lights
 
         Mode = mode; Craft = craft; SelectedMode = mode; SelectedCraft = craft == SpaceCraft.BoardingCraft ? SelectedCraft : craft;
         boardingStart = boarding;
@@ -118,12 +106,7 @@ public static class SpaceBattleSandbox
 
         cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
         cam.nearClipPlane = 0.4f; cam.farClipPlane = 60000f;
-        RenderSettings.fog = false;
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.11f, 0.12f, 0.16f);
-        var sh = new UnityEngine.Rendering.SphericalHarmonicsL2();
-        sh.AddAmbientLight(new Color(0.1f, 0.11f, 0.15f));
-        RenderSettings.ambientProbe = sh;
+        sky.ApplyAmbient(1f);
 
         var m = new SbModes();
         m.Boarded = i => StationAssault.OnBoarded(i);
@@ -154,18 +137,7 @@ public static class SpaceBattleSandbox
             host = null;
             if (had)
             {
-                if (cam != null)
-                {
-                    cam.transform.SetPositionAndRotation(savedPos, savedRot);
-                    cam.nearClipPlane = savedNear; cam.farClipPlane = savedFar; cam.fieldOfView = savedFov;
-                    cam.clearFlags = savedClear; cam.backgroundColor = savedBg;
-                }
-                BattlefieldAtmosphere.Restore(savedAtmo);
-                if (hidBackground && SpaceBackground.Instance != null) SpaceBackground.Instance.gameObject.SetActive(true);
-                hidBackground = false;
-                UIFactory.KeyboardCaptured = savedKeyboard;
-                TimeControl.Set(savedTimeScale);
-                Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+                iso.Restore();
                 SbAudio.LockState(0);
             }
         }

@@ -120,11 +120,13 @@ public static class SbModels
 
     // ---- palette ---------------------------------------------------------------------------------
     static Color Hull(float k = 1f) => UnitPaint.Plain(0.62f * k, 0.63f * k, 0.66f * k);
-    static Color Dark(float k = 1f) => UnitPaint.Plain(0.22f * k, 0.23f * k, 0.26f * k);
+    static Color Dark(float k = 1f) => UnitPaint.Plain(0.3f * k, 0.31f * k, 0.35f * k);
     static Color Mark(float k = 0.8f) => UnitPaint.Mark(k);
     static Color Canopy => UnitPaint.Glow(new Color(0.15f, 0.45f, 0.6f));
-    static Color EngineGlowBlue => UnitPaint.Glow(new Color(0.4f, 0.7f, 1f));
-    static Color EngineGlowRed => UnitPaint.Glow(new Color(1f, 0.45f, 0.25f));
+    // Nozzle faces: the GroundUnit shader multiplies glow by 2.2, so these stay well under 0.5 or they
+    // clip to flat white discs (2026-12-18 Editor pass); the soft additive plume comes from SbFx.
+    static Color EngineGlowBlue => UnitPaint.Glow(new Color(0.1f, 0.22f, 0.42f));
+    static Color EngineGlowRed => UnitPaint.Glow(new Color(0.42f, 0.16f, 0.07f));
     static Color Windows => UnitPaint.Glow(new Color(1f, 0.85f, 0.55f));
 
     static Vector4 S(float x, float y, float z, float r) => new Vector4(x, y, z, r);

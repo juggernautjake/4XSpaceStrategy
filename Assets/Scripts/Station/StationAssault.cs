@@ -200,18 +200,26 @@ public static class StationAssault
         StationInteriorKit.Build(Interior, host.transform);
         World = GcWorld.Create(Interior.data, host.transform);
         World.space = Interior;
+        World.barsOff = true;   // won room by room (StepArena), not by the strength bars
         Interior.w = World;
 
         // Light: a cool key from above; the panels do the rest (they glow).
         var lg = new GameObject("StationLight");
         lg.transform.SetParent(host.transform, false);
         var li = lg.AddComponent<Light>();
-        li.type = LightType.Directional; li.intensity = 0.75f; li.color = new Color(0.85f, 0.9f, 1f); li.shadows = LightShadows.None;
-        lg.transform.rotation = Quaternion.Euler(68f, 35f, 0f);
+        li.type = LightType.Directional; li.intensity = 1.05f; li.color = new Color(0.9f, 0.94f, 1f); li.shadows = LightShadows.None; li.cullingMask = ~0;
+        lg.transform.rotation = Quaternion.Euler(62f, 35f, 0f);
         RenderSettings.sun = li;
         RenderSettings.fog = false;
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.3f, 0.31f, 0.35f);
+        // The ceiling panels' light, as ambient: strong from above, a wide fill all round, a little bounce up
+        // off the deck (the GroundUnit shader's only light besides the main one is this probe).
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Custom;
+        var sh = new UnityEngine.Rendering.SphericalHarmonicsL2();
+        sh.AddAmbientLight(new Color(0.42f, 0.44f, 0.5f));
+        sh.AddDirectionalLight(Vector3.up, new Color(0.5f, 0.52f, 0.56f), 1f);
+        sh.AddDirectionalLight(Vector3.down, new Color(0.16f, 0.15f, 0.14f), 1f);
+        RenderSettings.ambientProbe = sh;
+        RenderSettings.ambientLight = new Color(0.45f, 0.47f, 0.52f);
         cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.01f, 0.012f, 0.02f);
         cam.nearClipPlane = 0.08f; cam.farClipPlane = 500f;
 
@@ -243,6 +251,7 @@ public static class StationAssault
             sq.templates.Add(l);
         }
         if (order == SquadOrder.Hold) sq.SetOrder(SquadOrder.Hold, at);
+        sq.noReinforce = Phase == StationPhase.Interior;   // the interior's waves and tickets do that
         return sq;
     }
 
@@ -254,14 +263,14 @@ public static class StationAssault
         Vector3 local = entry == 2 ? L.airlockWEntry : entry == 3 ? L.airlockEEntry : L.hangarEntry;
         entryPos = O + local;
         w.spawn[0] = entryPos; w.spawn[1] = O + L.redFallback;
-        var a = w.objectives.Add("Node A — cargo hold", O + L.nodeA, 1); a.radius = 10f; pointA = 0;
-        var b = w.objectives.Add("Node B — crew quarters", O + L.nodeB, 1); b.radius = 9f; pointB = 1;
+        var a = w.objectives.Add("A", O + L.nodeA, 1); a.radius = 10f; pointA = 0;
+        var b = w.objectives.Add("B", O + L.nodeB, 1); b.radius = 9f; pointB = 1;
         pointReactor = pointBridge = -1;
 
         // BLUE: your fireteam and a second breach team.
         var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
         int sp = stored.species;
-        var team = new GcSquad(w, "Boarding Party Kestrel", 0) { playerSquad = true, order = SquadOrder.Follow };
+        var team = new GcSquad(w, "Boarding Party Kestrel", 0) { playerSquad = true, order = SquadOrder.Follow, noReinforce = true };
         w.squads.Add(team);
         var me = w.Spawn(Kit(stored.Copy(), 0), 0, entryPos, true, team, "You");
         team.templates.Add(me.loadout);
@@ -277,9 +286,9 @@ public static class StationAssault
 
         // RED: a garrison room by room.
         int rn = 0, rs = redSpecies;
-        Squad(w, "Cargo Watch", 1, O + L.nodeA + new Vector3(0f, 0f, -4f), new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Medic }, SquadOrder.Hold, rs, ref rn);
-        Squad(w, "Barracks Watch", 1, O + L.nodeB + new Vector3(0f, 0f, 3f), new[] { SoldierClass.Rifleman, SoldierClass.Heavy, SoldierClass.Assault, SoldierClass.Recon }, SquadOrder.Hold, rs, ref rn);
-        Vector3 spine = O + L.CellCentre(new Vector2Int(5, 5));
+        Squad(w, "Cargo Watch", 1, O + L.nodeA + new Vector3(0f, 0f, -4f), new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic }, SquadOrder.Hold, rs, ref rn);
+        Squad(w, "Barracks Watch", 1, O + L.nodeB + new Vector3(0f, 0f, 3f), new[] { SoldierClass.Rifleman, SoldierClass.Heavy, SoldierClass.Recon }, SquadOrder.Hold, rs, ref rn);
+        Vector3 spine = O + L.CellCentre(new Vector2Int(5, 6));   // the north junction, in front of the bridge
         Squad(w, "Spine Patrol", 1, spine, new[] { SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Engineer }, SquadOrder.Hold, rs, ref rn);
         Vector3 rp = O + L.reactorPoint, rc = O + L.RoomCentre(L.reactor);
         var reactorGuard = Squad(w, "Reactor Guard", 1, rp, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Rifleman }, SquadOrder.Hold, rs, ref rn);
@@ -360,7 +369,7 @@ public static class StationAssault
                 Stage = 1;
                 Interior.Unlock(L.reactorDoor);
                 if (L.reactorHatch >= 0) Interior.Unlock(L.reactorHatch);
-                var p = w.objectives.Add("Reactor", O + L.reactorPoint, 1); p.radius = 9f;
+                var p = w.objectives.Add("R", O + L.reactorPoint, 1); p.radius = 9f;
                 pointReactor = pts.Count - 1;
                 w.Message("Control nodes taken: the reactor door is open");
                 w.AddFeed("Reactor door unlocked", new Color(1f, 0.8f, 0.3f));
@@ -374,7 +383,7 @@ public static class StationAssault
                 {
                     Stage = 2;
                     Interior.Unlock(L.bridgeDoor);
-                    var bpnt = w.objectives.Add("Command bridge", O + L.bridgePoint, 1); bpnt.radius = 9f;
+                    var bpnt = w.objectives.Add("BR", O + L.bridgePoint, 1); bpnt.radius = 9f;
                     pointBridge = pts.Count - 1;
                     w.Message("Reactor secured: the bridge blast door is open");
                     w.AddFeed("Bridge blast door unlocked", new Color(1f, 0.8f, 0.3f));
@@ -485,9 +494,7 @@ public static class StationAssault
         Surface = new AsteroidSurface(SurfaceOrigin, Seed);
         Surface.BuildView(host.transform);
         sky = new SbSky(host.transform, SurfaceOrigin, Seed);
-        RenderSettings.fog = false;
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.12f, 0.12f, 0.15f);
+        sky.ApplyAmbient(1.35f);   // airless: a hard sun, but enough fill that the shadow side reads
         cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
         cam.nearClipPlane = 0.15f; cam.farClipPlane = 40000f;
         World = GcWorld.Create(Surface.data, host.transform);
@@ -496,9 +503,9 @@ public static class StationAssault
         var w = World; var S = Surface;
         Vector3 blue = w.FindStand(S.World(S.blueStart), 20f), red = w.FindStand(S.World(S.redStart), 20f);
         w.spawn[0] = blue; w.spawn[1] = red;
-        w.objectives.Add("Derrick North", w.FindStand(S.World(S.derricks[0]), 10f), -1);
-        w.objectives.Add("Derrick South", w.FindStand(S.World(S.derricks[1]), 10f), -1);
-        w.objectives.Add("Ore depot", w.FindStand(S.World(S.depot), 10f), 1, true);
+        w.objectives.Add("N", w.FindStand(S.World(S.derricks[0]), 10f), -1);
+        w.objectives.Add("S", w.FindStand(S.World(S.derricks[1]), 10f), -1);
+        w.objectives.Add("D", w.FindStand(S.World(S.depot), 10f), 1, true);
 
         var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
         int sp = stored.species, bn = 0, rn = 0;
@@ -562,6 +569,9 @@ public static class StationAssault
         foreach (var p in w.objectives.points) sb.AppendLine($"  {p.name}: {(p.owner < 0 ? "neutral" : p.owner == 0 ? "BLUE" : "red")}{(p.contested ? " contested" : "")} progress {p.progress:0.00} (blue {p.count[0]}, red {p.count[1]})");
         if (Interior != null)
             foreach (var d in Interior.L.doors) if (!d.arch) sb.AppendLine($"  door {d.name}: {(d.locked ? "LOCKED" : d.open > 0.5f ? "open" : "closed")}");
+        int sAll = w.shotsBy[0] + w.shotsBy[1], hAll = w.hitsBy[0] + w.hitsBy[1];
+        sb.AppendLine($"Soldier accuracy {hAll}/{sAll} (blue {w.hitsBy[0]}/{w.shotsBy[0]}, red {w.hitsBy[1]}/{w.shotsBy[1]}), blockedByCover {w.blockedShots}");
+        if (Interior != null) sb.AppendLine($"Deck traces {Interior.rays}: wall {Interior.hitWall}, door {Interior.hitDoor}, prop {Interior.hitProp}, floor {Interior.hitFloor}, ceiling {Interior.hitCeiling}, leaned over cover {Interior.leanedOver}");
         sb.AppendLine($"Shots {w.shotsFired}, hits {w.hitsLanded}, explosions {w.explosions}, sentries {w.deployables.Count}, turrets {w.turrets.Count}{(Winner >= 0 ? " | " + Result : "")}");
         return sb.ToString();
     }
@@ -576,11 +586,15 @@ public static class StationAssault
             return SpaceBattleSandbox.Simulate(seconds);
         var w = World;
         if (w == null) return "Simulate: no station takeover running.";
-        int shots0 = w.shotsFired, hits0 = w.hitsLanded, stage0 = Stage;
+        int shots0 = w.shotsFired, hits0 = w.hitsLanded, stage0 = Stage, blocked0 = w.blockedShots;
         int dead0b = Dead(w, 0), dead0r = Dead(w, 1), all0b = CountAll(w, 0), all0r = CountAll(w, 1);
         var me = w.player;
         bool hadBrain = me != null && me.brain != null;
         if (me != null && me.brain == null) me.brain = new GcBrain(w, me);
+        // With nobody at the controls the player's fireteam pushes for the objectives too.
+        var mySquad = me != null ? me.squad : null;
+        var oldOrder = mySquad != null ? mySquad.order : SquadOrder.Follow;
+        if (mySquad != null) mySquad.order = SquadOrder.Advance;
         const float dt = 0.02f;
         int steps = Mathf.CeilToInt(Mathf.Max(0f, seconds) / dt);
         try
@@ -592,16 +606,23 @@ public static class StationAssault
                 if (me != null && me.life == GcLife.Dead && me.deathT >= RespawnDelay && (Phase != StationPhase.Interior || Tickets > 0)) RespawnPlayer();
             }
         }
-        finally { if (me != null && !hadBrain) me.brain = null; }
+        finally
+        {
+            if (me != null && !hadBrain) me.brain = null;
+            if (mySquad != null) mySquad.order = oldOrder;
+        }
         int lossB = Dead(w, 0) - dead0b, lossR = Dead(w, 1) - dead0r;
-        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0}, hits {w.hitsLanded - hits0}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
+        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0}, hits {w.hitsLanded - hits0}, blockedByCover {w.blockedShots - blocked0}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
     }
 
     static int Dead(GcWorld w, int team) { int n = 0; foreach (var c in w.all) if (c.team == team && c.life == GcLife.Dead) n++; return n; }
 }
 
 /// Saves and restores what an arena borrows from the galaxy view: the camera, the sky and lighting, the time
-/// scale (paused while away), keyboard capture and the screen-fixed space background.
+/// scale (paused while away), keyboard capture and the screen-fixed space background. It also switches off
+/// the scene's own directional lights while away (2026-12-18 Editor pass: the arenas rendered near-black —
+/// URP's main light, the only direct light the GroundUnit shader takes, could be a galaxy light rather than
+/// the arena's sun), and puts exactly those back.
 internal sealed class ArenaIsolation
 {
     Camera cam;
@@ -610,6 +631,7 @@ internal sealed class ArenaIsolation
     CameraClearFlags clear; Color bg;
     BattlefieldAtmosphere.Saved atmo;
     bool keyboard, hidBg, saved;
+    readonly System.Collections.Generic.List<Light> lightsOff = new System.Collections.Generic.List<Light>();
 
     public void Save(Camera c)
     {
@@ -624,6 +646,9 @@ internal sealed class ArenaIsolation
         UIFactory.KeyboardCaptured = true;
         hidBg = false;
         if (SpaceBackground.Instance != null && SpaceBackground.Instance.gameObject.activeSelf) { SpaceBackground.Instance.gameObject.SetActive(false); hidBg = true; }
+        lightsOff.Clear();
+        foreach (var l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+            if (l != null && l.enabled && l.type == LightType.Directional) { l.enabled = false; lightsOff.Add(l); }
         saved = true;
     }
 
@@ -638,6 +663,8 @@ internal sealed class ArenaIsolation
             cam.enabled = true;
         }
         BattlefieldAtmosphere.Restore(atmo);
+        foreach (var l in lightsOff) if (l != null) l.enabled = true;
+        lightsOff.Clear();
         if (hidBg && SpaceBackground.Instance != null) SpaceBackground.Instance.gameObject.SetActive(true);
         UIFactory.KeyboardCaptured = keyboard;
         TimeControl.Set(timeScale);

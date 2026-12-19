@@ -35,8 +35,9 @@ public sealed class SbSky
         sun = lg.AddComponent<Light>();
         sun.type = LightType.Directional;
         sun.color = new Color(1f, 0.95f, 0.88f);
-        sun.intensity = 1.35f;
+        sun.intensity = 1.7f;
         sun.shadows = LightShadows.None;
+        sun.cullingMask = ~0;
         lg.transform.rotation = Quaternion.LookRotation(-sunDir);
         RenderSettings.sun = sun;
 
@@ -58,6 +59,23 @@ public sealed class SbSky
         FxKit.SetColour(glow.GetComponent<Renderer>(), new Color(3f, 2.7f, 2.2f, 1f));
         halo = FxKit.MakeQuad(root, "SbStarHalo", FxKit.SharedAdditive(FxKit.Dot())).gameObject;
         FxKit.SetColour(halo.GetComponent<Renderer>(), new Color(0.7f, 0.55f, 0.35f, 0.5f));
+    }
+
+    /// Fill light for everything lit by the GroundUnit shader (hulls, the planet, soldiers): its ambient is
+    /// spherical harmonics, so the probe carries a warm key from the sun, a cool rim from the opposite side,
+    /// a little bounce from the gas giant and a base level so the shadow side of a hull still reads.
+    public void ApplyAmbient(float k)
+    {
+        RenderSettings.fog = false;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Custom;
+        var sh = new UnityEngine.Rendering.SphericalHarmonicsL2();
+        sh.AddAmbientLight(new Color(0.17f, 0.18f, 0.22f) * k);
+        sh.AddDirectionalLight(sunDir, new Color(0.55f, 0.5f, 0.42f) * k, 1f);
+        sh.AddDirectionalLight(-sunDir, new Color(0.14f, 0.2f, 0.34f) * k, 1f);
+        sh.AddDirectionalLight(new Vector3(-0.6f, -0.2f, 0.77f).normalized, new Color(0.12f, 0.08f, 0.05f) * k, 1f);
+        RenderSettings.ambientProbe = sh;
+        RenderSettings.ambientLight = new Color(0.2f, 0.21f, 0.25f) * k;
+        RenderSettings.sun = sun;
     }
 
     GameObject Body(string name, Vector3 at, float r, System.Random rng, bool gas)

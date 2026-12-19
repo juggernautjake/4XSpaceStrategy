@@ -464,18 +464,24 @@ public sealed class SbFx
             float thr = s.spec.maxSpeed > 0f ? Mathf.Clamp01(s.speed / Mathf.Max(1f, s.spec.maxSpeed)) : 0f;
             float boost = s.boosting ? 1.6f : 1f;
             float eng = s.Capital ? s.EngineFactor : 1f;
-            Color c = s.team == 0 ? new Color(0.9f, 1.4f, 2.6f) : new Color(2.6f, 1.1f, 0.6f);
+            // Tinted and soft: a dim core plus a wide faint halo (alpha stays 1: additive SrcAlpha One would
+            // square any overbright alpha into a white disc).
+            Color c = s.team == 0 ? new Color(0.22f, 0.42f, 0.95f, 1f) : new Color(0.95f, 0.38f, 0.14f, 1f);
             for (int e = 0; e < s.engines.Length; e++)
             {
                 Vector3 p = s.World(s.engines[e]);
                 float baseSize = s.Capital ? s.spec.radius * 0.35f : s.spec.radius * 0.35f;
                 float size = Mathf.Max(baseSize * (0.5f + thr * 0.8f) * boost * eng, 2f * FxKit.WorldPerPixel(p));
-                Push(Tex.Dot, Matrix4x4.TRS(p, camRot, new Vector3(size, size, 1f)), c * (0.6f + 0.6f * thr) * eng);
+                Color core = c * ((0.55f + 0.5f * thr) * eng); core.a = 1f;
+                Color halo = c * ((0.18f + 0.15f * thr) * eng); halo.a = 1f;
+                Push(Tex.Dot, Matrix4x4.TRS(p, camRot, new Vector3(size, size, 1f)), core);
+                Push(Tex.Dot, Matrix4x4.TRS(p, camRot, new Vector3(size * 2.6f, size * 2.6f, 1f)), halo);
                 if (s.Small)
                 {
                     // A short exhaust plume behind the nozzle.
                     float len = size * (2f + 3f * thr * boost);
-                    Push(Tex.Streak, Matrix4x4.TRS(p - s.Fwd * len * 0.45f, FxKit.Streak(s.Fwd), new Vector3(size * 0.6f, len, 1f)), c * 0.5f);
+                    Color plume = c * 0.35f; plume.a = 1f;
+                    Push(Tex.Streak, Matrix4x4.TRS(p - s.Fwd * len * 0.45f, FxKit.Streak(s.Fwd), new Vector3(size * 0.6f, len, 1f)), plume);
                 }
             }
         }

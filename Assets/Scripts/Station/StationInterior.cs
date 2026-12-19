@@ -151,7 +151,7 @@ public sealed class StationLayout
     public static StationLayout Generate(int seed)
     {
         var L = new StationLayout { seed = seed };
-        var rng = new System.Random(seed);
+        var rng = new System.Random(unchecked(seed * 486187739 + 1013));   // small seeds start alike in System.Random
         L.mirror = rng.NextDouble() < 0.5;
         L.westLoop = rng.NextDouble() < 0.5;
         bool breachEast = rng.NextDouble() < 0.6;
@@ -276,6 +276,20 @@ public sealed class StationLayout
             ClearLine(clear, p, RoomCentre(d.roomA));
             ClearLine(clear, p, RoomCentre(d.roomB));
         }
+        // Named places (before the props, so their spots stay open).
+        var hr = rooms[hangar].rect;
+        hangarEntry = new Vector3(hr.center.x * ModM, 0f, hr.yMin * ModM + 7f);
+        airlockWEntry = RoomCentre(airlockW);
+        airlockEEntry = RoomCentre(airlockE);
+        nodeA = RoomCentre(cargo);
+        nodeB = RoomCentre(quarters);
+        Vector3 rc = RoomCentre(reactor), rd = doors[reactorDoor].centre;
+        reactorPoint = rc + (rd - rc).normalized * 8f;
+        bridgePoint = RoomCentre(bridge) + Vector3.forward * 2f;
+        redFallback = RoomCentre(bridge) + Vector3.forward * 9f;
+        MarkClear(clear, (int)(hangarEntry.x / 2f), (int)(hangarEntry.z / 2f), 4);
+        MarkClear(clear, (int)(airlockWEntry.x / 2f), (int)(airlockWEntry.z / 2f), 3);
+        MarkClear(clear, (int)(airlockEEntry.x / 2f), (int)(airlockEEntry.z / 2f), 3);
         PlaceProps(rng, clear);
 
         // Walls: as tall as the tallest ceiling they face; only those facing a floor tile are drawn.
@@ -297,17 +311,6 @@ public sealed class StationLayout
                 if (h > 0f) { visibleWall[i] = true; top[i] = h; }
             }
 
-        // Named places.
-        var hr = rooms[hangar].rect;
-        hangarEntry = new Vector3(hr.center.x * ModM, 0f, hr.yMin * ModM + 7f);
-        airlockWEntry = RoomCentre(airlockW);
-        airlockEEntry = RoomCentre(airlockE);
-        nodeA = RoomCentre(cargo);
-        nodeB = RoomCentre(quarters);
-        Vector3 rc = RoomCentre(reactor), rd = doors[reactorDoor].centre;
-        reactorPoint = rc + (rd - rc).normalized * 8f;
-        bridgePoint = RoomCentre(bridge) + Vector3.forward * 2f;
-        redFallback = RoomCentre(bridge) + Vector3.forward * 9f;
     }
 
     void MarkClear(bool[] clear, int tx, int tz, int r)
@@ -399,10 +402,10 @@ public sealed class StationLayout
                 int px = rc.xMin * Mod + 4 + k * 5, pz = rc.yMax * Mod - 4;
                 if (Free(clear, px, pz, 1, 1, hangar)) Prop(clear, px, pz, 1, 1, rooms[hangar].ceiling, 4, hangar);
             }
-            Scatter(rng, clear, hangar, 120, 8, 1, 2, 1.2f, 2.6f, 0);
+            Scatter(rng, clear, hangar, 120, 8, 1, 2, 1.2f, 2.2f, 0);
         }
         // Cargo: rows of crates, some stacked high (low gravity: they're strapped down).
-        Scatter(rng, clear, cargo, 200, 12, 1, 2, 1.2f, 3.8f, 9);
+        Scatter(rng, clear, cargo, 200, 10, 1, 2, 1.2f, 2.8f, 9);
         // Quarters: bunks along the walls, lockers.
         Scatter(rng, clear, quarters, 140, 8, 2, 2, 1.15f, 1.3f, 2);
         // Bridge: two arcs of consoles facing the viewport.
@@ -579,8 +582,15 @@ public sealed class StationInterior : ICombatSpace
         return !DoorClosed(L.doorAt[i], 0.7f);
     }
 
+    /// Trace statistics (every ray: bullets, sight lines, the camera boom) for StationAssault.Status.
+    public int rays, hitWall, hitDoor, hitProp, hitFloor, hitCeiling, leanedOver;
+    /// Props this close to a ray's start are ignored: a soldier crouched behind a crate shoots (and looks) over
+    /// it instead of into it (Editor pass 2026-12-18: 218 shots, 2 hits — rounds died in the shooter's own cover).
+    public const float LeanOver = 1.6f;
+
     public bool Raycast(Vector3 from, Vector3 dir, float maxDist, out float dist, out Vector3 normal, out GcSurface surf)
     {
+        rays++;
         dist = maxDist; normal = Vector3.up; surf = GcSurface.None;
         int N = L.N;
         const float T = 2f;
@@ -597,30 +607,37 @@ public sealed class StationInterior : ICombatSpace
         for (int it = 0; it < 1024; it++)
         {
             float t1 = Mathf.Min(Mathf.Min(nX, nZ), maxDist);
-            if (tx < 0 || tz < 0 || tx >= N || tz >= N) { return Hit(t0, lastAxis, sx, sz, GcSurface.Metal, out dist, out normal, out surf); }
+            if (tx < 0 || tz < 0 || tx >= N || tz >= N) { hitWall++; return Hit(t0, lastAxis, sx, sz, GcSurface.Metal, out dist, out normal, out surf); }
             int i = tz * N + tx;
             byte s = L.solid[i];
             float y0 = o.y + dir.y * t0;
             if (s == 1 || DoorClosed(L.doorAt[i], 0.5f))
+            {
+                if (s == 1) hitWall++; else hitDoor++;
                 return Hit(t0, lastAxis, sx, sz, GcSurface.Metal, out dist, out normal, out surf);
+            }
             float floor = 0f, ceiling = L.ceil[i];
             if (s == 2)
             {
                 // A prop: its side if we come in below its top, else its top; the room's ceiling over it.
-                floor = L.top[i];
-                if (y0 < floor) return Hit(t0, lastAxis, sx, sz, GcSurface.Metal, out dist, out normal, out surf);
                 int r = L.roomAt[i];
                 ceiling = r >= 0 ? L.rooms[r].ceiling : 16f;
+                if (t0 < LeanOver) leanedOver++;
+                else
+                {
+                    floor = L.top[i];
+                    if (y0 < floor) { hitProp++; return Hit(t0, lastAxis, sx, sz, GcSurface.Metal, out dist, out normal, out surf); }
+                }
             }
             if (dir.y < 0f)
             {
                 float tf = (floor - o.y) / dir.y;
-                if (tf >= t0 - 1e-4f && tf <= t1) { dist = Mathf.Max(0f, tf); normal = Vector3.up; surf = GcSurface.Metal; return true; }
+                if (tf >= t0 - 1e-4f && tf <= t1) { if (floor > 0f) hitProp++; else hitFloor++; dist = Mathf.Max(0f, tf); normal = Vector3.up; surf = GcSurface.Metal; return true; }
             }
             else if (dir.y > 0f)
             {
                 float tc = (ceiling - o.y) / dir.y;
-                if (tc >= t0 - 1e-4f && tc <= t1) { dist = Mathf.Max(0f, tc); normal = Vector3.down; surf = GcSurface.Metal; return true; }
+                if (tc >= t0 - 1e-4f && tc <= t1) { hitCeiling++; dist = Mathf.Max(0f, tc); normal = Vector3.down; surf = GcSurface.Metal; return true; }
             }
             if (t1 >= maxDist) break;
             if (nX < nZ) { t0 = nX; nX += dX; tx += sx; lastAxis = 0; }
