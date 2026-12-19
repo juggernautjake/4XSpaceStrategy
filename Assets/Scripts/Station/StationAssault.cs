@@ -86,7 +86,7 @@ public static class StationAssault
     /// Boarders' reinforcement tickets at the breach, and the bonus for each stage taken (the fleet sends more
     /// once the station is visibly falling). Blue waves (3) come every BlueWaveEvery s while fewer than
     /// BlueWaveBelow AI boarders are alive.
-    public const int TicketsStart = 24, TicketsPerStage = 6, BlueWaveBelow = 9, RedAliveCap = 12;
+    public const int TicketsStart = 24, TicketsPerStage = 6, BlueWaveBelow = 11, RedAliveCap = 12;
     public const float BlueWaveEvery = 20f;
     /// Defeat: no tickets left and this few boarders (or fewer) still standing.
     public const int SpentAt = 3;
@@ -802,7 +802,7 @@ public static class StationAssault
         if (Interior != null)
             foreach (var sq in w.squads)
                 if (sq.AliveCount > 0)
-                    sb.Append($"\n  {(sq.team == 0 ? "blue" : "red")} {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}{(sq.pushing ? " (pushing)" : "")}, in {Interior.RoomName(sq.Centroid())}, {sq.AliveCount} alive");
+                    sb.Append($"\n  {(sq.team == 0 ? "blue" : "red")} {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}{(sq.pushing ? " (pushing)" : "")}{(sq.rushT > 0f ? " (rushing)" : "")}{(sq.stuckEvents > 0 ? $" (stuck x{sq.stuckEvents})" : "")}, in {Interior.RoomName(sq.Centroid())}, {sq.AliveCount} alive");
         sb.Append(EventsText(ev0));
         return sb.ToString();
     }
