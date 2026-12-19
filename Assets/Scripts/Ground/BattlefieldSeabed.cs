@@ -29,6 +29,14 @@ using UnityEngine.Rendering;
 ///
 /// Static parts go through the field's BattlefieldInstancer (BattlefieldProps' drawer); Emit is the model
 /// swap point for seabed props, the Site* methods for seabed structures.
+///
+/// UNDERWATER PLANTS PASS (2026-12-18, Jacob: "Work on under water plants…" and "Different kinds of rocks and
+/// plants"). The plants and corals are now VegetationLibrary meshes with their own vertex colours, all
+/// swaying (or barely, for stony corals) in Battlefield/Sealife: giant KELP (a stipe with blades up its
+/// length, gas floats, a trailing canopy; three to six stipes a holdfast, so cold shallows become kelp
+/// forests), SEA-GRASS meadows (several tufts a spot), CORAL gardens mixing branching staghorn, brain
+/// heads, table corals, swaying sea fans, anemones and sponges (barrels, tube clusters, vases), sponges
+/// and anemones on shelf rocks, and on alien seas feathery GLOWING FRONDS. Placement by depth is unchanged.
 public static class BattlefieldSeabed
 {
     public enum Kind { Kelp, Grass, Coral, ReefShelf, Rock, Boulder, Vent, GlowFrond, CrystalReef, Wreck }
@@ -340,33 +348,44 @@ public static class BattlefieldSeabed
             case Kind.GlowFrond:
             {
                 bool glow = k == Kind.GlowFrond;
-                int stalks = 2 + (int)(r * 3f);
-                float tall = Mathf.Clamp(depth * 0.8f, 3f, 24f);
+                int stalks = (glow ? 2 : 3) + (int)(r * 4f);
+                float tall = Mathf.Clamp(depth * 0.85f, 3f, 26f);
                 for (int i = 0; i < stalks; i++)
                 {
-                    float a = yaw + i * 137.5f, rr = 0.4f + 0.9f * Hash01(i, (int)(r * 1000f), 11);
+                    float a = yaw + i * 137.5f, rr = 0.3f + 1.1f * Hash01(i, (int)(r * 1000f), 11);
                     var off = Quaternion.Euler(0f, a, 0f) * new Vector3(rr, 0f, 0f);
-                    float h = tall * (0.6f + 0.4f * Hash01(i, (int)(r * 1000f), 17));
-                    float w = (glow ? 0.9f : 1.2f) * s;
+                    float h = tall * (0.55f + 0.45f * Hash01(i, (int)(r * 1000f), 17));
+                    float w = (glow ? 1.4f : 1.5f) * s;
                     var c = glow ? Pick(FrondC, r) : Pick(KelpC, Hash01(i, (int)(r * 997f), 5));
-                    layer.AddSway(Layer.Plant.Kelp, c, Matrix4x4.TRS(p + off + Vector3.down * 0.2f, Quaternion.Euler(0f, a, 0f), new Vector3(w, h, w)), glow);
+                    var mesh = VegetationLibrary.Get(glow ? VegetationLibrary.Species.GlowFrond : VegetationLibrary.Species.SeaKelp, i).near;
+                    layer.AddSway(mesh, c, Matrix4x4.TRS(p + off + Vector3.down * 0.2f, Quaternion.Euler(0f, a, 0f), new Vector3(w, h, w)), glow, 1f, true);
                 }
                 break;
             }
             case Kind.Grass:
             {
                 var c = layer.alien ? AlienGrass : Pick(GrassC, r);
-                layer.AddSway(Layer.Plant.Grass, c, Matrix4x4.TRS(p + Vector3.down * 0.05f, rot, new Vector3(1.3f, 0.5f + 0.5f * r, 1.3f) * s), false);
+                int tufts = 2 + (int)(r * 3f);
+                for (int i = 0; i < tufts; i++)
+                {
+                    var off = Quaternion.Euler(0f, yaw + i * 137.5f, 0f) * new Vector3(0.4f + 0.5f * i, 0f, 0f);
+                    float hh = 0.5f + 0.6f * Hash01(i, (int)(r * 1000f), 23);
+                    var mesh = VegetationLibrary.Get(VegetationLibrary.Species.SeaGrass, i).near;
+                    layer.AddSway(mesh, c, Matrix4x4.TRS(p + off + Vector3.down * 0.05f, Quaternion.Euler(0f, yaw + i * 71f, 0f), new Vector3(1.2f * s, hh * s, 1.2f * s)), false, 0.5f, true);
+                }
                 break;
             }
             case Kind.Coral:
             {
-                // A brain-coral head, a fan and a branching cluster.
-                inst.Sphere(p + Vector3.up * 0.25f * s, new Vector3(1.7f, 1.1f, 1.6f) * s, Pick(CoralC, r), false, yaw);
-                inst.Box(p + rot * new Vector3(1.1f, 0f, 0.3f) * s, new Vector3(1.4f, 1.3f, 0.12f) * s, yaw + 20f, Pick(CoralC, 1f - r), 8f, 0f);
-                var bc = Pick(CoralC, Mathf.Repeat(r * 3.7f, 1f));
-                for (int i = 0; i < 3; i++)
-                    inst.Cone(p + rot * new Vector3(-0.8f, -0.1f, (i - 1) * 0.45f) * s, 0.35f * s, (1.2f + 0.4f * i) * s, bc, false, 18f * (i - 1), yaw + i * 60f);
+                // A coral garden: three to five pieces from branching staghorn, brain heads, table corals,
+                // sea fans, anemones and sponges, each in its own colours.
+                int n = 3 + (int)(r * 3f);
+                for (int i = 0; i < n; i++)
+                {
+                    float q = Hash01(i, (int)(r * 1000f), 29);
+                    var off = rot * (Quaternion.Euler(0f, i * 137.5f, 0f) * new Vector3(i == 0 ? 0f : 0.8f + 0.7f * i, 0f, 0f)) * s;
+                    Coral(layer, p + off, q, Hash01(i, (int)(r * 1000f), 31), yaw + i * 53f, s);
+                }
                 break;
             }
             case Kind.CrystalReef:
@@ -379,10 +398,18 @@ public static class BattlefieldSeabed
             }
             case Kind.ReefShelf:
                 inst.Box(p + Vector3.down * 0.3f, new Vector3(5f, 0.7f, 3.6f) * s, yaw, new Color(0.62f, 0.55f, 0.48f), 6f * (r - 0.5f), 8f * (r - 0.5f));
-                inst.Sphere(p + Vector3.up * 0.6f * s, new Vector3(1.4f, 0.8f, 1.3f) * s, Pick(CoralC, r), false, yaw);
+                Coral(layer, p + Vector3.up * 0.35f * s, r, 1f - r, yaw, s);
+                Coral(layer, p + rot * new Vector3(1.6f, 0.3f, 0.6f) * s, Mathf.Repeat(r * 3.3f, 1f), r, yaw + 90f, s * 0.8f);
                 break;
             case Kind.Rock:
                 inst.Sphere(p + Vector3.up * 0.15f * s, new Vector3(1.4f, 0.8f, 1.1f) * s, Pick(SeaStone, r), false, yaw);
+                // shelf rocks carry a sponge or an anemone
+                if (!layer.alien && depth > 6f && depth < 70f && r < 0.35f)
+                {
+                    var mesh = VegetationLibrary.Get(r < 0.17f ? VegetationLibrary.Species.Sponge : VegetationLibrary.Species.Anemone, (int)(r * 100f)).near;
+                    float ss = (r < 0.17f ? 1.1f : 0.9f) * s;
+                    layer.AddSway(mesh, Color.white, Matrix4x4.TRS(p + Vector3.up * 0.55f * s, rot, Vector3.one * ss), false, r < 0.17f ? 0.05f : 0.6f, true);
+                }
                 break;
             case Kind.Boulder:
                 inst.Sphere(p + Vector3.up * 0.8f * s, new Vector3(4.6f, 3.2f, 3.8f) * s, Pick(SeaStone, r), false, yaw);
@@ -405,6 +432,21 @@ public static class BattlefieldSeabed
                 else SunkShip(inst, p, rot, yaw, r);
                 break;
         }
+    }
+
+    /// One coral piece by `q` (0..1 picks the kind), `r` the variant and tint.
+    static void Coral(Layer layer, Vector3 p, float q, float r, float yaw, float s)
+    {
+        VegetationLibrary.Species sp; float scale, sway;
+        if (q < 0.26f) { sp = VegetationLibrary.Species.CoralBranching; scale = 1.3f + 0.9f * r; sway = 0.04f; }
+        else if (q < 0.44f) { sp = VegetationLibrary.Species.CoralBrain; scale = 1.4f + 1.4f * r; sway = 0f; }
+        else if (q < 0.56f) { sp = VegetationLibrary.Species.CoralTable; scale = 1.4f + 1.2f * r; sway = 0.02f; }
+        else if (q < 0.72f) { sp = VegetationLibrary.Species.SeaFan; scale = 1.2f + 0.9f * r; sway = 0.35f; }
+        else if (q < 0.86f) { sp = VegetationLibrary.Species.Anemone; scale = 0.8f + 0.6f * r; sway = 0.6f; }
+        else { sp = VegetationLibrary.Species.Sponge; scale = 1f + 0.8f * r; sway = 0.03f; }
+        var mesh = VegetationLibrary.Get(sp, (int)(r * 97f)).near;
+        var tint = Color.Lerp(Color.white, Pick(CoralC, Mathf.Repeat(r * 7.3f, 1f)), 0.3f);
+        layer.AddSway(mesh, tint, Matrix4x4.TRS(p + Vector3.down * 0.08f, Quaternion.Euler(0f, yaw, 0f), Vector3.one * scale * s), false, sway, true);
     }
 
     static void SunkShip(BattlefieldInstancer inst, Vector3 p, Quaternion rot, float yaw, float r)
@@ -654,7 +696,7 @@ public static class BattlefieldSeabed
                 var g = d.World(m.x, m.y);
                 float h = Mathf.Clamp(postH * (0.8f + 0.3f * Mathf.Sin(i * 2.3f + row)), 2f, depth - 0.8f);
                 var c = layer.alien ? FrondC[(i + row + 9) % FrondC.Length] : new Color(0.30f, 0.38f, 0.12f);
-                layer.AddSway(Layer.Plant.Kelp, c, Matrix4x4.TRS(g, Quaternion.Euler(0f, pl.yaw + i * 47f, 0f), new Vector3(0.9f, h, 0.9f)), layer.alien);
+                layer.AddSway(Layer.Plant.Kelp, c, Matrix4x4.TRS(g, Quaternion.Euler(0f, pl.yaw + i * 47f, 0f), new Vector3(1.2f, h, 1.2f)), layer.alien);
             }
         }
     }
@@ -705,8 +747,11 @@ public static class BattlefieldSeabed
 
     static Mesh kelpMesh, grassMesh, fishMesh;
 
-    /// Kelp: two crossed ribbons, 1 m tall (scaled per instance), 10 segments, base at y = 0.
-    public static Mesh KelpMesh()
+    /// Kelp: a giant-kelp stipe from VegetationLibrary (vertex-coloured), 1 m tall, scaled per instance.
+    public static Mesh KelpMesh() => VegetationLibrary.Get(VegetationLibrary.Species.SeaKelp, 0).near;
+
+    /// The old crossed-ribbon kelp (kept for reference / fallback).
+    public static Mesh RibbonKelpMesh()
     {
         if (kelpMesh != null) return kelpMesh;
         var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
@@ -739,8 +784,11 @@ public static class BattlefieldSeabed
         return kelpMesh;
     }
 
-    /// Sea grass: a tuft of seven blades leaning out, 1 m tall (scaled), base at y = 0.
-    public static Mesh GrassMesh()
+    /// Sea grass: a tuft from VegetationLibrary (vertex-coloured), 1 m tall, scaled per instance.
+    public static Mesh GrassMesh() => VegetationLibrary.Get(VegetationLibrary.Species.SeaGrass, 0).near;
+
+    /// The old seven-blade tuft (kept for reference / fallback).
+    public static Mesh BladeGrassMesh()
     {
         if (grassMesh != null) return grassMesh;
         var v = new List<Vector3>(); var n = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
@@ -805,7 +853,7 @@ public static class BattlefieldSeabed
     public static Shader FxShader => fxShader != null ? fxShader : (fxShader = Resources.Load<Shader>("Shaders/BattlefieldUnderwaterFx"));
 
     /// A material for swaying plants, fish or creatures (Battlefield/Sealife; URP Lit if it is missing).
-    public static Material SealifeMaterial(Color c, float sway, float wiggle, float wiggleSpeed, float emission, Vector2 current)
+    public static Material SealifeMaterial(Color c, float sway, float wiggle, float wiggleSpeed, float emission, Vector2 current, bool vertexColour = false)
     {
         var sh = SealifeShader;
         var m = new Material(sh != null ? sh : Shader.Find("Universal Render Pipeline/Lit")) { enableInstancing = true, name = "Sealife" };
@@ -815,6 +863,7 @@ public static class BattlefieldSeabed
         m.SetFloat("_WiggleSpeed", wiggleSpeed);
         m.SetFloat("_Emission", emission);
         m.SetVector("_Current", new Vector4(current.x, current.y, 0f, 0f));
+        m.SetFloat("_VertexColor", vertexColour ? 1f : 0f);
         return m;
     }
 
@@ -847,19 +896,26 @@ public static class BattlefieldSeabed
         readonly Dictionary<long, List<Matrix4x4>> lists = new Dictionary<long, List<Matrix4x4>>();
         readonly Dictionary<long, Matrix4x4[]> frozen = new Dictionary<long, Matrix4x4[]>();
         readonly Dictionary<long, Material> mats = new Dictionary<long, Material>();
+        readonly Dictionary<long, Mesh> meshOf = new Dictionary<long, Mesh>();
         Mesh plumeMesh;
         Material plumeMat;
 
         static int ColourKey(Color c) => (Mathf.RoundToInt(Mathf.Clamp01(c.r) * 31) << 10) | (Mathf.RoundToInt(Mathf.Clamp01(c.g) * 31) << 5) | Mathf.RoundToInt(Mathf.Clamp01(c.b) * 31);
 
         public void AddSway(Plant p, Color c, Matrix4x4 m, bool glow)
+            => AddSway(p == Plant.Kelp ? KelpMesh() : GrassMesh(), c, m, glow, p == Plant.Kelp ? 1f : 0.5f, true);
+
+        /// Any swaying (or, sway 0, still) sea-life mesh; `vertexColour` multiplies the mesh's own colours.
+        public void AddSway(Mesh mesh, Color c, Matrix4x4 m, bool glow, float sway, bool vertexColour)
         {
-            long key = ((long)p << 40) | ((glow ? 1L : 0L) << 32) | (uint)ColourKey(c);
+            if (mesh == null) return;
+            int sw = Mathf.Clamp(Mathf.RoundToInt(sway * 20f), 0, 63);
+            long key = ((long)mesh.GetInstanceID() << 24) ^ (((long)sw << 17) | ((glow ? 1L : 0L) << 16) | (uint)ColourKey(c)) ^ (vertexColour ? 1L << 62 : 0L);
             if (!lists.TryGetValue(key, out var l))
             {
                 lists[key] = l = new List<Matrix4x4>(256);
-                float sway = p == Plant.Kelp ? 1f : 0.5f;
-                mats[key] = SealifeMaterial(c, sway, 0f, 0f, glow ? 2.2f : 0f, current);
+                mats[key] = SealifeMaterial(c, sway, 0f, 0f, glow ? 2.2f : 0f, current, vertexColour);
+                meshOf[key] = mesh;
             }
             l.Add(m);
             SwayCount++;
@@ -899,7 +955,7 @@ public static class BattlefieldSeabed
             foreach (var kv in frozen)
             {
                 var arr = kv.Value;
-                var mesh = (Plant)(kv.Key >> 40) == Plant.Kelp ? KelpMesh() : GrassMesh();
+                if (!meshOf.TryGetValue(kv.Key, out var mesh) || mesh == null) continue;
                 var rp = new RenderParams(mats[kv.Key]) { worldBounds = bounds, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true };
                 for (int start = 0; start < arr.Length; start += 1023)
                     Graphics.RenderMeshInstanced(rp, mesh, 0, arr, Mathf.Min(1023, arr.Length - start), start);
@@ -911,7 +967,7 @@ public static class BattlefieldSeabed
         public void Dispose()
         {
             foreach (var m in mats.Values) if (m != null) Object.Destroy(m);
-            mats.Clear(); lists.Clear(); frozen.Clear();
+            mats.Clear(); lists.Clear(); frozen.Clear(); meshOf.Clear();
             if (plumeMesh != null) Object.Destroy(plumeMesh);
             if (plumeMat != null) Object.Destroy(plumeMat);
         }

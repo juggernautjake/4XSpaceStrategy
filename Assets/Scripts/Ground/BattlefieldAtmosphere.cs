@@ -110,6 +110,8 @@ public static class BattlefieldAtmosphere
         bool night = elev < -3f;
         // Window lights in the building library (BuildingModels) come on through dusk.
         BuildingModels.SetNight(BuildingModels.NightFromElevation(elev));
+        // ...and glowing plants (alien grass tips, fungus gills, crystals) brighten (2026-12-18, Battlefield/Foliage).
+        Shader.SetGlobalFloat("_BattlefieldNight", BuildingModels.NightFromElevation(elev));
         float az = Mathf.Repeat(hour, 24f) * 15f + 30f;
         float lightElev = night ? 35f : Mathf.Max(elev, 4f);       // the moon stands in at night
         sun.transform.rotation = Quaternion.Euler(lightElev, az, 0f);

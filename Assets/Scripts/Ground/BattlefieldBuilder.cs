@@ -355,12 +355,19 @@ public static class BattlefieldBuilder
         // ---- 8. structures and props ----
         var res = new Result { data = d, instancer = new BattlefieldInstancer() };
         res.instancer.Begin();
+        // Vegetation (2026-12-18): the world's palette and wind; trees, plants and rocks go here, grass streams.
+        int vegSeed = Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f);
+        res.instancer.vegetation = BattlefieldVegetation.ForField(d, vegSeed + 11);
+        var vegPal = res.instancer.vegetation.Pal;
+        BattlefieldGround.AlienGround = vegPal.alien ? new Color(vegPal.alienGrass.r, vegPal.alienGrass.g, vegPal.alienGrass.b, 0.55f) : new Color(0f, 0f, 0f, 0f);
+        double libBefore = VegetationLibrary.BuildMs;
         d.structureCells = plan.plots.Count + plan.roadHalf.Count;
         d.structureCount = BattlefieldStructures.Generate(d, plan, res.instancer);
         d.propCount = BattlefieldProps.ScatterAll(d, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f));
         if (openSea) res.seabed = BattlefieldSeabed.Generate(d, seaSites, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f) + 5);
         res.instancer.Seal();
         float tProps = (float)sw.Elapsed.TotalMilliseconds;
+        double libMs = VegetationLibrary.BuildMs - libBefore;
 
         // ---- 9. colours and meshes ----
         var colours = new Color[VV];
@@ -378,17 +385,21 @@ public static class BattlefieldBuilder
         res.root = new GameObject("Battlefield");
         res.root.transform.position = d.origin;
         BuildMeshes(res, colours, normals);
+        // Surface detail weights for Battlefield/Terrain (grass, sand, cracks, snow, litter, mud, rock...).
+        var paintA = new float[VV];
+        for (int i = 0; i < VV; i++) paintA[i] = vPaint[i].a;
+        BattlefieldGround.ApplyDetail(res, vType, vCelsius, normals, paintA, ox, oz);
         float tMesh = (float)sw.Elapsed.TotalMilliseconds;
 
         if (res.seabed != null) BattlefieldSeabed.ApplyGlobals(d);
         d.buildMs = tMesh;
         d.summary = d.Describe();
         d.timing = $"gather {tGather:F0} ms, sample {tSample - tGather:F0}, heights {tHeight - tSample:F0}, tiles {tTiles - tHeight:F0}, " +
-                   $"structures+props {tProps - tTiles:F0}, meshes {tMesh - tProps:F0}";
+                   $"structures+props {tProps - tTiles:F0} (new plant/rock meshes {libMs:F0}), meshes+surface {tMesh - tProps:F0}";
         Debug.Log($"[Battlefield] {body.name} at ({cx},{cy}) r={radius}: {d.regionCells.Count} region cells ({d.cells.Count} read), " +
                   $"{d.tilesX}x{d.tilesX} tiles, {d.structureCount} structure parts on {d.structureCells} cells, {d.propCount} props, " +
                   $"{res.instancer.Count} instances in {res.instancer.Batches} batches" +
-                  (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + $". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
+                  $". Vegetation: {res.instancer.vegetation.Describe()}" + (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + $". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
         return res;
     }
 
@@ -625,9 +636,15 @@ public static class BattlefieldBuilder
     {
         float tm = BattlefieldScale.TileMetres;
         float mx = vx * tm, mz = vz * tm;
-        Color c = GroundColour(type);
+        // 2026-12-18: each biome's own mixed ground colours, bedrock showing through on outcrops.
+        Color c = BattlefieldGround.BaseColour(type, mx, mz, ox, oz, GroundColour(type));
         float vary = P(mx / 12f + oz, mz / 12f + ox);
-        c *= 0.88f + 0.24f * vary;
+        c *= 0.92f + 0.16f * vary;
+        if (BattlefieldGround.OutcropTerrain(type))
+        {
+            float o = BattlefieldGround.Outcrop(mx, mz, ox, oz);
+            if (o > 0f) c = Color.Lerp(c, new Color(0.47f, 0.45f, 0.42f) * (0.85f + 0.3f * vary), o * 0.85f);
+        }
 
         // Under water: the bed, sandy at the shore and darkening with depth.
         float wy = d.waterY[vi];
