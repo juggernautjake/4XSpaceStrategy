@@ -198,7 +198,7 @@ public sealed class SbAsteroids
         {
             var k = rocks[i];
             if (!k.alive || k.spin == 0f) continue;
-            k.rot = Quaternion.AngleAxis(k.spin * dt, k.spinAxis) * k.rot;
+            k.rot = Quaternion.Normalize(Quaternion.AngleAxis(k.spin * dt, k.spinAxis) * k.rot);
             rocks[i] = k;
         }
     }

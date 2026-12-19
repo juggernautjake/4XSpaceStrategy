@@ -166,6 +166,24 @@ public static class TestBattleLauncher
     /// / Open(), whichever exists.
     static string LaunchStub(TbTheatre t)
     {
+        // The space / station / asteroid battles exist now (merged 2026-12-18): call them directly.
+        TestBattleWindow.Hide();
+        switch (t)
+        {
+            case TbTheatre.Space:
+                return SpaceBattleSandbox.Start(SpaceBattleSandbox.SelectedMode == SpaceBattleMode.Siege ? SpaceBattleMode.Fleet : SpaceBattleSandbox.SelectedMode, SpaceBattleSandbox.SelectedCraft)
+                    ? $"Space battle: {SpaceBattleSandbox.SelectedMode} as {SpaceBattleSandbox.SelectedCraft}." : "Space battle could not start (see console).";
+            case TbTheatre.Station:
+                return StationAssault.Start(StationPhase.Siege) ? "Station takeover: siege. Knock out shields and guns, then B to board." : "Station takeover could not start (see console).";
+            case TbTheatre.Asteroid:
+                return SpaceBattleSandbox.Start(SpaceBattleMode.Asteroids, SpaceBattleSandbox.SelectedCraft == SpaceCraft.Capital ? SpaceCraft.Starfighter : SpaceBattleSandbox.SelectedCraft)
+                    ? "Asteroid field battle: defend the mining rig." : "Asteroid battle could not start (see console).";
+        }
+        return LaunchStubByReflection(t);
+    }
+
+    static string LaunchStubByReflection(TbTheatre t)
+    {
         var ty = StubType(t);
         if (ty == null) return $"{t} battles are coming next (no {string.Join(" / ", StubTypes[t])} yet).";
         const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;

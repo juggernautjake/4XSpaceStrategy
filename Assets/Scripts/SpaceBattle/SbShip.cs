@@ -150,7 +150,7 @@ public sealed class SbShip
         if (spec.maxSpeed <= 0f)
         {
             // Stations turn slowly on their axis (the view only; their parts are in the local frame).
-            rot = Quaternion.AngleAxis(1.2f * dt, Up) * rot;
+            rot = Quaternion.Normalize(Quaternion.AngleAxis(1.2f * dt, Up) * rot);
             vel = Vector3.zero; speed = 0f;
             return;
         }
