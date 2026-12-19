@@ -86,7 +86,7 @@ public static class StationAssault
     /// Boarders' reinforcement tickets at the breach, and the bonus for each stage taken (the fleet sends more
     /// once the station is visibly falling). Blue waves (3) come every BlueWaveEvery s while fewer than
     /// BlueWaveBelow AI boarders are alive.
-    public const int TicketsStart = 24, TicketsPerStage = 6, BlueWaveBelow = 11, RedAliveCap = 12;
+    public const int TicketsStart = 24, TicketsPerStage = 8, BlueWaveBelow = 11, RedAliveCap = 12;
     public const float BlueWaveEvery = 20f;
     /// Defeat: no tickets left and this few boarders (or fewer) still standing.
     public const int SpentAt = 3;
@@ -486,7 +486,8 @@ public static class StationAssault
                 if (World != null) StageAt[3] = World.time;
                 End(0, "VICTORY — the station is ours: the bridge has fallen.");
             }
-            if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) <= SpentAt) End(1, $"DEFEAT — the boarding party is spent (no reinforcements, {CountAlive(w, 0)} left standing).");
+            // Spent only while the garrison can still fight: a handful of boarders facing an empty, unreinforced deck walk on.
+            if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) <= SpentAt && (CountAlive(w, 1) > 0 || GarrisonReserve > 0)) End(1, $"DEFEAT — the boarding party is spent (no reinforcements, {CountAlive(w, 0)} left standing).");
         }
 
         // Reinforcements.
