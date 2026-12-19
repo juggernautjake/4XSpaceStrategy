@@ -48,6 +48,17 @@ public sealed class GcSquad
     public float pinnedT;
     public Vector3 lastThreat;
     public float lastThreatT = -99f;
+    /// Close-quarters assaults (StationAssault's decks; false everywhere else, so the open-field shooter is
+    /// unchanged). An Advance / Attack squad that has been under fire for a few seconds keeps moving: half its
+    /// members bound to their formation slots (shooting as they go) while the other half covers, swapping every
+    /// few seconds, so the anchor walks on down its path. Without it every member settled into the nearest
+    /// cover in its own room until no enemy was in sight, which in a corridor with a defended junction at the
+    /// end never happened (2026-12-18: the boarders took one control node and stalled short of the second).
+    /// Flanking (meant for open ground: a point 25 m to the side) is off for these squads.
+    public bool pushUnderFire;
+    public bool pushing;
+    public int pushPhase;
+    float engagedT, pushPhaseT;
     readonly GcWorld w;
 
     public GcSquad(GcWorld world, string name, int team) { w = world; this.name = name; this.team = team; }
@@ -118,6 +129,14 @@ public sealed class GcSquad
         // Pinned (engaged, not moving forward) long enough: flank.
         bool engaged = w.time - lastThreatT < 4f;
         pinnedT = engaged ? pinnedT + dt : Mathf.Max(0f, pinnedT - dt);
+        if (pushUnderFire)
+        {
+            engagedT = engaged ? engagedT + dt : 0f;
+            pushing = (order == SquadOrder.Advance || order == SquadOrder.Attack) && engagedT > 3f && AliveCount >= 2;
+            pushPhaseT -= dt;
+            if (pushPhaseT <= 0f) { pushPhaseT = 3.5f; pushPhase ^= 1; }
+            pinnedT = 0f;
+        }
         if (pinnedT > 12f)
         {
             pinnedT = 0f;
@@ -360,6 +379,13 @@ public sealed class GcBrain
         coverGoal = false;
         if (reviveTarget != null) { goal = reviveTarget.pos; hasGoal = true; state = "revive"; }
         else if (flankT > 0f) { goal = flankPos; hasGoal = true; state = "flank"; }
+        else if ((visible || w.time - seenAt < 5f || c.suppression > 0.3f) && c.squad != null && c.squad.pushing && c.squad.members.IndexOf(c) % 2 == c.squad.pushPhase)
+        {
+            // Bounding (GcSquad.pushUnderFire): this half moves up to its slot, firing on the move; the other
+            // half is in cover.
+            goal = c.squad.Slot(c); hasGoal = true; inCover = false; coverHoldT = 0f;
+            state = "push";
+        }
         else if (visible || w.time - seenAt < 5f || c.suppression > 0.3f)
         {
             // In a fight: get into cover near here, facing the enemy.
@@ -430,6 +456,17 @@ public sealed class GcBrain
         int cx = Mathf.FloorToInt((c.pos.x - w.d.origin.x) / ts), cz = Mathf.FloorToInt((c.pos.z - w.d.origin.z) / ts);
         float enemyDist = Vector3.Distance(c.pos, enemy);
         var cov = w.Cover;
+        // Close-quarters squads (GcSquad.pushUnderFire) near the point they are taking or holding prefer cover
+        // INSIDE its ring: a point is only taken (or kept contested) by standing in it.
+        bool pull = false; Vector3 pullPos = Vector3.zero; float pullR2 = 0f;
+        var sqd = c.squad;
+        if (sqd != null && sqd.pushUnderFire)
+        {
+            var pts = w.objectives.points;
+            if (sqd.order == SquadOrder.Hold) { pull = true; pullPos = sqd.orderPos; pullR2 = 8f * 8f; }
+            else if (sqd.objective >= 0 && sqd.objective < pts.Count) { pull = true; pullPos = pts[sqd.objective].pos; float r = pts[sqd.objective].radius - 1f; pullR2 = r * r; }
+            if (pull) { Vector3 dd = c.pos - pullPos; dd.y = 0f; if (dd.sqrMagnitude > 30f * 30f) pull = false; }
+        }
         for (int dz = -7; dz <= 7; dz++)
             for (int dx = -7; dx <= 7; dx++)
             {
@@ -452,6 +489,7 @@ public sealed class GcBrain
                 float d = Vector3.Distance(p, c.pos);
                 float closer = enemyDist - Vector3.Distance(p, enemy);
                 float score = cv * 2f - d * 0.08f - Mathf.Max(0f, closer) * 0.05f + (wall ? 0.3f : 0f);
+                if (pull) { Vector3 dp = p - pullPos; dp.y = 0f; if (dp.sqrMagnitude < pullR2) score += 0.6f; }
                 if (score > bestScore) { bestScore = score; best = p; }
             }
         return bestScore > 0f;

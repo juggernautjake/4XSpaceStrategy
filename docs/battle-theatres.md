@@ -265,6 +265,23 @@ Units live in a band and change bands over time. What makes it its own game:
 - Going under: `BattlefieldUnderwater.cs` adds sea-coloured depth fog, dimming light, light shafts, marine snow, bubbles, fish schools and a creature in the murk. The terrain and sea-life shaders draw caustics, and the water shader's underside pass draws Snell's window.
 - Dev: Sandbox "Sea battlefield + dive", `BattlefieldViewer.OpenSea(body)`, `BattlefieldViewer.Dive(metres)`. Z/X sink and rise.
 
+**Station takeover progression fix (2026-12-18).** Test runs stalled after one of the two control nodes. There were three causes:
+- The garrison's endless waves appeared at the north spine junction. That is one corridor from Node B and on the only road to it.
+- Squads under fire all sat in cover in their own room, waiting until no enemy was in sight.
+- In stage 2, waves appeared inside the bridge's capture ring.
+
+Changes, all in `StationAssault`:
+- The garrison now has a finite reserve (21).
+- Waves muster only in a corridor near the bridge door, with no boarder within 28 m. In stage 2 they muster in the bridge until a boarder gets in.
+- Waves muster 10 s slower for each control node lost.
+- Interior squads bound forward under fire (`GcSquad.pushUnderFire`) and take cover inside the ring of the point they are taking.
+- Points from a finished stage stop drawing squads back (`GcObjectives.Point.bias`).
+
+Test hooks:
+- `Simulate` lists timed events: captures, stage changes and waves.
+- From the siege, `Simulate` launches the boarding run and carries on inside after the breach.
+- `StationAssault.Soak(runs, seconds, phase)` runs fixed-seed takeovers and reports the stage each one reached.
+
 ## 7. Questions for Jacob and Raptok
 1. **Underwater:** worth a full theatre (subs, sonar, seabed cities), or just underwater *terrain* inside
    ground battles (shallow crossings, amphibious landings)?
