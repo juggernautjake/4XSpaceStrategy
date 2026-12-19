@@ -13,9 +13,22 @@ using UnityEngine;
 ///     Shift doubles it.
 ///   - Middle drag: turn (x) and tilt (y). Q / E turn too.
 ///   - Tilt follows altitude: straight down from high up, leaning toward the horizon close in.
+///   - ` (back quote): cycle the globe's grid type for comparison (SurfaceGridPreview; visual only).
+///     Ctrl + `: render origin on / off (RenderOrigin, for A/B checks of the jitter fix).
 ///   - Scroll out past ExitAltitude (or the "Back to orbit" button, or Esc with nothing held): the
 ///     camera glides back to the standard pitch over the world and hands back to CameraController's
 ///     local-gravity ride. No cut, no snap.
+///
+/// STABILITY (2026-12-18, Raptok's jitter report; docs/surface-view.md "Precision"):
+///   - The pose is computed in the world's own frame (LocalPose: small numbers, body-local) and kept as
+///     an offset from the world's centre (camRel, camRot). The camera transform in TRUE space is only
+///     an approximation for game code; the frame that is DRAWN places the camera from camRel around the
+///     world's render position (RenderOrigin.cs), so planet, buildings and camera share one precise frame.
+///   - Picking (PickCell) casts the mouse ray in the same body-local frame, from the pose that was last
+///     drawn, so the cell under a still mouse never changes, and keeps the previous cell until the
+///     cursor is clearly past its edge (PickHysteresis).
+///   - The dive and the climb out are blended RELATIVE TO THE WORLD (direction slerp + log distance), so a
+///     world orbiting fast at high game speed does not drag the glide behind it.
 ///
 /// Owns the camera outright while active, the same contract FreeFlyCamera and GenesisCamera use:
 /// CameraController.Update/LateUpdate stand down while SurfaceCamera.Active.
@@ -33,13 +46,15 @@ public class SurfaceCamera : MonoBehaviour
     public const float ExitAltitude = 2.6f;
     /// Where a dive settles.
     public const float LandAltitude = 0.55f;
-    const float GlideSeconds = 0.9f;
-    const float ExitGlideSeconds = 0.6f;
+    const float GlideSeconds = 1.1f;
+    const float ExitGlideSeconds = 0.8f;
     const float WheelStep = 0.16f;       // log-altitude per notch
     const float EaseRate = 9f;
     const float PanSpeed = 0.9f;         // ground speed in altitudes per second
     const float TurnSpeed = 80f;         // deg/s for Q/E
     const float MaxTilt = 58f;
+    /// How far (in cells) past its edge the cursor must go before the hovered cell changes.
+    const float PickHysteresis = 0.12f;
 
     enum Phase { Off, Gliding, Surface, Leaving }
     Phase phase = Phase.Off;
@@ -50,11 +65,27 @@ public class SurfaceCamera : MonoBehaviour
     float alt = 1f, targetAlt = 1f;      // planet radii
     float tiltBias;                      // player tilt offset (middle drag), degrees
     float glideT;
-    Vector3 glideFromPos; Quaternion glideFromRot;
+    // Glide start, relative to the world's centre (world orientation), and the dive's own path.
+    Vector3 glideFromRel; Quaternion glideFromRot;
+    float glideAlt0 = 1f;
+    Vector3 lookFrom = Vector3.forward, lookTo = Vector3.forward;
     Vector3 dragLast; bool dragging;
     float savedNear, savedFar;
     float savedReveal = 1f;
     Material cloudMat; float cloudAlpha = 1f;
+    bool viewSystemOnExit;
+
+    // The pose last placed: camera - world centre (world orientation) and rotation, for the render frame;
+    // and the same pose in the globe's mesh space (radius 0.5) for picking.
+    Vector3 camRel; Quaternion camRot = Quaternion.identity; bool haveRel;
+    Vector3 posL; Quaternion rotL = Quaternion.identity; bool haveLocal;
+
+    // Picking hysteresis.
+    Vector2Int lastPick; bool havePick; CelestialBody pickBody;
+
+    // A short notice line (grid type, render origin) and the choose-world card's screen area.
+    string notice; float noticeUntil;
+    Rect cardRect, noticeRect;
 
     public static void EnsureExists()
     {
@@ -64,9 +95,10 @@ public class SurfaceCamera : MonoBehaviour
         if (host == null) return;
         Instance = host.GetComponent<SurfaceCamera>();
         if (Instance == null) Instance = host.AddComponent<SurfaceCamera>();
+        RenderOrigin.EnsureOn(host);
     }
 
-    void Awake() { Instance = this; cam = GetComponent<Camera>(); }
+    void Awake() { Instance = this; cam = GetComponent<Camera>(); RenderOrigin.EnsureOn(gameObject); }
 
     /// Can this world be landed on? Anything with a surface grid and a globe.
     public static bool CanLand(CelestialBody b)
@@ -98,34 +130,55 @@ public class SurfaceCamera : MonoBehaviour
         // camera's clip planes and reveal alpha were saved when we first landed; keep them, and hand the
         // old world's clouds back before taking the new one's.
         bool hop = Active && Body != null && Body != b;
-        if (hop) { SetCloudFade(1f); cloudMat = null; if (GlobeSurface.GridForcedOn == Body) GlobeSurface.GridForcedOn = null; }
+        if (hop)
+        {
+            SetCloudFade(1f); cloudMat = null;
+            if (GlobeSurface.GridForcedOn == Body) GlobeSurface.GridForcedOn = null;
+            SurfaceGridPreview.End();
+        }
         Body = b;
         Active = true;
+        havePick = false;
+        Vector3 rel = cam.transform.position - t.position;
         if (!already)
         {
             if (!hop) { savedNear = cam.nearClipPlane; savedFar = cam.farClipPlane; }
-            Vector3 from = towards ?? cam.transform.position;
-            look = t.InverseTransformPoint(from).normalized;
-            if (look.sqrMagnitude < 0.5f) look = Vector3.forward;
-            look = ClampLat(look);
+            viewSystemOnExit = false;
             float R = Radius();
-            alt = Mathf.Clamp((Vector3.Distance(cam.transform.position, t.position) - R) / Mathf.Max(R, 1e-5f), 0.3f, ExitAltitude * 0.95f);
-            heading = 0f;
+            // START WHERE THE CAMERA IS (2026-12-18, "zooming in on planets is not smooth"). The point under
+            // the camera, its height and its screen-up heading are read from the orbit camera's own pose,
+            // so the dive's first frame IS the last orbit frame, and the glide only has to bring it down.
+            Vector3 dirL = t.InverseTransformDirection(rel);
+            look = dirL.sqrMagnitude > 1e-12f ? ClampLat(dirL.normalized) : Vector3.forward;
+            alt = Mathf.Clamp(rel.magnitude / Mathf.Max(R, 1e-5f) - 1f, MinAltitude(), 60f);
+            Basis(out _, out var north, out var east);
+            Vector3 upL = t.InverseTransformDirection(cam.transform.up);
+            heading = Mathf.Repeat(Mathf.Atan2(Vector3.Dot(upL, east), Vector3.Dot(upL, north)) * Mathf.Rad2Deg, 360f);
             tiltBias = 0f;
-        }
-        if (!already)
-        {
+            lookFrom = look;
+            lookTo = look;
+            if (towards.HasValue)
+            {
+                Vector3 d = t.InverseTransformPoint(towards.Value);
+                if (d.sqrMagnitude > 1e-12f) lookTo = ClampLat(d.normalized);
+            }
             if (!hop) savedReveal = OrbitController.RevealAlpha;
             var clouds = t.Find("Clouds");
             var cloudRend = clouds != null ? clouds.GetComponent<Renderer>() : null;
             cloudMat = cloudRend != null ? cloudRend.material : null;
             cloudAlpha = cloudMat != null ? cloudMat.color.a : 1f;
         }
+        else
+        {
+            lookFrom = lookTo = look;
+        }
+        glideAlt0 = alt;
         targetAlt = LandAltitude;
-        glideFromPos = cam.transform.position;
+        glideFromRel = rel;
         glideFromRot = cam.transform.rotation;
         glideT = 0f;
         phase = Phase.Gliding;
+        haveLocal = false;
         GlobeSurface.GridForcedOn = b;
         SurfaceToolsUI.Show(b);
     }
@@ -134,9 +187,22 @@ public class SurfaceCamera : MonoBehaviour
     {
         phase = Phase.Leaving;
         glideT = 0f;
-        glideFromPos = cam.transform.position;
+        haveLocal = false;
+        havePick = false;
+        if (Body != null && Body.visualObject != null)
+            glideFromRel = cam.transform.position - Body.visualObject.transform.position;
         glideFromRot = cam.transform.rotation;
+        // Leave facing the way the player was facing: the orbit camera's yaw from the surface heading
+        // (forward + up both lean toward where the screen's top points, at any tilt).
+        var cc = CameraController.Instance;
+        if (cc != null)
+        {
+            Vector3 f = cam.transform.forward + cam.transform.up;
+            f.y = 0f;
+            if (f.sqrMagnitude > 1e-4f) cc.Yaw = Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg;
+        }
         SurfaceToolsUI.Hide();
+        SurfaceGridPreview.End();
         if (GlobeSurface.GridForcedOn == Body) GlobeSurface.GridForcedOn = null;
     }
 
@@ -149,12 +215,15 @@ public class SurfaceCamera : MonoBehaviour
         phase = Phase.Off;
         Active = false;
         Body = null;
+        haveRel = haveLocal = havePick = false;
+        SurfaceGridPreview.End();
         if (cam != null) { cam.nearClipPlane = savedNear > 0f ? savedNear : 0.01f; cam.farClipPlane = Mathf.Max(savedFar, 1000f); }
         var cc = CameraController.Instance;
         if (cc != null)
         {
             cc.SyncToCurrentPose();
-            if (b != null) cc.FlyIntoLocalGravity(b);
+            if (viewSystemOnExit) { viewSystemOnExit = false; cc.ViewSystem(); }
+            else if (b != null) cc.FlyIntoLocalGravity(b);
         }
     }
 
@@ -199,66 +268,112 @@ public class SurfaceCamera : MonoBehaviour
         return Mathf.Clamp(cell * 1.6f, 0.012f, 0.25f);
     }
 
-    /// The camera pose for the current state, in world space.
-    void Pose(out Vector3 pos, out Quaternion rot)
+    /// The camera pose for the current state in the globe's MESH space (radius 0.5, the world's own
+    /// rotation): the numbers stay small whatever the world's place in the galaxy.
+    void LocalPose(out Vector3 p, out Quaternion r)
     {
-        var t = Body.visualObject.transform;
         Basis(out var up, out var north, out var east);
         float h = heading * Mathf.Deg2Rad;
         Vector3 fwdT = north * Mathf.Cos(h) + east * Mathf.Sin(h);
         float tilt = Tilt() * Mathf.Deg2Rad;
         Vector3 offset = (up * Mathf.Cos(tilt) - fwdT * Mathf.Sin(tilt)) * alt;   // in radii
-        Vector3 pLocal = up + offset;                                            // unit-radius sphere
-        // TransformPoint works on the radius-0.5 mesh space: halve.
-        pos = t.TransformPoint(pLocal * 0.5f);
-        Vector3 target = t.TransformPoint(up * 0.5f);
-        Vector3 upHint = t.TransformDirection(fwdT * Mathf.Cos(tilt) + up * Mathf.Sin(tilt));
-        Vector3 f = target - pos;
-        rot = f.sqrMagnitude > 1e-12f ? Quaternion.LookRotation(f, upHint) : cam.transform.rotation;
+        p = (up + offset) * 0.5f;                                                // mesh space: halve
+        Vector3 target = up * 0.5f;
+        Vector3 upHint = fwdT * Mathf.Cos(tilt) + up * Mathf.Sin(tilt);
+        Vector3 f = target - p;
+        r = f.sqrMagnitude > 1e-12f ? Quaternion.LookRotation(f, upHint) : rotL;
+    }
+
+    /// Mesh-space pose -> offset from the world's centre (world orientation) and world rotation.
+    void ToRelative(Transform t, Vector3 p, Quaternion r, out Vector3 rel, out Quaternion rot)
+    {
+        rel = t.rotation * (p * t.lossyScale.x);
+        rot = t.rotation * r;
+    }
+
+    /// From a to b (offsets from the world's centre) along an arc: direction slerped, distance eased in
+    /// log space. A straight lerp would cut toward the ground and crawl at the far end.
+    static Vector3 ArcLerp(Vector3 a, Vector3 b, float s)
+    {
+        float da = a.magnitude, db = b.magnitude;
+        if (da < 1e-7f || db < 1e-7f) return Vector3.Lerp(a, b, s);
+        Vector3 dir = Vector3.Slerp(a / da, b / db, s);
+        return dir * Mathf.Exp(Mathf.Lerp(Mathf.Log(da), Mathf.Log(db), s));
+    }
+
+    /// For RenderOrigin: the camera's offset from the focused world's centre and its rotation, as last
+    /// placed. The render puts the camera at (world's render position + rel).
+    public bool RenderRelative(out Vector3 rel, out Quaternion rot)
+    {
+        rel = camRel; rot = camRot;
+        return Active && haveRel;
     }
 
     void LateUpdate()
     {
         if (!Active) return;
-        if (Body == null || Body.visualObject == null) { Active = false; phase = Phase.Off; SurfaceToolsUI.Hide(); return; }
+        if (Body == null || Body.visualObject == null) { Active = false; phase = Phase.Off; haveRel = haveLocal = false; SurfaceToolsUI.Hide(); SurfaceGridPreview.End(); return; }
         float dt = Time.unscaledDeltaTime;
+        var t = Body.visualObject.transform;
 
         if (phase == Phase.Surface || phase == Phase.Gliding) HandleInput(dt);
-
-        // Ease the altitude in log space.
-        float la = Mathf.Log(alt), lt = Mathf.Log(Mathf.Max(targetAlt, 1e-4f));
-        alt = Mathf.Exp(Mathf.Lerp(la, lt, 1f - Mathf.Exp(-EaseRate * dt)));
-
-        Pose(out var pos, out var rot);
+        if (!Active || phase == Phase.Off) return;
         float R = Radius();
-        cam.nearClipPlane = Mathf.Clamp(alt * R * 0.02f, 0.0002f, 0.5f);
-        cam.farClipPlane = Mathf.Max(savedFar, 5000f);
-
-        // The orbit lines would cross the sky and the ground: faded out while down here. Clouds thin out
-        // as the camera descends through them, so the ground stays readable.
-        SetCloudFade(Mathf.InverseLerp(0.12f, 0.5f, alt));
 
         switch (phase)
         {
             case Phase.Gliding:
+            {
+                // One eased glide: altitude in log space, the look point slid to where the cursor was, the
+                // pose blended from the orbit camera's along an arc round the world.
                 glideT += dt / GlideSeconds;
                 float s = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(glideT));
+                alt = Mathf.Exp(Mathf.Lerp(Mathf.Log(glideAlt0), Mathf.Log(LandAltitude), s));
+                look = ClampLat(Vector3.Slerp(lookFrom, lookTo, s));
+                LocalPose(out posL, out rotL);
+                ToRelative(t, posL, rotL, out var pr, out var rr);
+                camRel = ArcLerp(glideFromRel, pr, s);
+                camRot = Quaternion.Slerp(glideFromRot, rr, s);
                 OrbitController.SetRevealAlpha(Mathf.Lerp(savedReveal, 0f, s));
-                cam.transform.SetPositionAndRotation(Vector3.Lerp(glideFromPos, pos, s), Quaternion.Slerp(glideFromRot, rot, s));
-                if (glideT >= 1f) phase = Phase.Surface;
+                if (glideT >= 1f) { phase = Phase.Surface; OrbitController.SetRevealAlpha(0f); }
                 break;
+            }
             case Phase.Surface:
-                cam.transform.SetPositionAndRotation(pos, rot);
+            {
+                // Ease the altitude in log space.
+                float la = Mathf.Log(alt), lt = Mathf.Log(Mathf.Max(targetAlt, 1e-4f));
+                alt = Mathf.Exp(Mathf.Lerp(la, lt, 1f - Mathf.Exp(-EaseRate * dt)));
+                LocalPose(out posL, out rotL);
+                ToRelative(t, posL, rotL, out camRel, out camRot);
+                haveLocal = true;
                 break;
+            }
             case Phase.Leaving:
+            {
                 glideT += dt / ExitGlideSeconds;
-                ExitPose(out var ep, out var er);
+                ExitRelative(out var er, out var erot);
                 float e = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(glideT));
                 OrbitController.SetRevealAlpha(Mathf.Lerp(0f, savedReveal, e));
-                cam.transform.SetPositionAndRotation(Vector3.Lerp(glideFromPos, ep, e), Quaternion.Slerp(glideFromRot, er, e));
-                if (glideT >= 1f) Finish();
+                camRel = ArcLerp(glideFromRel, er, e);
+                camRot = Quaternion.Slerp(glideFromRot, erot, e);
                 break;
+            }
         }
+        haveRel = true;
+
+        // True-space placement, for everything that reads the camera between renders (LOD, audio, labels).
+        // The drawn frame re-places it precisely (RenderOrigin).
+        cam.transform.SetPositionAndRotation(t.position + camRel, camRot);
+
+        float above = Mathf.Max(camRel.magnitude - R, 1e-5f);
+        cam.nearClipPlane = Mathf.Clamp(above * 0.02f, 0.0002f, 0.5f);
+        cam.farClipPlane = Mathf.Max(savedFar, 5000f);
+
+        // The orbit lines would cross the sky and the ground: faded out while down here. Clouds thin out
+        // as the camera descends through them, so the ground stays readable.
+        SetCloudFade(Mathf.InverseLerp(0.12f, 0.5f, above / Mathf.Max(R, 1e-5f)));
+
+        if (phase == Phase.Leaving && glideT >= 1f) Finish();
     }
 
     void SetCloudFade(float k)
@@ -267,22 +382,23 @@ public class SurfaceCamera : MonoBehaviour
         var c = cloudMat.color; c.a = cloudAlpha * Mathf.Clamp01(k); cloudMat.color = c;
     }
 
-    /// The orbit camera's own framing over this world: its fixed pitch and current yaw.
-    void ExitPose(out Vector3 pos, out Quaternion rot)
+    /// The orbit camera's own framing over this world: its fixed pitch and current yaw, as an offset from
+    /// the world's centre.
+    void ExitRelative(out Vector3 rel, out Quaternion rot)
     {
         var cc = CameraController.Instance;
         float yaw = cc != null ? cc.Yaw : 0f;
         rot = Quaternion.Euler(CameraController.Pitch, yaw, 0f);
         float R = Radius();
         float h = R * 2f * 3.2f;   // height above the world's plane: the world well framed
-        Vector3 c = Body.visualObject.transform.position;
-        pos = c - rot * Vector3.forward * (h / Mathf.Sin(CameraController.Pitch * Mathf.Deg2Rad));
+        rel = -(rot * Vector3.forward) * (h / Mathf.Sin(CameraController.Pitch * Mathf.Deg2Rad));
     }
 
     void HandleInput(float dt)
     {
         bool typing = UIFactory.IsTypingInField();
-        bool overUI = UIScroll.PointerOverWindow() || SurfaceToolsUI.PointerOverPanel();
+        bool overUI = UIScroll.PointerOverWindow() || SurfaceToolsUI.PointerOverPanel() || OverOwnGui(Input.mousePosition);
+        bool gliding = phase == Phase.Gliding;
 
         // ---- zoom ----
         float scroll = overUI ? 0f : Input.mouseScrollDelta.y;
@@ -294,21 +410,33 @@ public class SurfaceCamera : MonoBehaviour
             if (targetAlt < floor) targetAlt = floor;
             if (scroll < 0f && targetAlt >= ExitAltitude) { BeginLeave(); return; }
             // Toward the cursor while zooming IN: slide the look point a share of the way to the ground
-            // under the cursor, so you land where you are pointing.
-            if (scroll > 0f && targetAlt < before && cam != null)
+            // under the cursor, so you land where you are pointing. (Not mid-dive: the dive already heads
+            // for the cursor's point, and the extra notches just set where it settles.)
+            if (!gliding && scroll > 0f && targetAlt < before && PickLocal(Input.mousePosition, out Vector3 hitL))
             {
-                var ray = cam.ScreenPointToRay(Input.mousePosition);
-                var t = Body.visualObject.transform;
-                if (GlobeSurface.RaySphere(ray, t.position, Radius(), out float hit))
-                {
-                    Vector3 d = t.InverseTransformPoint(ray.GetPoint(hit)).normalized;
-                    float share = 1f - targetAlt / before;
-                    look = ClampLat(Vector3.Slerp(look, d, share * 0.85f));
-                }
+                float share = 1f - targetAlt / before;
+                look = ClampLat(Vector3.Slerp(look, hitL.normalized, share * 0.85f));
             }
         }
 
         if (typing) return;
+
+        // ---- grid type (`) / render origin (Ctrl + `) ----
+        if (Input.GetKeyDown(KeyCode.BackQuote))
+        {
+            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            {
+                RenderOrigin.Enabled = !RenderOrigin.Enabled;
+                Notice(RenderOrigin.Enabled ? "Render origin ON (precise surface view)" : "Render origin OFF (old behaviour, for comparison)");
+            }
+            else
+            {
+                Notice(SurfaceGridPreview.Cycle(Body));
+                havePick = false;
+            }
+        }
+
+        if (gliding) return;
 
         // ---- pan ----
         Vector2 move = Vector2.zero;
@@ -347,7 +475,139 @@ public class SurfaceCamera : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.N)) { heading = 0f; tiltBias = 0f; }
     }
 
+    // ---- precise picking ------------------------------------------------------------------------
+
+    /// The mouse ray in the globe's mesh space (radius 0.5, centred on 0), from the pose last drawn.
+    bool LocalRay(Vector2 screen, out Vector3 origin, out Vector3 dir)
+    {
+        origin = dir = default;
+        if (cam == null || !haveLocal) return false;
+        Rect px = cam.pixelRect;
+        if (px.width < 1f || px.height < 1f) return false;
+        float nx = (screen.x - px.x) / px.width * 2f - 1f;
+        float ny = (screen.y - px.y) / px.height * 2f - 1f;
+        float ty = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad);
+        origin = posL;
+        dir = (rotL * new Vector3(nx * ty * cam.aspect, ny * ty, 1f)).normalized;
+        return true;
+    }
+
+    /// The ground point under a screen point, in mesh space.
+    bool PickLocal(Vector2 screen, out Vector3 hit)
+    {
+        hit = default;
+        if (!LocalRay(screen, out var o, out var d)) return false;
+        if (!GlobeSurface.RaySphere(new Ray(o, d), Vector3.zero, 0.5f, out float tt)) return false;
+        hit = o + d * tt;
+        return true;
+    }
+
+    /// The cell of the focused world under a screen point (Input.mousePosition), worked out in the
+    /// world's own frame from the pose on screen: it does not wobble with the world's place in the galaxy,
+    /// and a cell keeps the hover until the cursor is PickHysteresis of a cell past its edge. False off
+    /// the globe, before landing, over this camera's own on-screen card, and during a grid preview.
+    public static bool PickCell(Vector2 screen, out Vector2Int cell)
+    {
+        cell = default;
+        var i = Instance;
+        if (i == null || !Landed || Body == null || Body.surface == null) return false;
+        if (SurfaceGridPreview.Showing(Body) || i.OverOwnGui(screen)) { i.havePick = false; return false; }
+        if (!i.PickLocal(screen, out Vector3 hit)) { i.havePick = false; return false; }
+        var s = Body.surface;
+        if (i.havePick && i.pickBody == Body && SphereGrid.Valid(s, i.lastPick.x, i.lastPick.y)
+            && NearCell(s, SphereGrid.GridPos(s.width, s.height, hit), i.lastPick, PickHysteresis))
+        {
+            cell = i.lastPick;
+            return true;
+        }
+        cell = SphereGrid.CellAt(s, hit);
+        if (!SphereGrid.Valid(s, cell.x, cell.y)) { i.havePick = false; return false; }
+        i.lastPick = cell; i.havePick = true; i.pickBody = Body;
+        return true;
+    }
+
+    /// Is grid point gp (cell units) inside cell c grown by m cells on every side? (Lat/long wraps in x; on
+    /// a cube a point on another face lands elsewhere on the atlas and is simply not near.)
+    static bool NearCell(PlanetSurface s, Vector2 gp, Vector2Int c, float m)
+    {
+        float dx = gp.x - c.x, dy = gp.y - c.y;
+        if (!SphereGrid.IsCube(s))
+        {
+            if (dx < -s.width * 0.5f) dx += s.width;
+            else if (dx > s.width * 0.5f) dx -= s.width;
+        }
+        return dx >= -m && dx <= 1f + m && dy >= -m && dy <= 1f + m;
+    }
+
     /// The point under the screen centre, body-local (for the UI's coordinates readout).
     public static Vector3 LookDir => Instance != null ? Instance.look : Vector3.forward;
     public static float Altitude => Instance != null ? Instance.alt : 0f;
+
+    // ---- on-screen notice and the choose-world card -----------------------------------------------
+
+    void Notice(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        notice = text;
+        noticeUntil = Time.unscaledTime + 3.5f;
+    }
+
+    /// Is a screen point (Input.mousePosition: y up) over the notice or the card this camera draws?
+    bool OverOwnGui(Vector2 screen)
+    {
+        var g = new Vector2(screen.x, Screen.height - screen.y);
+        return (cardRect.width > 0f && cardRect.Contains(g)) || (noticeRect.width > 0f && noticeRect.Contains(g));
+    }
+
+    GUIStyle noticeStyle, cardStyle;
+
+    void OnGUI()
+    {
+        cardRect = default; noticeRect = default;
+        if (!Active || Body == null) return;
+        if (noticeStyle == null)
+        {
+            noticeStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
+            cardStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, alignment = TextAnchor.MiddleCenter, richText = true, wordWrap = true };
+        }
+
+        float y = 64f;
+        if (Time.unscaledTime < noticeUntil && !string.IsNullOrEmpty(notice))
+        {
+            float w = Mathf.Min(760f, Screen.width - 40f);
+            float hgt = noticeStyle.CalcHeight(new GUIContent(notice), w - 24f) + 14f;
+            noticeRect = new Rect((Screen.width - w) * 0.5f, y, w, hgt);
+            var old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.7f);
+            GUI.DrawTexture(noticeRect, Texture2D.whiteTexture);
+            GUI.color = old;
+            GUI.Label(new Rect(noticeRect.x + 12f, noticeRect.y + 7f, noticeRect.width - 24f, noticeRect.height - 14f), notice, noticeStyle);
+            y += hgt + 8f;
+        }
+
+        // CHOOSING A STARTING WORLD (2026-12-18): zooming in on a candidate (the cradle included) lands on
+        // its globe like any other world; this card is the classic preview's "Settle here / Keep looking".
+        if (HomeworldOnboarding.Choosing && phase == Phase.Surface && !HomeworldOnboardingUI.DialogOpen && HomeworldOnboardingUI.Instance != null)
+        {
+            bool ok = HomeworldOnboarding.Eligible(Body, out string why);
+            float w = 420f, hgt = ok ? 92f : 78f;
+            cardRect = new Rect((Screen.width - w) * 0.5f, y, w, hgt);
+            var old = GUI.color;
+            GUI.color = new Color(0.03f, 0.06f, 0.1f, 0.85f);
+            GUI.DrawTexture(cardRect, Texture2D.whiteTexture);
+            GUI.color = old;
+            string line = ok ? $"Make <b>{Body.name}</b> your starting world?" : $"<b>{Body.name}</b>: {why}";
+            GUI.Label(new Rect(cardRect.x + 10f, cardRect.y + 6f, w - 20f, 40f), line, cardStyle);
+            float by = cardRect.y + hgt - 36f;
+            if (ok)
+            {
+                if (GUI.Button(new Rect(cardRect.x + 20f, by, 180f, 28f), "Settle here"))
+                    HomeworldOnboardingUI.Instance.Settle(Body);
+                if (GUI.Button(new Rect(cardRect.xMax - 200f, by, 180f, 28f), "Keep looking"))
+                { viewSystemOnExit = true; Exit(); }
+            }
+            else if (GUI.Button(new Rect(cardRect.x + (w - 180f) * 0.5f, by, 180f, 28f), "Keep looking"))
+            { viewSystemOnExit = true; Exit(); }
+        }
+    }
 }

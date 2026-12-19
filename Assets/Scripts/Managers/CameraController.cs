@@ -1611,9 +1611,13 @@ public class CameraController : MonoBehaviour
     float diveHoldUntil = -10f;
     float diveBank, diveBankTime = -10f;
     float diveHintUntil = -10f; string diveHint;
-    const float DiveHoldSeconds = 0.9f;
+    // 2026-12-18 (Raptok: "zooming in on planets is not smooth"): the lock-on hold is shorter and the landing
+    // count is gone. The notch that would take the camera past the closest framing starts the dive at once,
+    // and SurfaceCamera begins it from this exact pose (see SurfaceCamera.Begin), so the zoom carries
+    // straight on down to the ground as one eased glide instead of stopping, counting, and cutting.
+    const float DiveHoldSeconds = 0.35f;
     const float DiveCentreRate = 7f;
-    const float DiveNotches = 3f;
+    const float DiveNotches = 1f;
     const float DiveWindow = 2.5f;     // seconds between notches before the landing count starts over
 
     /// Is the cursor over `b`'s actual disc (a ray into its sphere)?
@@ -1679,7 +1683,10 @@ public class CameraController : MonoBehaviour
         if (diveBank >= DiveNotches)
         {
             diveBank = 0f; diveHintUntil = -10f;
-            PlanetClick.Select(b);
+            // While the opening is choosing a starting world, a click (PlanetClick.Select) opens the classic
+            // 2D preview with the "Settle here" card; zooming in must land on the globe like on any other
+            // world (2026-12-18: the cradle opened the 2D map), and SurfaceCamera shows the card itself.
+            if (!HomeworldOnboarding.Choosing) PlanetClick.Select(b);
             // 2026-12-17: land ON the globe (SurfaceCamera), in world space, where the cursor points.
             // The old full-screen map only if the world has no globe surface (or the legacy switch is on).
             Vector3? at = null;
