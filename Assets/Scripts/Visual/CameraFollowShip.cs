@@ -7,7 +7,7 @@ using TMPro;
 //
 // "Make sure the camera easily follows the ship if we view lock it while it is traveling."
 //
-// The lock itself is CameraController's (F / Q / the Inspector's Focus / zooming in on a loose ship:
+// The lock itself is CameraController's (F / a double-click / the Inspector's Focus / zooming in on a loose ship:
 // followUnit + following). Before this, its LateUpdate put the camera exactly on the hull's
 // transform.position every frame, which had three problems:
 //
@@ -36,9 +36,12 @@ using TMPro;
 public static class CameraFollowShip
 {
     static Unit unit;
-    static Vector3 pos, vel, targetVel, lastTarget;
+    // The spring's state is kept as an OFFSET from the target (2026-12-18): small numbers, so the precise
+    // render frame (RenderOrigin's close follow) can place the camera from it without the ~0.00024 rounding
+    // an absolute position 2,500 units out carries. `off` = look point - target; `vel` = look velocity.
+    static Vector3 off, vel, targetVel, lastTarget;
     static int lastFrame = -10;
-    static Vector3 lastLook;
+    static Vector3 lastLook, lastOff, lastTargetPos;
     static Vector3 blendOffset;
     static float blendT = 1f;
 
@@ -56,14 +59,16 @@ public static class CameraFollowShip
         float dt = Time.unscaledDeltaTime;
         bool fresh = u != unit || lastFrame < Time.frameCount - 1;
         lastFrame = Time.frameCount;
+        lastTargetPos = target;
         if (fresh)
         {
             // A new subject (or the follow was interrupted): start exactly on it. CameraController's own
             // lockBlend glide flies the camera in, so nothing here needs to.
             unit = u;
-            pos = lastTarget = target;
-            vel = targetVel = Vector3.zero;
+            lastTarget = target;
+            off = vel = targetVel = Vector3.zero;
             blendT = 1f;
+            lastOff = Vector3.zero;
             return lastLook = target;
         }
 
@@ -72,11 +77,13 @@ public static class CameraFollowShip
         if (step.sqrMagnitude > teleport * teleport)
         {
             float cut = Mathf.Max(teleport, slantRange * 25f);
-            if (step.sqrMagnitude < cut * cut) { blendOffset = pos - target; blendT = 0f; }
+            // Blend from where the camera WAS looking (lastTarget + off), as an offset from the new target.
+            if (step.sqrMagnitude < cut * cut) { blendOffset = off - step; blendT = 0f; }
             else blendT = 1f;
-            pos = lastTarget = target;
-            vel = targetVel = Vector3.zero;
-            return lastLook = Blended(target, dt);
+            lastTarget = target;
+            off = vel = targetVel = Vector3.zero;
+            lastOff = Blended(Vector3.zero, dt);
+            return lastLook = target + lastOff;
         }
 
         if (dt > 1e-5f)
@@ -86,27 +93,38 @@ public static class CameraFollowShip
 
             // Spring in the subject's moving frame: the offset from where the subject WAS, advanced along
             // its velocity. At constant speed x and v stay zero, so the camera rides it with no lag.
-            Vector3 x = pos - lastTarget, v = vel - targetVel;
+            Vector3 x = off, v = vel - targetVel;
             UnitMotionSmoother.SpringToZero(ref x, ref v, Omega, dt);
-            pos = lastTarget + targetVel * dt + x;
+            // look = lastTarget + targetVel*dt + x, as an offset from the new target.
+            off = x + targetVel * dt - step;
             vel = targetVel + v;
         }
+        else off -= step;
         lastTarget = target;
 
         // Never let the ship leave the middle of the view, however hard it accelerates.
         float leash = Mathf.Max(0.05f, slantRange * 0.2f);
-        Vector3 off = pos - target;
-        if (off.sqrMagnitude > leash * leash) pos = target + off.normalized * leash;
+        if (off.sqrMagnitude > leash * leash) off = off.normalized * leash;
 
-        return lastLook = Blended(pos, dt);
+        lastOff = Blended(off, dt);
+        return lastLook = target + lastOff;
     }
 
-    static Vector3 Blended(Vector3 p, float dt)
+    /// This frame's look point as an offset from `t.position`, in small numbers (for the precise render
+    /// frame). Zero if Look has not run this frame.
+    public static Vector3 LookOffset(Transform t)
     {
-        if (blendT >= 1f) return p;
+        if (lastFrame != Time.frameCount || t == null) return Vector3.zero;
+        // The hull's drawn centre sits a little off its pivot; that offset is small and changes slowly.
+        return (lastTargetPos - t.position) + lastOff;
+    }
+
+    static Vector3 Blended(Vector3 o, float dt)
+    {
+        if (blendT >= 1f) return o;
         blendT = Mathf.Min(1f, blendT + dt / BlendSeconds);
         float s = blendT * blendT * (3f - 2f * blendT);
-        return p + blendOffset * (1f - s);
+        return o + blendOffset * (1f - s);
     }
 }
 

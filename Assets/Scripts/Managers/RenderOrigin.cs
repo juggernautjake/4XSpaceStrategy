@@ -29,6 +29,14 @@ using UnityEngine.SceneManagement;
 /// with world matrices (ship engine glows, selection rings) is simply off-screen in the surface view.
 ///
 /// Off switch for A/B checks: RenderOrigin.Enabled (Ctrl + ` in the surface view).
+///
+/// CLOSE FOLLOW (2026-12-18, docs/camera.md). The same shift is used in the orbit view while the camera
+/// follows something so closely that float rounding would show (a ship followed at full zoom:
+/// CameraController.PreciseFollow decides, with hysteresis). The followed subject goes to (0, 0, 0) and the
+/// camera is placed from CameraController's small-number offset. In that mode world-space LineRenderers
+/// near the subject (orbit lines, move orders, the gravity grid) are SHIFTED with the frame instead of
+/// hidden: their positions are moved for the render and put back exactly afterwards. Trails and world-space
+/// particles are still hidden for those frames, which only happen in an extreme close-up.
 [DefaultExecutionOrder(-32000)]
 public class RenderOrigin : MonoBehaviour
 {
@@ -105,27 +113,74 @@ public class RenderOrigin : MonoBehaviour
     {
         if (Shifted) Unshift();
         var b = SurfaceCamera.Active ? SurfaceCamera.Body : null;
+        var cc = CameraController.Instance;
         if (Enabled && b != null && b.visualObject != null && SurfaceCamera.Instance != null)
         {
             Active = true;
+            followMode = false;
             // Every world has moved for this frame (OrbitController runs in Update), and nothing moves
             // it again before the render. The planet's own float position, so its render position comes
             // out as (0, 0, 0) exactly.
             Offset = b.visualObject.transform.position;
-            if (b != focus) { focus = b; nextGather = 0f; }
-            if (Time.unscaledTime >= nextGather) Gather(b);
+            Transform t = b.visualObject.transform;
+            if (t != focus) { focus = t; nextGather = 0f; }
+            if (Time.unscaledTime >= nextGather) Gather(SystemRootOf(b, t), false);
+        }
+        else if (Enabled && !SurfaceCamera.Active && cc != null && cc.PreciseFollow(out Transform anchor, out _, out _) && anchor != null)
+        {
+            // CLOSE FOLLOW: decided by the camera on the previous frame (hysteresis keeps it from flickering).
+            // A subject moved later this frame (ship hulls move at LateUpdate -50) just lands a hair off
+            // (0, 0, 0): the camera is placed relative to its live render position, so nothing shows.
+            Active = true;
+            followMode = true;
+            Offset = anchor.position;
+            if (anchor != focus) { focus = anchor; nextGather = 0f; }
+            if (Time.unscaledTime >= nextGather) Gather(FollowRootOf(anchor), true);
         }
         else
         {
             Active = false;
+            followMode = false;
             Offset = Vector3.zero;
             if (focus != null) { focus = null; ClearLists(); }
         }
     }
 
+    /// True while the close-follow shift (not the surface view's) is the one in use.
+    public static bool FollowMode => Active && followMode;
+    static bool followMode;
+
+    static Transform SystemRootOf(CelestialBody b, Transform fallback)
+    {
+        var sys = SystemPresence.SystemOf(b);
+        return sys != null && sys.pivot != null ? sys.pivot : fallback;
+    }
+
+    /// The followed subject's system: its own if it is a world, else the system nearest it.
+    static Transform FollowRootOf(Transform anchor)
+    {
+        var pc = anchor.GetComponent<PlanetClick>();
+        if (pc != null && pc.data != null) return SystemRootOf(pc.data, anchor);
+        var g = SystemContext.Galaxy;
+        Transform best = anchor;
+        float bestD = float.MaxValue;
+        if (g != null && g.systems != null)
+        {
+            Vector3 p = anchor.position;
+            for (int i = 0; i < g.systems.Count; i++)
+            {
+                var sys = g.systems[i];
+                if (sys == null || sys.pivot == null) continue;
+                float d = (sys.galaxyPosition - p).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = sys.pivot; }
+            }
+        }
+        return best;
+    }
+
     // ---- what moves -----------------------------------------------------------------------------
 
-    CelestialBody focus;
+    Transform focus;
     float nextGather;
 
     struct MatVec { public Material mat; public int id; public Vector4 saved; public bool set; }
@@ -137,21 +192,31 @@ public class RenderOrigin : MonoBehaviour
     static readonly int PlanetPosId = Shader.PropertyToID("_PlanetPos");
     static readonly int GlobeCentreId = Shader.PropertyToID("_GlobeCentre");
 
-    void ClearLists() { matVecs.Clear(); hidden.Clear(); }
+    void ClearLists() { matVecs.Clear(); hidden.Clear(); shiftLines.Clear(); lineBufs.Clear(); }
+
+    // CLOSE FOLLOW: world-space lines near the subject are moved with the frame rather than hidden.
+    // Exact-length arrays per line (SetPositions writes as many points as the array holds), reused while
+    // the line keeps its point count.
+    class LineBuf { public Vector3[] saved, shifted; }
+    readonly List<LineRenderer> shiftLines = new List<LineRenderer>();
+    readonly List<LineRenderer> linesNow = new List<LineRenderer>();
+    readonly Dictionary<LineRenderer, LineBuf> lineBufs = new Dictionary<LineRenderer, LineBuf>();
+    /// Lines whose bounds come within this of the subject are shifted; farther ones are hidden.
+    const float LineShiftReach = 3000f;
+    const int LineMaxPoints = 8192;
 
     static readonly List<Renderer> rendScratch = new List<Renderer>();
     static readonly List<Material> matScratch = new List<Material>();
     static readonly HashSet<Material> seenMats = new HashSet<Material>();
 
-    /// Refresh (about once a second) the material vectors to move and the world-space renderers to hide.
-    void Gather(CelestialBody b)
+    /// Refresh (about once a second) the material vectors to move and the world-space renderers to hide
+    /// (or, in the close-follow mode, the world-space lines to shift).
+    void Gather(Transform root, bool shiftLinesToo)
     {
         nextGather = Time.unscaledTime + 1f;
         skipRoot.Clear();
         matVecs.Clear();
         seenMats.Clear();
-        var sys = SystemPresence.SystemOf(b);
-        Transform root = sys != null && sys.pivot != null ? sys.pivot : b.visualObject.transform;
         root.GetComponentsInChildren(true, rendScratch);
         for (int i = 0; i < rendScratch.Count; i++)
         {
@@ -171,8 +236,12 @@ public class RenderOrigin : MonoBehaviour
         matScratch.Clear();
 
         hidden.Clear();
+        shiftLines.Clear();
         foreach (var lr in FindObjectsByType<LineRenderer>(FindObjectsSortMode.None))
-            if (lr.useWorldSpace) hidden.Add(lr);
+            if (!lr.useWorldSpace) continue;
+            else if (shiftLinesToo) shiftLines.Add(lr);
+            else hidden.Add(lr);
+        if (lineBufs.Count > shiftLines.Count * 2 + 64) lineBufs.Clear();   // drop buffers of lines long gone
         foreach (var tr in FindObjectsByType<TrailRenderer>(FindObjectsSortMode.None))
             hidden.Add(tr);
         foreach (var ps in FindObjectsByType<ParticleSystem>(FindObjectsSortMode.None))
@@ -194,10 +263,15 @@ public class RenderOrigin : MonoBehaviour
     Vector3 shiftedBy;
     Transform focusRoot;
 
+    Camera mainCam;
+
     Camera MainCam()
     {
+        if (mainCam != null) return mainCam;
         var sc = SurfaceCamera.Instance;
-        return sc != null ? sc.GetComponent<Camera>() : null;
+        if (sc != null) mainCam = sc.GetComponent<Camera>();
+        if (mainCam == null && CameraController.Instance != null) mainCam = CameraController.Instance.GetComponent<Camera>();
+        return mainCam;
     }
 
     void OnBeginCamera(ScriptableRenderContext ctx, Camera camera)
@@ -205,9 +279,15 @@ public class RenderOrigin : MonoBehaviour
         if (!Active || Shifted || camera == null) return;
         var main = MainCam();
         if (camera != main) return;
+        if (followMode)
+        {
+            if (focus == null) return;
+            Shift(camera, focus);
+            return;
+        }
         var b = SurfaceCamera.Body;
         if (b == null || b.visualObject == null) return;
-        Shift(camera, b);
+        Shift(camera, b.visualObject.transform);
     }
 
     void OnEndCamera(ScriptableRenderContext ctx, Camera camera)
@@ -215,13 +295,13 @@ public class RenderOrigin : MonoBehaviour
         if (Shifted && camera == MainCam()) Unshift();
     }
 
-    void Shift(Camera camera, CelestialBody b)
+    void Shift(Camera camera, Transform subject)
     {
         Vector3 o = Offset;
         shiftedBy = o;
         camT = camera.transform;
         Transform camRoot = camT.root;
-        focusRoot = b.visualObject.transform.root;
+        focusRoot = subject.root;
 
         // Every root but the camera's own and screen-space UI.
         roots.Clear();
@@ -236,8 +316,16 @@ public class RenderOrigin : MonoBehaviour
 
         // The world's render position, read back after the move (0, 0, 0 or within a hair of it), and the
         // camera placed relative to it in the world's own frame: no large number anywhere in its pose.
-        Vector3 bodyRender = b.visualObject.transform.position;
-        if (SurfaceCamera.Instance != null && SurfaceCamera.Instance.RenderRelative(out Vector3 rel, out Quaternion rot))
+        Vector3 bodyRender = subject.position;
+        if (followMode)
+        {
+            var cc = CameraController.Instance;
+            if (cc != null && cc.PreciseFollow(out Transform anchor, out Vector3 frel, out Quaternion frot) && anchor == subject)
+                camT.SetPositionAndRotation(bodyRender + frel, frot);
+            else
+                camT.position = camT.position - o;
+        }
+        else if (SurfaceCamera.Instance != null && SurfaceCamera.Instance.RenderRelative(out Vector3 rel, out Quaternion rot))
             camT.SetPositionAndRotation(bodyRender + rel, rot);
         else
             camT.position = camT.position - o;
@@ -261,8 +349,31 @@ public class RenderOrigin : MonoBehaviour
             matVecs[i] = mv;
         }
 
-        // World-space vertices ignore their transform: they cannot follow, so they sit this render out.
+        // CLOSE FOLLOW: world-space lines near the subject have their points moved for this render (saved,
+        // and put back exactly in Unshift); lines far away sit it out like the rest below.
+        linesNow.Clear();
         hiddenNow.Clear();
+        for (int i = 0; i < shiftLines.Count; i++)
+        {
+            var lr = shiftLines[i];
+            if (lr == null || !lr.enabled || lr.forceRenderingOff || !lr.useWorldSpace || !lr.gameObject.activeInHierarchy) continue;
+            int pc = lr.positionCount;
+            if (pc <= 0) continue;
+            if (pc > LineMaxPoints || lr.bounds.SqrDistance(o) > LineShiftReach * LineShiftReach)
+            {
+                lr.forceRenderingOff = true;
+                hiddenNow.Add(lr);
+                continue;
+            }
+            if (!lineBufs.TryGetValue(lr, out var buf)) { buf = new LineBuf(); lineBufs[lr] = buf; }
+            if (buf.saved == null || buf.saved.Length != pc) { buf.saved = new Vector3[pc]; buf.shifted = new Vector3[pc]; }
+            lr.GetPositions(buf.saved);
+            for (int k = 0; k < pc; k++) buf.shifted[k] = buf.saved[k] - o;
+            lr.SetPositions(buf.shifted);
+            linesNow.Add(lr);
+        }
+
+        // World-space vertices ignore their transform: they cannot follow, so they sit this render out.
         for (int i = 0; i < hidden.Count; i++)
         {
             var r = hidden[i];
@@ -335,5 +446,12 @@ public class RenderOrigin : MonoBehaviour
         }
         for (int i = 0; i < hiddenNow.Count; i++) if (hiddenNow[i] != null) hiddenNow[i].forceRenderingOff = false;
         hiddenNow.Clear();
+        for (int i = 0; i < linesNow.Count; i++)
+        {
+            var lr = linesNow[i];
+            if (lr == null || !lineBufs.TryGetValue(lr, out var buf) || buf.saved == null) continue;
+            if (lr.positionCount == buf.saved.Length) lr.SetPositions(buf.saved);
+        }
+        linesNow.Clear();
     }
 }

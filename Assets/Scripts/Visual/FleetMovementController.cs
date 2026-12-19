@@ -83,7 +83,7 @@ public class FleetMovementController : MonoBehaviour
         if (cam == null) cam = Camera.main;
         if (cam == null || fleet == null || fleet.Count == 0) { Disarm(); return; }
 
-        if (Input.GetMouseButtonDown(1) || Input.GetKeyDown(KeyCode.Escape)) { Disarm(); return; }
+        if (RightDrag.Clicked || Input.GetKeyDown(KeyCode.Escape)) { Disarm(); return; }
 
         Vector3 origin = FleetPos();
         CelestialBody hovered = RaycastBody();
@@ -465,9 +465,11 @@ public class FleetMovementController : MonoBehaviour
     }
 
     // Right-click a body or empty space with ships selected -> confirm sending them there.
+    // On the RELEASE of a right click that was not dragged (RightDrag, 2026-12-18): a right-DRAG grab-pans
+    // the camera, and must not also send the fleet or open the object menu.
     void HandleRightClickMove()
     {
-        if (!Input.GetMouseButtonDown(1)) return;
+        if (!RightDrag.Clicked) return;
         if (OrbitalPlacementTool.Busy) return;   // right-click cancels a structure placement (2026-12-10)
         if (cam == null) cam = Camera.main;
         if (cam == null) return;

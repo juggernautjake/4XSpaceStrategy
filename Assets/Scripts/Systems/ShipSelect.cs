@@ -16,7 +16,7 @@ using UnityEngine;
 //
 // A click never flies the camera. It used to (FocusUnit on every token click), which made Shift-
 // clicking a second ship impossible — the first click had already moved it out from under the cursor —
-// and made a double-click land on empty space. Focusing is its own gesture: F (or Q) frames the
+// and made a double-click land on empty space. Focusing is its own gesture: F frames the
 // selection (CameraController), Tab walks your ships and frames each one, and an explicit "Focus
 // Camera" button does what it says.
 //
@@ -90,7 +90,7 @@ public static class ShipSelect
     }
 
     /// Select one ship from a list row — the Fleet window, either Orbit tab. Shift adds it to the
-    /// selection. Does NOT move the camera: F (or Q) frames whatever is selected, wherever it was
+    /// selection. Does NOT move the camera: F frames whatever is selected, wherever it was
     /// selected from.
     public static void SelectRow(Unit u)
     {

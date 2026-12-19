@@ -11,6 +11,9 @@ public class SettingsWindow : MonoBehaviour
     GameObject root;
     Toggle muteT, spaceT, cityGrowthT, pixelT, shieldT, damageT, musicMuteT, genLooksT, perfT;
     Toggle autoRoadsT;   // 2026-12-14 auto-roads: the default for every world
+    // 2026-12-18 camera feel (CameraPrefs, docs/camera.md)
+    Slider camPanS, camZoomS;
+    Toggle camInvertT, camEdgeT, camDoubleT;
     Slider volS, effS, humS, ambS, musicS, rS, gS, bS, combatS;
     Button combatFxB;
     Button battlePromptB;   // 2026-12-18 fleet behaviour: the game-wide battle prompt default (BattlePrompt)
@@ -155,6 +158,24 @@ public class SettingsWindow : MonoBehaviour
 
         // ================= GAMEPLAY =================
         col = cols[(int)Tab.Gameplay];
+
+        // 2026-12-18 camera feel (CameraPrefs; every camera reads them: galaxy / system, the surface view).
+        UIFactory.Label(col, "CAMERA", UITheme.SmallSize, UITheme.Accent, 18);
+        camPanS = UIFactory.LabeledSlider(col, "Camera speed (pan and turn)", CameraPrefs.MinSpeed, CameraPrefs.MaxSpeed,
+            CameraPrefs.PanSpeed, v => { if (!suppress) CameraPrefs.SetPanSpeed(v); }, "F2");
+        camZoomS = UIFactory.LabeledSlider(col, "Zoom speed (per wheel notch)", CameraPrefs.MinSpeed, CameraPrefs.MaxSpeed,
+            CameraPrefs.ZoomSpeed, v => { if (!suppress) CameraPrefs.SetZoomSpeed(v); }, "F2");
+        camInvertT = UIFactory.Toggle(col, "Invert drag-pan (move the camera, not the map)", CameraPrefs.InvertDrag,
+            on => { if (!suppress) CameraPrefs.SetInvertDrag(on); });
+        camEdgeT = UIFactory.Toggle(col, "Edge pan (cursor at a screen edge pans)", CameraPrefs.EdgePan,
+            on => { if (!suppress) CameraPrefs.SetEdgePan(on); });
+        camDoubleT = UIFactory.Toggle(col, "Double-click flies the camera there", CameraPrefs.DoubleClickFly,
+            on => { if (!suppress) CameraPrefs.SetDoubleClickFly(on); });
+        UIFactory.Label(col, "<size=10><color=#7C8CA0>WASD / arrows pan, right-drag grabs the map, wheel zooms toward the cursor, " +
+                             "Q / E or middle-drag turn, F follows the selection, Home shows the whole galaxy. " +
+                             "Alt+Shift+1..5 saves a camera bookmark, Alt+1..5 flies back to it.</color></size>",
+                        UITheme.SmallSize, UITheme.SubText, 44);
+
         UIFactory.Label(col, "COLONIES", UITheme.SmallSize, UITheme.Accent, 18);
         // Taste, not balance — some people want a world to stay exactly as they built it.
         cityGrowthT = UIFactory.Toggle(col, "Organic city growth", GameConfig.OrganicCityGrowth,
@@ -588,6 +609,11 @@ public class SettingsWindow : MonoBehaviour
         // Loading a save can change this underneath us, so re-read rather than trusting the widget.
         if (cityGrowthT != null) cityGrowthT.isOn = GameConfig.OrganicCityGrowth;
         if (autoRoadsT != null) autoRoadsT.isOn = AutoRoads.DefaultOn;   // 2026-12-14 auto-roads
+        if (camPanS != null) camPanS.value = CameraPrefs.PanSpeed;
+        if (camZoomS != null) camZoomS.value = CameraPrefs.ZoomSpeed;
+        if (camInvertT != null) camInvertT.isOn = CameraPrefs.InvertDrag;
+        if (camEdgeT != null) camEdgeT.isOn = CameraPrefs.EdgePan;
+        if (camDoubleT != null) camDoubleT.isOn = CameraPrefs.DoubleClickFly;
         if (pixelT != null) pixelT.isOn = ShipPixelation.On;
         if (shieldT != null) shieldT.isOn = ShieldBubble.Enabled;
         if (damageT != null) damageT.isOn = ShipLights.DamageEffects;

@@ -63,7 +63,8 @@ public class CameraController : MonoBehaviour
     // Extra room around the galaxy when framing it, so the outermost systems aren't on the screen edge.
     const float FrameMargin = 1.15f;
 
-    private void Awake() { Instance = this; cam = GetComponent<Camera>(); }
+    // RenderOrigin also serves the close follow (2026-12-18), so it has to exist before any surface visit.
+    private void Awake() { Instance = this; cam = GetComponent<Camera>(); RenderOrigin.EnsureOn(gameObject); }
 
     private void Start()
     {
@@ -198,10 +199,9 @@ public class CameraController : MonoBehaviour
         // HOME (2026-12-14, Jacob: "a home button to reposition us to the same angle every time"): leave fly
         // mode, and come back on the same bearing too, not just the same height, so Home is one fixed view.
         FreeFlyCamera.Land();
-        if (Mathf.Abs(Mathf.DeltaAngle(yaw, 0f)) > 0.01f) ResetRotation();
         ClearFocus();
         float radius = GalaxyRadius();
-        if (radius <= 0f) { RebaseZoom(Mathf.Min(maxHeight, 1600f)); return; }
+        if (radius <= 0f) { ResetRotation(); RebaseZoom(Mathf.Min(maxHeight, 1600f)); return; }
 
         // Centre on the galaxy's middle rather than wherever we happened to be.
         Vector3 centre = Vector3.zero;
@@ -213,7 +213,8 @@ public class CameraController : MonoBehaviour
         }
         // Flies out rather than cutting (2026-12-09). The ease is log-space, so the pull-back reads as
         // one smooth zoom out with the re-centring happening at altitude, not a lurch sideways first.
-        GlideTo(centre, HeightToFrame(radius));
+        // The bearing swings back to north ON the same glide (2026-12-18) instead of snapping first.
+        GlideTo(centre, HeightToFrame(radius), 0f);
         UpdateClipPlanes();
     }
 
@@ -358,12 +359,17 @@ public class CameraController : MonoBehaviour
         // nudges the design on the arrow keys, and both used to pan the galaxy behind the window too.
         bool designerOpen = ShipDesignerWindow.Instance != null && ShipDesignerWindow.Instance.IsOpen;
         bool canPan = !menuOpen && !planetViewOpen && !typing && !designerOpen;
-        if (canPan) HandlePanning();
-        else panVel = Vector3.zero;   // a coast must not resume when the menu closes
+        if (canPan) { HandleDragPan(); HandlePanning(); }
+        else { panVel = Vector3.zero; EndDragPan(false); }   // a coast must not resume when the menu closes
 
         // Rotation is allowed even while following a body — spinning around what you are watching is the
         // main reason to want it. Blocked only by a modal menu, the full-screen Planet View, and typing.
-        if (!menuOpen && !planetViewOpen && !typing) HandleRotationInput();
+        if (!menuOpen && !planetViewOpen && !typing) HandleRotationInput(!designerOpen);   // the designer's Q / E zoom it
+        else yawVel = 0f;
+
+        // CAMERA FEEL (2026-12-18, docs/camera.md): double-click to fly, Alt+1..5 bookmarks, eased yaw glides.
+        if (canPan) { HandleDoubleClick(); HandleBookmarks(); }
+        StepYawGlide();
 
         // Wheel-zoom the WORLD only when the wheel isn't wanted elsewhere: not while a modal menu is open,
         // not while the full-screen Planet View is up (its own map owns the wheel there), and — the fix for
@@ -398,12 +404,13 @@ public class CameraController : MonoBehaviour
         // frame and zoom it (ShipDesignerWindow.CameraKeys) — the galaxy behind the window must not move too.
         if (!menuOpen && !planetViewOpen && !designerOpen && Input.GetKeyDown(KeyCode.Home)) ViewWholeGalaxy();
 
-        // F / Q = focus the current selection (fly to it and lock on). Selection no longer auto-focuses the
+        // F = focus the current selection (fly to it and lock on). Selection no longer auto-focuses the
         // camera, so this and the Inspector's "Focus" button are how you deliberately fly to a body/star.
         // A selected planet goes through PlanetUI.Selected; a selected star/facility/etc. through the
         // Inspector's current subject. Suppressed while typing into a text field so renaming a world (or a
         // save name) doesn't yank the camera.
-        if (!menuOpen && !planetViewOpen && !designerOpen && !UIFactory.IsTypingInField() && (Input.GetKeyDown(KeyCode.F) || Input.GetKeyDown(KeyCode.Q)))
+        // Q used to be a second focus key; since 2026-12-18 Q / E turn the view in every camera (docs/camera.md).
+        if (!menuOpen && !planetViewOpen && !designerOpen && !UIFactory.IsTypingInField() && Input.GetKeyDown(KeyCode.F))
         {
             // SHIPS FIRST. Selecting a ship is the most immediate "I mean that one" the game has, and
             // until now F ignored it entirely: it looked at the selected WORLD, and a player who had
@@ -469,7 +476,7 @@ public class CameraController : MonoBehaviour
     {
         using var perf = PerfLateUpdate.Measure();
         // See Update: the sequence owns the camera outright while it runs (and so does fly mode).
-        if (GenesisCamera.Active || FreeFlyCamera.Active || SurfaceCamera.Active || BattlefieldViewer.Active || GroundUnitGallery.Active || SpaceBattleSandbox.OwnsCamera) return;
+        if (OtherCameraOwner()) { precise = false; haveRenderRel = false; return; }
 
         // A followed SHIP's transform is re-resolved every frame — see followUnit. Done before the
         // follow test below so a ship whose token was rebuilt this frame is picked straight back up
@@ -516,16 +523,26 @@ public class CameraController : MonoBehaviour
             // A followed SHIP is tracked at its hull's visual centre through a critically damped spring
             // with velocity feed-forward (CameraFollowShip, 2026-12-10): no lag at speed, no shake from its
             // jinks, a short blend or a cut across a jump. Worlds and stars are still placed exactly.
-            Vector3 look = followUnit != null && gravityBody == null
-                ? CameraFollowShip.Look(followUnit, followTarget, SlantRange)
-                : followTarget.position;
+            // `lookOff` is the same look point as an offset from the subject, worked out in SMALL numbers
+            // (the ship spring's own offset, the pan within a well), for the precise render frame.
+            Vector3 lookOff = Vector3.zero;
+            Vector3 look;
+            if (followUnit != null && gravityBody == null)
+            {
+                look = CameraFollowShip.Look(followUnit, followTarget, SlantRange);
+                lookOff = CameraFollowShip.LookOffset(followTarget);
+            }
+            else look = followTarget.position;
             if (gravityBody != null)
             {
                 RideGravity(look);
                 look.x += gravityPan.x;
                 look.z += gravityPan.y;
+                lookOff.x += gravityPan.x;
+                lookOff.z += gravityPan.y;
             }
 
+            Vector3 rel = lookOff - transform.forward * SlantRange;
             if (lockBlend < 1f)
             {
                 // Gliding onto a fresh zoom lock: the camera's offset from the follow pose, captured on
@@ -536,11 +553,16 @@ public class CameraController : MonoBehaviour
                 lockBlend = Mathf.Min(1f, lockBlend + Time.unscaledDeltaTime * lockBlendRate);
                 float s = lockBlend * lockBlend * (3f - 2f * lockBlend);
                 transform.position = want + lockOffset * (1f - s);
+                rel += lockOffset * (1f - s);
                 ClearAnchor();
             }
             else PlaceAtConstantDistance(look);
+            renderRel = rel;
+            haveRenderRel = true;
+            renderRelFrame = Time.frameCount;
+            UpdatePrecise(followTarget.position, SlantRange);
         }
-        else RideOut();
+        else { RideOut(); haveRenderRel = false; precise = false; }
     }
 
     /// Put the camera exactly `SlantRange` away from `worldPos`, along its own view direction.
@@ -630,6 +652,7 @@ public class CameraController : MonoBehaviour
         following = follow;
         gravityBody = gravityTo;
         gravityPan = Vector2.zero;
+        panGlide = false;
         haveGravAnchor = false;
         rideFrom = null;
         rideBlend = 1f;
@@ -761,9 +784,10 @@ public class CameraController : MonoBehaviour
     }
 
     /// Point the ease at `worldPos` being centred once the camera reaches `atHeight`.
-    void AnchorOnCentre(Vector3 worldPos, float atHeight)
+    void AnchorOnCentre(Vector3 worldPos, float atHeight) => AnchorOnCentre(worldPos, atHeight, transform.forward);
+
+    void AnchorOnCentre(Vector3 worldPos, float atHeight, Vector3 f)
     {
-        Vector3 f = transform.forward;
         if (f.y > -0.0001f) return;              // not looking down: nothing to solve
         float kx = f.x / f.y, kz = f.z / f.y;    // same xz/y slope the cursor anchor uses
         anchorXZ = new Vector2(worldPos.x + atHeight * kx, worldPos.z + atHeight * kz);
@@ -862,6 +886,17 @@ public class CameraController : MonoBehaviour
         AnchorOnCentre(worldPos, targetHeight);
     }
 
+    /// GlideTo that also turns the view to bearing `toYaw` on the way (Home, bookmarks). The anchor is
+    /// solved for the FINAL bearing, and StepYawGlide eases the yaw there at the zoom's own rate, so the
+    /// turn and the flight arrive together with no snap at either end.
+    public void GlideTo(Vector3 worldPos, float height, float toYaw)
+    {
+        ClearFocus();
+        targetHeight = Mathf.Clamp(height, minHeight, maxHeight);
+        BeginYawGlide(toYaw);
+        AnchorOnCentre(worldPos, targetHeight, Quaternion.Euler(Pitch, toYaw, 0f) * Vector3.forward);
+    }
+
     /// Re-centre on `worldPos` at the current zoom, gliding when it is near enough, cutting when not.
     public void GlideCentre(Vector3 worldPos)
     {
@@ -908,6 +943,10 @@ public class CameraController : MonoBehaviour
         rideFrom = null;
         rideBlend = 1f;
         gravitySuppress = null;
+        panGlide = false;
+        yawGlide = false;
+        yawVel = 0f;
+        EndDragPan(false);
     }
 
     /// Same rebase as ClearFocus when it turns following OFF — the reference plane the zoom is measured
@@ -996,6 +1035,13 @@ public class CameraController : MonoBehaviour
         // Raw (no built-in smoothing) so the speed depends only on our unscaled multiplier.
         float h = Input.GetAxisRaw("Horizontal");
         float v = Input.GetAxisRaw("Vertical");
+        // Screen-edge pan (Settings, off by default), not while a drag owns the mouse.
+        if (!grabbing && !dragRotating)
+        {
+            Vector2 edge = CameraPrefs.EdgePanInput();
+            h = Mathf.Clamp(h + edge.x, -1f, 1f);
+            v = Mathf.Clamp(v + edge.y, -1f, 1f);
+        }
 
         // Unscaled time so panning speed is constant regardless of the simulation speed (and works
         // while paused). Scale with height so panning stays usable when zoomed far out — the cap is
@@ -1011,6 +1057,8 @@ public class CameraController : MonoBehaviour
             // Panning is the player saying where to look, which overrides where the zoom was heading.
             // Without this the anchor keeps easing X/Z back and WASD fights it.
             ClearAnchor();
+            yawGlide = false;
+            panGlide = false;
 
             // It also RELEASES a followed body. LateUpdate re-centres on the follow target every frame,
             // so panning while following is a fight the player cannot win — they push the view off the
@@ -1033,7 +1081,7 @@ public class CameraController : MonoBehaviour
             // Rotated into the camera's own bearing, so W is always "away from the viewer" whichever way
             // the view has been spun.
             Vector3 dir = Vector3.ClampMagnitude(new Vector3(h, 0f, v), 1f);
-            wantVel = Quaternion.Euler(0f, yaw, 0f) * dir * (panSpeed * heightFactor * (fast ? 2f : 1f));
+            wantVel = Quaternion.Euler(0f, yaw, 0f) * dir * (panSpeed * heightFactor * (fast ? 2f : 1f) * CameraPrefs.PanSpeed);
         }
         else if (panVel.sqrMagnitude == 0f) return;
 
@@ -1081,7 +1129,8 @@ public class CameraController : MonoBehaviour
     {
         if (scroll == 0) return;
 
-        float factor = Mathf.Exp(-scroll * 6f);      // scroll up -> factor < 1 -> closer
+        // scroll up -> factor < 1 -> closer. Settings' "Zoom speed" scales the step (2026-12-18).
+        float factor = Mathf.Exp(-scroll * 6f * CameraPrefs.ZoomSpeed);
         float floor = ZoomFloor();
         float want = targetHeight * factor;
         float ceiling = ZoomCeiling();
@@ -1455,6 +1504,7 @@ public class CameraController : MonoBehaviour
         Vector3 look = c + f * (h / -f.y);
 
         ClearAnchor();
+        panGlide = false;
         gravityBody = b;
         gravityPan = new Vector2(look.x - bp.x, look.z - bp.z);
         haveGravAnchor = false;
@@ -1488,6 +1538,7 @@ public class CameraController : MonoBehaviour
         Vector3 look = c + f * (h / -f.y);
 
         delta = h - smoothHeight;
+        panGlide = false;
         Transform old = followTarget;
         gravityBody = nb;
         followTarget = nt;
@@ -1510,6 +1561,7 @@ public class CameraController : MonoBehaviour
     void ExitLocalGravity(bool easeOut)
     {
         diveBody = null; diveCentring = false; diveBank = 0f;
+        panGlide = false;
         if (gravityBody == null) return;
         Transform t = followTarget;
         var host = gravityBody.parentBody != null ? gravityBody.parentBody : gravityBody;
@@ -1577,6 +1629,13 @@ public class CameraController : MonoBehaviour
         // Zoom toward the cursor in the body's frame: look = cursor point + height x (k_cursor - k_centre),
         // exact at every height of the ease (see SetGravityCursorAnchor).
         if (haveGravAnchor) gravityPan = gravAnchorRel + smoothHeight * gravAnchorK;
+        else if (panGlide)
+        {
+            // A double-click inside the well: glide the look point there, in the body's moving frame.
+            gravityPan = Vector2.Lerp(gravityPan, panGlideTo, 1f - Mathf.Exp(-PanGlideRate * Time.unscaledDeltaTime));
+            if ((gravityPan - panGlideTo).sqrMagnitude < 1e-8f) { gravityPan = panGlideTo; panGlide = false; }
+            // (The target was clamped inside the well when it was set, so the glide never pans out of it.)
+        }
         else if (diveCentring && diveBody == gravityBody)
         {
             // The player panning away takes over from the centring at once.
@@ -1640,6 +1699,7 @@ public class CameraController : MonoBehaviour
     {
         diveBody = b;
         diveCentring = true;
+        panGlide = false;
         haveGravAnchor = false;
         diveHoldUntil = Time.unscaledTime + DiveHoldSeconds;
         diveBank = 0f;
@@ -1709,6 +1769,16 @@ public class CameraController : MonoBehaviour
     GUIStyle diveStyle;
     void OnGUI()
     {
+        if (Time.unscaledTime < bookmarkNoteUntil && !string.IsNullOrEmpty(bookmarkNote))
+        {
+            if (diveStyle == null) diveStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.MiddleLeft, richText = true };
+            float w = Mathf.Min(520f, diveStyle.CalcSize(new GUIContent(bookmarkNote)).x + 24f);
+            var br = new Rect((Screen.width - w) * 0.5f, 110f, w, 26f);
+            var oc = GUI.color; GUI.color = new Color(0f, 0f, 0f, 0.6f);
+            GUI.DrawTexture(br, Texture2D.whiteTexture);
+            GUI.color = oc;
+            GUI.Label(new Rect(br.x + 12f, br.y, br.width - 12f, br.height), bookmarkNote, diveStyle);
+        }
         if (Time.unscaledTime > diveHintUntil || string.IsNullOrEmpty(diveHint)) return;
         if (diveStyle == null) diveStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, alignment = TextAnchor.MiddleLeft, richText = true };
         Vector2 m = Input.mousePosition;
@@ -1740,6 +1810,7 @@ public class CameraController : MonoBehaviour
     void SetGravityCursorAnchor()
     {
         haveGravAnchor = false;
+        panGlide = false;   // the wheel's own target wins over a double-click glide
         if (!ZoomToCursor || followTarget == null) return;
         if (cam == null) cam = GetComponent<Camera>();
         if (cam == null) return;
@@ -1876,7 +1947,7 @@ public class CameraController : MonoBehaviour
 
         if (gravityBody == null)
         {
-            if (following || dragRotating) return;                  // a star / ship follow owns the camera
+            if (following || dragRotating || grabbing) return;      // a star / ship follow owns the camera; a drag is mid-gesture
             float y = transform.position.y;
             if (Mathf.Abs(y - targetHeight) > targetHeight * 0.03f) return;   // mid-zoom or mid-glide
             // ...or a level glide (GlideTo / GlideCentre at the current height) still easing X/Z toward its
@@ -2263,6 +2334,7 @@ public class CameraController : MonoBehaviour
         // X/Z keeps pulling toward a point that no longer means what it did.
         ClearAnchor();
         haveGravAnchor = false;   // same for the local-gravity cursor anchor (its slopes were for the old yaw)
+        yawGlide = false;         // the player turning takes over from a Home / bookmark turn
         Yaw = yaw + degrees;
     }
 
@@ -2313,9 +2385,15 @@ public class CameraController : MonoBehaviour
     bool dragRotating;
     Vector3 lastDragPos;
 
-    // Middle-mouse drag spins the view. Middle button because left is selection and right is already
-    // taken by structure rotation in the Planet View — this is the one button with nothing on it.
-    void HandleRotationInput()
+    // Middle-mouse drag spins the view. Middle button because left is selection and right is orders and
+    // grab-pan (RightDrag) — this is the one button with nothing else on it.
+    //
+    // Q / E (2026-12-18, docs/camera.md) turn it too, as they do on the surface and in fly mode's sister
+    // viewers. EASED: the turn rate ramps up over ~0.12 s and coasts out over ~0.15 s (exponential, on
+    // unscaled time, so it feels the same at any game speed or frame rate). The drag stays 1:1 — a hand on
+    // the mouse wants the view to move exactly with it. Not with Ctrl or Alt held: Ctrl+Shift+E is the dev
+    // battle spawn (DevBattle) and Alt is the bookmark modifier.
+    void HandleRotationInput(bool keys)
     {
         // A middle press that starts on a window belongs to the window, not to the view behind it.
         if (Input.GetMouseButtonDown(2) && !UIScroll.PointerOverWindow())
@@ -2323,7 +2401,7 @@ public class CameraController : MonoBehaviour
             dragRotating = true;
             lastDragPos = Input.mousePosition;
         }
-        else if (Input.GetMouseButtonUp(2))
+        else if (Input.GetMouseButtonUp(2) || !Input.GetMouseButton(2))
         {
             dragRotating = false;
         }
@@ -2334,5 +2412,341 @@ public class CameraController : MonoBehaviour
             lastDragPos = Input.mousePosition;
             if (Mathf.Abs(d.x) > 0.01f) RotateBy(d.x * RotateDragPerPixel);
         }
+
+        float want = 0f;
+        bool mod = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)
+                || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        if (!mod && keys)
+        {
+            if (Input.GetKey(KeyCode.Q)) want -= 1f;
+            if (Input.GetKey(KeyCode.E)) want += 1f;
+        }
+        want *= RotateSpeed * CameraPrefs.PanSpeed * (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 2f : 1f);
+        float dt = Time.unscaledDeltaTime;
+        float rate = want != 0f ? TurnAccelRate : TurnStopRate;
+        yawVel = Mathf.Lerp(yawVel, want, 1f - Mathf.Exp(-rate * dt));
+        if (want == 0f && Mathf.Abs(yawVel) < 0.5f) yawVel = 0f;
+        if (yawVel != 0f) RotateBy(yawVel * dt);
     }
+
+    float yawVel;                       // eased Q / E turn rate, degrees per second
+    const float TurnAccelRate = 18f;    // e-folds per second toward the held turn
+    const float TurnStopRate = 14f;     // ...and back to rest once released
+
+    // ---- Eased bearing changes (Home, bookmarks) -----------------------------------------------------
+    bool yawGlide;
+    float yawGoal;
+    const float YawGlideRate = 6f;      // e-folds per second (~0.5 s to settle)
+
+    void BeginYawGlide(float toYaw)
+    {
+        yawGoal = Mathf.Repeat(toYaw, 360f);
+        yawGlide = Mathf.Abs(Mathf.DeltaAngle(yaw, yawGoal)) > 0.01f;
+    }
+
+    /// Per Update: turn a step toward yawGoal, orbiting the point at screen centre (as RotateBy does) when
+    /// free, or just turning when following (the follow placement re-centres the subject every frame).
+    /// Unlike RotateBy it keeps the glide anchor: GlideTo solved that anchor for the FINAL bearing.
+    void StepYawGlide()
+    {
+        if (!yawGlide) return;
+        float d = Mathf.DeltaAngle(yaw, yawGoal);
+        float step = d * (1f - Mathf.Exp(-YawGlideRate * Time.unscaledDeltaTime));
+        if (Mathf.Abs(d) < 0.05f) { step = d; yawGlide = false; }
+        if (!following)
+        {
+            Vector3 pivot = GroundAtScreenCentre();
+            transform.position = pivot + Quaternion.AngleAxis(step, Vector3.up) * (transform.position - pivot);
+        }
+        haveGravAnchor = false;
+        Yaw = yaw + step;
+    }
+
+    // ---- Grab-pan: right-drag (2026-12-18) -------------------------------------------------------------
+    //
+    // The ground point under the cursor stays under the cursor. Done INCREMENTALLY: each frame the cursor's
+    // last and current positions are cast onto the plane being looked at with the same camera pose, and the
+    // camera moves by the difference — for a pure translation that is exact, so the grabbed point is
+    // pinned, and nothing accumulates. The drag starts from the PRESS position, so the few pixels the
+    // RightDrag threshold swallowed are applied on the first frame (no jump). In local gravity the look
+    // point moves in the world's own frame (gravityPan), measured against where the world was when the
+    // camera was last placed, so a moving world does not smear the drag. On release the last drag speed
+    // carries on as a short coast (the WASD coast). Settings' "Invert drag" moves the camera WITH the mouse.
+    bool grabbing;
+    Vector2 grabLast;
+    Vector3 grabVel;
+
+    void HandleDragPan()
+    {
+        bool drag = RightDrag.Dragging && !RightDrag.StartedOverUI;
+        if (!drag) { if (grabbing) EndDragPan(true); return; }
+        if (cam == null) cam = GetComponent<Camera>();
+        if (cam == null) return;
+
+        if (!grabbing)
+        {
+            grabbing = true;
+            grabLast = RightDrag.StartPos;
+            grabVel = Vector3.zero;
+            panVel = Vector3.zero;
+            ClearAnchor();
+            yawGlide = false;
+            panGlide = false;
+            diveCentring = false;
+            haveGravAnchor = false;
+            if (gravityBody == null && following) ClearFocus();   // like WASD: a drag takes the camera
+        }
+
+        Vector2 m = Input.mousePosition;
+        float dt = Mathf.Max(Time.unscaledDeltaTime, 1e-4f);
+        Vector3 move = Vector3.zero;
+        if ((m - grabLast).sqrMagnitude > 0.0001f)
+        {
+            float planeY = gravityBody != null ? gravityLast.y : 0f;
+            if (RayAtHeight(cam.ScreenPointToRay(grabLast), planeY, out Vector3 a)
+                && RayAtHeight(cam.ScreenPointToRay(m), planeY, out Vector3 b))
+            {
+                move = a - b;                               // the world follows the cursor
+                move.y = 0f;
+                if (CameraPrefs.InvertDrag) move = -move;   // ...or the camera does
+                // A ray grazing the horizon can throw the hit miles away: never move more than a few
+                // camera heights in one frame.
+                float cap = Mathf.Max(PanRefHeight, 0.01f) * 4f;
+                if (move.sqrMagnitude > cap * cap) move = move.normalized * cap;
+            }
+            grabLast = m;
+        }
+
+        if (gravityBody != null)
+        {
+            gravityPan.x += move.x;
+            gravityPan.y += move.z;
+            CheckGravityPanExit();
+        }
+        else transform.position += move;
+        grabVel = Vector3.Lerp(grabVel, move / dt, 1f - Mathf.Exp(-GrabVelFilter * dt));
+    }
+
+    /// Stop a grab-pan; with `fling`, hand its last speed to the WASD coast.
+    void EndDragPan(bool fling)
+    {
+        if (!grabbing) return;
+        grabbing = false;
+        if (fling && (!following || gravityBody != null))
+        {
+            float cap = Mathf.Max(PanRefHeight, 0.01f) * 6f;   // camera heights per second
+            panVel = Vector3.ClampMagnitude(grabVel, cap);
+        }
+        grabVel = Vector3.zero;
+    }
+
+    const float GrabVelFilter = 25f;
+
+    // ---- Double-click to fly (2026-12-18) -----------------------------------------------------------
+    //
+    // A second left press within DoubleClick.Window: on a world (or its well) = Focus it (local gravity);
+    // on a ship = follow it; on a star = centre it; on empty map = glide the view centre there (inside a
+    // world's well: glide the look point within the well). In the galaxy view, the nearest system star
+    // within StarSnapPx = centre it. This ADDS to what a double-click already does (a world's Planetary
+    // Viewer, a ship's select-all-of-class, a star's overview) and never replaces it. Settings can turn it
+    // off ("Double-click flies the camera").
+    DoubleClick dbl;
+    const float StarSnapPx = 30f;
+    bool panGlide;
+    Vector2 panGlideTo;
+    const float PanGlideRate = 6f;
+
+    void HandleDoubleClick()
+    {
+        if (!Input.GetMouseButtonDown(0)) return;
+        var es = EventSystem.current;
+        if ((es != null && es.IsPointerOverGameObject()) || UIScroll.PointerOverWindow()) { dbl.Reset(); return; }
+        if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) { dbl.Reset(); return; }   // box select
+        if (FleetMovementController.Instance != null && FleetMovementController.Instance.IsTargeting) { dbl.Reset(); return; }
+        if (!dbl.Press(Input.mousePosition)) return;
+        if (!CameraPrefs.DoubleClickFly || cam == null) return;
+        FlyToCursor();
+    }
+
+    void FlyToCursor()
+    {
+        Vector2 mouse = Input.mousePosition;
+        if (GalaxyLOD.SystemMode && MapPicker.UnderCursor(out MapPick hit))
+        {
+            switch (hit.kind)
+            {
+                case MapPickKind.Body:
+                case MapPickKind.Well:
+                    if (hit.body != null && hit.body.visualObject != null)
+                    {
+                        // Already riding this world: a double-click on it glides it back to the middle.
+                        if (gravityBody == hit.body) { panGlide = true; panGlideTo = Vector2.zero; haveGravAnchor = false; diveCentring = false; return; }
+                        FocusAndZoom(hit.body.visualObject.transform, hit.body.surfaceSize, true);
+                        return;
+                    }
+                    break;
+                case MapPickKind.Unit:
+                    if (hit.unit != null) { FocusUnit(hit.unit); return; }
+                    break;
+                case MapPickKind.Star:
+                    if (hit.star != null) { GlideCentre(hit.star.transform.position); return; }
+                    break;
+            }
+        }
+
+        if (!GalaxyLOD.SystemMode)
+        {
+            // Galaxy view: snap to the nearest system star near the cursor.
+            var g = SystemContext.Galaxy;
+            if (g != null && g.systems != null)
+            {
+                StarSystemData best = null;
+                float bestD = StarSnapPx * StarSnapPx;
+                foreach (var sys in g.systems)
+                {
+                    if (sys == null) continue;
+                    Vector3 sp = cam.WorldToScreenPoint(sys.galaxyPosition);
+                    if (sp.z <= 0f) continue;
+                    float d = ((Vector2)sp - mouse).sqrMagnitude;
+                    if (d < bestD) { bestD = d; best = sys; }
+                }
+                if (best != null) { GlideCentre(best.galaxyPosition); return; }
+            }
+        }
+
+        Ray r = cam.ScreenPointToRay(mouse);
+        if (gravityBody != null)
+        {
+            // Inside a world's well: glide the look point there in the world's own frame.
+            if (!RayAtHeight(r, gravityLast.y, out Vector3 p)) return;
+            Vector2 rel = new Vector2(p.x - gravityLast.x, p.z - gravityLast.z);
+            float lim = ZoomFieldRules.LocalRadius(gravityBody) * 0.95f;
+            panGlideTo = Vector2.ClampMagnitude(rel, lim);
+            panGlide = true;
+            haveGravAnchor = false;
+            diveCentring = false;
+            return;
+        }
+        if (RayAtHeight(r, 0f, out Vector3 ground)) GlideCentre(ground);
+    }
+
+    // ---- Camera bookmarks (2026-12-18) --------------------------------------------------------------
+    //
+    // Alt+Shift+1..5 saves the view, Alt+1..5 flies back to it. Alt because every other digit chord is a
+    // control group's (ControlGroupInput: plain, Shift, Ctrl, Ctrl+Shift, Ctrl+Alt), which stands down for
+    // Alt alone. A view on a world (local gravity) or on a followed ship is saved AS that subject, so it
+    // comes back to the world wherever its orbit has taken it; anything else is a point on the map, a height
+    // and a bearing. Session only (not in the save file).
+    struct Bookmark
+    {
+        public bool set;
+        public CelestialBody body;
+        public Unit unit;
+        public Vector3 look;
+        public float height, yaw;
+    }
+
+    public const int BookmarkCount = 5;
+    static readonly Bookmark[] bookmarks = new Bookmark[BookmarkCount + 1];   // 1..5
+    string bookmarkNote; float bookmarkNoteUntil;
+
+    void HandleBookmarks()
+    {
+        bool alt = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        if (!alt) return;
+        if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) return;   // Ctrl+Alt: detach
+        for (int i = 1; i <= BookmarkCount; i++)
+        {
+            if (!Input.GetKeyDown(KeyCode.Alpha0 + i) && !Input.GetKeyDown(KeyCode.Keypad0 + i)) continue;
+            bool shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+            if (shift) SaveBookmark(i); else RecallBookmark(i);
+            return;
+        }
+    }
+
+    public void SaveBookmark(int i)
+    {
+        if (i < 1 || i > BookmarkCount) return;
+        var b = new Bookmark { set = true, yaw = yaw, height = targetHeight };
+        if (gravityBody != null) b.body = gravityBody;
+        else if (following && followUnit != null) b.unit = followUnit;
+        b.look = GroundAtScreenCentre();
+        bookmarks[i] = b;
+        string what = b.body != null ? b.body.name : b.unit != null ? b.unit.name : "this view";
+        BookmarkNote($"Camera bookmark {i} saved: {what}  <color=#9FB4C8>(Alt+{i} returns)</color>");
+    }
+
+    public void RecallBookmark(int i)
+    {
+        if (i < 1 || i > BookmarkCount) return;
+        var b = bookmarks[i];
+        if (!b.set) { BookmarkNote($"No camera bookmark {i} yet  <color=#9FB4C8>(Alt+Shift+{i} saves one)</color>"); return; }
+
+        if (b.body != null && b.body.visualObject != null)
+        {
+            BeginYawGlide(b.yaw);
+            FocusAndZoom(b.body.visualObject.transform, b.body.surfaceSize, true);
+            if (gravityBody == b.body) targetHeight = Mathf.Clamp(b.height, ZoomFloor(), EnterHeightFor(b.body) * 0.95f);
+            BookmarkNote($"Camera bookmark {i}: {b.body.name}");
+            return;
+        }
+        if (b.unit != null && !b.unit.IsDestroyed && UnitVisuals.TransformOf(b.unit) != null)
+        {
+            BeginYawGlide(b.yaw);
+            FocusUnit(b.unit);
+            targetHeight = Mathf.Max(b.height, ZoomFloor());
+            BookmarkNote($"Camera bookmark {i}: {b.unit.name}");
+            return;
+        }
+        float h = Mathf.Clamp(b.height, freeLookMinHeight, ZoomCeiling());
+        if (WithinGlide(b.look, h)) GlideTo(b.look, h, b.yaw);
+        else { Yaw = b.yaw; JumpTo(b.look, h); }   // across the galaxy: a cut, like Focus
+        BookmarkNote($"Camera bookmark {i}");
+    }
+
+    void BookmarkNote(string text) { bookmarkNote = text; bookmarkNoteUntil = Time.unscaledTime + 2.2f; }
+
+    /// Is a bookmark set (for UI)?
+    public static bool HasBookmark(int i) => i >= 1 && i <= BookmarkCount && bookmarks[i].set;
+
+    // ---- Precise rendering of a close follow (2026-12-18, RenderOrigin) -------------------------------
+    //
+    // Following a SHIP up close puts the camera a few hundredths of a unit from a hull ~2,500 units from
+    // the scene origin, where a float resolves ~0.00024: several pixels of swim on the hull and the camera.
+    // When that rounding would be visible (PreciseOnPx, with hysteresis), RenderOrigin draws the frame with
+    // the followed subject at (0, 0, 0) and the camera placed from `renderRel`, an offset worked out in
+    // small numbers (the follow's own look offset minus the slant), exactly as the surface view does.
+    Vector3 renderRel;
+    bool haveRenderRel, precise;
+    const float PreciseOnPx = 0.4f, PreciseOffPx = 0.25f;
+
+    /// For RenderOrigin: the transform to put at the origin and the camera's pose relative to it, when a
+    /// close follow needs the precise frame. False otherwise.
+    public bool PreciseFollow(out Transform anchor, out Vector3 rel, out Quaternion rot)
+    {
+        anchor = followTarget; rel = renderRel; rot = transform.rotation;
+        return precise && haveRenderRel && following && followTarget != null && isActiveAndEnabled
+            && renderRelFrame >= Time.frameCount - 1 && !OtherCameraOwner();
+    }
+
+    int renderRelFrame = -10;
+
+    /// Something else drives the camera this frame (the same list Update / LateUpdate stand down for).
+    static bool OtherCameraOwner()
+        => GenesisCamera.Active || FreeFlyCamera.Active || SurfaceCamera.Active || BattlefieldViewer.Active
+        || GroundUnitGallery.Active || SpaceBattleSandbox.OwnsCamera;
+
+    /// Would float rounding at the subject's distance from the origin show on screen at this range?
+    void UpdatePrecise(Vector3 subject, float range)
+    {
+        if (cam == null) cam = GetComponent<Camera>();
+        float m = Mathf.Max(Mathf.Abs(subject.x), Mathf.Max(Mathf.Abs(subject.y), Mathf.Abs(subject.z)));
+        float ulp = m * 1.1920929e-7f;   // float spacing at that magnitude (upper bound)
+        float fov = cam != null ? cam.fieldOfView : 60f;
+        float view = Mathf.Max(1e-6f, 2f * range * Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad));
+        float px = ulp / view * Screen.height;
+        precise = precise ? px > PreciseOffPx : px > PreciseOnPx;
+    }
+
+    void OnDisable() { haveRenderRel = false; precise = false; }
 }

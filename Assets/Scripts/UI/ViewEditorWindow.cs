@@ -79,7 +79,7 @@ public class ViewEditorWindow : MonoBehaviour
         // string needs at this width — and a layout group hands out only what it was asked for, which was
         // one line. The second line was being cut off (the UISanity "text-clipped" report).
         var hint = UIFactory.WrapText(content,
-            "WASD pans, wheel zooms, middle-drag spins the view",
+            "WASD or right-drag pans, wheel zooms, Q/E or middle-drag spins the view",
             UITheme.SmallSize, UITheme.SubText);
         UIFactory.AddLayout(hint.gameObject, 40f, 40f);
 

@@ -128,7 +128,7 @@ public class OrbitalPlacementTool : MonoBehaviour
 
         // An Escape a prompt, a confirm or the designer's View 3D answers is theirs, not a cancel.
         bool escTaken = NamePrompt.SwallowsEscape || SaveLoadMenu.SwallowsEscape || ShipDesignerWindow.SwallowsEscape;
-        if ((Input.GetKeyDown(KeyCode.Escape) && !escTaken) || Input.GetMouseButtonDown(1))
+        if ((Input.GetKeyDown(KeyCode.Escape) && !escTaken) || RightDrag.Clicked)   // a right CLICK: a right-drag pans (2026-12-18)
         {
             consumedFrame = Time.frameCount;
             Cancel();

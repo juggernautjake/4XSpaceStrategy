@@ -139,6 +139,14 @@ look point to the cursor's spot, and blends the pose RELATIVE TO THE WORLD along
 in log space). Extra notches during the glide set the altitude it settles at. The climb out does the same in
 reverse and hands the orbit camera the yaw the player was facing.
 
+## Camera controls (2026-12-18)
+
+The full list for every view is in `docs/camera.md`. On the surface: WASD / arrows pan with momentum (easing
+off toward the poles), right-drag grabs the ground, the wheel zooms toward the cursor, Q / E (eased) or
+middle-drag turn and tilt, double-click a cell glides there, N swings back to north, Esc climbs out keeping
+your heading. Camera speed, zoom speed, invert drag, edge pan and double-click fly are in Settings > Gameplay.
+The render origin now also serves the orbit camera's close follow of a ship (see camera.md, "Precision").
+
 ## Choosing a starting world
 
 Zooming in on a candidate world (the cradle included) during the opening now lands on its globe like any other

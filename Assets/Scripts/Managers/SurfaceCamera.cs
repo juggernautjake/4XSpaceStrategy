@@ -9,9 +9,11 @@ using UnityEngine;
 /// sun moves across the sky instead (the day passes), and nothing needs freezing.
 ///
 ///   - Wheel: altitude, eased in log space, toward the cursor's point on the ground.
-///   - WASD / arrows: pan across the surface; speed scales with altitude (slow when close).
-///     Shift doubles it.
-///   - Middle drag: turn (x) and tilt (y). Q / E turn too.
+///   - WASD / arrows (and the screen edge, if set): pan across the surface with momentum; speed scales
+///     with altitude (slow when close) and eases off toward the poles. Shift doubles it.
+///   - Right drag: grab the ground and drag it. Double-click a cell: glide the view there.
+///   - Middle drag: turn (x) and tilt (y). Q / E turn too (eased). N: swing back to north.
+///   (All of it: docs/camera.md, "Surface view".)
 ///   - Tilt follows altitude: straight down from high up, leaning toward the horizon close in.
 ///   - ` (back quote): cycle the globe's grid type for comparison (SurfaceGridPreview; visual only).
 ///     Ctrl + `: render origin on / off (RenderOrigin, for A/B checks of the jitter fix).
@@ -139,6 +141,9 @@ public class SurfaceCamera : MonoBehaviour
         Body = b;
         Active = true;
         havePick = false;
+        panVel = Vector2.zero; turnVel = 0f;
+        lookGlide = northGlide = grabbing = dragging = false;
+        dbl.Reset();
         Vector3 rel = cam.transform.position - t.position;
         if (!already)
         {
@@ -394,6 +399,24 @@ public class SurfaceCamera : MonoBehaviour
         rel = -(rot * Vector3.forward) * (h / Mathf.Sin(CameraController.Pitch * Mathf.Deg2Rad));
     }
 
+    // ---- Eased input (2026-12-18, docs/camera.md "Surface view") ----------------------------------------
+    // WASD has momentum (ramps up ~0.1 s, coasts out ~0.15 s), Q / E turn the same way, right-drag grabs
+    // the ground, a double-click glides the view to that spot, N swings back to north. Every ease is
+    // exponential on unscaled time, so it feels the same at any game speed and frame rate.
+    Vector2 panVel;          // x = right, y = forward, in altitudes per second
+    float turnVel;           // degrees per second
+    bool grabbing; Vector2 grabLast;
+    DoubleClick dbl;
+    bool lookGlide; Vector3 lookGlideTo;
+    bool northGlide;
+    const float PanAccelRate = 14f, PanStopRate = 10f;
+    const float TurnAccelRate = 16f, TurnStopRate = 12f;
+    const float LookGlideRate = 6f, NorthGlideRate = 7f;
+    /// Panning toward a pole slows from SoftPoleDeg and stops at ClampLat's ~87 degrees, so the edge is
+    /// reached gently instead of hitting a wall (and the north / east frame, which turns quickly that close
+    /// to the pole, is never driven hard).
+    const float SoftPoleDeg = 78f, HardPoleDeg = 87f;
+
     void HandleInput(float dt)
     {
         bool typing = UIFactory.IsTypingInField();
@@ -405,7 +428,7 @@ public class SurfaceCamera : MonoBehaviour
         if (Mathf.Abs(scroll) > 0.01f)
         {
             float before = targetAlt;
-            targetAlt = Mathf.Exp(Mathf.Log(targetAlt) - scroll * WheelStep);
+            targetAlt = Mathf.Exp(Mathf.Log(targetAlt) - scroll * WheelStep * CameraPrefs.ZoomSpeed);
             float floor = MinAltitude();
             if (targetAlt < floor) targetAlt = floor;
             if (scroll < 0f && targetAlt >= ExitAltitude) { BeginLeave(); return; }
@@ -416,10 +439,11 @@ public class SurfaceCamera : MonoBehaviour
             {
                 float share = 1f - targetAlt / before;
                 look = ClampLat(Vector3.Slerp(look, hitL.normalized, share * 0.85f));
+                lookGlide = false;
             }
         }
 
-        if (typing) return;
+        if (typing) { panVel = Vector2.zero; turnVel = 0f; grabbing = false; return; }
 
         // ---- grid type (`) / render origin (Ctrl + `) ----
         if (Input.GetKeyDown(KeyCode.BackQuote))
@@ -437,31 +461,84 @@ public class SurfaceCamera : MonoBehaviour
         }
 
         if (gliding) return;
+        bool fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        bool mod = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)
+                || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
 
-        // ---- pan ----
-        Vector2 move = Vector2.zero;
-        if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) move.y += 1f;
-        if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) move.y -= 1f;
-        if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x += 1f;
-        if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) move.x -= 1f;
-        if (move.sqrMagnitude > 0f)
+        // ---- grab-pan (right-drag): the ground point under the cursor stays under it ----
+        // Incremental: last and current cursor positions are cast onto the globe from the SAME pose (the
+        // one on screen), and the look point turns by the rotation between the two hits. The drag starts
+        // from the press position, so the RightDrag threshold costs no jump.
+        if (RightDrag.Dragging && !RightDrag.StartedOverUI)
         {
-            move.Normalize();
-            bool fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            float ang = PanSpeed * alt * (fast ? 2f : 1f) * dt;   // radians: altitude-scaled ground speed
+            if (!grabbing) { grabbing = true; grabLast = RightDrag.StartPos; lookGlide = false; panVel = Vector2.zero; }
+            Vector2 m = Input.mousePosition;
+            if ((m - grabLast).sqrMagnitude > 0.0001f)
+            {
+                if (PickLocal(grabLast, out Vector3 a) && PickLocal(m, out Vector3 b))
+                {
+                    Quaternion q = Quaternion.FromToRotation(b.normalized, a.normalized);
+                    if (CameraPrefs.InvertDrag) q = Quaternion.Inverse(q);
+                    look = ClampLat(q * look);
+                }
+                grabLast = m;
+            }
+        }
+        else grabbing = false;
+
+        // ---- pan (WASD / arrows / screen edge), with momentum ----
+        Vector2 move = Vector2.zero;
+        if (!mod)
+        {
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) move.y += 1f;
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) move.y -= 1f;
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) move.x += 1f;
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) move.x -= 1f;
+        }
+        if (!grabbing && !dragging && !SurfaceToolsUI.PointerOverPanel()) move += CameraPrefs.EdgePanInput();
+        move = Vector2.ClampMagnitude(move, 1f);
+        if (move.sqrMagnitude > 0f) lookGlide = false;
+        Vector2 wantPan = move * (PanSpeed * CameraPrefs.PanSpeed * (fast ? 2f : 1f));
+        panVel = Vector2.Lerp(panVel, wantPan, 1f - Mathf.Exp(-(move.sqrMagnitude > 0f ? PanAccelRate : PanStopRate) * dt));
+        if (move.sqrMagnitude == 0f && panVel.sqrMagnitude < 1e-6f) panVel = Vector2.zero;
+        if (panVel.sqrMagnitude > 0f)
+        {
             Basis(out var up, out var north, out var east);
             float h = heading * Mathf.Deg2Rad;
             Vector3 fwdT = north * Mathf.Cos(h) + east * Mathf.Sin(h);
             Vector3 rightT = Vector3.Cross(up, fwdT);
-            Vector3 dir = (fwdT * move.y + rightT * move.x).normalized;
-            look = ClampLat(look * Mathf.Cos(ang) + dir * Mathf.Sin(ang));
+            Vector3 dir = fwdT * panVel.y + rightT * panVel.x;   // altitudes per second, on the ground
+            // Ease off toward the nearer pole (see SoftPoleDeg).
+            float lat = Mathf.Asin(Mathf.Clamp(look.y, -1f, 1f)) * Mathf.Rad2Deg;
+            float pole = Vector3.Dot(dir, north) * Mathf.Sign(look.y);
+            if (pole > 0f && Mathf.Abs(lat) > SoftPoleDeg)
+            {
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SoftPoleDeg, HardPoleDeg, Mathf.Abs(lat)));
+                dir -= north * (Vector3.Dot(dir, north) * k);
+            }
+            float speed = dir.magnitude;
+            if (speed > 1e-7f)
+            {
+                float ang = speed * alt * dt;   // radians: altitude-scaled ground speed
+                look = ClampLat(look * Mathf.Cos(ang) + (dir / speed) * Mathf.Sin(ang));
+            }
         }
 
-        // ---- turn / tilt ----
-        if (Input.GetKey(KeyCode.Q)) heading -= TurnSpeed * dt;
-        if (Input.GetKey(KeyCode.E)) heading += TurnSpeed * dt;
-        if (Input.GetMouseButtonDown(2) && !overUI) { dragging = true; dragLast = Input.mousePosition; }
-        if (Input.GetMouseButtonUp(2)) dragging = false;
+        // ---- turn / tilt: Q / E (eased) and middle-drag (1:1) ----
+        float wantTurn = 0f;
+        if (!mod)
+        {
+            if (Input.GetKey(KeyCode.Q)) wantTurn -= 1f;
+            if (Input.GetKey(KeyCode.E)) wantTurn += 1f;
+        }
+        if (wantTurn != 0f) northGlide = false;
+        wantTurn *= TurnSpeed * CameraPrefs.PanSpeed * (fast ? 2f : 1f);
+        turnVel = Mathf.Lerp(turnVel, wantTurn, 1f - Mathf.Exp(-(wantTurn != 0f ? TurnAccelRate : TurnStopRate) * dt));
+        if (wantTurn == 0f && Mathf.Abs(turnVel) < 0.5f) turnVel = 0f;
+        heading += turnVel * dt;
+
+        if (Input.GetMouseButtonDown(2) && !overUI) { dragging = true; dragLast = Input.mousePosition; northGlide = false; }
+        if (Input.GetMouseButtonUp(2) || !Input.GetMouseButton(2)) dragging = false;
         if (dragging)
         {
             Vector3 d = Input.mousePosition - dragLast;
@@ -469,10 +546,34 @@ public class SurfaceCamera : MonoBehaviour
             heading += d.x * 0.25f;
             tiltBias = Mathf.Clamp(tiltBias - d.y * 0.15f, -40f, 20f);
         }
-        heading = Mathf.Repeat(heading, 360f);
 
-        // Home: face north again.
-        if (Input.GetKeyDown(KeyCode.N)) { heading = 0f; tiltBias = 0f; }
+        // ---- double-click a cell: glide the view there ----
+        if (Input.GetMouseButtonDown(0))
+        {
+            if (overUI || SurfaceToolsUI.Holding) dbl.Reset();
+            else if (dbl.Press(Input.mousePosition) && CameraPrefs.DoubleClickFly && PickLocal(Input.mousePosition, out Vector3 at))
+            {
+                lookGlideTo = ClampLat(at.normalized);
+                lookGlide = true;
+            }
+        }
+        if (lookGlide)
+        {
+            look = ClampLat(Vector3.Slerp(look, lookGlideTo, 1f - Mathf.Exp(-LookGlideRate * dt)));
+            if (Vector3.Angle(look, lookGlideTo) < 0.01f) { look = lookGlideTo; lookGlide = false; }
+        }
+
+        // N: swing back to face north (and the default tilt), eased rather than cut.
+        if (Input.GetKeyDown(KeyCode.N) && !mod) northGlide = true;
+        if (northGlide)
+        {
+            float k = 1f - Mathf.Exp(-NorthGlideRate * dt);
+            float dh = Mathf.DeltaAngle(heading, 0f);
+            heading += dh * k;
+            tiltBias = Mathf.Lerp(tiltBias, 0f, k);
+            if (Mathf.Abs(dh) < 0.05f && Mathf.Abs(tiltBias) < 0.05f) { heading = 0f; tiltBias = 0f; northGlide = false; }
+        }
+        heading = Mathf.Repeat(heading, 360f);
     }
 
     // ---- precise picking ------------------------------------------------------------------------
