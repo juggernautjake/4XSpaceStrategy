@@ -105,14 +105,16 @@ public class FleetRosterPanel : MonoBehaviour
             totalShips += ships.Count;
 
             bool open = openFleets.Contains(f);
-            AddRow(0, $"{(open ? "▼" : "▶")} <b>{Fleets.NameOf(f)}</b>", ships.Count,
+            AddRow(0, $"{(open ? "▼" : "▶")} <b>{Fleets.NameOf(f)}</b>{LowTag(ships)}", ships.Count,
                    Fleets.ConditionOf(ships),
                    $"{Fleets.NameOf(f)} — {squads.Count} squadron(s), {ships.Count} ship(s).\n" +
                    FleetLogistics.Readout(f) + "\n" +
+                   SupplyLine(ships) +
                    "Click the name to select the whole fleet; click the arrow to open it.",
                    () => UnitSelection.Set(ships),
                    () => { if (!openFleets.Remove(f)) openFleets.Add(f); Refresh(); },
-                   Magazines.GroupSupply(ships), "Unit_Fleet", Shields.GroupFraction(ships));
+                   Magazines.GroupSupply(ships), "Unit_Fleet", Shields.GroupFraction(ships), null,
+                   FleetSupply.GroupCrew(ships), FleetSupply.GroupCombat(ships));
 
             foreach (int g in squads)
             {
@@ -152,7 +154,7 @@ public class FleetRosterPanel : MonoBehaviour
         var st = Squadrons.StrengthOfSquadron(g);
         string range = st.range >= float.MaxValue ? "unlimited" : $"{st.range:F0}";
 
-        AddRow(indent, $"{(open ? "▼" : "▶")} <b>{g}</b> {Squadrons.NameOf(g)}", members.Count,
+        AddRow(indent, $"{(open ? "▼" : "▶")} <b>{g}</b> {Squadrons.NameOf(g)}{LowTag(members)}", members.Count,
                Fleets.ConditionOf(members),
                $"{Squadrons.NameOf(g)} — {members.Count} ship(s).\n" +
                $"Formation: {o.formation}\nProtocol: {o.protocol}\n\n" +
@@ -162,10 +164,12 @@ public class FleetRosterPanel : MonoBehaviour
                    ? $"<color=#FFBF4D>{st.pacer.name} is holding it to {st.speed}; the rest would " +
                      $"make {st.packSpeed}.</color>\n"
                    : "") +
-               $"\nClick the name to select it; press {g} anywhere to recall it.",
+               "\n" + SupplyLine(members) +
+               $"Click the name to select it; press {g} anywhere to recall it.",
                () => UnitSelection.Set(members),
                () => { if (!openSquadrons.Remove(g)) openSquadrons.Add(g); Refresh(); },
-               Magazines.GroupSupply(members), "Unit_Squadron", Shields.GroupFraction(members));
+               Magazines.GroupSupply(members), "Unit_Squadron", Shields.GroupFraction(members), null,
+               FleetSupply.GroupCrew(members), FleetSupply.GroupCombat(members));
 
         if (!open) return;
 
@@ -183,19 +187,54 @@ public class FleetRosterPanel : MonoBehaviour
                    (ship.MaxShield > 0 ? $"{ResourceIcons.Tag(StatIcon.Shield)}Shield {ship.Shield:F0} / {ship.MaxShield}\n" : "") +
                    $"{ResourceIcons.Tag(StatIcon.Rank)}Rank {ship.RankName}{orders}\n\n" +
                    Magazines.SupplyReport(ship) +
+                   (FleetSupply.Uses(ship) ? "\n" + FleetSupply.Report(ship) : "") +
                    "\n\nClick to select and open its panel.",
                    () => { UnitSelection.SelectOnly(ship); UnitInfoPanel.Instance?.Show(ship); },
                    null,
                    Magazines.CarriesOrdnance(ship) ? Magazines.AmmoFraction(ship) : -1f,
-                   "Unit_Ship", ship.MaxShield > 0 ? ship.ShieldFraction : -1f, ship);
+                   "Unit_Ship", ship.MaxShield > 0 ? ship.ShieldFraction : -1f, ship,
+                   FleetSupply.Uses(ship) ? FleetSupply.Crew(ship) : -1f,
+                   FleetSupply.Uses(ship) ? FleetSupply.Combat(ship) : -1f);
         }
+    }
+
+    /// 2026-12-18 fleet supply: a 4 x 18 upright bar anchored to the row's right edge.
+    static void SupplyPip(Transform row, float x, float f, Color c)
+    {
+        var track = UIFactory.NewUI(row, "SupplyPip");
+        var img = track.AddComponent<Image>();
+        img.color = new Color(0, 0, 0, 0.45f);
+        img.raycastTarget = false;
+        var rt = track.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(1, 0.5f);
+        rt.pivot = new Vector2(1, 0.5f);
+        rt.sizeDelta = new Vector2(4, 18);
+        rt.anchoredPosition = new Vector2(x, 0);
+        var fill = UIFactory.NewUI(track.transform, "Fill");
+        var fimg = fill.AddComponent<Image>();
+        fimg.color = c;
+        fimg.raycastTarget = false;
+        var frt = fill.GetComponent<RectTransform>();
+        frt.anchorMin = Vector2.zero; frt.anchorMax = new Vector2(1, Mathf.Clamp01(f));
+        frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
+    }
+
+    /// " LOW SUPPLY" after a fleet / squadron name when any ship in it is below FleetSupply.LowAt.
+    static string LowTag(IReadOnlyList<Unit> ships)
+        => FleetSupply.LowCount(ships) > 0 ? "  <size=9><color=#FF8A7A>LOW SUPPLY</color></size>" : "";
+
+    static string SupplyLine(IReadOnlyList<Unit> ships)
+    {
+        string r = FleetSupply.GroupReport(ships);
+        return string.IsNullOrEmpty(r) ? "" : r + "\n";
     }
 
     /// One row: an indent, a label, an optional count, and a condition bar. `onExpand` is null for a
     /// leaf, which is what makes ships un-openable without a separate row type.
     void AddRow(int indent, string label, int count, float condition, string tip,
                 System.Action onSelect, System.Action onExpand, float supply = -1f,
-                string icon = null, float shield = -1f, Unit thumbOf = null)
+                string icon = null, float shield = -1f, Unit thumbOf = null,
+                float crew = -1f, float combat = -1f)
     {
         var row = UIFactory.NewUI(list, "Row");
         var bg = row.AddComponent<Image>();
@@ -247,7 +286,15 @@ public class FleetRosterPanel : MonoBehaviour
                                   indent == 0 ? 12 : 11, UITheme.Text, TextAlignmentOptions.Left);
         var trt = text.rectTransform;
         trt.anchorMin = new Vector2(0, 0); trt.anchorMax = new Vector2(1, 1);
-        trt.offsetMin = new Vector2(left, 6); trt.offsetMax = new Vector2(-96, 0);
+        trt.offsetMin = new Vector2(left, 6); trt.offsetMax = new Vector2(crew >= 0f ? -150 : -96, 0);
+
+        // ---- 2026-12-18 fleet supply: two short upright bars left of the percentage — combat (green:
+        //      ammunition, repair materials) and crew (tan: food, fuel). Red below FleetSupply.LowAt. ----
+        if (crew >= 0f && combat >= 0f)
+        {
+            SupplyPip(row.transform, -146f, combat, FleetSupply.CombatColour(combat));
+            SupplyPip(row.transform, -140f, crew, FleetSupply.CrewColour(crew));
+        }
         text.raycastTarget = false;
 
         // ---- the condition bar ----

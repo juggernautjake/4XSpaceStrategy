@@ -632,6 +632,8 @@ public class UnitDTO
     /// 2026-12-18 fleet behaviour: Unit.stance / battlePrompt / battlePromptSize. An older save reads 0 / 0 / 0:
     /// "not set on this ship", which is today's behaviour (the size is only read under AtSize).
     public int stance, battlePrompt, battlePromptSize;
+    /// 2026-12-18 fleet supply: Unit.crewSupplyUsed / combatSupplyUsed. Older saves read 0 = full.
+    public float crewUsed, combatUsed;
     /// 2026-12-10 FTL progression (FtlRules): 1 = keeps FTL for good (Unit.ftlGrandfathered), 0 = follows the
     /// rules. -1 (the initializer, which every older save reads) = written before the rules: grandfathered.
     public int ftl = -1;

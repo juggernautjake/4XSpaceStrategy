@@ -2032,6 +2032,7 @@ public class UnitManager : MonoBehaviour
                 researchTimer = u.researchTimer,
                 designName = u.designName ?? "", designWeapons = u.designWeapons ?? "", designLayout = u.designLayout ?? "",
                 devSpawned = u.devSpawned,
+                crewUsed = u.crewSupplyUsed, combatUsed = u.combatSupplyUsed,   // 2026-12-18 fleet supply
                 stance = (int)u.stance, battlePrompt = (int)u.battlePrompt, battlePromptSize = u.battlePromptSize,   // 2026-12-18 fleet behaviour
                 designHealth = u.designHealth, designArmor = u.designArmor, designAttack = u.designAttack,
                 designSpeed = u.designSpeed, designSensor = u.designSensor, designShield = u.designShield,
@@ -2179,6 +2180,7 @@ public class UnitManager : MonoBehaviour
                 u.designWeapons = d.designWeapons ?? "";
                 u.designLayout = d.designLayout ?? "";
                 u.devSpawned = d.devSpawned;
+                u.crewSupplyUsed = Mathf.Clamp01(d.crewUsed); u.combatSupplyUsed = Mathf.Clamp01(d.combatUsed);   // 2026-12-18 fleet supply (old saves: 0 = full)
                 FleetStance.LoadInto(u, d.stance, d.battlePrompt, d.battlePromptSize);   // 2026-12-18 fleet behaviour (0 = not set)
                 u.designHealth = d.designHealth; u.designArmor = d.designArmor; u.designAttack = d.designAttack;
                 u.designSpeed = d.designSpeed; u.designSensor = d.designSensor; u.designShield = d.designShield;

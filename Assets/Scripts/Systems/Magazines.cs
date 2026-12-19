@@ -36,6 +36,11 @@ using UnityEngine;
 //      passenger.
 //   3. REARMING NEEDS NO ORDER. Park near anything friendly that can supply and it happens. The player
 //      manages a supply LINE, never a supply CHORE.
+//
+// 2026-12-18 FLEET SUPPLY (FleetSupply.cs): a warship also carries COMBAT SUPPLY (its holds), spent by every
+// trigger pull. Away from supply, a ship that is stopped and out of the fight refills its magazines from its
+// holds at 30% of the in-supply rate while any combat supply is left — so how far a fleet can fight from home
+// is set by its holds, and it must come back to refill them.
 // ============================================================================================
 public static class Magazines
 {
@@ -70,12 +75,16 @@ public static class Magazines
     /// How close a hull has to be to a supply source. A station reaches much further than a carrier
     /// because it is a fixed installation with tenders of its own, and that difference is the reason
     /// to build one somewhere forward.
-    const float StationSupplyRange = 26f;
-    const float CarrierSupplyRange = 14f;
+    public const float StationSupplyRange = 26f;   // public for FleetSupply (2026-12-18)
+    public const float CarrierSupplyRange = 14f;
 
     /// How long the rearming indicator stays lit after the last tick of resupply, so it reads as a
     /// steady light rather than a flicker.
     const float ResupplyGlowSeconds = 0.6f;
+
+    /// 2026-12-18 fleet supply: rearming from the ship's own holds, away from supply, runs at this share of
+    /// the in-supply rate (a full magazine in ~33 days instead of 10).
+    const float FieldRearmMult = 0.3f;
 
     // ============================================================================================
     // CAPACITY
@@ -168,6 +177,9 @@ public static class Magazines
         int n = Mathf.Max(1, w.salvo);
         if (w.ammo == AmmoKind.Energy) l.charge = Mathf.Max(0f, l.charge - w.energyPerShot * n);
         else                           l.rounds[k] = Mathf.Max(0f, l.rounds[k] - n);
+        // 2026-12-18 fleet supply: every trigger pull spends combat supply, ordnance far more than energy.
+        if (w.ammo == AmmoKind.Energy) FleetSupply.OnFired(u, 0f, l.chargeMax > 0.001f ? w.energyPerShot * n / l.chargeMax : 0f);
+        else                           FleetSupply.OnFired(u, l.capacity[k] > 0.001f ? n / l.capacity[k] : 0f, 0f);
     }
 
     // ============================================================================================
@@ -306,6 +318,9 @@ public static class Magazines
             if (IsSupplier(s)) suppliers.Add(s);
         }
 
+        // 2026-12-18 fleet supply (crew + combat), on the same supplier list.
+        FleetSupply.Tick(dt, all, suppliers);
+
         for (int i = 0; i < all.Count; i++)
         {
             var u = all[i];
@@ -322,7 +337,15 @@ public static class Magazines
 
             // ---- magazines: only in supply ----
             if (!CarriesOrdnance(u)) continue;
-            if (!InSupply(u)) { WarnIfDry(u, l); continue; }
+            // 2026-12-18 fleet supply: away from supply a ship refills its magazines from its own holds (combat
+            // supply, spent as it fires), slower, and only stopped and out of the fight. Empty holds: no rearm.
+            float rate = RearmFractionPerSecond;
+            if (!InSupply(u))
+            {
+                if (u.status == UnitStatus.Traveling || CombatManager.InCombat(u) || !FleetSupply.HoldsHaveAmmo(u))
+                { WarnIfDry(u, l); continue; }
+                rate *= FieldRearmMult;
+            }
 
             bool tookAny = false;
             // Strike craft re-grown faster by a Leviathan Brood Bay (ShipDesignStats.squadronRegrow, tech tree v2 B5):
@@ -335,7 +358,7 @@ public static class Magazines
                 if (l.rounds[k] >= l.capacity[k]) continue;
                 float rearm = l.loadout[k] != null && l.loadout[k].hangar ? regrow : 1f;
                 l.rounds[k] = Mathf.Min(l.capacity[k],
-                                        l.rounds[k] + l.capacity[k] * RearmFractionPerSecond * rearm * dt);
+                                        l.rounds[k] + l.capacity[k] * rate * rearm * dt);
                 tookAny = true;
             }
             if (tookAny)
@@ -421,6 +444,7 @@ public static class Magazines
     {
         loads.Clear();
         suppliers.Clear();
+        FleetSupply.ResetAll();
     }
 
     /// Refill one hull completely. Used when a ship is built and when the ledger hands one out, so a
@@ -432,5 +456,6 @@ public static class Magazines
         l.charge = l.chargeMax;
         for (int k = 0; k < l.loadout.Length; k++) l.rounds[k] = l.capacity[k];
         l.warnedDry = false;
+        FleetSupply.FillUp(u);   // 2026-12-18: a new warship leaves the yard with full holds
     }
 }

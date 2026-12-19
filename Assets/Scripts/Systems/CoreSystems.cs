@@ -422,6 +422,8 @@ public static class ShipRepair
             if (st != null) { rate += st.selfRepair; rate *= Mathf.Max(0.1f, st.repairMult); }
         }
         if (rate > 0f && source == Source.None) source = Source.Field;
+        // 2026-12-18 fleet supply: field repairs use repair materials (combat supply); none with it low.
+        if (source == Source.Field && !FleetSupply.FieldRepairAllowed(u)) { rate = 0f; source = Source.None; }
         return rate;
     }
 
@@ -491,6 +493,7 @@ public static class ShipRepair
             if (rate <= 0f) continue;
             float before = u.hp;
             u.Health = u.hp + max * rate * dtDays;
+            if (kv.Value.source == Source.Field) FleetSupply.OnFieldRepair(u, (u.hp - before) / Mathf.Max(1, max));   // 2026-12-18 fleet supply
             // The drydock bill (player only): this tick's mending at the yard, at YardCostShare of the price.
             if (kv.Value.source == Source.Yard && u.owner == player && u.Info != null && u.Info.costMetal > 0)
                 owedMetal += (u.hp - before) / Mathf.Max(1, max) * u.Info.costMetal * YardCostShare;

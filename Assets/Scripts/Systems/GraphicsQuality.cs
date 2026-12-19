@@ -54,6 +54,11 @@ public static class GraphicsQuality
         public float shadowDistance;
         /// True turns bloom off (named so that false, the default, is "bloom on").
         public bool bloomOff;
+
+        /// 2026-12-18: planet cloud layers. 1 = off, 2 = light (192 x 96 map, 48-segment shell), 3 = standard
+        /// (384 x 192, 96 segments: the look before this dial), 4 = full (512 x 256, 128 segments). 0 = a Custom
+        /// set saved before the dial existed: FillMissing gives it Medium's. Read by CloudLod / PlanetAppearance.
+        public int clouds;
     }
 
     public static readonly Dials Low = new Dials
@@ -61,28 +66,28 @@ public static class GraphicsQuality
         lodDistance = 0.6f, globeTexelsPerCell = 2, maxGlobeTexture = 1024, sphereSegments = 32,
         surfaceGridDetail = 1, atmosphereQuality = 0, beltDensity = 0.4f, particles = 0.4f,
         shaderComplexity = 0, backgroundDetail = 0.5f,
-        msaa = 1, renderScale = 0.85f, shadowDistance = 25f, bloomOff = false,
+        msaa = 1, renderScale = 0.85f, shadowDistance = 25f, bloomOff = false, clouds = 2,
     };
     public static readonly Dials Medium = new Dials
     {
         lodDistance = 1f, globeTexelsPerCell = 4, maxGlobeTexture = 2048, sphereSegments = 64,
         surfaceGridDetail = 1, atmosphereQuality = 1, beltDensity = 1f, particles = 1f,
         shaderComplexity = 1, backgroundDetail = 1f,
-        msaa = 1, renderScale = 1f, shadowDistance = 50f, bloomOff = false,
+        msaa = 1, renderScale = 1f, shadowDistance = 50f, bloomOff = false, clouds = 3,
     };
     public static readonly Dials High = new Dials
     {
         lodDistance = 1.4f, globeTexelsPerCell = 6, maxGlobeTexture = 4096, sphereSegments = 128,
         surfaceGridDetail = 2, atmosphereQuality = 2, beltDensity = 1.5f, particles = 1.3f,
         shaderComplexity = 2, backgroundDetail = 1.4f,
-        msaa = 2, renderScale = 1f, shadowDistance = 80f, bloomOff = false,
+        msaa = 2, renderScale = 1f, shadowDistance = 80f, bloomOff = false, clouds = 4,
     };
     public static readonly Dials Ultra = new Dials
     {
         lodDistance = 2f, globeTexelsPerCell = 8, maxGlobeTexture = 8192, sphereSegments = 192,
         surfaceGridDetail = 2, atmosphereQuality = 2, beltDensity = 2.2f, particles = 1.6f,
         shaderComplexity = 2, backgroundDetail = 2f,
-        msaa = 4, renderScale = 1f, shadowDistance = 120f, bloomOff = false,
+        msaa = 4, renderScale = 1f, shadowDistance = 120f, bloomOff = false, clouds = 4,
     };
 
     const string PresetKey = "gfx.preset";
@@ -143,6 +148,7 @@ public static class GraphicsQuality
         d.msaa = d.msaa >= 8 ? 8 : d.msaa >= 4 ? 4 : d.msaa >= 2 ? 2 : 1;
         d.renderScale = Mathf.Clamp(d.renderScale, 0.5f, 2f);
         d.shadowDistance = Mathf.Clamp(d.shadowDistance, 5f, 300f);
+        d.clouds = Mathf.Clamp(d.clouds, 1, 4);
         return d;
     }
 
@@ -152,6 +158,7 @@ public static class GraphicsQuality
         if (d.msaa <= 0) d.msaa = Medium.msaa;
         if (d.renderScale <= 0f) d.renderScale = Medium.renderScale;
         if (d.shadowDistance <= 0f) d.shadowDistance = Medium.shadowDistance;
+        if (d.clouds <= 0) d.clouds = Medium.clouds;
         return d;
     }
 
@@ -164,6 +171,19 @@ public static class GraphicsQuality
     /// A background COUNT scaled by the backgroundDetail dial (never below `min`).
     public static int Background(int n, int min = 1)
         => Mathf.Max(Mathf.Min(min, n), Mathf.RoundToInt(n * D.backgroundDetail));
+
+    // ---- Clouds (2026-12-18) ----
+    /// Are planet cloud layers drawn on the map at all?
+    public static bool CloudsOn => D.clouds > 1;
+    /// Cloud map width in texels (height is half). Off reports the standard size (previews still build one).
+    public static int CloudMapWidth => D.clouds <= 2 ? (D.clouds <= 1 ? 384 : 192) : D.clouds == 3 ? 384 : 512;
+    /// Cloud shell mesh segments.
+    public static int CloudSegments => D.clouds <= 2 ? (D.clouds <= 1 ? 96 : 48) : D.clouds == 3 ? 96 : 128;
+    public static string CloudName(int q) => q <= 1 ? "Off" : q == 2 ? "Light" : q == 3 ? "Standard" : "Full";
+
+    /// A particle EMISSION INTERVAL scaled by the particles dial: shorter (more often) above 1, longer
+    /// below, never below 0.4 of the rate. Medium returns `seconds` unchanged.
+    public static float ParticleInterval(float seconds) => seconds / Mathf.Max(0.4f, D.particles);
 
     /// Human words for the three-step dials, shared by the Settings readouts and the docs.
     public static string AtmosphereName(int q) => q <= 0 ? "Glow" : q == 1 ? "Limb" : "Full";

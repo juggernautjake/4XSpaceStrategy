@@ -222,10 +222,24 @@ public class RivalTactics : MonoBehaviour
                 return;
             }
         }
+        // ---- 2026-12-18 fleet supply: break off for the nearest settled world when crew or combat supply
+        //      runs low (FleetSupply.NeedsResupply); back out once topped up (the same retreat flag) ----
+        if (!post.retreating && FleetSupply.NeedsResupply(u))
+        {
+            var depot = NearestWorld(f, pos) ?? SafestWorld(f, contact);
+            if (depot != null)
+            {
+                post.retreating = true;
+                post.home = depot;
+                if (post.raidId != 0) post.raidId = 0;
+                Order(um, u, post, depot, true);
+                return;
+            }
+        }
         if (post.retreating)
         {
-            // Back in the fight once repaired (ShipRepair heals it at the world it fled to).
-            if (u.HealthFraction >= 0.85f) post.retreating = false;
+            // Back in the fight once repaired (ShipRepair heals it at the world it fled to) and resupplied.
+            if (u.HealthFraction >= 0.85f && FleetSupply.ToppedUp(u)) post.retreating = false;
             else return;
         }
 
@@ -339,6 +353,21 @@ public class RivalTactics : MonoBehaviour
     }
 
     static bool RecentlyHit(Unit u) => Shields.Clock - u.shieldHitAt < 4f;
+
+    /// 2026-12-18 fleet supply: the faction's settled world nearest a point (where a ship resupplies).
+    static CelestialBody NearestWorld(Faction f, Vector3 from)
+    {
+        var um = UnitManager.Instance;
+        if (um == null) return null;
+        CelestialBody best = null; float bestD = float.MaxValue;
+        foreach (var b in SystemContext.AllBodies())
+        {
+            if (b == null || b.owner != f || !b.settled) continue;
+            float d = (um.WorldPos(b) - from).sqrMagnitude;
+            if (d < bestD) { bestD = d; best = b; }
+        }
+        return best;
+    }
 
     /// The faction's world furthest from the threat (its most populous when there is no threat).
     static CelestialBody SafestWorld(Faction f, Unit threat)

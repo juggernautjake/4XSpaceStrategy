@@ -340,7 +340,8 @@ public class CombatManager : MonoBehaviour
                 if (!Ballistics.CanReach(w, from, to, targetVel)) continue;
 
                 // An Ionized ship's power-fed mounts cycle slower (Ionization.CooldownMult; 1 otherwise).
-                m.cooldown[k] = w.cooldown * Ionization.CooldownMult(u, w);
+                // 2026-12-18 fleet supply: low combat supply slows the main guns (FleetSupply.CooldownMult; not PD).
+                m.cooldown[k] = w.cooldown * Ionization.CooldownMult(u, w) * FleetSupply.CooldownMult(u);
                 Magazines.Consume(u, k, w);
 
                 m.salvoLeft[k] = Mathf.Max(1, w.salvo);

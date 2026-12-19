@@ -354,6 +354,8 @@ public class SurfaceFx : MonoBehaviour
         animLayer.gameObject.SetActive(show);
         if (!show) return;
         float px = TilePx;
+        // 2026-12-18: emission follows the graphics particles dial (x1 at Medium; Low puffs 40% as often).
+        float rate = GraphicsQuality.ParticleInterval(1f);
 
         foreach (var e in emitters)
         {
@@ -372,7 +374,7 @@ public class SurfaceFx : MonoBehaviour
                     e.timer -= dt;
                     if (e.timer <= 0f)
                     {
-                        e.timer = e.period * Random.Range(0.8f, 1.2f);
+                        e.timer = e.period * rate * Random.Range(0.8f, 1.2f);
                         Emit(e.at + new Vector2(Random.Range(-0.08f, 0.08f), 0f), new Vector2(Random.Range(0.05f, 0.18f), Random.Range(0.45f, 0.65f)),
                              2.2f, e.size * 0.35f, e.size, e.color);
                     }
@@ -381,7 +383,7 @@ public class SurfaceFx : MonoBehaviour
                     e.timer -= dt;
                     if (e.timer <= 0f)
                     {
-                        e.timer = e.period * Random.Range(0.5f, 1.5f);
+                        e.timer = e.period * rate * Random.Range(0.5f, 1.5f);
                         var at = e.at + new Vector2(Random.Range(-0.25f, 0.25f), Random.Range(-0.15f, 0.15f));
                         for (int i = 0; i < 3; i++)
                             Emit(at, new Vector2(Random.Range(-0.6f, 0.6f), Random.Range(0.2f, 0.9f)), 0.35f, e.size, e.size * 0.4f, e.color);
@@ -391,7 +393,7 @@ public class SurfaceFx : MonoBehaviour
                     e.timer -= dt;
                     if (e.timer <= 0f)
                     {
-                        e.timer = e.period * Random.Range(0.5f, 1.6f);
+                        e.timer = e.period * rate * Random.Range(0.5f, 1.6f);
                         var at = new Vector2(Random.Range(e.min.x + 0.15f, e.max.x - 0.15f), Random.Range(e.min.y + 0.15f, e.max.y - 0.15f));
                         Emit(at, Vector2.zero, 0.9f, e.size, e.size, e.color);
                     }
@@ -400,7 +402,7 @@ public class SurfaceFx : MonoBehaviour
                     e.timer -= dt;
                     if (e.timer <= 0f)
                     {
-                        e.timer = e.period * Random.Range(0.6f, 1.4f);
+                        e.timer = e.period * rate * Random.Range(0.6f, 1.4f);
                         var at = new Vector2(e.min.x + 0.1f, Random.Range(e.min.y + 0.2f, e.max.y - 0.2f));
                         Emit(at, new Vector2(Mathf.Max(0.6f, (e.max.x - e.min.x) / 1.6f), 0f), 1.6f, e.size, e.size, e.color);
                     }
@@ -449,7 +451,7 @@ public class SurfaceFx : MonoBehaviour
 
     void Emit(Vector2 at, Vector2 vel, float life, float s0, float s1, Color c)
     {
-        if (particles.Count >= MaxParticles) return;
+        if (particles.Count >= GraphicsQuality.Particles(MaxParticles, 60)) return;   // 2026-12-18: x the particles dial
         // The Particle records are pooled too (spareParticles): the farmers' harvest chaff made this a
         // steady trickle of small objects on a big agricultural world.
         var pt = spareParticles.Count > 0 ? spareParticles.Pop() : new Particle();

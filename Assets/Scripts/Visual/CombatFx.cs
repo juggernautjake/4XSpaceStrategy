@@ -17,38 +17,66 @@ using UnityEngine;
 //   pieces per wreck              4       3       -
 //   combat voices                16      12       8    (SimpleAudio.PlayCombat)
 //   fire / engine loops         4 / 2   3 / 1   1 / 0  (CombatAudio)
+//
+// AUTO (2026-12-18, "graphics settings: particles follow quality"): the default is now AUTO, which follows
+// the graphics preset's particles dial (GraphicsQuality.D.particles): below 0.7 -> Low (the Low preset),
+// below 1.0 -> Medium, 1.0 and up -> High (Medium, High and Ultra — so a Medium player sees exactly what the
+// old default, High, drew). Live: read on every ask. A player who picked a level by hand before keeps it
+// (the PlayerPrefs value); the Settings button cycles Auto -> High -> Medium -> Low -> Auto.
 // ============================================================================================
 public enum CombatFxQuality { Low = 0, Medium = 1, High = 2 }
 
 public static class CombatFx
 {
     const string Key = "Graphics.CombatFxQuality";
+    /// The stored choice: 0..2 a level picked by hand, AutoValue = follow the graphics preset.
+    const int AutoValue = 3;
     static int q = -1;
 
-    public static CombatFxQuality Quality
+    static int Stored
     {
         get
         {
             if (q < 0)
             {
-                try { q = Mathf.Clamp(PlayerPrefs.GetInt(Key, (int)CombatFxQuality.High), 0, 2); }
-                catch { q = (int)CombatFxQuality.High; }
+                try { q = Mathf.Clamp(PlayerPrefs.GetInt(Key, AutoValue), 0, AutoValue); }
+                catch { q = AutoValue; }
             }
-            return (CombatFxQuality)q;
+            return q;
         }
     }
 
-    public static void SetQuality(CombatFxQuality v)
+    /// Following the graphics preset (the default)?
+    public static bool Auto => Stored == AutoValue;
+
+    /// The level every budget below reads: the hand-picked one, or (Auto) the graphics preset's.
+    public static CombatFxQuality Quality => Auto ? FromGraphics() : (CombatFxQuality)Stored;
+
+    static CombatFxQuality FromGraphics()
     {
-        q = Mathf.Clamp((int)v, 0, 2);
+        float p = GraphicsQuality.D.particles;
+        return p < 0.7f ? CombatFxQuality.Low : p < 1f ? CombatFxQuality.Medium : CombatFxQuality.High;
+    }
+
+    public static void SetQuality(CombatFxQuality v) => Store(Mathf.Clamp((int)v, 0, 2));
+    public static void SetAuto() => Store(AutoValue);
+
+    static void Store(int v)
+    {
+        q = v;
         try { PlayerPrefs.SetInt(Key, q); PlayerPrefs.Save(); } catch { }
     }
 
-    /// High → Medium → Low → High (the Settings button).
-    public static void Cycle() => SetQuality(Quality == CombatFxQuality.High ? CombatFxQuality.Medium
-                                           : Quality == CombatFxQuality.Medium ? CombatFxQuality.Low : CombatFxQuality.High);
+    /// Auto → High → Medium → Low → Auto (the Settings button).
+    public static void Cycle()
+    {
+        if (Auto) SetQuality(CombatFxQuality.High);
+        else if (Stored == (int)CombatFxQuality.High) SetQuality(CombatFxQuality.Medium);
+        else if (Stored == (int)CombatFxQuality.Medium) SetQuality(CombatFxQuality.Low);
+        else SetAuto();
+    }
 
-    public static string Label => "Combat effects: " + Quality;
+    public static string Label => Auto ? $"Combat effects: Auto ({Quality})" : "Combat effects: " + Quality;
 
     static int Q => (int)Quality;
     static int Pick(int low, int mid, int high) { int k = Q; return k == 2 ? high : k == 1 ? mid : low; }

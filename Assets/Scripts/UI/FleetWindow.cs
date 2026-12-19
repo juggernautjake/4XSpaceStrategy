@@ -286,6 +286,26 @@ public class FleetWindow : MonoBehaviour
         t.raycastTarget = false;
         UIFactory.Stretch(t.rectTransform, 4, 4, 0, 0);
         var captured = new List<Unit>(ships);
+
+        // ---- 2026-12-18 fleet supply: combat (green) over crew (tan) for the ships here, live, with a
+        //      LOW SUPPLY tag when any is below FleetSupply.LowAt ----
+        string supplyTip = "";
+        if (FleetSupply.GroupCombat(captured) >= 0f)
+        {
+            t.rectTransform.offsetMax = new Vector2(-150f, t.rectTransform.offsetMax.y);
+            SupplyBar(bg.transform, 3.5f, () => { float f = FleetSupply.GroupCombat(captured); return (f, "", FleetSupply.CombatColour(f)); });
+            SupplyBar(bg.transform, -3.5f, () => { float f = FleetSupply.GroupCrew(captured); return (f, "", FleetSupply.CrewColour(f)); });
+            var low = UIFactory.Text(bg.transform, "", 9, new Color(1f, 0.54f, 0.48f), TextAlignmentOptions.Right);
+            low.raycastTarget = false;
+            var lrt = low.rectTransform;
+            lrt.anchorMin = lrt.anchorMax = new Vector2(1f, 0.5f);
+            lrt.pivot = new Vector2(1f, 0.5f);
+            lrt.sizeDelta = new Vector2(80f, 14f);
+            lrt.anchoredPosition = new Vector2(-62f, 0f);
+            live.Text(low, () => FleetSupply.LowCount(captured) > 0 ? "LOW SUPPLY" : "");
+            supplyTip = "\n\n" + FleetSupply.GroupReport(captured);
+        }
+
         var btn = bg.gameObject.AddComponent<Button>();
         btn.targetGraphic = bg;
         btn.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -296,7 +316,25 @@ public class FleetWindow : MonoBehaviour
             UnitSelection.Set(captured);
             if (captured.Count > 0) SimpleAudio.Instance?.PlayUnitSelect(captured[0].type);
         });
-        UIFactory.Tooltip(bg.gameObject, $"Select all {ships.Count} ship(s) here. Press F to focus the camera on them.");
+        UIFactory.Tooltip(bg.gameObject, $"Select all {ships.Count} ship(s) here. Press F to focus the camera on them.{supplyTip}");
+    }
+
+    /// 2026-12-18 fleet supply: a 54 x 4 bar at the header's right edge, bound live.
+    void SupplyBar(Transform parent, float y, System.Func<(float, string, Color)> eval)
+    {
+        var track = UIFactory.Panel(parent, "Supply", new Color(0f, 0f, 0f, 0.45f));
+        track.raycastTarget = false;
+        var trt = track.rectTransform;
+        trt.anchorMin = trt.anchorMax = new Vector2(1f, 0.5f);
+        trt.pivot = new Vector2(1f, 0.5f);
+        trt.sizeDelta = new Vector2(54f, 4f);
+        trt.anchoredPosition = new Vector2(-6f, y);
+        var fill = UIFactory.Panel(track.transform, "Fill", Color.white);
+        fill.raycastTarget = false;
+        var frt = fill.rectTransform;
+        frt.anchorMin = Vector2.zero; frt.anchorMax = Vector2.one;
+        frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
+        live.Bar(fill, () => { var (f, txt, c) = eval(); return (Mathf.Max(0f, f), txt, c); });
     }
 
     void OnDestroy()

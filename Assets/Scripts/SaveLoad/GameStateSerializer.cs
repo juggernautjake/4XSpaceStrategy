@@ -623,7 +623,7 @@ public static class GameStateSerializer
         var bg = SpaceBackground.Instance;
         using (PerfBackground.Measure()) if (bg != null)
         {
-            bg.SetSeed(game.bgSeed); bg.Rebuild();
+            bg.SetSeed(game.bgSeed); bg.RebuildIfStale();   // 2026-12-18: same seed + quality = the sky already built
             bg.SetSolidColor(new Color(game.bgR, game.bgG, game.bgB));
             bg.SetSolidMode(game.bgSolid); bg.SetEnabled(game.bgEnabled);
         }
