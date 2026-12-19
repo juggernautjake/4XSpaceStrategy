@@ -1,0 +1,715 @@
+using System.Text;
+using UnityEngine;
+
+// ============================================================================================
+// STATION ASSAULT — take an enemy station: siege it from space, fly a boarding craft into a breach, then fight
+// through its decks on foot to the bridge (2026-12-18)
+//
+// Jacob: "I want to be able to have space battles and space station takeovers and underwater battles and land
+// battles..." — the takeover is three fights in a row, each a sandbox of its own:
+//
+//   (a) SIEGE      SpaceBattleSandbox, Siege mode: the station Bastion Kor (shield generators, batteries, flak,
+//                  point defence, hangars launching fighters) and its escorts against the Resolute's battle
+//                  group. Knock out the shield generators and enough of the guns and the boarding window opens.
+//   (b) BOARDING   B launches the Breacher pod (two more fly with you): reach one of the four breach points —
+//                  the two hangar mouths or the two ring airlocks — slowly enough to latch on (< 110 m/s).
+//   (c) INTERIOR   the ground shooter (GcWorld / GcPlayer / GcHud, unchanged) on the station's decks
+//                  (StationInterior: an ICombatSpace). You come in where you breached: the hangar, or an airlock.
+//                  Stage 1: capture the two control nodes (cargo hold, crew quarters). That unlocks the reactor.
+//                  Stage 2: take the reactor and hold it for 45 s. That unlocks the bridge's blast door.
+//                  Stage 3: take the command bridge. The station is yours.
+//                  The boarding party wears sealed suits (the breached corridor and the airlocks are in vacuum:
+//                  unsealed defenders caught there take decompression damage); the cargo hold's gravity is off.
+//                  20 reinforcements follow you in; the garrison gets waves from the north spine and the bridge.
+//   (d) ASTEROID SURFACE (extra) a low-gravity skirmish on a mined rock (AsteroidSurface): two derricks and an ore
+//                  depot, the ground shooter's own capture-and-strength rules.
+//
+// While a ground phase runs, the galaxy is paused and its camera, sky, lighting and keyboard capture are put
+// back on Stop() (ArenaIsolation), as SpaceBattleSandbox does for the space phases.
+//
+// TEST HOOKS: StationAssault.Start(StationPhase.Interior) / Start("interior"), Status(), Simulate(seconds)
+// (the player fights on an AI brain while it runs), Stop(). Sandbox window row "Station takeover: <phase>".
+// ============================================================================================
+public enum StationPhase { Siege, Boarding, Interior, AsteroidSurface }
+
+public static class StationAssault
+{
+    public static readonly Vector3 InteriorOrigin = new Vector3(0f, -90000f, 0f);
+    public static readonly Vector3 SurfaceOrigin = new Vector3(0f, -95000f, 0f);
+    public const float ReactorHold = 45f, RespawnDelay = 5f;
+
+    public static bool Running { get; private set; }
+    public static StationPhase Phase { get; private set; }
+    public static StationPhase SelectedPhase = StationPhase.Siege;
+    public static bool Transitioning;
+    public static bool OwnsCamera => World != null;
+    public static GcWorld World { get; private set; }
+    public static GcPlayer Player { get; private set; }
+    public static StationInterior Interior { get; private set; }
+    public static AsteroidSurface Surface { get; private set; }
+    public static int Seed = 1701;
+    public static int Stage { get; private set; }
+    public static int Winner { get; private set; } = -1;
+    public static string Objective = "", Detail = "", Result = "";
+    public static int Tickets { get; private set; }
+    public static float ReactorHeld { get; private set; }
+    public static bool Paused;
+
+    static GcHud hud;
+    static GameObject host;
+    static SbSky sky;
+    static readonly ArenaIsolation iso = new ArenaIsolation();
+    static int entry, pendingBoard = -1;
+    static float redWaveT, blueWaveT;
+    static Vector3 entryPos;
+    static int pointA = -1, pointB = -1, pointReactor = -1, pointBridge = -1;
+    static readonly string[] BlueNames = { "Okafor", "Brandt", "Ilves", "Tamsin", "Kade", "Moreau", "Haldane", "Sato", "Vey", "Corrin", "Duarte", "Nyx" };
+    static readonly string[] RedNames = { "Ghor", "Vasht", "Krell", "Ossa", "Tzan", "Mordu", "Rhal", "Skarn", "Uvek", "Daal", "Brek", "Zhen" };
+
+    // =========================================================================================
+    // start / stop
+    // =========================================================================================
+
+    public static bool Start(StationPhase phase)
+    {
+        Stop();
+        Running = true; Phase = phase; SelectedPhase = phase; Winner = -1; Result = "";
+        bool ok;
+        switch (phase)
+        {
+            case StationPhase.Siege:
+            case StationPhase.Boarding:
+                Transitioning = true;
+                try { ok = SpaceBattleSandbox.StartInternal(SpaceBattleMode.Siege, SpaceCraft.Starfighter, phase == StationPhase.Boarding); }
+                finally { Transitioning = false; }
+                break;
+            case StationPhase.Interior: ok = StartInterior(0); break;
+            default: ok = StartSurface(); break;
+        }
+        if (!ok) Running = false;
+        return ok;
+    }
+
+    /// String overload for scripts and the test-battle launcher: Start("interior").
+    public static bool Start(string phase)
+    {
+        string p = (phase ?? "").Replace(" ", "").Replace("-", "");
+        if (p.Equals("asteroid", System.StringComparison.OrdinalIgnoreCase) || p.Equals("surface", System.StringComparison.OrdinalIgnoreCase)) p = "AsteroidSurface";
+        if (!System.Enum.TryParse(p, true, out StationPhase ph)) { Debug.LogWarning($"[StationAssault] unknown phase '{phase}' ({string.Join(", ", System.Enum.GetNames(typeof(StationPhase)))})."); return false; }
+        return Start(ph);
+    }
+
+    public static void Stop()
+    {
+        pendingBoard = -1;
+        bool wasRunning = Running;
+        Running = false;
+        StopInterior();
+        if (wasRunning && SpaceBattleSandbox.Running) SpaceBattleSandbox.Stop();
+        Winner = -1;
+    }
+
+    public static void Restart()
+    {
+        if (Phase == StationPhase.Interior && World != null && Interior != null) { int e = entry; Stop(); Running = true; Phase = StationPhase.Interior; if (!StartInterior(e)) Running = false; }
+        else Start(SelectedPhase);
+    }
+
+    /// The siege reached a breach point (called from inside the space step: handled after it, ProcessPending).
+    internal static void OnBoarded(int breach) { pendingBoard = breach; }
+    internal static void OnBoardingOpened() { }
+
+    internal static void ProcessPending()
+    {
+        if (pendingBoard < 0) return;
+        int i = pendingBoard;
+        pendingBoard = -1;
+        Transitioning = true;
+        try
+        {
+            SpaceBattleSandbox.Stop();
+            Running = true; Phase = StationPhase.Interior;
+            if (!StartInterior(i)) Running = false;
+        }
+        finally { Transitioning = false; }
+    }
+
+    /// Tear down a ground phase (interior or asteroid surface) and give the camera back.
+    internal static void StopInterior()
+    {
+        if (World == null && host == null) return;
+        if (hud != null) Object.Destroy(hud.gameObject);
+        hud = null;
+        if (Player != null) Object.Destroy(Player.gameObject);
+        Player = null;
+        if (World != null)
+        {
+            foreach (var t in World.turrets) if (t != null) DrivableRegistry.Unregister(t);
+            foreach (var dp in World.deployables) dp.Dispose();
+            Object.DestroyImmediate(World.gameObject);
+        }
+        World = null;
+        sky?.Dispose(); sky = null;
+        if (host != null) Object.Destroy(host);
+        host = null;
+        Interior = null; Surface = null;
+        VehicleCamera.Unbind();
+        BattlefieldViewer.CameraOwner = null;
+        iso.Restore();
+        Paused = false;
+    }
+
+    static bool BeginGround(out Camera cam)
+    {
+        StopInterior();
+        if (SpaceBattleSandbox.Running) { Transitioning = true; try { SpaceBattleSandbox.Stop(); } finally { Transitioning = false; } }
+        cam = Camera.main;
+        if (cam == null) { Debug.LogWarning("[StationAssault] no main camera."); return false; }
+        if (GroundCombatSandbox.Active) GroundCombatSandbox.Stop();
+        if (VehicleSandbox.Running) VehicleSandbox.Stop();
+        if (BattlefieldViewer.Active) BattlefieldViewer.Close();
+        if (SurfaceCamera.Active) SurfaceCamera.Exit();
+        if (FreeFlyCamera.Active) FreeFlyCamera.Land();
+        if (GroundUnitGallery.Active) GroundUnitGallery.Close();
+        iso.Save(cam);
+        host = new GameObject("StationAssault");
+        host.AddComponent<StationAssaultHost>();
+        Paused = false; Winner = -1; Result = ""; Stage = 0; ReactorHeld = 0f;
+        return true;
+    }
+
+    static void FinishGround(Camera cam)
+    {
+        Player = GcPlayer.Create(World, World.player, cam);
+        Player.SetFirstPerson(false);
+        BattlefieldViewer.CameraOwner = Player;
+        hud = GcHud.Create(World, Player);
+    }
+
+    // =========================================================================================
+    // (c) the interior
+    // =========================================================================================
+
+    static bool StartInterior(int breach)
+    {
+        if (!BeginGround(out var cam)) return false;
+        Phase = StationPhase.Interior;
+        entry = breach;
+        var L = StationLayout.Get(Seed);
+        Interior = new StationInterior(L, InteriorOrigin);
+        StationInteriorKit.Build(Interior, host.transform);
+        World = GcWorld.Create(Interior.data, host.transform);
+        World.space = Interior;
+        Interior.w = World;
+
+        // Light: a cool key from above; the panels do the rest (they glow).
+        var lg = new GameObject("StationLight");
+        lg.transform.SetParent(host.transform, false);
+        var li = lg.AddComponent<Light>();
+        li.type = LightType.Directional; li.intensity = 0.75f; li.color = new Color(0.85f, 0.9f, 1f); li.shadows = LightShadows.None;
+        lg.transform.rotation = Quaternion.Euler(68f, 35f, 0f);
+        RenderSettings.sun = li;
+        RenderSettings.fog = false;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.3f, 0.31f, 0.35f);
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.01f, 0.012f, 0.02f);
+        cam.nearClipPlane = 0.08f; cam.farClipPlane = 500f;
+
+        SetupInterior();
+        FinishGround(cam);
+        World.Message($"Breached {(breach < 2 ? "the hangar" : "a ring airlock")} — take the control nodes");
+        Debug.Log($"[StationAssault] interior: {L.Describe()}; {World.all.Count} soldiers.");
+        return true;
+    }
+
+    static GcLoadout Kit(GcLoadout l, int team)
+    {
+        if (team == 0) { l.kit = l.cls == SoldierClass.Heavy ? InfantryKit.Powered : InfantryKit.Sealed; }
+        else { l.kit = l.cls == SoldierClass.Heavy ? InfantryKit.Heavy : InfantryKit.Medium; l.primary = new Color(0.5f, 0.16f, 0.13f); l.secondary = new Color(0.22f, 0.2f, 0.19f); l.helmet = 4; l.emblem = 4; }
+        return l;
+    }
+
+    static int redSpecies => SpeciesDatabase.All.Count > 2 ? 2 : 0;
+
+    static GcSquad Squad(GcWorld w, string name, int team, Vector3 at, SoldierClass[] classes, SquadOrder order, int species, ref int n)
+    {
+        var sq = new GcSquad(w, name, team) { order = order, anchor = at, orderPos = at };
+        w.squads.Add(sq);
+        var names = team == 0 ? BlueNames : RedNames;
+        for (int i = 0; i < classes.Length; i++)
+        {
+            var l = Kit(GcClasses.Default(classes[i], species), team);
+            w.Spawn(l, team, at + new Vector3((i % 3 - 1) * 2.5f, 0f, (i / 3) * 2.5f), false, sq, names[n++ % names.Length]);
+            sq.templates.Add(l);
+        }
+        if (order == SquadOrder.Hold) sq.SetOrder(SquadOrder.Hold, at);
+        return sq;
+    }
+
+    static float YawTo(Vector3 from, Vector3 to) { var d = to - from; return Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg; }
+
+    static void SetupInterior()
+    {
+        var w = World; var L = Interior.L; Vector3 O = Interior.origin;
+        Vector3 local = entry == 2 ? L.airlockWEntry : entry == 3 ? L.airlockEEntry : L.hangarEntry;
+        entryPos = O + local;
+        w.spawn[0] = entryPos; w.spawn[1] = O + L.redFallback;
+        var a = w.objectives.Add("Node A — cargo hold", O + L.nodeA, 1); a.radius = 10f; pointA = 0;
+        var b = w.objectives.Add("Node B — crew quarters", O + L.nodeB, 1); b.radius = 9f; pointB = 1;
+        pointReactor = pointBridge = -1;
+
+        // BLUE: your fireteam and a second breach team.
+        var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
+        int sp = stored.species;
+        var team = new GcSquad(w, "Boarding Party Kestrel", 0) { playerSquad = true, order = SquadOrder.Follow };
+        w.squads.Add(team);
+        var me = w.Spawn(Kit(stored.Copy(), 0), 0, entryPos, true, team, "You");
+        team.templates.Add(me.loadout);
+        int bn = 0;
+        foreach (var cls in new[] { SoldierClass.Medic, SoldierClass.Assault, SoldierClass.Heavy, SoldierClass.Engineer })
+        {
+            var l = Kit(GcClasses.Default(cls, sp), 0);
+            w.Spawn(l, 0, entryPos + new Vector3((bn - 1.5f) * 2.5f, 0f, -2.5f), false, team, BlueNames[bn++ % BlueNames.Length]);
+            team.templates.Add(l);
+        }
+        team.anchor = entryPos;
+        Squad(w, "Breach Team Two", 0, entryPos + new Vector3(0f, 0f, 4f), new[] { SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Heavy }, SquadOrder.Advance, sp, ref bn);
+
+        // RED: a garrison room by room.
+        int rn = 0, rs = redSpecies;
+        Squad(w, "Cargo Watch", 1, O + L.nodeA + new Vector3(0f, 0f, -4f), new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Medic }, SquadOrder.Hold, rs, ref rn);
+        Squad(w, "Barracks Watch", 1, O + L.nodeB + new Vector3(0f, 0f, 3f), new[] { SoldierClass.Rifleman, SoldierClass.Heavy, SoldierClass.Assault, SoldierClass.Recon }, SquadOrder.Hold, rs, ref rn);
+        Vector3 spine = O + L.CellCentre(new Vector2Int(5, 5));
+        Squad(w, "Spine Patrol", 1, spine, new[] { SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Engineer }, SquadOrder.Hold, rs, ref rn);
+        Vector3 rp = O + L.reactorPoint, rc = O + L.RoomCentre(L.reactor);
+        var reactorGuard = Squad(w, "Reactor Guard", 1, rp, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Rifleman }, SquadOrder.Hold, rs, ref rn);
+        Vector3 bp = O + L.bridgePoint;
+        var bridgeGuard = Squad(w, "Bridge Guard", 1, bp + Vector3.forward * 3f, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Recon, SoldierClass.Assault, SoldierClass.Pilot }, SquadOrder.Hold, rs, ref rn);
+
+        // Sentries and a gun nest (they don't expire: fixed defences).
+        Vector3 rdoor = O + L.doors[L.reactorDoor].centre, bdoor = O + L.doors[L.bridgeDoor].centre;
+        Vector3 side = Vector3.Cross(Vector3.up, (rdoor - rc).normalized);
+        AddSentry(w, w.FindStand(rc + (rdoor - rc).normalized * 5f + side * 6f, 6f), YawTo(rc, rdoor), 0);
+        AddSentry(w, w.FindStand(rc + (rdoor - rc).normalized * 5f - side * 6f, 6f), YawTo(rc, rdoor), 1);
+        AddSentry(w, w.FindStand(bp + new Vector3(-7f, 0f, 2f), 6f), YawTo(bp, bdoor), 0);
+        AddSentry(w, w.FindStand(bp + new Vector3(7f, 0f, 2f), 6f), YawTo(bp, bdoor), 0);
+        var nest = GcStaticTurret.Create(w, GcTurretKind.MgNest, w.FindStand(bp + Vector3.forward * 6f, 6f), YawTo(bp, bdoor));
+        if (bridgeGuard.members.Count > 4) nest.Man(bridgeGuard.members[4]);
+
+        me.yaw = YawTo(entryPos, O + L.CellCentre(new Vector2Int(5, 3)));
+        Stage = 0; Tickets = 20; redWaveT = 40f; blueWaveT = 25f; ReactorHeld = 0f;
+        UpdateObjectiveText();
+    }
+
+    static void AddSentry(GcWorld w, Vector3 at, float yaw, int variant)
+    {
+        var s = new GcSentry(w, at, yaw, 1, null, variant) { until = float.MaxValue };
+        w.deployables.Add(s);
+    }
+
+    static void UpdateObjectiveText()
+    {
+        var w = World;
+        if (Phase == StationPhase.AsteroidSurface)
+        {
+            Objective = "Take the derricks and the ore depot";
+            Detail = w != null ? $"Hold every point for {GcObjectives.HoldAllToWin:0} s, or break their strength · low gravity, tethered at {AsteroidSurface.Tether:0} m" : "";
+            return;
+        }
+        switch (Stage)
+        {
+            case 0: Objective = "Capture the control nodes"; Detail = "Node A in the cargo hold (gravity off) and Node B in the crew quarters — the reactor door is locked until both are yours"; break;
+            case 1: Objective = "Take and hold the reactor"; Detail = $"Hold it for {ReactorHold:0} s ({ReactorHeld:0} s so far) — the bridge blast door opens when the reactor is secured"; break;
+            case 2: Objective = "Take the command bridge"; Detail = "The blast door is open — the bridge is the last room"; break;
+            default: Objective = Result; Detail = "Enter: play again · Backspace: leave"; break;
+        }
+    }
+
+    // =========================================================================================
+    // the per-step rules (both live and in Simulate)
+    // =========================================================================================
+
+    internal static void StepArena(float dt)
+    {
+        var w = World;
+        if (w == null || dt <= 0f) return;
+        if (Phase == StationPhase.AsteroidSurface) { StepSurface(w, dt); return; }
+        Interior.Tick(dt);
+        // This battle is won room by room: the ground shooter's strength and hold-all rules stand down.
+        w.strength[0] = w.strength[1] = 100f;
+        w.objectives.holdAllT = 0f;
+        if (Winner < 0 && w.winner >= 0) { w.winner = -1; w.result = ""; }
+
+        // Vacuum: unsealed kits decompress.
+        for (int i = 0; i < w.all.Count; i++)
+        {
+            var c = w.all[i];
+            if (c.life == GcLife.Dead || c.vehicle != null) continue;
+            var kit = c.loadout.kit;
+            if (kit == InfantryKit.Sealed || kit == InfantryKit.Powered) continue;
+            if (!Interior.Vacuum(c.pos)) continue;
+            w.Damage(c, CombatHit.Make(9f * dt, GcDamage.Crush, c.pos, Vector3.up, -1, null, WeaponId.None));
+        }
+
+        if (Winner < 0)
+        {
+            var pts = w.objectives.points;
+            var L = Interior.L; Vector3 O = Interior.origin;
+            if (Stage == 0 && pts[pointA].owner == 0 && pts[pointB].owner == 0)
+            {
+                Stage = 1;
+                Interior.Unlock(L.reactorDoor);
+                if (L.reactorHatch >= 0) Interior.Unlock(L.reactorHatch);
+                var p = w.objectives.Add("Reactor", O + L.reactorPoint, 1); p.radius = 9f;
+                pointReactor = pts.Count - 1;
+                w.Message("Control nodes taken: the reactor door is open");
+                w.AddFeed("Reactor door unlocked", new Color(1f, 0.8f, 0.3f));
+            }
+            else if (Stage == 1)
+            {
+                var p = pts[pointReactor];
+                if (p.owner == 0 && !p.contested) ReactorHeld += dt;
+                else if (p.owner == 1) ReactorHeld = Mathf.Max(0f, ReactorHeld - dt * 0.5f);
+                if (ReactorHeld >= ReactorHold)
+                {
+                    Stage = 2;
+                    Interior.Unlock(L.bridgeDoor);
+                    var bpnt = w.objectives.Add("Command bridge", O + L.bridgePoint, 1); bpnt.radius = 9f;
+                    pointBridge = pts.Count - 1;
+                    w.Message("Reactor secured: the bridge blast door is open");
+                    w.AddFeed("Bridge blast door unlocked", new Color(1f, 0.8f, 0.3f));
+                }
+            }
+            else if (Stage == 2 && pts[pointBridge].owner == 0)
+            {
+                End(0, "VICTORY — the station is ours: the bridge has fallen.");
+            }
+            if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) == 0) End(1, "DEFEAT — the boarding party is spent.");
+        }
+
+        // Reinforcements.
+        if (Winner < 0)
+        {
+            redWaveT -= dt;
+            if (redWaveT <= 0f)
+            {
+                redWaveT = 32f;
+                if (CountAlive(w, 1) < 16) RedWave(w);
+            }
+            blueWaveT -= dt;
+            if (blueWaveT <= 0f)
+            {
+                blueWaveT = 25f;
+                int aiAlive = CountAlive(w, 0) - (w.player != null && w.player.life != GcLife.Dead ? 1 : 0);
+                if (aiAlive < 6 && Tickets > 0) BlueWave(w);
+            }
+        }
+        UpdateObjectiveText();
+    }
+
+    static int waveN;
+
+    static void RedWave(GcWorld w)
+    {
+        var L = Interior.L; Vector3 O = Interior.origin;
+        Vector3 at = Stage >= 2 ? O + L.redFallback : O + L.CellCentre(new Vector2Int(5, 6));
+        int n = 0;
+        var sq = Squad(w, $"Garrison Wave {++waveN}", 1, at, new[] { SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Rifleman }, Stage >= 2 ? SquadOrder.Hold : SquadOrder.Advance, redSpecies, ref n);
+        if (Stage >= 2) sq.SetOrder(SquadOrder.Hold, O + L.bridgePoint);
+        w.AddFeed("Station garrison reinforcements", w.teamColor[1]);
+    }
+
+    static void BlueWave(GcWorld w)
+    {
+        int k = Mathf.Min(3, Tickets);
+        Tickets -= k;
+        var classes = new SoldierClass[k];
+        for (int i = 0; i < k; i++) classes[i] = i == 0 ? SoldierClass.Assault : i == 1 ? SoldierClass.Medic : SoldierClass.Rifleman;
+        int n = waveN * 3;
+        Squad(w, $"Boarding Wave {++waveN}", 0, DeployPoint(w), classes, SquadOrder.Advance, w.player != null ? w.player.loadout.species : 0, ref n);
+        w.AddFeed($"Boarders through the breach ({Tickets} left)", w.teamColor[0]);
+    }
+
+    /// Where blue comes in: the breach, or the forward-most room we hold.
+    static Vector3 DeployPoint(GcWorld w)
+    {
+        Vector3 best = entryPos; int bestI = -1;
+        var pts = w.objectives.points;
+        for (int i = 0; i < pts.Count; i++)
+            if (pts[i].owner == 0 && !pts[i].contested && i > bestI) { bestI = i; best = pts[i].pos + Vector3.back * 3f; }
+        return w.FindStand(best, 10f);
+    }
+
+    static int CountAlive(GcWorld w, int team)
+    {
+        int n = 0;
+        for (int i = 0; i < w.all.Count; i++) if (w.all[i].team == team && w.all[i].life != GcLife.Dead) n++;
+        return n;
+    }
+
+    static void End(int winner, string why)
+    {
+        Winner = winner; Result = why; Stage = 3;
+        var w = World;
+        if (w != null) { w.winner = winner; w.result = why; w.AddFeed(why, w.teamColor[winner]); w.Message(why); }
+        UpdateObjectiveText();
+    }
+
+    internal static void RespawnPlayer()
+    {
+        var w = World;
+        if (w == null || w.player == null) return;
+        if (Phase == StationPhase.Interior)
+        {
+            if (Tickets <= 0) { w.Message("No reinforcements left"); return; }
+            Tickets--;
+        }
+        Vector3 at = Phase == StationPhase.Interior ? DeployPoint(w) : w.spawn[0];
+        w.Respawn(w.player, at, Player != null ? Player.PendingLoadout : null);
+        if (Phase == StationPhase.Interior || Phase == StationPhase.AsteroidSurface)
+        {
+            var k = w.player.loadout.kit;
+            if (k != InfantryKit.Sealed && k != InfantryKit.Powered) { w.player.loadout.kit = InfantryKit.Sealed; w.player.ApplyKit(); }
+        }
+        Player?.OnRespawned();
+    }
+
+    // =========================================================================================
+    // (d) the asteroid surface
+    // =========================================================================================
+
+    static bool StartSurface()
+    {
+        if (!BeginGround(out var cam)) return false;
+        Phase = StationPhase.AsteroidSurface;
+        Surface = new AsteroidSurface(SurfaceOrigin, Seed);
+        Surface.BuildView(host.transform);
+        sky = new SbSky(host.transform, SurfaceOrigin, Seed);
+        RenderSettings.fog = false;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.12f, 0.12f, 0.15f);
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
+        cam.nearClipPlane = 0.15f; cam.farClipPlane = 40000f;
+        World = GcWorld.Create(Surface.data, host.transform);
+        World.space = Surface;
+        Surface.w = World;
+        var w = World; var S = Surface;
+        Vector3 blue = w.FindStand(S.World(S.blueStart), 20f), red = w.FindStand(S.World(S.redStart), 20f);
+        w.spawn[0] = blue; w.spawn[1] = red;
+        w.objectives.Add("Derrick North", w.FindStand(S.World(S.derricks[0]), 10f), -1);
+        w.objectives.Add("Derrick South", w.FindStand(S.World(S.derricks[1]), 10f), -1);
+        w.objectives.Add("Ore depot", w.FindStand(S.World(S.depot), 10f), 1, true);
+
+        var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
+        int sp = stored.species, bn = 0, rn = 0;
+        var team = new GcSquad(w, "Prospector Team", 0) { playerSquad = true, order = SquadOrder.Follow };
+        w.squads.Add(team);
+        var me = w.Spawn(Kit(stored.Copy(), 0), 0, blue, true, team, "You");
+        team.templates.Add(me.loadout);
+        foreach (var cls in new[] { SoldierClass.Medic, SoldierClass.Assault, SoldierClass.Recon })
+        {
+            var l = Kit(GcClasses.Default(cls, sp), 0);
+            w.Spawn(l, 0, blue + new Vector3(bn * 2.5f - 2.5f, 0f, -2.5f), false, team, BlueNames[bn++ % BlueNames.Length]);
+            team.templates.Add(l);
+        }
+        Squad(w, "Drill Crew", 0, blue + new Vector3(12f, 0f, 0f), new[] { SoldierClass.Rifleman, SoldierClass.Heavy, SoldierClass.Assault, SoldierClass.Engineer }, SquadOrder.Advance, sp, ref bn);
+        Squad(w, "Claim Jumpers", 1, red + new Vector3(-12f, 0f, 0f), new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Assault, SoldierClass.Medic }, SquadOrder.Advance, redSpecies, ref rn);
+        Squad(w, "Rock Rats", 1, red + new Vector3(0f, 0f, -12f), new[] { SoldierClass.Rifleman, SoldierClass.Recon, SoldierClass.Heavy, SoldierClass.Rifleman }, SquadOrder.Advance, redSpecies, ref rn);
+        Squad(w, "Depot Guard", 1, w.objectives.points[2].pos, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Engineer }, SquadOrder.Hold, redSpecies, ref rn);
+        foreach (var c in w.all) if (c.team == 1 && c.loadout.kit != InfantryKit.Sealed) { c.loadout.kit = InfantryKit.Sealed; c.ApplyKit(); }
+        me.yaw = YawTo(blue, red);
+        Tickets = 0; redWaveT = 35f; blueWaveT = 35f;
+        FinishGround(cam);
+        World.Message("Asteroid surface: low gravity — jump, but stay tethered");
+        UpdateObjectiveText();
+        return true;
+    }
+
+    static void StepSurface(GcWorld w, float dt)
+    {
+        if (w.winner >= 0 && Winner < 0) { Winner = w.winner; Result = w.result; }
+        if (Winner >= 0) { Objective = Result; Detail = "Enter: play again · Backspace: leave"; return; }
+        redWaveT -= dt; blueWaveT -= dt;
+        if (redWaveT <= 0f) { redWaveT = 35f; if (CountAlive(w, 1) < 12) { int n = 0; var sq = Squad(w, $"Claim Wave {++waveN}", 1, w.spawn[1], new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Rifleman }, SquadOrder.Advance, redSpecies, ref n); foreach (var c in sq.members) { c.loadout.kit = InfantryKit.Sealed; c.ApplyKit(); } } }
+        if (blueWaveT <= 0f) { blueWaveT = 35f; if (CountAlive(w, 0) < 9) { int n = 0; Squad(w, $"Survey Wave {++waveN}", 0, w.spawn[0], new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic }, SquadOrder.Advance, w.player.loadout.species, ref n); } }
+        UpdateObjectiveText();
+    }
+
+    internal static void FollowSky() { if (sky != null) sky.Follow(Camera.main); }
+
+    // =========================================================================================
+    // test hooks
+    // =========================================================================================
+
+    public static string Status()
+    {
+        if (!Running && World == null) return SpaceBattleSandbox.Running ? "Station takeover: not running (a plain space battle is)." : "Station takeover: not running.";
+        if ((Phase == StationPhase.Siege || Phase == StationPhase.Boarding) && SpaceBattleSandbox.Running)
+            return $"Station takeover, phase {Phase} (space):\n" + SpaceBattleSandbox.Status();
+        var w = World;
+        if (w == null) return $"Station takeover, phase {Phase}: no ground battle.";
+        var sb = new StringBuilder(1024);
+        sb.AppendLine($"Station takeover, phase {Phase}, t={w.time:0.0}s{(Paused ? " PAUSED" : "")}: {Objective}{(Winner >= 0 ? "" : " — " + Detail)}");
+        if (Interior != null) sb.AppendLine($"Deck: {Interior.L.Describe()}; stage {Stage}; reinforcements {Tickets}; reactor held {ReactorHeld:0.0}/{ReactorHold:0} s");
+        if (Surface != null) sb.AppendLine($"Surface: {Surface.data.summary}");
+        var me = w.player;
+        if (me != null)
+        {
+            string room = Interior != null ? Interior.RoomName(me.pos) : "surface";
+            sb.AppendLine($"Player: {me.life} hp {me.hp:0}/{me.maxHp:0} kit {me.loadout.kit} in {room}{(w.space != null && w.space.Vacuum(me.pos) ? " (VACUUM)" : "")} gravity {(w.space != null ? w.space.GravityScale(me.pos) : 1f):0.00} at {w.Local(me.pos)}");
+        }
+        for (int t = 0; t < 2; t++) sb.AppendLine($"{(t == 0 ? "Blue" : "Red")}: {CountAlive(w, t)} alive of {CountAll(w, t)}");
+        foreach (var p in w.objectives.points) sb.AppendLine($"  {p.name}: {(p.owner < 0 ? "neutral" : p.owner == 0 ? "BLUE" : "red")}{(p.contested ? " contested" : "")} progress {p.progress:0.00} (blue {p.count[0]}, red {p.count[1]})");
+        if (Interior != null)
+            foreach (var d in Interior.L.doors) if (!d.arch) sb.AppendLine($"  door {d.name}: {(d.locked ? "LOCKED" : d.open > 0.5f ? "open" : "closed")}");
+        sb.AppendLine($"Shots {w.shotsFired}, hits {w.hitsLanded}, explosions {w.explosions}, sentries {w.deployables.Count}, turrets {w.turrets.Count}{(Winner >= 0 ? " | " + Result : "")}");
+        return sb.ToString();
+    }
+
+    static int CountAll(GcWorld w, int team) { int n = 0; foreach (var c in w.all) if (c.team == team) n++; return n; }
+
+    /// Step `seconds` synchronously at 50 Hz. Space phases defer to SpaceBattleSandbox.Simulate (a successful
+    /// boarding hands over to the interior); in a ground phase the player fights on an AI brain meanwhile.
+    public static string Simulate(float seconds)
+    {
+        if ((Phase == StationPhase.Siege || Phase == StationPhase.Boarding) && SpaceBattleSandbox.Running && World == null)
+            return SpaceBattleSandbox.Simulate(seconds);
+        var w = World;
+        if (w == null) return "Simulate: no station takeover running.";
+        int shots0 = w.shotsFired, hits0 = w.hitsLanded, stage0 = Stage;
+        int dead0b = Dead(w, 0), dead0r = Dead(w, 1), all0b = CountAll(w, 0), all0r = CountAll(w, 1);
+        var me = w.player;
+        bool hadBrain = me != null && me.brain != null;
+        if (me != null && me.brain == null) me.brain = new GcBrain(w, me);
+        const float dt = 0.02f;
+        int steps = Mathf.CeilToInt(Mathf.Max(0f, seconds) / dt);
+        try
+        {
+            for (int i = 0; i < steps; i++)
+            {
+                w.Step(dt);
+                StepArena(dt);
+                if (me != null && me.life == GcLife.Dead && me.deathT >= RespawnDelay && (Phase != StationPhase.Interior || Tickets > 0)) RespawnPlayer();
+            }
+        }
+        finally { if (me != null && !hadBrain) me.brain = null; }
+        int lossB = Dead(w, 0) - dead0b, lossR = Dead(w, 1) - dead0r;
+        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0}, hits {w.hitsLanded - hits0}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
+    }
+
+    static int Dead(GcWorld w, int team) { int n = 0; foreach (var c in w.all) if (c.team == team && c.life == GcLife.Dead) n++; return n; }
+}
+
+/// Saves and restores what an arena borrows from the galaxy view: the camera, the sky and lighting, the time
+/// scale (paused while away), keyboard capture and the screen-fixed space background.
+internal sealed class ArenaIsolation
+{
+    Camera cam;
+    Vector3 pos; Quaternion rot;
+    float near, far, fov, timeScale = 1f;
+    CameraClearFlags clear; Color bg;
+    BattlefieldAtmosphere.Saved atmo;
+    bool keyboard, hidBg, saved;
+
+    public void Save(Camera c)
+    {
+        if (saved) Restore();
+        cam = c;
+        pos = c.transform.position; rot = c.transform.rotation;
+        near = c.nearClipPlane; far = c.farClipPlane; fov = c.fieldOfView; clear = c.clearFlags; bg = c.backgroundColor;
+        atmo = BattlefieldAtmosphere.Save();
+        timeScale = TimeControl.Current;
+        TimeControl.Pause();
+        keyboard = UIFactory.KeyboardCaptured;
+        UIFactory.KeyboardCaptured = true;
+        hidBg = false;
+        if (SpaceBackground.Instance != null && SpaceBackground.Instance.gameObject.activeSelf) { SpaceBackground.Instance.gameObject.SetActive(false); hidBg = true; }
+        saved = true;
+    }
+
+    public void Restore()
+    {
+        if (!saved) return;
+        saved = false;
+        if (cam != null)
+        {
+            cam.transform.SetPositionAndRotation(pos, rot);
+            cam.nearClipPlane = near; cam.farClipPlane = far; cam.fieldOfView = fov; cam.clearFlags = clear; cam.backgroundColor = bg;
+            cam.enabled = true;
+        }
+        BattlefieldAtmosphere.Restore(atmo);
+        if (hidBg && SpaceBackground.Instance != null) SpaceBackground.Instance.gameObject.SetActive(true);
+        UIFactory.KeyboardCaptured = keyboard;
+        TimeControl.Set(timeScale);
+        Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+    }
+}
+
+/// Per-frame glue for the ground phases: the stage rules, Esc pause, Enter redeploy / replay, Backspace leave,
+/// and the objective read-out.
+[DefaultExecutionOrder(10060)]
+public class StationAssaultHost : MonoBehaviour
+{
+    GUIStyle big, small;
+
+    void Update()
+    {
+        var w = StationAssault.World;
+        if (w == null) return;
+        if (Input.GetKeyDown(KeyCode.Backspace)) { StationAssault.Stop(); return; }
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            StationAssault.Paused = !StationAssault.Paused;
+            w.enabled = !StationAssault.Paused;
+            if (StationAssault.Player != null) StationAssault.Player.inputEnabled = !StationAssault.Paused;
+        }
+        if (StationAssault.Paused) return;
+        bool enter = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
+        if (enter && StationAssault.Winner >= 0) { StationAssault.Restart(); return; }
+        var me = w.player;
+        if (enter && me != null && me.life == GcLife.Dead && me.deathT >= StationAssault.RespawnDelay) StationAssault.RespawnPlayer();
+    }
+
+    void LateUpdate()
+    {
+        if (StationAssault.World == null || StationAssault.Paused) return;
+        StationAssault.StepArena(Mathf.Min(Time.unscaledDeltaTime, 0.05f));
+        StationAssault.FollowSky();
+    }
+
+    void OnGUI()
+    {
+        var w = StationAssault.World;
+        if (w == null) return;
+        if (big == null)
+        {
+            big = new GUIStyle(GUI.skin.label) { fontSize = 16, richText = true, fontStyle = FontStyle.Bold };
+            small = new GUIStyle(GUI.skin.label) { fontSize = 12, richText = true, wordWrap = true };
+        }
+        float x = 16f, y = 150f;
+        GUI.Label(new Rect(x, y, 520f, 24f), StationAssault.Objective, big);
+        GUI.Label(new Rect(x, y + 22f, 520f, 40f), StationAssault.Detail, small);
+        var me = w.player;
+        if (me != null && w.space != null)
+        {
+            string where = StationAssault.Interior != null ? StationAssault.Interior.RoomName(me.pos) : "Asteroid surface";
+            float g = w.space.GravityScale(me.pos);
+            string line = $"{where}{(g < 0.99f ? $" · gravity {g:0.00} g" : "")}{(StationAssault.Phase == StationPhase.Interior ? $" · reinforcements {StationAssault.Tickets}" : "")}";
+            GUI.Label(new Rect(x, y + 60f, 520f, 20f), line, small);
+            if (w.space.Vacuum(me.pos) && Mathf.Repeat(Time.unscaledTime * 2f, 1f) < 0.7f)
+            {
+                var o = GUI.color; GUI.color = new Color(1f, 0.35f, 0.25f);
+                GUI.Label(new Rect(x, y + 80f, 520f, 22f), "HULL BREACH — VACUUM (sealed suits only)", big);
+                GUI.color = o;
+            }
+        }
+        if (StationAssault.Stage == 1 && StationAssault.Phase == StationPhase.Interior)
+        {
+            float k = StationAssault.ReactorHeld / StationAssault.ReactorHold;
+            GUI.DrawTexture(new Rect(x, y + 106f, 240f, 8f), Texture2D.whiteTexture, ScaleMode.StretchToFill, false, 0f, new Color(0f, 0f, 0f, 0.5f), 0f, 0f);
+            GUI.DrawTexture(new Rect(x + 1f, y + 107f, 238f * k, 6f), Texture2D.whiteTexture, ScaleMode.StretchToFill, false, 0f, new Color(1f, 0.6f, 0.2f), 0f, 0f);
+        }
+        if (StationAssault.Paused) GUI.Label(new Rect(Screen.width * 0.5f - 200f, Screen.height * 0.4f, 400f, 60f), "PAUSED\nEsc resume · Enter replay (after the end) · Backspace leave", big);
+        GUI.Label(new Rect(x, Screen.height - 40f, 900f, 22f), "Esc pause · Enter redeploy when down · Backspace leave the station" + (StationAssault.Winner >= 0 ? " · Enter play again" : ""), small);
+    }
+}

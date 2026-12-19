@@ -160,7 +160,8 @@ public sealed class GcSquad
         Vector3 right = Vector3.Cross(Vector3.up, heading).normalized;
         float back = playerSquad && order == SquadOrder.Follow ? -4f - (i / 2) * 3f : -(i / 2) * 3.5f;
         float side = (i % 2 == 0 ? -1f : 1f) * (playerSquad ? 3.5f : 5f) * (1 + i / 4);
-        return w.Clamp(anchor + heading * back + right * side, 3f);
+        Vector3 slot = w.Clamp(anchor + heading * back + right * side, 3f);
+        return w.space != null ? w.space.Snap(slot, anchor) : slot;   // [ICombatSpace 2026-12-18] keep slots inside the anchor's room
     }
 
     public void Threat(Vector3 at)
@@ -555,6 +556,7 @@ public static class GcPath
     public static bool Find(GcWorld w, Vector3 from, Vector3 to, List<Vector3> outPath)
     {
         outPath.Clear();
+        if (w.space != null && w.space.FindPath(from, to, outPath)) return true;   // [ICombatSpace 2026-12-18] room-aware paths (station decks)
         Ensure(w);
         int s = CellOf(w, from), e = CellOf(w, to);
         goalCell = e;

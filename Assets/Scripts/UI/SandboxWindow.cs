@@ -261,6 +261,14 @@ public class SandboxWindow : MonoBehaviour
         Stepper("Vehicle test range: " + VehicleSandbox.Label(VehicleSandbox.Selected), () => { VehicleSandbox.Cycle(-1); Rebuild(); }, () => { VehicleSandbox.Cycle(1); Rebuild(); });
         Row(("Start vehicle range", () => Status(VehicleSandbox.Start(PlanetUI.Selected, VehicleSandbox.Selected) ? $"Driving the {VehicleSandbox.Label(VehicleSandbox.Selected)}. E exits, R respawns, Backspace closes." : "No battlefield for that vehicle (see console).", VehicleSandbox.Running)),
             ("Stop", () => { VehicleSandbox.Stop(); Status("Vehicle range closed."); }));
+        // Space battles and station takeovers (2026-12-18): self-contained arenas; Backspace leaves, the galaxy waits.
+        Stepper($"Space battle: {SpaceBattleSandbox.SelectedMode}", () => { SpaceBattleSandbox.SelectedMode = (SpaceBattleMode)(((int)SpaceBattleSandbox.SelectedMode + 4) % 5); Rebuild(); }, () => { SpaceBattleSandbox.SelectedMode = (SpaceBattleMode)(((int)SpaceBattleSandbox.SelectedMode + 1) % 5); Rebuild(); });
+        Stepper($"Craft: {SpaceBattleSandbox.SelectedCraft}", () => { SpaceBattleSandbox.SelectedCraft = (SpaceCraft)(((int)SpaceBattleSandbox.SelectedCraft + 4) % 5); Rebuild(); }, () => { SpaceBattleSandbox.SelectedCraft = (SpaceCraft)(((int)SpaceBattleSandbox.SelectedCraft + 1) % 5); Rebuild(); });
+        Row(("Start space battle", () => Status(SpaceBattleSandbox.Start(SpaceBattleSandbox.SelectedMode, SpaceBattleSandbox.SelectedCraft) ? $"{SpaceBattleSandbox.SelectedMode} as {SpaceBattleSandbox.SelectedCraft}. H help, C change craft, Backspace leaves." : "Could not start (see console).", SpaceBattleSandbox.Running)),
+            ("Stop", () => { SpaceBattleSandbox.Stop(); Status("Space battle closed."); }));
+        Stepper($"Station takeover: {StationAssault.SelectedPhase}", () => { StationAssault.SelectedPhase = (StationPhase)(((int)StationAssault.SelectedPhase + 3) % 4); Rebuild(); }, () => { StationAssault.SelectedPhase = (StationPhase)(((int)StationAssault.SelectedPhase + 1) % 4); Rebuild(); });
+        Row(("Start station takeover", () => Status(StationAssault.Start(StationAssault.SelectedPhase) ? $"Station takeover: {StationAssault.SelectedPhase}. Backspace leaves." : "Could not start (see console).", StationAssault.Running)),
+            ("Stop", () => { StationAssault.Stop(); Status("Station takeover closed."); }));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),

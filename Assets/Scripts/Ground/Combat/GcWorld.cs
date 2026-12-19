@@ -68,6 +68,9 @@ public class GcWorld : MonoBehaviour
     public bool paused;
     public float hitStop;
     public Combatant player;
+    /// [ICombatSpace 2026-12-18] null = the plain battlefield (unchanged); a station deck or an asteroid surface
+    /// otherwise (ICombatSpace.cs: ceilings, doors, low gravity, room-aware paths).
+    public ICombatSpace space;
 
     public readonly List<Combatant> all = new List<Combatant>();
     public readonly List<GcSquad> squads = new List<GcSquad>();
@@ -221,6 +224,7 @@ public class GcWorld : MonoBehaviour
     public bool Walkable(Vector3 world, float feetY, float stepUp)
     {
         if (!InField(world, 1f)) return false;
+        if (space != null && !space.Walkable(world, feetY, stepUp)) return false;   // [ICombatSpace 2026-12-18] closed doors
         int tile = TileOf(world);
         byte b = block[tile];
         if (b == 0) return true;
@@ -282,6 +286,7 @@ public class GcWorld : MonoBehaviour
     /// The terrain, structures and (optionally) the water surface along a ray.
     public bool TraceTerrain(Vector3 from, Vector3 dir, float maxDist, out float dist, out Vector3 normal, out GcSurface surf, bool water = true)
     {
+        if (space != null && space.OwnsTraces) return space.Raycast(from, dir, maxDist, out dist, out normal, out surf);   // [ICombatSpace 2026-12-18] walls, ceilings, doors
         dist = maxDist; normal = Vector3.up; surf = GcSurface.None;
         Vector3 o = from - d.origin;
         float size = d.sizeMetres, t = 0f, prevT = 0f, ts = BattlefieldScale.TileMetres;
@@ -770,7 +775,7 @@ public class GcWorld : MonoBehaviour
             v.y = (target - c.pos.y) * 4f;
             c.grounded = false;
         }
-        else if (!c.grounded) v.y -= Gravity * dt;
+        else if (!c.grounded) v.y -= Gravity * (space != null ? space.GravityScale(c.pos) : 1f) * dt;   // [ICombatSpace 2026-12-18] low-g
 
         Vector3 next = c.pos + v * dt;
         float stepUp = c.vaultT > 0f ? 2.3f : 0.7f;
@@ -788,6 +793,7 @@ public class GcWorld : MonoBehaviour
         int ntile = TileOf(next);
         if (block[ntile] == 2) { float top = StructureTop(ntile); if (top <= c.pos.y + 0.75f) floor = Mathf.Max(floor, top); }
         next = Clamp(next, 1.5f);
+        if (space != null) { float ceil = space.CeilingY(next) - 1.9f; if (next.y > ceil) { next.y = Mathf.Max(floor, ceil); if (v.y > 0f) v.y = 0f; } }   // [ICombatSpace 2026-12-18] ceilings / tethers
 
         if (c.swimming) { /* float */ }
         else if (c.grounded)
@@ -1272,7 +1278,7 @@ public class GcWorld : MonoBehaviour
                 }
                 else p.homing = null;
             }
-            if (!(p.beaconKind > 0 && p.vel == Vector3.zero)) p.vel.y -= d0.gravity * dt;
+            if (!(p.beaconKind > 0 && p.vel == Vector3.zero)) p.vel.y -= d0.gravity * (space != null ? space.GravityScale(p.pos) : 1f) * dt;   // [ICombatSpace 2026-12-18] low-g
             Vector3 from = p.pos;
             Vector3 step = p.vel * dt;
             float len = step.magnitude;

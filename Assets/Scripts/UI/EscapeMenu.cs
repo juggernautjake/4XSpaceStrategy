@@ -106,6 +106,7 @@ public class EscapeMenu : MonoBehaviour
         if (ShipDesignerWindow.BrowserSwallowsEscape) return; // 2026-12-14: Esc clearing the designer's parts search
         if (LoadingFiesta.Active) return;   // the fiesta owns every key until it ends
         if (GroundCombatSandbox.SwallowsEscape) return;   // 2026-12-18: Esc pauses the ground battle instead
+        if (SpaceBattleSandbox.OwnsCamera) return;        // 2026-12-18: ...and the space battle / station takeover
         if (!Input.GetKeyDown(KeyCode.Escape)) return;
         // Escape is the map tools' cancel key too (a fleet move being aimed, a patrol being drawn). When
         // they run first they have already disarmed; this covers the order where this runs first.

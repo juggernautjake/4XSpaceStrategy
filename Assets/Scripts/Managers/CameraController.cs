@@ -322,6 +322,8 @@ public class CameraController : MonoBehaviour
         if (SurfaceCamera.Active) return;
         // ...and so does the BATTLEFIELD dev viewer (BattlefieldViewer, 2026-12-18, ground warfare G3).
         if (BattlefieldViewer.Active || GroundUnitGallery.Active) return;   // (and the unit gallery, A2)
+        // ...and so do the SPACE BATTLE sandbox and the station takeover (2026-12-18).
+        if (SpaceBattleSandbox.OwnsCamera) return;
         // THE GENESIS SEQUENCE OWNS THE CAMERA WHILE IT RUNS.
         //
         // Exclusive, not cooperative. Two systems easing the same transform toward different targets is
@@ -467,7 +469,7 @@ public class CameraController : MonoBehaviour
     {
         using var perf = PerfLateUpdate.Measure();
         // See Update: the sequence owns the camera outright while it runs (and so does fly mode).
-        if (GenesisCamera.Active || FreeFlyCamera.Active || SurfaceCamera.Active || BattlefieldViewer.Active || GroundUnitGallery.Active) return;
+        if (GenesisCamera.Active || FreeFlyCamera.Active || SurfaceCamera.Active || BattlefieldViewer.Active || GroundUnitGallery.Active || SpaceBattleSandbox.OwnsCamera) return;
 
         // A followed SHIP's transform is re-resolved every frame — see followUnit. Done before the
         // follow test below so a ship whose token was rebuilt this frame is picked straight back up
