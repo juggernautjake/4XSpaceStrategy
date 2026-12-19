@@ -260,13 +260,14 @@ public class SurfaceBuildings3D : MonoBehaviour
     void UpdateProps(GlobeSurface globe, CelestialBody b, WorldSet ws)
     {
         if (ws.mpb == null) ws.mpb = new MaterialPropertyBlock();
-        var p = globe.transform.position;
+        // In the main camera's render frame (RenderOrigin: the focused world at the origin while landed).
+        var p = RenderOrigin.ToRender(globe.transform.position);
         ws.mpb.SetVector(BuildingModels.GlobeCentreId, new Vector4(p.x, p.y, p.z, 1f));
         Vector4 sun = Vector4.zero;
         var sys = SystemPresence.SystemOf(b);
         if (sys != null && sys.pivot != null)
         {
-            var sp = sys.pivot.position;
+            var sp = RenderOrigin.ToRender(sys.pivot.position);
             if ((sp - p).sqrMagnitude < 50000f * 50000f) sun = new Vector4(sp.x, sp.y, sp.z, 1f);
         }
         ws.mpb.SetVector(BuildingModels.SunPosId, sun);
@@ -355,7 +356,9 @@ public class SurfaceBuildings3D : MonoBehaviour
             long sig = Signature(b);
             if (sig != ws.sig) { ws.sig = sig; Rebuild(b, ws); }
 
-            Matrix4x4 l2w = globe.transform.localToWorldMatrix;
+            // Drawn in the main camera's render frame (RenderOrigin): the landed world sits at the origin
+            // there, so its buildings' matrices carry no large translation and do not jitter.
+            Matrix4x4 l2w = RenderOrigin.ToRender(globe.transform.localToWorldMatrix);
             if (UseModels)
             {
                 UpdateProps(globe, b, ws);

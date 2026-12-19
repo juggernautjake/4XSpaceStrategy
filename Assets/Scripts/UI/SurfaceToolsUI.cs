@@ -278,7 +278,9 @@ public class SurfaceToolsUI : MonoBehaviour
         bool overUI = PointerOverPanel();
         bool hit = false;
         Vector2Int cell = default;
-        if (!overUI && cam != null && GlobeSurface.Pick(cam.ScreenPointToRay(Input.mousePosition), out var g, out cell, out _) && g == globe)
+        // Picked in the world's own frame from the pose on screen, with hysteresis (SurfaceCamera.PickCell):
+        // a world-space ray 2,500 units out wobbled by a cell at full zoom (2026-12-18 jitter fix).
+        if (!overUI && cam != null && SurfaceCamera.PickCell(Input.mousePosition, out cell))
             hit = true;
 
         hoverOn = hit;

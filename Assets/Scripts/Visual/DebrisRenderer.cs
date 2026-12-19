@@ -147,7 +147,8 @@ public class DebrisRenderer : MonoBehaviour
             if (!z.Visible()) continue;
 
             for (int v = 0; v < batches.Length; v++) batches[v].Clear();
-            Matrix4x4 l2w = Matrix4x4.TRS(z.center, z.rot, Vector3.one);
+            // In the main camera's render frame (RenderOrigin; unchanged unless the surface view is up).
+            Matrix4x4 l2w = Matrix4x4.TRS(RenderOrigin.ToRender(z.center), z.rot, Vector3.one);
             float reach = window + RockField.Cell;
             int x0 = Mathf.FloorToInt((c.x - window) / RockField.Cell), x1 = Mathf.FloorToInt((c.x + window) / RockField.Cell);
             int z0 = Mathf.FloorToInt((c.z - window) / RockField.Cell), z1 = Mathf.FloorToInt((c.z + window) / RockField.Cell);
@@ -190,7 +191,7 @@ public class DebrisRenderer : MonoBehaviour
                 mpb.SetColor(BaseColorId, tint);
                 mpb.SetMatrix(ZoneInvId, l2w.inverse);
                 Vector4 sun = Vector4.zero;
-                if (z.sys?.pivot != null) { Vector3 sp = z.sys.pivot.position; sun = new Vector4(sp.x, sp.y, sp.z, 1f); }
+                if (z.sys?.pivot != null) { Vector3 sp = RenderOrigin.ToRender(z.sys.pivot.position); sun = new Vector4(sp.x, sp.y, sp.z, 1f); }
                 mpb.SetVector(SunPosId, sun);
                 mpb.SetFloat(IceId, IceOf(z));
             }
