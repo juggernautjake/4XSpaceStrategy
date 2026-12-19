@@ -14,8 +14,8 @@ using TMPro;
 //   * Dev Mode — "Tree as: <race>" (top-right of the tree) shows one species' civ techs (TechContentSpecies,
 //     Tech.species) instead of your own; "Secrets: shown" puts every secret on the tree with its full route in
 //     the card and a "Dev: advance discovery" button; "as discovered" shows them as a player would see them.
-//     Both are VIEW switches: your species never changes. Dev Mode already lets you queue anything on the tree
-//     (TechManager.CanQueue), so researching another race's tech here is a dev-only grant to your empire.
+//     Both are VIEW switches: your species never changes. Since 2026-12-18 another race's tech can't be queued,
+//     Dev Mode included (only your own species' tech); to research it, switch species (Sandbox window "Species").
 // ============================================================================================
 public partial class ResearchWindow
 {

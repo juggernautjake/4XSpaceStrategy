@@ -57,7 +57,10 @@ public static class RivalFleets
     const int FailedExpiryCycles = 5;
     static readonly SurfaceBuildingType[] DevOrder =
     {
-        SurfaceBuildingType.Farm, SurfaceBuildingType.CombustionPlant, SurfaceBuildingType.Mine,
+        // 2026-12-18: a Fission Reactor, not a Combustion Plant — the primitive plants are Pre-Space Age only
+        // (SurfaceBuildingInfo.preSpaceAgeOnly) and every rival here is space-age. A Pre-Space Age civilisation
+        // (Faction.era) swaps it back below.
+        SurfaceBuildingType.Farm, SurfaceBuildingType.FissionReactor, SurfaceBuildingType.Mine,
         // City blocks, not Habitats: a rival world is run from a Planet Capitol, and the housing follows
         // the seat (2026-12-09 — SurfaceBuildManager.OfferedOn).
         SurfaceBuildingType.CityBlock, SurfaceBuildingType.StorageFacility, SurfaceBuildingType.SolarArray,
@@ -138,6 +141,7 @@ public static class RivalFleets
             for (int k = 0; k < DevOrder.Length; k++)
             {
                 var type = DevOrder[(start + k) % DevOrder.Length];
+                if (type == SurfaceBuildingType.FissionReactor && b.owner.PreSpaceAge) type = SurfaceBuildingType.CombustionPlant;
                 if (failed.types.Contains(type)) continue;
                 // Don't spiral the whole map for ground this world doesn't have anywhere.
                 var info = SurfaceBuildingDatabase.Get(type);

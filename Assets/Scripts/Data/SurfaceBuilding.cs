@@ -287,6 +287,13 @@ public class SurfaceBuildingInfo
     /// keeps working whoever owns the world later — the gate is on building, not on running.
     public int requiredSpecies = -1;
 
+    /// PRE-SPACE AGE ONLY (2026-12-18, decisions-2026-12-18b "Power"): the most primitive plants (Combustion
+    /// Plant, Steam Turbine) are built only by civilisations that have not reached space (Faction.era ==
+    /// CivEra.PreSpaceAge — AI empires that may be added later). The player and every space-age rival never
+    /// build new ones (SurfaceBuildingDatabase.EraAllows: OfferedOn / CanPlaceType). Standing ones in a save keep
+    /// working: the gate is on building, not on running — like requiredSpecies and retired.
+    public bool preSpaceAgeOnly = false;
+
     public Color color;                // how it reads on the map
 
     public SurfaceBuildingInfo(SurfaceBuildingType t, SurfaceBuildingCategory cat, string n, string d,
@@ -693,6 +700,7 @@ public static class SurfaceBuildingDatabase
             "Burns whatever is under it — coal, peat, timber. Primitive, dirty and cheap, and it will light a young colony's first grid on ground that could never support a reactor. Wants something worth burning: it reads the Mineral Index.",
             S(0, 0, 0, 1, 1, 0), SurfaceIndexKind.Mineral, 40, 10, 10f, new Color(0.75f, 0.45f, 0.25f));
         comb.energyPerSec = 1.2f;   // was 1.0 — raised with size-scaled draw so the opening grid balances
+        comb.preSpaceAgeOnly = true;   // 2026-12-18: the power ladder starts at sun, wind, water and heat for a space-age empire
         _all[(int)SurfaceBuildingType.CombustionPlant] = comb;
 
         // Domino.
@@ -701,6 +709,9 @@ public static class SurfaceBuildingDatabase
             "A boiler hall and turbine. Needs water within reach to raise steam with — check the Hydro Index, which now carries inland from every lake and sea rather than stopping at the shore. Solid, unglamorous, moderate power anywhere the water reaches.",
             S(0, 0, 0, 1), SurfaceIndexKind.Water, 70, 30, 16f, new Color(0.80f, 0.82f, 0.86f));
         steam.energyPerSec = 1.8f;
+        // 2026-12-18: a near-duplicate of the Hydro Plant (same Hydro Index, less power) and of the Combustion
+        // Plant's boiler: Pre-Space Age only, like it. Standing turbines keep running.
+        steam.preSpaceAgeOnly = true;
         _all[(int)SurfaceBuildingType.SteamTurbine] = steam;
 
         // Z-tetromino.
@@ -709,7 +720,9 @@ public static class SurfaceBuildingDatabase
             "A pressurised-water pile. Doesn't care what it sits on and doesn't care about the weather — the first generator that makes a grid genuinely reliable rather than merely present.",
             S(0, 1, 1, 1, 1, 0, 2, 0), SurfaceIndexKind.None, 120, 80, 22f, new Color(0.55f, 0.95f, 0.45f));
         fission.energyPerSec = 2.4f;
-        fission.requiredTech = "F1";
+        // 2026-12-18 (decisions-2026-12-18b "Tech consolidation"): the same discovery as the ship's Fission Reactor
+        // block. Was "F1" (Applied Materials). PH_PWR_FISSION is a starting tech, so every space-age empire has it.
+        fission.requiredTech = "PH_PWR_FISSION";
         _all[(int)SurfaceBuildingType.FissionReactor] = fission;
 
         // O-tetromino.
@@ -1009,7 +1022,7 @@ public static class SurfaceBuildingDatabase
         var array = new SurfaceBuildingInfo(SurfaceBuildingType.DeepSpaceArray, SurfaceBuildingCategory.Science, "Deep Space Array",
             "A planet-sized ear. +50% sensor range across the empire, pushing back the fog of war. Limited: one per empire.",
             S(0, 0, 1, 0, 0, 1, 1, 1), SurfaceIndexKind.None, 420, 380, 60f, new Color(0.45f, 0.75f, 1.00f));
-        array.requiredTech = "PH_DEEPARRAY"; array.powerDraw = 1.5f; array.empireUnique = true; array.aquaticWater = true;
+        array.requiredTech = "PH_SENS_ARRAY";   // was PH_DEEPARRAY, merged into Phased Sensor Arrays 2026-12-18 array.powerDraw = 1.5f; array.empireUnique = true; array.aquaticWater = true;
         _all[(int)SurfaceBuildingType.DeepSpaceArray] = array;
 
         // ---- The specialised research buildings (2026-12-09) ----
@@ -1282,6 +1295,18 @@ public static class SurfaceBuildingDatabase
         _all[(int)SurfaceBuildingType.MotherTree] = mother;
         Drawn(SurfaceBuildingType.MotherTree, BuildDrawMode.Fixed, 4);
     }
+
+    /// May a civilisation of this faction's era build this class (SurfaceBuildingInfo.preSpaceAgeOnly)? null
+    /// faction = the player. Pre-Space-Age-only plants need a Pre-Space Age civilisation; everything else is
+    /// open to every era. Placement only: standing buildings run whoever owns them.
+    public static bool EraAllows(SurfaceBuildingInfo info, Faction builder = null)
+    {
+        if (info == null || !info.preSpaceAgeOnly) return true;
+        var f = builder ?? FactionManager.Player;
+        return f != null && f.era == CivEra.PreSpaceAge;
+    }
+
+    public static bool EraAllows(SurfaceBuildingType t, Faction builder = null) => EraAllows(Get(t), builder);
 
     /// Is this a species-unique building (SurfaceBuildingInfo.requiredSpecies)?
     public static bool IsSpeciesUnique(SurfaceBuildingType t)

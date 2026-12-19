@@ -102,6 +102,10 @@ public class Tech
     public string badge;
     /// Level shown on the icon (Roman numeral badge). 0 = derived (TechIcons.LevelOf: name suffix or chain).
     public int level;
+    /// A MILESTONE (2026-12-18, docs/decisions-2026-12-18b.md answer 1): a big breakthrough rather than a small
+    /// step — the FTL II-V tiers. Drawn with a gold halo and a "MILESTONE" tag in the research window and
+    /// announced as a breakthrough (TechManager.MarkResearched). Display only: effects are the node's own.
+    public bool milestone;
     /// Merged away (§2.6): never drawn, searched, queued or planned; rivals skip it; Recompute skips it. The
     /// id is KEPT forever (saves). Researching `mergedInto` marks this id researched too, and a save holding
     /// this id is given `mergedInto` (TechDatabase.SyncMerged), so any stray IsResearched(oldId) still holds.
@@ -636,6 +640,17 @@ public static class TechDatabase
         return id == null ? null : Get(SurvivorIdRaw(id));
     }
 
+    /// Every live (not merged) tech id a species may hold: the general tree plus that species' own civ techs —
+    /// what Sandbox Mode and the Dev "all tech" grant hand over (2026-12-18: only your own species' tech).
+    /// Merged ids come along through SyncMerged when the list is imported.
+    public static List<string> AllIdsFor(int species)
+    {
+        var ids = new List<string>();
+        foreach (var t in All)
+            if (!t.deprecated && (t.species < 0 || t.species == species)) ids.Add(t.id);
+        return ids;
+    }
+
     /// Every deprecated (merged) node, for migration passes.
     public static List<Tech> Deprecated { get { if (_all == null) Build(); return _deprecated; } }
 
@@ -727,6 +742,8 @@ public static class TechExtensions
     public static Tech InConstellation(this Tech t, string c) { t.constellation = c; return t; }
     /// Explicit icon level (Roman badge), for a name that no longer carries the numeral.
     public static Tech AtLevel(this Tech t, int level) { t.level = level; return t; }
+    /// A breakthrough milestone (Tech.milestone): gold halo in the tree, a breakthrough notice when researched.
+    public static Tech Milestone(this Tech t) { t.milestone = true; return t; }
 }
 
 // Why a queued project isn't currently being studied — drives the label on its queue widget.
@@ -898,15 +915,16 @@ public static class TechManager
 
     /// Shown in the tree, lists, tooltips and prerequisite names (tech tree v2 §2.3 / §2.4 rules):
     ///   - a deprecated (merged) node: never, not even in Dev Mode;
-    ///   - another species' civ tech: no, unless already researched (Dev Mode shows everything);
+    ///   - another species' civ tech: NEVER, Dev Mode and Sandbox included (2026-12-18, decisions-2026-12-18b
+    ///     answer 2: "only your own species' tech"); the Sandbox species toggle switches whose tech that is;
     ///   - a secret (`hidden`, or hiddenMode Hidden / Mystery): only once revealed or researched. An
     ///     unrevealed MYSTERY is still not "visible" — the window may draw it as a "?" (IsMystery), never as itself.
     public static bool IsVisible(Tech t)
     {
         if (t == null || t.deprecated) return false;
+        if (!SpeciesMet(t)) return false;
         if (GameMode.DevMode) return true;
         if (researched.Contains(t.id)) return true;
-        if (!SpeciesMet(t)) return false;
         return !IsSecret(t) || revealed.Contains(t.id);
     }
     public static bool IsRevealed(string id) => revealed.Contains(id);
@@ -1750,9 +1768,20 @@ public static class TechManager
         planDirty = true;   // drop it (and its twin) from the plan; its planned dependents may now go
         CompleteTwin(t);
         Recompute();
-        SimpleAudio.Instance?.PlayNotify(NotifKind.Research);
-        NotificationManager.Instance?.Push($"Researched: {t.name}",
-            t.desc + (string.IsNullOrEmpty(t.unlockNote) ? "" : "  " + t.unlockNote), null, NotifKind.Research);
+        if (t.milestone)
+        {
+            // A breakthrough (FTL II-V, 2026-12-18): its own fanfare and wording, not one more "Researched:" line.
+            SimpleAudio.Instance?.PlayNotify(NotifKind.Victory);
+            NotificationManager.Instance?.Push($"BREAKTHROUGH: {t.name}",
+                "A milestone in your civilisation's science. " + t.desc + (string.IsNullOrEmpty(t.unlockNote) ? "" : "  " + t.unlockNote),
+                null, NotifKind.Victory);
+        }
+        else
+        {
+            SimpleAudio.Instance?.PlayNotify(NotifKind.Research);
+            NotificationManager.Instance?.Push($"Researched: {t.name}",
+                t.desc + (string.IsNullOrEmpty(t.unlockNote) ? "" : "  " + t.unlockNote), null, NotifKind.Research);
+        }
         FtlRules.OnResearched(t);   // 2026-12-10: an FTL tier fits drives to the standard designs it frees
         if (t.id == "PH_SCIENCE") ShipDesignLibrary.RefreshStandardScience();   // 2026-12-10: standard Science Ship gains Survey Scopes
         OnChanged?.Invoke();
@@ -1774,6 +1803,9 @@ public static class TechManager
             // A merged id rides along with its survivor (SyncMerged), and the survivor carries its effects,
             // so counting it too would double them (tech tree v2 §2.6).
             if (t.deprecated) continue;
+            // Another species' civ tech (a Dev grant, or a Sandbox species switch) does nothing for this empire:
+            // only your own species' technology applies (2026-12-18, decisions-2026-12-18b answer 2).
+            if (!SpeciesMet(t)) continue;
             pg += t.popGrowth; wc += t.waterNeedCut; sat += t.satisfaction; fcc += t.ftlChargeCut; qdc += t.quakeDamageCut; rsc += t.ruinSchematicChance;
             if (t.buildingBoost.mult > 0f) TechEffects.MulBuilding(t.buildingBoost.type, t.buildingBoost.mult);
             if (t.affinity != null) foreach (var a in t.affinity) TechEffects.AddAffinity(a.type, a.add);

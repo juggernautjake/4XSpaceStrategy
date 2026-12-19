@@ -691,6 +691,7 @@ Rules:
 | S1 Deep Sensors | PH_SENS2 | researchRate 0.05, surveySpeed 0.15 |
 | E4 Jump Drives | PH_FTL_JUMP | rangeMult 0.60 → **not** a method bonus. Move it to PH_FTLD3 (an FTL tier, applies to every method), so jump players don't get the range alone |
 | E7 Wormhole Cartography | PH_FTL_WORM | rangeMult 0.80 → move to PH_FTLD5 |
+| PH_DEEPARRAY Deep Space Array (2026-12-18) | PH_SENS_ARRAY Phased Sensor Arrays | — (the survivor unlocks the Deep Space Array building; cost 300 → 360). See §2.10 |
 | SO_CARGOBAY Freight Haulage | EN_CARGOBAY | — (EN_CARGOBAY keeps its Engineering pool; Society players lose a cheap duplicate) |
 
 Then retire `TechContent.Twins` (keep the array for `Has` back-compat until a save version bump). The cost inversions (S1, E1) disappear with the merge.
@@ -867,6 +868,69 @@ Code:
 - Summed per owner in `TechHooks.Compute` (cached, re-read when any research changes): `SublightMult`, `LaneSpeedMult`, `WarpSpeedMult`, `FlingSpeedMult`, `ChargeCut(owner, method)`.
 - Sublight: `Unit.TravelSpeed` (a float, so +5% on a speed-5 hull isn't rounded away) feeds `UnitManager.TravelTime` (now takes a float speed), `FtlTravel.SublightDays`, approach legs and the ETA previews. `Unit.Speed`, the displayed rating, is unchanged; the Inspector's Speed line shows the research bonus beside it.
 - FTL: `FtlRules.ChargeDays` (charge, Jump and Warp only), `FtlRules.LaneSpeed`, `FtlRules.WarpSpeed`, `FtlTravel.FlingSpeed`.
+
+### 2.10 Milestones, one discovery per unlock, the power ladder and species-only tech (2026-12-18)
+
+From `docs/decisions-2026-12-18b.md` (Answers 1–2, "Power", "Tech consolidation").
+
+**FTL milestones.** The FTL II–V tiers keep their big steps (they were not shrunk to the 5–10% buffs of §2.9, which stay as they are). They are now *milestones*: `Tech.milestone` (set with `.Milestone()`), drawn in the research window with a gold double halo, a gold "MILESTONE" tag and a gold-tinted name, with a MILESTONE line in the tooltip and detail card. Researching one posts **"BREAKTHROUGH: <name>"** with the victory sound instead of "Researched:" (`TechManager.MarkResearched`). Ids unchanged.
+
+| Id | Name now | Was | Effect (unchanged) |
+|---|---|---|---|
+| PH_FTLD2 | Breakthrough in FTL Tech: Field Efficiency II | FTL Field Efficiency | drive tiles ×1.25, charge −10%, lanes/warp +20% |
+| PH_FTLD3 | Breakthrough in FTL Tech: Warp Miniaturisation III | Warp Miniaturisation | drive tiles ×1.5, charge −20%, lanes/warp +40%, range +60% |
+| PH_FTLD4 | Breakthrough in FTL Tech: Integrated Warp Fields IV | Integrated Warp Fields | charge −35%, lanes/warp +70% |
+| PH_FTLD5 | Breakthrough in FTL Tech: Deep Jump Coils V | Deep Jump Coils | drive tiles ×1.75, charge −50%, lanes/warp ×2, range +80% |
+
+**One discovery, both places.** A discovery that has a surface building and a ship component unlocks both from one node. State of every such pair:
+
+| Discovery (tech) | Ship component(s) | Surface building(s) | Change 2026-12-18 |
+|---|---|---|---|
+| PH_PWR_FISSION Fission Reactors (starting) | Fission Reactor | Fission Reactor | Building gate moved from F1 Applied Materials to PH_PWR_FISSION |
+| PH_PWR_FUSION Fusion Reactors | Fusion Reactor | Fusion Reactor | None (F2 Fusion Power merged here 2026-12-10) |
+| PH_PWR_CONTAIN Containment Fields | every reactor +10% | Fusion Reactor +10% (`buildingBoost`) | Surface boost added |
+| PH_SENS_ARRAY Phased Sensor Arrays | Phased Sensor Array | Deep Space Array (limited) | PH_DEEPARRAY **merged** into it (cost 360) |
+| EN_DEEPCORE Deep Core Mining | Core Drill Bay | Deep Core Mine | None (already one node) |
+| PH_PWR_AM Antimatter Reactors, PH_PWR_ZPE Zero Point Energy | Antimatter Reactor, Z.P.E. Core | none | No surface building exists, so no duplicate |
+
+Every merge so far (all ids kept as deprecated nodes; see §2.6 for the mechanism):
+
+| Merged id | Survivor | Date |
+|---|---|---|
+| W1, W2, W3, W4, F2, E1, S1, E4, E7, SO_CARGOBAY | EN_AUTOCANNON, EN_ARMOR1, PH_SHIELD1, PH_PD, PH_PWR_FUSION, PH_THR_ION, PH_SENS2, PH_FTL_JUMP, PH_FTL_WORM, EN_CARGOBAY | 2026-12-10 |
+| PH_DEEPARRAY | PH_SENS_ARRAY | 2026-12-18 |
+
+Looked at and kept apart (different things, not one discovery): the antimatter line (reactor, drive, warheads), Nuclear Thermal Rockets (an application of fission, not the reactor), Switchyards vs Power Transmission, Containerised Freight vs the Container Hold (moving the hold's gate would lock it for saves that have Trade Routes but not Containerised Freight).
+
+**Save compatibility.** Old saves never lose a tech. The alias table is `Tech.deprecated` + `Tech.mergedInto` on the kept node; `TechDatabase.Resolve(id)` follows it. `TechManager.Import`, `ImportQueue`, `ImportPlan`, `ImportHidden` and `FactionResearch.Import` map a merged id to its survivor (`TechDatabase.SyncMerged` keeps both ids in the set, so any stray `IsResearched("PH_DEEPARRAY")` still holds); a queued merged project becomes its survivor with its points kept, or is refunded if the survivor is known. A save that had the Deep Space Array tech therefore also gets the Phased Sensor Array block. Placed buildings are unaffected: gates are checked on placement, never on running.
+
+**The power ladder (space age).** Near-duplicates are gone from the player's tray; the most primitive plants are Pre-Space Age only.
+
+| Step | Building | Gate | Siting | Power/s |
+|---|---|---|---|---|
+| Early | Solar Array | free | Solar Index | 1.5 |
+| Early | Wind Farm | free | Weather Index | 1.3 |
+| Early | Hydro Plant | free | Hydro Index | 2.1 |
+| Early | Geothermal Plant | EN_GEOTHERMAL (50 RP) | Geothermal Index | 2.6 |
+| Reactor | Fission Reactor | PH_PWR_FISSION (starting) | any ground | 2.4 |
+| Reactor | Fusion Reactor | PH_PWR_FUSION (+10% with PH_PWR_CONTAIN) | any ground | 4.0 |
+| Species | Tidal Generator (Aquarii), Sun Grove (Sylvans) | species-unique | Hydro / Solar Index | 3.2 / 1.2 |
+| **Pre-Space Age only** | Combustion Plant, Steam Turbine | `preSpaceAgeOnly` | Mineral / Hydro Index | 1.2 / 1.8 |
+
+Pre-Space Age: `Faction.era` (`CivEra.SpaceAge` default, `CivEra.PreSpaceAge`) and `SurfaceBuildingInfo.preSpaceAgeOnly`. `SurfaceBuildingDatabase.EraAllows(info, faction)` is read by `SurfaceBuildManager.OfferedOn` and `CanPlaceType` (Dev Mode included), so the player and every space-age rival can't build them. Rival worlds now build a Fission Reactor where they built a Combustion Plant (`RivalFleets.DevOrder`; a Pre-Space Age owner swaps it back). A founding city gets a Hydro Plant, else a Fission Reactor (`FoundStartingCity`). The tutorial's power step asks for the first of Geothermal, Wind, Solar, Hydro, Fission the world can take. `Faction.era` is not saved yet (every faction is space-age); a future pre-space civilisation must save it.
+
+**Species-only tech (Sandbox too).** Only your own species' tech, buildings and ship parts:
+
+| What | Gate | Dev Mode / Sandbox |
+|---|---|---|
+| Civ techs (`Tech.species`) | `TechManager.IsVisible` / `CanQueue` (`SpeciesMet`) | Now enforced in Dev Mode too. `Recompute` ignores another species' researched techs |
+| Sandbox "everything researched" | `SandboxMode.UnlockEverything` → `TechDatabase.AllIdsFor(species)` | General tree + own civ techs only (the Dev "all tech" grant too) |
+| Species buildings (`requiredSpecies`, `SpeciesEconomy.unavailable`) | `OfferedOn` / `CanPlaceType` | Already enforced in Dev Mode |
+| Species blocks (`ComponentDef.species`) | `ShipComponents.UnlockedFor` | Dev Mode no longer lifts it; a design with another race's blocks reads "contains X blocks (another species' parts)" and won't build |
+
+The **species toggle** (Sandbox window, "Species: <name>" row; Dev Mode or Sandbox) calls `SandboxMode.SwitchSpecies(i)`: `SpeciesManager.Select`, then the new species' tree (Sandbox re-grant, or the Dev all-tech grant re-done, else a plain Recompute), and `RaceDesigns.RestyleStandard()` to regenerate the standard designs in the new race's style and blocks. The player's own designs are kept. The research window's Dev "Tree as" switch stays a view only.
+
+**Self-check.** `TechAudit.Report()` (Sandbox window → TEST → "Tech audit (console)") prints counts (techs live / merged / milestones / starting / secret, by pool and species; buildings gated / species / Pre-Space Age; components gated / species / legacy; the space-age power ladder) and lists **any building or component unlocked by two different techs**: by its gate followed through merges, or by a tech's unlock text ("Unlocks the X", "Designer: X"), with a surface building and a ship component of the same name counted as one item. It also lists gates on merged or missing ids and live twin pairs. Expected result: 0 duplicate unlocks, 0 gates on merged ids (components that name future techs are listed as such).
 
 ---
 
