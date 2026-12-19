@@ -82,6 +82,15 @@ public sealed class BattlefieldData
     public string summary = "";   // Describe(), cached at build
     public int propCount, structureCount, structureCells;
 
+    // The sea (2026-12-18, docs/battle-theatres.md §5, A3; set by BattlefieldSeabed.Generate). Sea level
+    // is y = 0 in field metres (origin.y in the world).
+    public bool hasSea;              // any open-sea (Ocean / Reef) cell in the region
+    public bool alienSea;            // methane / ammonia / sulphur / under-ice seas: alien colours and life
+    public Color seaColor = new Color(0.05f, 0.28f, 0.38f);   // the water's own colour (fog under water)
+    public float seaClarity = 1f;    // 0.3 murky .. 1.2 clear tropical: how far one sees under water
+    public float maxSeaDepth;        // metres
+    public int seabedParts;          // seabed props + structures (instanced parts and plants)
+
     public float HalfCells => radius + 0.5f;
 
     // ---- frames -------------------------------------------------------------------------------
@@ -141,6 +150,23 @@ public sealed class BattlefieldData
 
     public Vector3 World(float x, float z) => origin + new Vector3(x, HeightAt(x, z), z);
     public Vector3 World(float x, float y, float z) => origin + new Vector3(x, y, z);
+
+    /// The water surface (metres above sea level) at local (x, z): the nearest vertex's, NaN where none.
+    /// Off the field, a sea world's water is at sea level.
+    public float WaterYAt(float x, float z)
+    {
+        if (!InField(x, z)) return hasSea ? 0f : float.NaN;
+        float t = BattlefieldScale.TileMetres;
+        int ix = Mathf.Clamp(Mathf.RoundToInt(x / t), 0, vertsX - 1), iz = Mathf.Clamp(Mathf.RoundToInt(z / t), 0, vertsX - 1);
+        return waterY[iz * vertsX + ix];
+    }
+
+    /// Metres of water over the ground at (x, z) (0 on dry land).
+    public float WaterDepthAt(float x, float z)
+    {
+        float wy = WaterYAt(x, z);
+        return float.IsNaN(wy) ? 0f : Mathf.Max(0f, wy - HeightAt(x, z));
+    }
 
     public bool InField(float x, float z) => x >= 0f && z >= 0f && x <= sizeMetres && z <= sizeMetres;
 

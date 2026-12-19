@@ -253,11 +253,17 @@ Units live in a band and change bands over time. What makes it its own game:
 |---|---|---|
 | A1 | Shared building library (in progress) | G3 |
 | A2 | Ground unit models: infantry by kit and species, vehicles by chassis, transports and pods, plus a unit gallery | — |
-| A3 | Underwater battlefield mode in the G3 viewer: seabed, caustics, depth fog, kelp and coral, domes, the surface from below | G3 |
+| A3 | Underwater battlefield mode in the G3 viewer: seabed, caustics, depth fog, kelp and coral, domes, the surface from below. **First pass built 2026-12-18** (see below) | G3 |
 | A4 | Asteroid battlefield (whole rock, wraps round) with the outpost kit, and the station hull battlefield from a ship or station design | G3, ship designs |
 | A5 | Space battle effects: shield ripple, breaches and venting, capital ship break-up, escape pods, jump flashes (**built 2026-12-18**: `SpaceFx`, `SpaceFxFamilies`, `SpaceFxShowcase`, hex ripple in `ShieldBubble`) | `ShipCombatFx` |
 | A6 | Station module kit and interior kit (decks from a design) | A4 |
 | G4+ | The battle instance (`combat-instance-design.md` stages 1–3, ground G4), then G5–G8 | above |
+
+**A3 as built (2026-12-18).**
+- Seabed: ocean depth comes from the cell's elevation below sea level (`BattlefieldBuilder.SeaDepthMetres`), capped by a shelf ramp near land; sand ripples, rock, silt swells, deep trenches and stepped reef shelves (`SeabedDetail`).
+- Props and structures: `BattlefieldSeabed.cs` (kelp, sea grass, coral, reef shelves, boulders, vents with plumes, wrecks; alien fronds and crystal reefs). Buildings on ocean cells become domes with tube corridors, kelp farms, fish pens and power hubs, with cables to the coast. `StampDemo` stamps a colony where none is built.
+- Going under: `BattlefieldUnderwater.cs` adds sea-coloured depth fog, dimming light, light shafts, marine snow, bubbles, fish schools and a creature in the murk. The terrain and sea-life shaders draw caustics, and the water shader's underside pass draws Snell's window.
+- Dev: Sandbox "Sea battlefield + dive", `BattlefieldViewer.OpenSea(body)`, `BattlefieldViewer.Dive(metres)`. Z/X sink and rise.
 
 ## 7. Questions for Jacob and Raptok
 1. **Underwater:** worth a full theatre (subs, sonar, seabed cities), or just underwater *terrain* inside
