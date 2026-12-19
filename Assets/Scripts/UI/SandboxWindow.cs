@@ -251,6 +251,10 @@ public class SandboxWindow : MonoBehaviour
                 int n = GroundUnitGallery.PlaceOnBattlefield();
                 Status(n > 0 ? $"{n} units placed on the battlefield." : "Open a battlefield first (View battlefield at selected world).", n > 0);
             }));
+        // Drivable vehicles (2026-12-18): drive any kind on a real battlefield against targets and AI enemies.
+        Stepper("Vehicle test range: " + VehicleSandbox.Label(VehicleSandbox.Selected), () => { VehicleSandbox.Cycle(-1); Rebuild(); }, () => { VehicleSandbox.Cycle(1); Rebuild(); });
+        Row(("Start vehicle range", () => Status(VehicleSandbox.Start(PlanetUI.Selected, VehicleSandbox.Selected) ? $"Driving the {VehicleSandbox.Label(VehicleSandbox.Selected)}. E exits, R respawns, Backspace closes." : "No battlefield for that vehicle (see console).", VehicleSandbox.Running)),
+            ("Stop", () => { VehicleSandbox.Stop(); Status("Vehicle range closed."); }));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),
