@@ -24,7 +24,9 @@ using Debug = UnityEngine.Debug;
 ///               ground they stand on and dig mine pits, then stand up on the finished heights.
 ///   5. PROPS    trees, rocks, reeds, crystals, ice (BattlefieldProps), never on roads, buildings or water.
 ///   6. MESHES   64 x 64-tile chunks (65 x 65 vertices), vertex-coloured (Battlefield/Terrain shader);
-///               water chunks only where the ground dips under the water (Battlefield/Water).
+///               the water is BattlefieldOcean (2026-12-18, Jacob: "Work on under water plans and the
+///               movement of the waves and the ocean"): one moving Gerstner-wave grid that follows the
+///               camera, clipped to the water by a texture baked from waterY / heights (Battlefield/Water).
 ///
 /// THE SEABED (2026-12-18, docs/battle-theatres.md §5 / §6 A3). Jacob: "...and maybe even under water
 /// battles", and "Please really work on how water is rendered at every level of play". Ocean cells used
@@ -48,6 +50,8 @@ public static class BattlefieldBuilder
         public BattlefieldInstancer instancer;
         /// Seabed plants, vent plumes, vents and pens (null when the field has no open sea).
         public BattlefieldSeabed.Layer seabed;
+        /// The moving water surface (null when the field has no water); destroyed with the root.
+        public BattlefieldOcean ocean;
         public readonly List<Mesh> meshes = new List<Mesh>();
         public readonly List<Material> materials = new List<Material>();
 
@@ -355,12 +359,19 @@ public static class BattlefieldBuilder
         // ---- 8. structures and props ----
         var res = new Result { data = d, instancer = new BattlefieldInstancer() };
         res.instancer.Begin();
+        // Vegetation (2026-12-18): the world's palette and wind; trees, plants and rocks go here, grass streams.
+        int vegSeed = Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f);
+        res.instancer.vegetation = BattlefieldVegetation.ForField(d, vegSeed + 11);
+        var vegPal = res.instancer.vegetation.Pal;
+        BattlefieldGround.AlienGround = vegPal.alien ? new Color(vegPal.alienGrass.r, vegPal.alienGrass.g, vegPal.alienGrass.b, 0.55f) : new Color(0f, 0f, 0f, 0f);
+        double libBefore = VegetationLibrary.BuildMs;
         d.structureCells = plan.plots.Count + plan.roadHalf.Count;
         d.structureCount = BattlefieldStructures.Generate(d, plan, res.instancer);
         d.propCount = BattlefieldProps.ScatterAll(d, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f));
         if (openSea) res.seabed = BattlefieldSeabed.Generate(d, seaSites, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f) + 5);
         res.instancer.Seal();
         float tProps = (float)sw.Elapsed.TotalMilliseconds;
+        double libMs = VegetationLibrary.BuildMs - libBefore;
 
         // ---- 9. colours and meshes ----
         var colours = new Color[VV];
@@ -378,17 +389,23 @@ public static class BattlefieldBuilder
         res.root = new GameObject("Battlefield");
         res.root.transform.position = d.origin;
         BuildMeshes(res, colours, normals);
+        // The water: one moving, camera-following ocean grid over the whole field (BattlefieldOcean).
+        res.ocean = BattlefieldOcean.Create(res, chSea);
+        // Surface detail weights for Battlefield/Terrain (grass, sand, cracks, snow, litter, mud, rock...).
+        var paintA = new float[VV];
+        for (int i = 0; i < VV; i++) paintA[i] = vPaint[i].a;
+        BattlefieldGround.ApplyDetail(res, vType, vCelsius, normals, paintA, ox, oz);
         float tMesh = (float)sw.Elapsed.TotalMilliseconds;
 
         if (res.seabed != null) BattlefieldSeabed.ApplyGlobals(d);
         d.buildMs = tMesh;
         d.summary = d.Describe();
         d.timing = $"gather {tGather:F0} ms, sample {tSample - tGather:F0}, heights {tHeight - tSample:F0}, tiles {tTiles - tHeight:F0}, " +
-                   $"structures+props {tProps - tTiles:F0}, meshes {tMesh - tProps:F0}";
+                   $"structures+props {tProps - tTiles:F0} (new plant/rock meshes {libMs:F0}), meshes+surface {tMesh - tProps:F0}";
         Debug.Log($"[Battlefield] {body.name} at ({cx},{cy}) r={radius}: {d.regionCells.Count} region cells ({d.cells.Count} read), " +
                   $"{d.tilesX}x{d.tilesX} tiles, {d.structureCount} structure parts on {d.structureCells} cells, {d.propCount} props, " +
                   $"{res.instancer.Count} instances in {res.instancer.Batches} batches" +
-                  (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + $". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
+                  $". Vegetation: {res.instancer.vegetation.Describe()}" + (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + $". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
         return res;
     }
 
@@ -625,9 +642,15 @@ public static class BattlefieldBuilder
     {
         float tm = BattlefieldScale.TileMetres;
         float mx = vx * tm, mz = vz * tm;
-        Color c = GroundColour(type);
+        // 2026-12-18: each biome's own mixed ground colours, bedrock showing through on outcrops.
+        Color c = BattlefieldGround.BaseColour(type, mx, mz, ox, oz, GroundColour(type));
         float vary = P(mx / 12f + oz, mz / 12f + ox);
-        c *= 0.88f + 0.24f * vary;
+        c *= 0.92f + 0.16f * vary;
+        if (BattlefieldGround.OutcropTerrain(type))
+        {
+            float o = BattlefieldGround.Outcrop(mx, mz, ox, oz);
+            if (o > 0f) c = Color.Lerp(c, new Color(0.47f, 0.45f, 0.42f) * (0.85f + 0.3f * vary), o * 0.85f);
+        }
 
         // Under water: the bed, sandy at the shore and darkening with depth.
         float wy = d.waterY[vi];
@@ -686,22 +709,6 @@ public static class BattlefieldBuilder
         var terrainShader = Resources.Load<Shader>("Shaders/BattlefieldTerrain");
         var terrainMat = new Material(terrainShader != null ? terrainShader : Shader.Find("Universal Render Pipeline/Lit")) { name = "BattlefieldTerrain" };
         res.materials.Add(terrainMat);
-        var waterShader = Resources.Load<Shader>("Shaders/BattlefieldWater");
-        Material waterMat = null;
-        if (waterShader != null)
-        {
-            waterMat = new Material(waterShader) { name = "BattlefieldWater" };
-            res.materials.Add(waterMat);
-            // Alien seas (methane, ammonia, sulphur...) take the world's sea colour; Earth-like seas keep the
-            // tuned turquoise-to-navy look.
-            if (d.hasSea && d.alienSea)
-            {
-                var sc = d.seaColor;
-                waterMat.SetColor("_ShallowColor", new Color(Mathf.Min(1f, sc.r * 1.8f + 0.08f), Mathf.Min(1f, sc.g * 1.8f + 0.08f), Mathf.Min(1f, sc.b * 1.8f + 0.08f), 0.35f));
-                waterMat.SetColor("_DeepColor", new Color(sc.r * 0.45f, sc.g * 0.45f, sc.b * 0.45f, 0.95f));
-            }
-        }
-
         var pos = new List<Vector3>(); var nor = new List<Vector3>(); var col = new List<Color>(); var tri = new List<int>();
         for (int cz = 0; cz < d.tilesX; cz += CT)
             for (int cxk = 0; cxk < d.tilesX; cxk += CT)
@@ -735,47 +742,8 @@ public static class BattlefieldBuilder
                 mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
                 mr.receiveShadows = true;
 
-                if (waterMat == null) continue;
-                // Water: only the quads where any corner has a water surface.
-                pos.Clear(); nor.Clear(); col.Clear(); tri.Clear();
-                var remap = new Dictionary<int, int>();
-                for (int z = 0; z < nz; z++)
-                    for (int x = 0; x < nx; x++)
-                    {
-                        int v00 = (cz + z) * V + (cxk + x);
-                        int[] corners = { v00, v00 + V, v00 + V + 1, v00 + 1 };
-                        bool any = false;
-                        foreach (int k in corners) if (!float.IsNaN(d.waterY[k]) && d.waterY[k] > d.height[k] - 0.05f) { any = true; break; }
-                        if (!any) continue;
-                        int[] idx = new int[4];
-                        for (int q = 0; q < 4; q++)
-                        {
-                            int k = corners[q];
-                            if (!remap.TryGetValue(k, out int at))
-                            {
-                                at = pos.Count; remap[k] = at;
-                                float wy = float.IsNaN(d.waterY[k]) ? d.height[k] - 0.3f : d.waterY[k];
-                                int gx = k % V, gz = k / V;
-                                pos.Add(new Vector3(gx * tm, wy, gz * tm));
-                                nor.Add(Vector3.up);
-                                col.Add(new Color(1f, 1f, 1f, Mathf.Clamp01((wy - d.height[k]) / 7f)));
-                            }
-                            idx[q] = at;
-                        }
-                        tri.Add(idx[0]); tri.Add(idx[1]); tri.Add(idx[2]);
-                        tri.Add(idx[0]); tri.Add(idx[2]); tri.Add(idx[3]);
-                    }
-                if (tri.Count == 0) continue;
-                var wm = new Mesh { name = $"BattlefieldWater_{cxk}_{cz}" };
-                wm.SetVertices(pos); wm.SetNormals(nor); wm.SetColors(col); wm.SetTriangles(tri, 0);
-                wm.RecalculateBounds();
-                res.meshes.Add(wm);
-                var wgo = new GameObject(wm.name);
-                wgo.transform.SetParent(res.root.transform, false);
-                wgo.AddComponent<MeshFilter>().sharedMesh = wm;
-                var wmr = wgo.AddComponent<MeshRenderer>();
-                wmr.sharedMaterial = waterMat;
-                wmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                // (2026-12-18) No water chunks any more: BattlefieldOcean draws all the water as one moving,
+                // camera-following grid clipped to the water by its ocean texture.
             }
     }
 }

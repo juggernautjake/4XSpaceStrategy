@@ -70,7 +70,7 @@ public static class DrivableRegistry
         for (int i = 0; i < All.Count; i++)
         {
             var d = All[i];
-            if (d == null || d.Root == null) continue;
+            if (d == null || (d is UnityEngine.Object o && o == null) || d.Root == null) continue;
             float dd = (d.Root.position - pos).sqrMagnitude;
             if (dd > bestD) continue;
             if (!d.CanEnter(pos)) continue;

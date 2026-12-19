@@ -142,12 +142,14 @@ public class GcWorld : MonoBehaviour
         w.fx = new GcFx(go.transform);
         w.objectives = new GcObjectives(w);
         w.callIns = new GcCallIns(w);
+        CombatEvents.Hit += w.OnVehicleImpact;
         return w;
     }
 
     void OnDestroy()
     {
         if (I == this) I = null;
+        CombatEvents.Hit -= OnVehicleImpact;
         foreach (var c in all) c.DestroyView();
         fx?.Dispose();
         for (int i = 0; i < proj.Length; i++) proj[i].on = false;
@@ -1057,7 +1059,7 @@ public class GcWorld : MonoBehaviour
         }
         else if (tr.drivable != null)
         {
-            try { tr.drivable.TakeDamage(hit); } catch (Exception e) { Debug.LogException(e); }
+            try { HitDrivable(tr.drivable, hit); } catch (Exception e) { Debug.LogException(e); }
             fx.Impact(tr.point, tr.normal, GcSurface.Metal, 1.2f);
             if (hit.source != null && hit.source.isPlayer) { hitsLanded++; OnPlayerHitConfirm?.Invoke(hit.headshot, false); }
         }
@@ -1088,7 +1090,7 @@ public class GcWorld : MonoBehaviour
         float dmg = d0.damage * dt * d0.Falloff(tr.dist);
         var hit = new CombatHit { damage = dmg * (tr.head && tr.actor != null ? d0.headMult : 1f), kind = GcDamage.Energy, armourPen = d0.armourPen, point = tr.point, normal = tr.normal, dir = s.dir, team = s.team, source = s.c, weapon = d0.id, headshot = tr.head, suppression = d0.suppression * dt, distance = tr.dist };
         if (tr.actor != null) { if (tr.actor.shield > 0f) hit.damage *= d0.shieldMult; Damage(tr.actor, hit); }
-        else if (tr.drivable != null) { try { tr.drivable.TakeDamage(hit); } catch (Exception e) { Debug.LogException(e); } }
+        else if (tr.drivable != null) { try { HitDrivable(tr.drivable, hit); } catch (Exception e) { Debug.LogException(e); } }
         else if (tr.deployable != null) tr.deployable.TakeHit(this, hit);
         else if (UnityEngine.Random.value < dt * 6f) fx.Decal(tr.point + tr.normal * 0.03f, 0.3f, new Color(0.08f, 0.04f, 0.06f, 0.8f), 20f);
         if (s.player && (tr.actor != null || tr.drivable != null) && UnityEngine.Random.value < dt * 6f) OnPlayerHitConfirm?.Invoke(false, false);
@@ -1420,8 +1422,8 @@ public class GcWorld : MonoBehaviour
             float dist = Mathf.Max(0f, Vector3.Distance(cc, at) - DrivableRadius(dv) * 0.6f);
             if (dist > radius) continue;
             float k = 1f - dist / radius;
-            var hit = new CombatHit { damage = damage * k, kind = GcDamage.Explosive, armourPen = pen, point = at, normal = (cc - at).normalized, dir = (cc - at).normalized, team = team, source = source, weapon = weapon, force = 8f * k };
-            try { dv.TakeDamage(hit); } catch (Exception e) { Debug.LogException(e); }
+            var hit = new CombatHit { damage = damage * k, kind = GcDamage.Explosive, explosive = true, radius = radius, armourPen = pen, point = at, normal = (cc - at).normalized, dir = (cc - at).normalized, team = team, source = source, weapon = weapon, force = 8f * k };
+            try { HitDrivable(dv, hit); } catch (Exception e) { Debug.LogException(e); }
             if (source != null && source.isPlayer) OnPlayerHitConfirm?.Invoke(false, false);
         }
         for (int i = 0; i < deployables.Count; i++)
@@ -1457,7 +1459,7 @@ public class GcWorld : MonoBehaviour
         {
             var dv = DrivableRegistry.All[i];
             if (dv?.Root == null || Vector3.Distance(DrivableCentre(dv), at) > radius + DrivableRadius(dv)) continue;
-            try { dv.TakeDamage(new CombatHit { damage = 15f, kind = GcDamage.Emp, emp = seconds, point = at, dir = (dv.Root.position - at).normalized, team = team, source = source, weapon = WeaponId.EmpGrenade }); } catch (Exception e) { Debug.LogException(e); }
+            try { HitDrivable(dv, new CombatHit { damage = 15f, kind = GcDamage.Emp, emp = seconds, point = at, dir = (dv.Root.position - at).normalized, team = team, source = source, weapon = WeaponId.EmpGrenade }); } catch (Exception e) { Debug.LogException(e); }
         }
         foreach (var dp in deployables)
             if (dp.alive && dp.team != team && Vector3.Distance(dp.Centre, at) < radius + dp.radius) dp.empT = seconds;
@@ -1642,5 +1644,84 @@ public class GcWorld : MonoBehaviour
     public int ActiveProjectiles
     {
         get { int n = 0; for (int i = 0; i < proj.Length; i++) if (proj[i].on) n++; return n; }
+    }
+
+    // =========================================================================================
+    // vehicles (merged with the vehicle work, 2026-12-18)
+    // =========================================================================================
+
+    /// Every soldier-side hit on a drivable goes through here. The vehicle work's VehicleBase knows plain
+    /// damage only, so repair is turned into negative Hurt (capped at full health) and an EMP into a small
+    /// energy hit; GcStaticTurret and other IDrivables get the hit as it is (they read kind / emp).
+    public static void HitDrivable(IDrivable dv, CombatHit h)
+    {
+        if (dv == null || (dv is UnityEngine.Object uo && uo == null)) return;
+        if (h.kind == GcDamage.Explosive) h.explosive = true;
+        if (dv is VehicleBase vb)
+        {
+            if (vb.Dead || vb.Spec == null) return;
+            if (h.kind == GcDamage.Heal) return;
+            if (h.kind == GcDamage.Repair)
+            {
+                float missing = (1f - vb.Health01) * vb.Spec.hp;
+                if (missing > 0f) vb.Hurt(-Mathf.Min(h.damage, missing));
+                return;
+            }
+            if (h.kind == GcDamage.Emp) { h.kind = GcDamage.Energy; h.damage = Mathf.Max(h.damage, 25f); }
+        }
+        dv.TakeDamage(h);
+    }
+
+    /// CombatEvents.Hit from the vehicles' shells, bullets, beams and blasts: the soldiers and deployables
+    /// take their share here (vehicles took theirs through IDrivable.TakeDamage already).
+    void OnVehicleImpact(CombatHit h)
+    {
+        if (this == null || d == null) return;
+        if (!InField(h.point, -50f)) return;
+        if (h.kind == GcDamage.Bullet && h.explosive) h.kind = GcDamage.Explosive;
+        float r = h.explosive ? Mathf.Max(h.radius, 1f) : 0f;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var c = all[i];
+            if (c.life == GcLife.Dead || c.vehicle != null) continue;
+            Vector3 to = c.Chest - h.point;
+            float dist = to.magnitude;
+            if (dist < Mathf.Max(6f, r * 2.2f)) { c.suppression = Mathf.Min(1f, c.suppression + (h.explosive ? 0.4f : 0.15f)); c.brain?.UnderFire(null, h.point); }
+            if (h.team >= 0 && c.team == h.team) continue;
+            float dmg;
+            if (h.explosive)
+            {
+                if (dist > r) continue;
+                float k = 1f - Mathf.Pow(dist / r, 1.4f);
+                if (!Sees(h.point + Vector3.up * 0.4f, c.Chest, false)) k *= 0.3f;
+                dmg = h.damage * k * 0.5f;    // vehicle splash numbers are tuned for hulls: half on a body
+            }
+            else
+            {
+                Vector3 flat = c.pos - h.point; flat.y = 0f;
+                if (flat.magnitude > 0.7f || h.point.y < c.pos.y - 0.3f || h.point.y > c.pos.y + 2.2f) continue;
+                dmg = h.damage;
+            }
+            if (dmg <= 0.5f) continue;
+            var hit = h;
+            hit.damage = dmg; hit.point = c.Chest; hit.dir = dist > 0.01f ? to / dist : Vector3.up; hit.force = h.explosive ? 10f : 2f;
+            if (hit.kind == GcDamage.Bullet && h.explosive) hit.kind = GcDamage.Explosive;
+            Damage(c, hit);
+        }
+        if (h.explosive)
+            for (int i = 0; i < deployables.Count; i++)
+            {
+                var dp = deployables[i];
+                if (!dp.alive || (h.team >= 0 && dp.team == h.team)) continue;
+                if (Vector3.Distance(dp.Centre, h.point) > r + dp.radius) continue;
+                var hit = h; hit.damage *= 0.6f;
+                dp.TakeHit(this, hit);
+            }
+        if (player != null && h.explosive)
+        {
+            float pd = Vector3.Distance(player.Eye, h.point);
+            float shake = Mathf.Clamp01(1f - pd / (r * 9f)) * Mathf.Clamp(r / 5f, 0.3f, 1.8f);
+            if (shake > 0.01f) OnShake?.Invoke(h.point, shake);
+        }
     }
 }

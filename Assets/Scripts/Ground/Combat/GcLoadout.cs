@@ -63,7 +63,7 @@ public sealed class GcLoadout
     public GadgetKind gadget1 = GadgetKind.AmmoPack, gadget2 = GadgetKind.None;
     public WeaponId grenade = WeaponId.FragGrenade;
     public CallInKind[] ordnance = { CallInKind.OrbitalStrike, CallInKind.SupplyDrop, CallInKind.Reinforcement, CallInKind.SentryDrop };
-    public string vehicleKind = "tank";
+    public string vehicleKind = "Tank";
 
     public GcLoadout Copy()
     {
@@ -208,7 +208,7 @@ public static class GcClasses
         if (l.ordnance == null || l.ordnance.Length != 4) l.ordnance = (CallInKind[])d.defaults.ordnance.Clone();
         l.helmet = Mathf.Clamp(l.helmet, 0, Helmets.Length - 1);
         l.emblem = Mathf.Clamp(l.emblem, 0, Emblems.Length - 1);
-        if (string.IsNullOrEmpty(l.vehicleKind)) l.vehicleKind = "tank";
+        if (string.IsNullOrEmpty(l.vehicleKind)) l.vehicleKind = "Tank";
         return l;
     }
 

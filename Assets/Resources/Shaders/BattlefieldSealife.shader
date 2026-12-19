@@ -11,6 +11,9 @@
 //   _Emission  glowing alien fronds and fish.
 // Instanced with Graphics.RenderMeshInstanced (multi_compile_instancing); no shadow or depth passes (the
 // sway would not match them).
+//   _VertexColor (2026-12-18, Jacob: "Work on under water plants…"): 1 = multiply by the mesh's vertex
+//            colours (VegetationLibrary's kelp, corals, fans, anemones, sponges carry their own colours and
+//            shading); 0 = the old flat _BaseColor (fish, creatures).
 Shader "Battlefield/Sealife"
 {
     Properties
@@ -21,6 +24,7 @@ Shader "Battlefield/Sealife"
         _WiggleSpeed ("Wiggle speed", Float) = 9
         _Emission ("Emission", Float) = 0
         _Current ("Current (xz)", Vector) = (1, 0, 0, 0)
+        _VertexColor ("Use vertex colours", Float) = 0
     }
     SubShader
     {
@@ -50,17 +54,20 @@ Shader "Battlefield/Sealife"
                 float _WiggleSpeed;
                 float _Emission;
                 float4 _Current;
+                float _VertexColor;
             CBUFFER_END
             float _BattlefieldSea;
             float _BattlefieldWaterY;
             float _BattlefieldCamDepth;
             float _BattlefieldAbsorb;
+            float _OceanCausticTime;      // the ocean's caustic clock (BattlefieldOcean, 2026-12-18)
             float4 _BattlefieldSeaColor;
 
             struct Attributes
             {
                 float4 positionOS : POSITION;
                 float3 normalOS : NORMAL;
+                float4 color : COLOR;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -71,6 +78,7 @@ Shader "Battlefield/Sealife"
                 float3 normalWS : TEXCOORD1;
                 float fog : TEXCOORD2;
                 float tip : TEXCOORD3;
+                float3 vcol : TEXCOORD4;
             };
 
             float Hash2(float2 p)
@@ -128,6 +136,7 @@ Shader "Battlefield/Sealife"
                 o.positionCS = TransformWorldToHClip(wpos);
                 o.fog = ComputeFogFactor(o.positionCS.z);
                 o.tip = h01;
+                o.vcol = lerp(float3(1, 1, 1), v.color.rgb, _VertexColor);
                 return o;
             }
 
@@ -148,14 +157,14 @@ Shader "Battlefield/Sealife"
                         float k = max(_BattlefieldAbsorb, 5.0);
                         float att = exp(-max(depth - _BattlefieldCamDepth, 0.0) / k);
                         float3 hue = _BattlefieldSeaColor.rgb / max(max(_BattlefieldSeaColor.r, _BattlefieldSeaColor.g), max(_BattlefieldSeaColor.b, 0.001));
-                        float caus = Caustics(i.positionWS.xz, _Time.y) * exp(-depth / 16.0);
+                        float caus = Caustics(i.positionWS.xz, _OceanCausticTime) * exp(-depth / 16.0);
                         direct *= att * lerp(hue, 1.0, 0.3 + 0.7 * att) * (1.0 + caus * 1.5);
                         ambient *= lerp(0.35, 1.0, att);
                     }
                 }
-                float3 albedo = _BaseColor.rgb * (0.75 + 0.35 * i.tip);
+                float3 albedo = _BaseColor.rgb * i.vcol * (0.75 + 0.35 * i.tip);
                 float3 c = albedo * (direct + ambient);
-                c += _BaseColor.rgb * _Emission * (0.6 + 0.4 * i.tip);
+                c += _BaseColor.rgb * i.vcol * _Emission * (0.6 + 0.4 * i.tip);
                 c = MixFog(c, i.fog);
                 return half4(c, 1.0);
             }

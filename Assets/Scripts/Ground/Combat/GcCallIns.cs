@@ -39,7 +39,7 @@ public sealed class GcCallIns
 {
     static Dictionary<CallInKind, CallInDef> defs;
     public static readonly CallInKind[] AllKinds = (CallInKind[])Enum.GetValues(typeof(CallInKind));
-    public static readonly string[] VehicleKinds = { "tank", "hover", "mech", "walker", "flyer", "boat", "sub" };
+    public static readonly string[] VehicleKinds = System.Enum.GetNames(typeof(VehicleKind));   // the vehicle work's kinds (VehicleCatalog.TryParse)
 
     /// Hook for the 4X layer: can the fleet over this battle answer this call-in for this side?
     public static Func<CallInKind, int, bool> OrbitAvailable;
@@ -197,7 +197,7 @@ public sealed class GcCallIns
                 break;
             case CallInKind.VehicleDrop:
             {
-                string kind = owner != null && owner.loadout != null ? owner.loadout.vehicleKind : "tank";
+                string kind = owner != null && owner.loadout != null ? owner.loadout.vehicleKind : "Tank";
                 w.deployables.Add(new GcDropPod(w, at, team, owner, (world, p) => DropVehicle(world, p + Vector3.right * 5f, kind, team), "vehicle"));
                 break;
             }
@@ -282,7 +282,7 @@ public sealed class GcCallIns
                     if (dv?.Root == null) continue;
                     Vector3 cc = w.DrivableCentre(dv); cc.y = l.pos.y;
                     if (Vector3.Distance(cc, l.pos) > def.splashRadius + w.DrivableRadius(dv) * 0.6f) continue;
-                    try { dv.TakeDamage(new CombatHit { damage = def.damage * 0.1f, kind = GcDamage.Energy, armourPen = 1f, point = l.pos, dir = Vector3.down, team = l.team, source = l.owner, weapon = WeaponId.OrbitalLaser }); } catch (Exception e) { Debug.LogException(e); }
+                    try { GcWorld.HitDrivable(dv, new CombatHit { damage = def.damage * 0.1f, kind = GcDamage.Energy, armourPen = 1f, point = l.pos, dir = Vector3.down, team = l.team, source = l.owner, weapon = WeaponId.OrbitalLaser }); } catch (Exception e) { Debug.LogException(e); }
                 }
                 foreach (var dp in w.deployables)
                     if (dp.alive && dp.team != l.team && (dp.pos - l.pos).sqrMagnitude < 25f) dp.TakeHit(w, new CombatHit { damage = 60f, kind = GcDamage.Energy, armourPen = 1f, team = l.team, point = l.pos });

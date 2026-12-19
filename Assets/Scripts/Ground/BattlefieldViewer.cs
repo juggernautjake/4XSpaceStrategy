@@ -17,6 +17,7 @@ using UnityEngine.EventSystems;
 ///   Wheel           zoom in / out
 ///   [ / ]           time of day -1 h / +1 h
 ///   Z / X, PgDn / PgUp   sink / rise: lift the look point off the floor (to go under water and look about)
+///   - / =           sea state calmer / rougher (BattlefieldOcean.SetSeaState; 2026-12-18 moving ocean)
 ///   Backspace       close (or the Close button top-left)
 ///
 /// UNDER WATER (2026-12-18, docs/battle-theatres.md §5, A3; Jacob: "...and maybe even under water
@@ -33,11 +34,11 @@ public class BattlefieldViewer : MonoBehaviour
 {
     public static BattlefieldViewer Instance { get; private set; }
     public static bool Active => Instance != null;
-    /// G6 direct control (2026-12-18, GroundCombatSandbox): while set, the viewer keeps drawing the field's
-    /// props but leaves the camera, keys and HUD to the combat sandbox.
-    public static bool ExternalControl;
     /// The field on show (null when closed). G4 and tests can read its grids.
     public static BattlefieldData Current => Instance != null && Instance.build != null ? Instance.build.data : null;
+    /// Set while something else drives the camera over the field (the vehicle camera, 2026-12-18): the viewer
+    /// keeps drawing the field and Backspace still closes it, but it stops moving the camera.
+    public static object CameraOwner;
 
     BattlefieldBuilder.Result build;
     BattlefieldUnderwater underwater;
@@ -111,7 +112,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (Instance == null) return;
         var v = Instance;
         Instance = null;
-        ExternalControl = false;
+        CameraOwner = null;
         v.build?.Dispose();
         v.build = null;
         BattlefieldAtmosphere.Restore(v.savedAtmo);
@@ -303,7 +304,6 @@ public class BattlefieldViewer : MonoBehaviour
     {
         if (build == null) return;
         if (cam == null) { Close(); return; }
-        if (ExternalControl) return;
         bool typing = UIFactory.IsTypingInField();
         bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
@@ -311,6 +311,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (!typing)
         {
             if (Input.GetKeyDown(KeyCode.Backspace)) { Close(); return; }
+            if (CameraOwner != null) return;
             float fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 3f : 1f;
             float pan = dist * 0.9f * fast * dt;
             Vector2 move = Vector2.zero;
@@ -330,6 +331,8 @@ public class BattlefieldViewer : MonoBehaviour
             if (Input.GetKey(KeyCode.F)) pitch -= 40f * dt * fast;
             if (Input.GetKeyDown(KeyCode.LeftBracket)) SetHour(hour - 1f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) SetHour(hour + 1f);
+            if (Input.GetKeyDown(KeyCode.Minus)) BattlefieldOcean.SetSeaState(BattlefieldOcean.SeaState - 0.1f);
+            if (Input.GetKeyDown(KeyCode.Equals)) BattlefieldOcean.SetSeaState(BattlefieldOcean.SeaState + 0.1f);
             float rise = Mathf.Max(4f, dist * 0.5f) * fast * dt;
             if (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.PageDown)) lift -= rise;
             if (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.PageUp)) lift += rise;
@@ -353,7 +356,7 @@ public class BattlefieldViewer : MonoBehaviour
     void LateUpdate()
     {
         if (build == null || cam == null) return;
-        if (!ExternalControl) ApplyCamera();
+        if (CameraOwner == null) ApplyCamera();
         build.instancer.Draw(bounds, true);
         build.seabed?.Draw(bounds);
     }
@@ -386,7 +389,7 @@ public class BattlefieldViewer : MonoBehaviour
 
     void OnGUI()
     {
-        if (build == null || ExternalControl) return;
+        if (build == null || GroundCombatSandbox.Active) return;   // G6: the ground battle has its own HUD
         if (hud == null) hud = new GUIStyle(GUI.skin.label) { fontSize = 13, richText = true };
         var d = build.data;
         // Below the game's top bar (it was drawn over the menu buttons).
@@ -401,7 +404,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (sea)
         {
             string under = underwater != null && underwater.Under ? $"<b>under water, {underwater.CameraDepth:F0} m</b>" : "above water";
-            text += $"\n<size=11>Sea to {d.maxSeaDepth:F0} m{(d.alienSea ? " (alien)" : "")} · {under} · Z/X sink/rise · look point {lift:F0} m up</size>";
+            text += $"\n<size=11>Sea to {d.maxSeaDepth:F0} m{(d.alienSea ? " (alien)" : "")} · {under} · Z/X sink/rise · look point {lift:F0} m up · sea state {BattlefieldOcean.SeaState:F1} (- / =)</size>";
         }
         GUI.Label(new Rect(172, top - 4, 600, sea ? 102 : 84), text, hud);
     }

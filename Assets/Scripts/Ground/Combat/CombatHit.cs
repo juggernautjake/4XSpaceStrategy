@@ -9,6 +9,9 @@ using UnityEngine;
 // Every bullet, pellet, beam tick, blast, fire tick, EMP pulse, knife and repair is one CombatHit handed
 // to whatever it struck: a soldier (Combatant.TakeHit), a deployable, a static turret or any IDrivable
 // (TakeDamage). Armour is applied by the receiver: effective armour = armour x (1 - armourPen).
+// MERGED with the vehicle work's CombatHit (point, normal, damage, armourPierce, team, explosive, radius):
+// one struct; armourPen is an alias of armourPierce (0..1 on both sides). Vehicles raise their impacts
+// through CombatEvents.Hit (VehicleWorld.cs); GcWorld turns those into soldier / deployable damage.
 // ============================================================================================
 public enum GcDamage { Bullet, Explosive, Energy, Fire, Emp, Melee, Crush, Repair, Heal }
 
@@ -19,7 +22,10 @@ public struct CombatHit
 {
     public float damage;          // health points (for Repair / Heal: points restored)
     public GcDamage kind;
-    public float armourPen;       // 0..1: share of the target's armour ignored
+    public float armourPierce;    // 0..1: share of the target's armour ignored (vehicle armour is 0..1 too)
+    public float armourPen { get => armourPierce; set => armourPierce = value; }
+    public bool explosive;        // a blast (vehicles: splash); set for GcDamage.Explosive too
+    public float radius;          // blast radius in metres (0 = a direct hit)
     public Vector3 point, normal, dir;
     public int team;              // the attacker's side (-1 = nobody: the world)
     public Combatant source;      // may be null (turrets, call-ins, hazards)

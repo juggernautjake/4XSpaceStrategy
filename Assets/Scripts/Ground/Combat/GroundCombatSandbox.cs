@@ -13,7 +13,7 @@ using UnityEngine;
 //
 // GroundCombatSandbox.Start(body) builds the selected world's battlefield (BattlefieldViewer at its
 // capital, radius 9 = 19 x 19 cells), hands the camera to the player soldier (BattlefieldViewer.
-// ExternalControl), and sets up a fight:
+// CameraOwner = the GcPlayer; the vehicle camera takes it while you drive), and sets up a fight:
 //   capture points A (near blue), B (centre), C (red's depot) and, on big enough fields, D off-axis;
 //   BLUE: your fireteam (you + medic, assault, heavy, engineer) following you, two more squads advancing;
 //   RED: three squads advancing / holding, a garrison holding the depot with a manned MG nest and a
@@ -67,7 +67,6 @@ public static class GroundCombatSandbox
         var d = BattlefieldViewer.Current;
         if (d == null) { BattlefieldViewer.Close(); return "Battlefield has no data."; }
         body = b;
-        BattlefieldViewer.ExternalControl = true;
         savedKeyboard = UIFactory.KeyboardCaptured;
         UIFactory.KeyboardCaptured = true;
         cam = Camera.main;
@@ -77,6 +76,7 @@ public static class GroundCombatSandbox
         SetupBattle(World);
         Player = GcPlayer.Create(World, World.player, cam);
         Player.SetFirstPerson(false);
+        BattlefieldViewer.CameraOwner = Player;
         Hud = GcHud.Create(World, Player);
         host = new GameObject("GroundCombatSandbox");
         host.AddComponent<GcSandboxDriver>();
@@ -107,7 +107,8 @@ public static class GroundCombatSandbox
         {
             UIFactory.KeyboardCaptured = savedKeyboard;
             if (cam != null) { cam.farClipPlane = savedFar; cam.nearClipPlane = savedNear; cam.fieldOfView = savedFov; cam.enabled = true; }
-            BattlefieldViewer.ExternalControl = false;
+            VehicleCamera.Unbind();
+            BattlefieldViewer.CameraOwner = null;
             if (BattlefieldViewer.Active) BattlefieldViewer.Close();
             Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
             GcModels.ClearCache();

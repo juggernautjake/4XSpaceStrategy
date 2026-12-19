@@ -466,7 +466,7 @@ public class GcPlayer : MonoBehaviour
                 if (repairTick <= 0f)
                 {
                     repairTick = 0.25f;
-                    try { dv.TakeDamage(new CombatHit { damage = 12f * me.cls.repairMult, kind = GcDamage.Repair, team = me.team, source = me, point = dv.Root.position }); } catch (System.Exception e) { Debug.LogException(e); }
+                    try { GcWorld.HitDrivable(dv, new CombatHit { damage = 12f * me.cls.repairMult, kind = GcDamage.Repair, team = me.team, source = me, point = dv.Root.position }); } catch (System.Exception e) { Debug.LogException(e); }
                     w.fx.Sparks(w.DrivableCentre(dv), Vector3.up, 4, new Color(1f, 0.8f, 0.4f));
                 }
             }
@@ -495,21 +495,46 @@ public class GcPlayer : MonoBehaviour
 
     // ---- vehicles -----------------------------------------------------------------------------
 
+    // Vehicles (merged with the vehicle work, 2026-12-18): E boards the nearest IDrivable that says it can be
+    // entered (DrivableRegistry.Nearest; 4 m of the root, or the hull for big vehicles), the soldier's model is
+    // the occupant (hidden while inside), Drive is called every frame with the keys (the vehicle work's
+    // mapping), and Exit puts the soldier down at the exit point. A vehicle's Cam() binds the shared
+    // VehicleCamera (it takes BattlefieldViewer.CameraOwner); turrets return null and keep this camera.
     void TryEnter()
     {
-        var dv = DrivableRegistry.Nearest(me.pos, 8f);
+        var dv = DrivableRegistry.Nearest(me.pos, 4f);
+        if (dv == null)
+        {
+            // Big hulls: their root can be far from the hatch; ask the vehicles themselves.
+            float best = float.MaxValue;
+            foreach (var d in DrivableRegistry.All)
+            {
+                if (d == null || (d is Object uo && uo == null) || d.Root == null) continue;
+                bool can; try { can = d.CanEnter(me.pos); } catch { can = false; }
+                if (!can) continue;
+                float dd = (d.Root.position - me.pos).sqrMagnitude;
+                if (dd < best) { best = dd; dv = d; }
+            }
+        }
         if (dv == null) { w.Message("Nothing to get into here"); return; }
+        int seat = 0;
         try
         {
             if (dv is GcStaticTurret t) { t.ManByPlayer(me); camYaw = t.yawDeg; camPitch = t.pitchDeg; }
-            else { dv.Enter(0, me.go); me.vehicle = dv; me.seat = 0; }
+            else
+            {
+                if (dv is VehicleBase vb) seat = Mathf.Max(0, vb.FreeSeat(0));
+                dv.Enter(seat, me.go);
+                if (dv is VehicleBase vb2) { seat = vb2.SeatOf(me.go); if (seat < 0) { w.Message($"{dv.DisplayName}: no free seat"); return; } }
+                me.vehicle = dv; me.seat = seat;
+            }
         }
         catch (System.Exception e) { Debug.LogException(e); return; }
         driving = dv;
-        me.trigger = false; me.ads = false;
-        var vc = SafeCam(dv, 0);
-        if (vc != null) { vehicleCam = vc; cam.enabled = false; vc.enabled = true; }
-        w.Message($"In {dv.DisplayName} — E to get out");
+        me.trigger = false; me.ads = false; cooking = false; armed = null;
+        var vc = SafeCam(dv, seat);
+        if (vc != null) { vehicleCam = vc; if (vc != cam) { cam.enabled = false; vc.enabled = true; } }
+        w.Message($"In {dv.DisplayName} (seat {seat + 1}) — E to get out");
     }
 
     static Camera SafeCam(IDrivable dv, int seat)
@@ -523,6 +548,7 @@ public class GcPlayer : MonoBehaviour
         if (vehicleCam != null) { vehicleCam = null; cam.enabled = true; }
         driving = null;
         me.vehicle = null;
+        BattlefieldViewer.CameraOwner = this;
     }
 
     void ExitVehicle()
@@ -530,33 +556,57 @@ public class GcPlayer : MonoBehaviour
         var dv = driving;
         if (dv == null) return;
         Vector3 exitPos = me.pos;
-        try { dv.Exit(me.seat, out exitPos); } catch (System.Exception e) { Debug.LogException(e); }
+        try { if (!(dv is Object uo && uo == null)) dv.Exit(me.seat, out exitPos); } catch (System.Exception e) { Debug.LogException(e); }
+        if (dv is GcStaticTurret) { } else if (vehicleCam != null) camYaw = vehicleCam.transform.eulerAngles.y;
         if (vehicleCam != null) { vehicleCam = null; cam.enabled = true; }
         driving = null;
         me.vehicle = null;
         me.pos = w.FindStand(exitPos, 6f);
         me.vel = Vector3.zero;
         me.grounded = true;
+        BattlefieldViewer.CameraOwner = this;
         w.Message("Out");
     }
 
     void DriveVehicle(float dt, float mx, float my)
     {
         var dv = driving;
-        if (dv == null || dv.Root == null || (dv is Object o && o == null) || me.life == GcLife.Dead) { ForceExit(); return; }
+        if (dv == null || (dv is Object o && o == null) || dv.Root == null || me.life == GcLife.Dead) { ForceExit(); return; }
+        if (dv is VehicleBase dead && dead.Dead)
+        {
+            // Thrown clear of the wreck.
+            ExitVehicle();
+            w.Damage(me, new CombatHit { damage = 35f, kind = GcDamage.Explosive, explosive = true, point = me.pos, dir = Vector3.up, team = -1, force = 6f });
+            return;
+        }
         camYaw += mx; camPitch = Mathf.Clamp(camPitch + my, -60f, 70f);
+        bool flyer = dv is VehicleBase fv && (fv.Spec.mover == VehicleMover.Heli || fv.Spec.mover == VehicleMover.Sub || fv.Spec.mover == VehicleMover.Jet);
         var input = new DriveInput
         {
-            move = new Vector2((Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f), (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f)),
-            vertical = (Input.GetKey(KeyCode.Space) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftControl) ? 1f : 0f),
-            look = new Vector2(mx, my),
+            move = new Vector2((Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f),
+                               (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f)),
+            vertical = (Input.GetKey(KeyCode.Space) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C) || Input.GetKey(KeyCode.Q) ? 1f : 0f),
+            look = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y")),   // raw: the vehicle camera applies its own sensitivity
             fire1 = Input.GetMouseButton(0), fire2 = Input.GetMouseButton(1),
-            boost = Input.GetKey(KeyCode.LeftShift), brake = Input.GetKey(KeyCode.B), special = Input.GetKeyDown(KeyCode.F),
+            boost = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
+            brake = Input.GetKey(KeyCode.B) || (!flyer && Input.GetKey(KeyCode.Space)),
+            special = Input.GetKey(KeyCode.F),
             exit = Input.GetKeyDown(KeyCode.E), seat = me.seat,
         };
-        for (int i = 0; i < 4; i++) if (Input.GetKeyDown(KeyCode.Alpha1 + i) && i < dv.Seats) { me.seat = i; input.seat = i; }
+        for (int i = 0; i < 4; i++)
+        {
+            if (!Input.GetKeyDown(KeyCode.Alpha1 + i) || i >= dv.Seats || i == me.seat) continue;
+            if (dv is VehicleBase vb)
+            {
+                if (vb.SeatList[i].Taken) continue;
+                vb.Enter(i, me.go);
+                int got = vb.SeatOf(me.go);
+                if (got >= 0) { me.seat = got; input.seat = got; vb.Cam(got); }
+            }
+            else { me.seat = i; input.seat = i; }
+        }
+        if (input.exit) { ExitVehicle(); return; }
         try { dv.Drive(input, dt); } catch (System.Exception e) { Debug.LogException(e); }
-        if (input.exit) ExitVehicle();
         if (Input.GetKeyDown(KeyCode.X)) SetFirstPerson(!FirstPerson);
     }
 
@@ -585,7 +635,8 @@ public class GcPlayer : MonoBehaviour
         float tr2 = trauma * trauma;
         Quaternion shake = Quaternion.Euler((Mathf.PerlinNoise(t * 22f, 1f) - 0.5f) * 6f * tr2, (Mathf.PerlinNoise(2f, t * 22f) - 0.5f) * 6f * tr2, (Mathf.PerlinNoise(t * 18f, 5f) - 0.5f) * 8f * tr2);
 
-        if (driving != null && vehicleCam == null) { VehicleCamera(look, shake); return; }
+        if (driving == null && !ReferenceEquals(BattlefieldViewer.CameraOwner, this)) BattlefieldViewer.CameraOwner = this;
+        if (driving != null && vehicleCam == null) { ChaseCamera(look, shake); return; }
         if (driving != null) return;
 
         bool fp = FirstPerson || Scoped;
@@ -680,7 +731,7 @@ public class GcPlayer : MonoBehaviour
         return want;
     }
 
-    void VehicleCamera(Quaternion look, Quaternion shake)
+    void ChaseCamera(Quaternion look, Quaternion shake)
     {
         var dv = driving;
         if (dv is GcStaticTurret t)

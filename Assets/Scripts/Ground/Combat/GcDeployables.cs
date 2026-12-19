@@ -552,8 +552,8 @@ public sealed class GcStaticTurret : MonoBehaviour, IDrivable
     public void Drive(in DriveInput input, float dt)
     {
         if (destroyed || empT > 0f) { trigger = false; return; }
-        yawDeg += input.look.x;
-        pitchDeg += input.look.y;
+        yawDeg += input.look.x * 2.2f;      // raw mouse axes (the same DriveInput the vehicles get)
+        pitchDeg += input.look.y * 2.2f;
         Clamp();
         trigger = input.fire1;
     }
