@@ -15,6 +15,11 @@
 // cross), strongest in the shallows and gone by ~60 m; and ABSORPTION, the direct light fading into the
 // sea's colour with the water between the surface and the pixel. Under water the viewer already dims the
 // sun for the camera's own depth (_BattlefieldCamDepth), so only the rest of the path is applied here.
+//
+// WET SAND (2026-12-18, the moving ocean; Jacob: "Work on under water plans and the movement of the waves
+// and the ocean"). The only ocean code here: OceanWetSand (BattlefieldOcean.hlsl) darkens the beach where
+// the swash has just run up and lets it dry as the water drains; the caustics now run on the ocean's
+// clock (_OceanCausticTime: faster in a rough sea). Both are 0 / still when no ocean is up.
 Shader "Battlefield/Terrain"
 {
     Properties
@@ -55,6 +60,7 @@ Shader "Battlefield/Terrain"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "BattlefieldOcean.hlsl"
 
             struct Attributes
             {
@@ -125,6 +131,7 @@ Shader "Battlefield/Terrain"
                 float2 xz = i.positionWS.xz;
                 float grain = ValueNoise(xz * 0.9) * 0.6 + ValueNoise(xz * 3.1) * 0.4;
                 float3 albedo = i.color.rgb * (1.0 + (grain - 0.5) * 2.0 * _Grain);
+                albedo *= 1.0 - 0.42 * OceanWetSand(i.positionWS);   // the swash's wet band (moving ocean)
 
                 if (_BattlefieldSea > 0.5)
                 {
@@ -135,7 +142,7 @@ Shader "Battlefield/Terrain"
                         float path = max(depth - _BattlefieldCamDepth, 0.0);
                         float att = exp(-path / k);
                         float3 hue = _BattlefieldSeaColor.rgb / max(max(_BattlefieldSeaColor.r, _BattlefieldSeaColor.g), max(_BattlefieldSeaColor.b, 0.001));
-                        float caus = Caustics(xz, _Time.y) * exp(-depth / 16.0) * saturate(depth * 1.5);
+                        float caus = Caustics(xz, _OceanCausticTime) * exp(-depth / 16.0) * saturate(depth * 1.5);
                         direct *= att * lerp(hue, 1.0, 0.3 + 0.7 * att) * (1.0 + caus * 1.8);
                         ambient *= lerp(0.35, 1.0, att);
                     }

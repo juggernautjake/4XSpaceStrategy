@@ -124,6 +124,8 @@ public class GlobeSurface : MonoBehaviour
         m.SetFloat("_GridAlpha", 0f);
         m.SetVector("_Hover", Vector4.zero);
         if (body.type == CelestialBodyType.OceanPlanet) m.SetFloat("_Smoothness", 0.5f);
+        // Swell along the world's prevailing wind, as on its battlefields (2026-12-18, BattlefieldOcean).
+        m.SetVector("_Swell", BattlefieldOcean.GlobeSwell(body));
         meshLevel = -1;
     }
 

@@ -17,6 +17,7 @@ using UnityEngine.EventSystems;
 ///   Wheel           zoom in / out
 ///   [ / ]           time of day -1 h / +1 h
 ///   Z / X, PgDn / PgUp   sink / rise: lift the look point off the floor (to go under water and look about)
+///   - / =           sea state calmer / rougher (BattlefieldOcean.SetSeaState; 2026-12-18 moving ocean)
 ///   Backspace       close (or the Close button top-left)
 ///
 /// UNDER WATER (2026-12-18, docs/battle-theatres.md §5, A3; Jacob: "...and maybe even under water
@@ -324,6 +325,8 @@ public class BattlefieldViewer : MonoBehaviour
             if (Input.GetKey(KeyCode.F)) pitch -= 40f * dt * fast;
             if (Input.GetKeyDown(KeyCode.LeftBracket)) SetHour(hour - 1f);
             if (Input.GetKeyDown(KeyCode.RightBracket)) SetHour(hour + 1f);
+            if (Input.GetKeyDown(KeyCode.Minus)) BattlefieldOcean.SetSeaState(BattlefieldOcean.SeaState - 0.1f);
+            if (Input.GetKeyDown(KeyCode.Equals)) BattlefieldOcean.SetSeaState(BattlefieldOcean.SeaState + 0.1f);
             float rise = Mathf.Max(4f, dist * 0.5f) * fast * dt;
             if (Input.GetKey(KeyCode.Z) || Input.GetKey(KeyCode.PageDown)) lift -= rise;
             if (Input.GetKey(KeyCode.X) || Input.GetKey(KeyCode.PageUp)) lift += rise;
@@ -395,7 +398,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (sea)
         {
             string under = underwater != null && underwater.Under ? $"<b>under water, {underwater.CameraDepth:F0} m</b>" : "above water";
-            text += $"\n<size=11>Sea to {d.maxSeaDepth:F0} m{(d.alienSea ? " (alien)" : "")} · {under} · Z/X sink/rise · look point {lift:F0} m up</size>";
+            text += $"\n<size=11>Sea to {d.maxSeaDepth:F0} m{(d.alienSea ? " (alien)" : "")} · {under} · Z/X sink/rise · look point {lift:F0} m up · sea state {BattlefieldOcean.SeaState:F1} (- / =)</size>";
         }
         GUI.Label(new Rect(172, top - 4, 600, sea ? 102 : 84), text, hud);
     }

@@ -76,7 +76,8 @@ public class BattlefieldUnderwater : MonoBehaviour
         float dt = Mathf.Min(Time.deltaTime, 0.1f);
         Vector3 cp = cam.transform.position;
         float lx = cp.x - d.origin.x, lz = cp.z - d.origin.z;
-        float wy = d.WaterYAt(lx, lz);
+        // The moving surface (2026-12-18, BattlefieldOcean): a trough can leave the camera in air.
+        float wy = BattlefieldOcean.WaterYLocal(d, lx, lz);
         float depth = float.IsNaN(wy) ? 0f : d.origin.y + wy - cp.y;
         bool under = depth > 0.05f;
         if (under != Under)

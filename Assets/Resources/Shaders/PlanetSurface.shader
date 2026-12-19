@@ -74,6 +74,7 @@ Shader "Planet/Surface"
         _Detail ("Colour Detail", Range(0, 1)) = 0.5
         _TermTint ("Terminator Tint", Color) = (1, 0.62, 0.42, 1)
         [HDR] _CityLights ("City Lights", Color) = (2.2, 1.5, 0.75, 1)
+        _Swell ("Swell (x world wind flip, y strength)", Vector) = (1, 0.6, 0, 0)
     }
     SubShader
     {
@@ -126,6 +127,7 @@ Shader "Planet/Surface"
                 float _Detail;
                 half4 _TermTint;
                 half4 _CityLights;
+                float4 _Swell;
             CBUFFER_END
 
             // Value noise in 3D (hash per lattice point, smooth interpolation), 0..1.
@@ -355,6 +357,28 @@ Shader "Planet/Surface"
                         float3 gw = TransformObjectToWorldDir(gr, false);
                         gw -= nGeo * dot(gw, nGeo);
                         nW = normalize(nGeo - gw * (0.6 * lerp(0.4, 1.0, depthW)));
+                    }
+
+                    // Long swell (2026-12-18, Jacob: "Work on ... the movement of the waves and the ocean"):
+                    // crests across the latitude lines, running with the world's prevailing wind (west in
+                    // the tropics and polar caps, east in the mid-latitudes, flipped per world by
+                    // _Swell.x = BattlefieldOcean.GlobeSwell, the same wind the battlefield's waves run
+                    // with). A whole number of crests round the equator (no seam at the date line); faded in
+                    // by pixel size like the chop, so no sub-pixel glitter from afar.
+                    float cosLat = sqrt(saturate(1.0 - d.y * d.y));
+                    float latA = asin(saturate(abs(d.y)));
+                    float bandS = latA < 0.52 ? -1.0 : (latA < 1.05 ? 1.0 : -1.0);
+                    float bandFade = smoothstep(0.0, 0.07, abs(latA - 0.52)) * smoothstep(0.0, 0.07, abs(latA - 1.05)) * saturate(cosLat * 4.0);
+                    float nS = max(1.0, round(f1 * 2.5));
+                    float swellPx = cellPx * (2.0 * PI / nS) * cellsPerRad * cosLat;
+                    float ampS = saturate((swellPx - 6.0) / 10.0) * bandFade * _Swell.y;
+                    if (ampS > 0.001)
+                    {
+                        float ph = nS * lon + Noise3(d * f1 * 0.35) * 2.5 - bandS * _Swell.x * t * 0.6;
+                        float3 eW = TransformObjectToWorldDir(float3(-d.z, 0.0, d.x) / max(cosLat, 1e-3), true);
+                        eW -= nGeo * dot(eW, nGeo);
+                        nW = normalize(nW - eW * (cos(ph) * 0.35 * ampS * lerp(0.5, 1.0, depthW)));
+                        waveAmp = max(waveAmp, ampS * 0.6);
                     }
 
                     // Sky reflection: Fresnel, blue by day, warm at the terminator, gone at night.
