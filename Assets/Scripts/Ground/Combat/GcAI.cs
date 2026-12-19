@@ -292,6 +292,8 @@ public sealed class GcBrain
                 if (v == null || v.Dead || v.Team == c.team || v.Team < 0) continue;
                 float dv = Vector3.Distance(v.Centre, c.pos);
                 if (dv >= vd) continue;
+                // Unguided rockets and rifles do not catch aircraft far off: only a close (low, slow) one.
+                if (v.Spec != null && v.Spec.Air && dv > 90f) continue;
                 if (!w.Sees(eye, v.Centre + Vector3.up * 0.4f)) continue;
                 vd = dv; vbest = v;
             }

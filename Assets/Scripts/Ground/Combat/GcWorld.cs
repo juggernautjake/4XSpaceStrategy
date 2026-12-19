@@ -119,13 +119,24 @@ public class GcWorld : MonoBehaviour
     public int shotsFired, hitsLanded, explosions;
     // Accuracy counters (2026-12-18 test-battle work): hitsLanded only ever counted the PLAYER's hits while
     // shotsFired counted everyone's, so "shots 3634 hits 21" read as a broken AI. These count every shooter.
+    // shotsBy / hitsBy are SOLDIER marksmanship only: hand-held hitscan rounds fired at soldiers, a hit being
+    // an enemy soldier struck. (Second Editor run: beach landing read 70 % because rounds that struck any
+    // drivable — an enemy MG nest's sandbags in front of its gunner, a tank hull, even a friendly boat —
+    // counted as hits.) Turret rounds, soldiers' rounds at vehicles and ordnance (rockets, grenade-launcher
+    // rounds: travel-time projectiles) are counted apart.
     public readonly int[] shotsBy = new int[2], hitsBy = new int[2];
+    public readonly int[] turretShots = new int[2], turretHits = new int[2];
+    public readonly int[] vsVehicleShots = new int[2], vsVehicleHits = new int[2];
+    public readonly int[] ordnanceShots = new int[2];
     public int playerShots, blockedShots;
     /// Sandbox / deathmatch / waves: the strength and supply bars neither drain nor end the battle.
     public bool barsOff;
     /// Seconds a downed soldier bleeds out before dying (can crawl and use the sidearm meanwhile).
     public float downedSeconds = 25f;
-    bool shotHit, shotBlocked;
+    bool shotHit, shotHitAny, shotBlocked;
+
+    /// The side a drivable fights for (-1: empty turret, unknown).
+    public static int DrivableTeam(IDrivable d) => d is VehicleBase v ? v.Team : d is GcStaticTurret t ? t.team : -1;
 
     // buffers
     readonly Combatant[] nearMiss = new Combatant[16];
@@ -1022,19 +1033,32 @@ public class GcWorld : MonoBehaviour
     {
         var d0 = w.def;
         shotsFired++;
-        if (s.team >= 0 && s.team < 2) shotsBy[s.team]++;
+        bool teamOk = s.team >= 0 && s.team < 2;
+        int kindOfShot = s.selfDrivable != null ? 1 : d0.Projectile ? 2 : (s.c != null && s.c.brain != null && (s.c.brain.targetVehicle != null || s.c.brain.targetDeployable != null)) ? 3 : 0;
+        if (teamOk)
+        {
+            if (kindOfShot == 0) shotsBy[s.team]++;
+            else if (kindOfShot == 1) turretShots[s.team]++;
+            else if (kindOfShot == 2) ordnanceShots[s.team]++;
+            else vsVehicleShots[s.team]++;
+        }
         if (s.player) playerShots++;
         if (s.c != null) s.c.lastFire = time;
         float spread = s.spread;
-        shotHit = false; shotBlocked = false;
+        shotHit = false; shotHitAny = false; shotBlocked = false;
         for (int p = 0; p < d0.pellets; p++)
         {
             Vector3 dir = Spread(s.dir, spread);
             if (d0.Projectile) SpawnProjectile(d0, s.origin, dir * d0.speed, s.team, s.c, s.lockTarget ?? w.lockTarget, s.selfDrivable);
             else Hitscan(d0, s, dir, p == 0 && (w.shotIndex % Mathf.Max(1, d0.tracerEvery) == 0 || (!s.player && w.shotIndex % 2 == 0)));
         }
-        if (shotHit && s.team >= 0 && s.team < 2) hitsBy[s.team]++;
-        else if (shotBlocked) blockedShots++;
+        if (teamOk)
+        {
+            if (kindOfShot == 0 && shotHit) hitsBy[s.team]++;
+            else if (kindOfShot == 1 && shotHitAny) turretHits[s.team]++;
+            else if (kindOfShot == 3 && shotHitAny) vsVehicleHits[s.team]++;
+        }
+        if (!shotHit && shotBlocked) blockedShots++;
         // Muzzle, brass, sound, light.
         bool energy = d0.damageKind == GcDamage.Energy;
         fx.MuzzleFlash(s.fxMuzzle, s.dir, d0.flash, energy ? d0.tracer : new Color(1f, 0.75f, 0.4f));
@@ -1068,8 +1092,10 @@ public class GcWorld : MonoBehaviour
             if (c.isPlayer) GcAudio.Whizz(c.Eye);
             c.brain?.UnderFire(s.c, s.origin);
         }
-        if (tr.actor != null ? tr.actor.team != s.team : tr.drivable != null) shotHit = true;
-        else if (tr.hit && tr.deployable == null)
+        bool enemyActor = tr.actor != null && tr.actor.team != s.team;
+        if (enemyActor) shotHit = true;
+        if (enemyActor || (tr.drivable != null && DrivableTeam(tr.drivable) == 1 - s.team) || (tr.deployable != null && tr.deployable.team == 1 - s.team)) shotHitAny = true;
+        if (!enemyActor && tr.hit)
         {
             // Stopped by the ground or a wall: would it have struck an enemy behind it? (cover worked)
             var behind = Trace(origin, dir, Mathf.Min(d0.range, tr.dist + 60f), s.team, s.c, GcMask.Actors);

@@ -227,7 +227,7 @@ public class TestBattleRun : MonoBehaviour
         float t = (endedAt >= 0f ? endedAt : w.time) - started;
         int ph = w.hitsLanded, ps = w.playerShots;
         return $"time {Mathf.FloorToInt(t / 60f)}:{Mathf.FloorToInt(t % 60f):00} | kills blue {kills[0]} red {kills[1]} | losses blue {soldierLosses[0]} soldiers {vehicleLosses[0]} vehicles, red {soldierLosses[1]} soldiers {vehicleLosses[1]} vehicles" +
-               $" | you {me.kills} kills {me.deaths} deaths, accuracy {GroundCombatSandbox.Pct(ph, ps)} ({ph}/{ps}) | blue accuracy {GroundCombatSandbox.Pct(w.hitsBy[0], w.shotsBy[0])} red {GroundCombatSandbox.Pct(w.hitsBy[1], w.shotsBy[1])}" +
+               $" | you {me.kills} kills {me.deaths} deaths, accuracy {GroundCombatSandbox.Pct(ph, ps)} ({ph}/{ps}) | soldier accuracy blue {GroundCombatSandbox.Pct(w.hitsBy[0], w.shotsBy[0])} red {GroundCombatSandbox.Pct(w.hitsBy[1], w.shotsBy[1])}" +
                $" | rounds stopped by cover {w.blockedShots}";
     }
 
@@ -286,7 +286,7 @@ public class TestBattleRun : MonoBehaviour
                          $"Kills  blue {kills[0]}  ·  red {kills[1]}\n" +
                          $"Losses  blue {soldierLosses[0]} soldiers, {vehicleLosses[0]} vehicles  ·  red {soldierLosses[1]} soldiers, {vehicleLosses[1]} vehicles\n" +
                          $"You  {me.kills} kills, {me.deaths} deaths, accuracy {GroundCombatSandbox.Pct(w.hitsLanded, w.playerShots)}\n" +
-                         $"Side accuracy  blue {GroundCombatSandbox.Pct(w.hitsBy[0], w.shotsBy[0])}  ·  red {GroundCombatSandbox.Pct(w.hitsBy[1], w.shotsBy[1])}";
+                         $"Soldier accuracy  blue {GroundCombatSandbox.Pct(w.hitsBy[0], w.shotsBy[0])}  ·  red {GroundCombatSandbox.Pct(w.hitsBy[1], w.shotsBy[1])}";
             GUI.Label(new Rect(r.x + 24f, r.y + 104f, r.width - 48f, 190f), txt, body);
             float by = r.yMax - 58f, bw = 132f;
             if (GUI.Button(new Rect(r.x + 16f, by, bw, 40f), "Restart", btn)) { TestBattleLauncher.Launch(setup); return; }

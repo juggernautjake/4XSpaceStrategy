@@ -331,8 +331,9 @@ public static class GroundCombatSandbox
         sb.Append($"\nBlue {w.Alive(0)} alive strength {w.strength[0]:0.0} supply {w.supply[0]:0.0} | Red {w.Alive(1)} alive strength {w.strength[1]:0.0} supply {w.supply[1]:0.0}");
         sb.Append(" | points ");
         foreach (var p in w.objectives.points) sb.Append($"{p.name}:{(p.owner < 0 ? "-" : p.owner == 0 ? "B" : "R")}{p.progress:+0.00;-0.00}{(p.contested ? "!" : "")} ");
-        int allHits = w.hitsBy[0] + w.hitsBy[1];
-        sb.Append($"\nshots {w.shotsFired} hits {allHits} ({Pct(allHits, w.shotsFired)}) blue {w.hitsBy[0]}/{w.shotsBy[0]} ({Pct(w.hitsBy[0], w.shotsBy[0])}) red {w.hitsBy[1]}/{w.shotsBy[1]} ({Pct(w.hitsBy[1], w.shotsBy[1])}) blockedByCover {w.blockedShots} | player shots {w.playerShots} hits {w.hitsLanded}");
+        int allHits = w.hitsBy[0] + w.hitsBy[1], allShots = w.shotsBy[0] + w.shotsBy[1];
+        sb.Append($"\nshots {w.shotsFired} | soldier accuracy (hand-held rounds at soldiers) {allHits}/{allShots} ({Pct(allHits, allShots)}) blue {w.hitsBy[0]}/{w.shotsBy[0]} ({Pct(w.hitsBy[0], w.shotsBy[0])}) red {w.hitsBy[1]}/{w.shotsBy[1]} ({Pct(w.hitsBy[1], w.shotsBy[1])}) blockedByCover {w.blockedShots}");
+        sb.Append($"\nturrets blue {w.turretHits[0]}/{w.turretShots[0]} red {w.turretHits[1]}/{w.turretShots[1]} | soldiers at vehicles blue {w.vsVehicleHits[0]}/{w.vsVehicleShots[0]} red {w.vsVehicleHits[1]}/{w.vsVehicleShots[1]} | ordnance fired blue {w.ordnanceShots[0]} red {w.ordnanceShots[1]} | player shots {w.playerShots} hits {w.hitsLanded}");
         sb.Append($"\nexplosions {w.explosions} projectiles {w.ActiveProjectiles} deployables {w.deployables.Count} turrets {w.turrets.Count} drivables {DrivableRegistry.All.Count} callIns {w.callIns.executed} active {w.callIns.ActiveEffects} | kills {me.kills} deaths {me.deaths}");
         if (w.winner >= 0) sb.Append($"\n{w.result}");
         return sb.ToString();
@@ -353,13 +354,21 @@ public static class GroundCombatSandbox
         me.swapT = 0f; me.sprinting = false; me.wantSprint = false;
         var ws = me.Weapon;
         if (ws != null) { ws.nextShot = 0f; ws.reloading = false; if (!ws.def.UsesHeat && ws.mag == 0) ws.mag = Mathf.Max(1, ws.def.mag); }
-        for (int i = 0; i < 4; i++)
+        // Aimed (sights up), and an automatic gets a short burst: one hip-fired round from a wide-cone gun
+        // (Anvil LMG, Hornet machine pistol) missed a 22 m target about half the time, so the self-test
+        // flickered between pass and fail.
+        bool keepAds = me.ads;
+        me.ads = true;
+        bool auto = ws != null && ws.def.mode == GcFireMode.Auto;
+        int steps = auto ? 20 : 4;
+        for (int i = 0; i < steps; i++)
         {
             me.aimDir = (target - me.Muzzle).normalized;
-            me.trigger = i == 0 || (ws != null && ws.def.mode == GcFireMode.Beam && i < 3);
+            me.trigger = i == 0 || (ws != null && ws.def.mode == GcFireMode.Beam && i < 3) || (auto && w.hitsLanded == hits);
             w.Step(0.02f);
         }
         me.trigger = false;
+        me.ads = keepAds;
         // Let travel-time projectiles land.
         for (int i = 0; i < 150 && w.ActiveProjectiles > 0; i++) w.Step(0.02f);
         return $"fired {w.shotsFired - before} ({ws?.def.name}), hits {w.hitsLanded - hits}; {Status()}";
@@ -517,7 +526,9 @@ public static class GroundCombatSandbox
         if (World == null) return "No battle.";
         var me = World.player;
         if (me.life != GcLife.Alive) return $"Player is {me.life}.";
-        World.Damage(me, new CombatHit { damage = me.hp + me.shield + 1f, kind = GcDamage.Bullet, armourPen = 1f, point = me.Chest, dir = me.Forward, team = 1, distance = 20f });
+        // Point-blank (no cover reduction for crouched / prone targets past 8 m: after a revive the player is
+        // crouched, and cover took the hit below lethal) and armour-piercing (armour softened it before).
+        World.Damage(me, new CombatHit { damage = (me.hp + me.shield) * 1.5f + 10f, kind = GcDamage.Bullet, armourPen = 1f, point = me.Chest, dir = me.Forward, team = 1, distance = 1f });
         return $"hp {me.hp:0} shield {me.shield:0} {me.life} (bleeds out in {me.downT:0} s, sidearm {me.Weapon?.def.name})";
     }
 
@@ -613,6 +624,7 @@ public static class GroundCombatSandbox
         }
 
         // Downed: crawl and use the sidearm, then bleed out.
+        if (me.life != GcLife.Alive) Respawn(null, me.pos);
         DownPlayer();
         bool downedSidearm = me.life == GcLife.Downed && me.current == 1;
         int sh0 = w.shotsFired;
@@ -623,7 +635,9 @@ public static class GroundCombatSandbox
         Check("downed: bleeds out", me.life == GcLife.Dead, $"{me.life} ({w.downedSeconds:0} s bleed-out)");
         Respawn(null, w.spawn[0]);
 
-        // Turrets: an MG nest.
+        // Turrets: an MG nest. The battle's nests are all crewed, so put an empty one beside the player.
+        if (me.life != GcLife.Alive) Respawn(null, w.spawn[0]);
+        GcStaticTurret.Create(w, GcTurretKind.MgNest, me.pos + me.Forward * 5f, me.yaw);
         string entered = EnterNearest("mg");
         bool inTurret = Player.driving is GcStaticTurret;
         Check("enter MG nest (E)", inTurret, entered);

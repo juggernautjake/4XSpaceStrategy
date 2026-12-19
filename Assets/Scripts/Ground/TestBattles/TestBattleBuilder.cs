@@ -41,6 +41,9 @@ public static class TestBattleBuilder
 
     public static Layout Last { get; private set; }
 
+    /// Metres between the two sides' land anchors on land and urban fields.
+    public static float SidesApart = 260f;
+
     // ---- which world ------------------------------------------------------------------------------
 
     static bool HasSurface(CelestialBody b) => b != null && b.surface != null && b.surface.tiles != null;
@@ -226,7 +229,9 @@ public static class TestBattleBuilder
             L.note = $"open water {Vector3.Distance(L.water[0], L.water[1]):0} m apart";
             return L;
         }
-        GroundCombatSandbox.FindAxis(w, out L.land[0], out L.land[1]);
+        // About 260 m apart (the standard battle's 0.36 of the field put them over a kilometre apart: infantry
+        // walked for minutes before anyone saw anyone). Soldiers see ~150 m, so contact comes in ~10-15 s.
+        GroundCombatSandbox.FindAxis(w, out L.land[0], out L.land[1], Mathf.Clamp(SidesApart * 0.5f / Mathf.Max(1f, S), 0.05f, 0.36f));
         L.hasLand[0] = Dry(w, L.land[0]) || dry.Count == 0; L.hasLand[1] = Dry(w, L.land[1]) || dry.Count == 0;
         if (wet.Count > 0)
             for (int team = 0; team < 2; team++)
