@@ -23,8 +23,8 @@ using UnityEngine;
 //   AWAY       anywhere else. Crew supply drains; faster while moving.
 //
 // THE NUMBERS (game days; 1 day = 1 second at 1x)
-//   crew drain, away and stopped ........ 1/240 a day   (240 days: eight months on station)
-//   crew drain, away and moving ......... x3 = 1/80 a day (80 days under way)
+//   crew drain, away and stopped ........ 1/720 a day   (about two years on station)
+//   crew drain, away and moving ......... x2 = 1/360 a day (a year under way; early sublight trips to the next system take 60-125 days, so a full fleet can go, hold a while and come home)
 //   combat drain, ordnance .............. 25% per full magazine fired (about four magazines away from home)
 //   combat drain, energy mounts ......... 1.5% per full capacitor fired (coolant, wear)
 //   combat drain, field repair .......... 50% per full hull mended out of supply (ShipRepair Source.Field)
@@ -46,8 +46,8 @@ public static class FleetSupply
 {
     // ---- tuning ----
     public const float LowAt = 0.25f;
-    public const float CrewDrainPerDay = 1f / 240f;
-    public const float MovingDrainMult = 3f;
+    public const float CrewDrainPerDay = 1f / 720f;   // 2026-12-18 tuned: 1/240 emptied a fleet before it reached the next system
+    public const float MovingDrainMult = 2f;
     public const float OrdnancePerMagazine = 0.25f;
     public const float EnergyPerCapacitor = 0.015f;
     public const float RepairPerHull = 0.5f;

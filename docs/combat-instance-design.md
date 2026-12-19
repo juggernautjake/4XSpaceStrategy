@@ -129,7 +129,7 @@ Each ship stores two numbers, the share of each supply used (`Unit.crewSupplyUse
 |---|---|---|
 | Supplied | Stopped at one of its owner's settled worlds, or within 26 of a friendly station, or within 14 of a stocked supply carrier (the same places `Magazines` rearms) | Crew +25% a day, combat +10% a day |
 | Friendly | In a star system its owner holds, or near a friendly station or carrier while moving | Nothing drains, nothing refills |
-| Away | Anywhere else | Crew −1/240 a day stopped, −1/80 a day moving (3×) |
+| Away | Anywhere else | Crew −1/720 a day stopped, −1/360 a day moving (2×); tuned 12-18 so a fleet can reach the next system (60–125 days sublight), hold and return |
 
 **Combat supply drains with use** (anywhere, even when supplied, where the refill outpaces it):
 - each ordnance trigger pull: 25% of combat supply per full magazine fired (about four magazines away from home);
