@@ -227,6 +227,13 @@ public class SandboxWindow : MonoBehaviour
                 Status(ok && d != null ? $"Battlefield on {b.name}: {d.cellsAcross}x{d.cellsAcross} cells, built in {d.buildMs:F0} ms. Backspace closes."
                                        : "Could not build a battlefield here (see console).", ok);
             })));
+        // Ground unit models A2 (2026-12-18): every unit model on a lit pad; or two forces on the open battlefield.
+        Row(("Unit gallery", () => { bool open = GroundUnitGallery.Toggle(); Status(open ? "Unit gallery open. Backspace closes." : "Unit gallery closed."); }),
+            ("Units on battlefield", () =>
+            {
+                int n = GroundUnitGallery.PlaceOnBattlefield();
+                Status(n > 0 ? $"{n} units placed on the battlefield." : "Open a battlefield first (View battlefield at selected world).", n > 0);
+            }));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),

@@ -51,6 +51,7 @@ public class BattlefieldViewer : MonoBehaviour
         // Leave the landed view first instead of refusing (2026-12-18 play-test: the button just did nothing).
         if (SurfaceCamera.Active) SurfaceCamera.Exit();
         if (FreeFlyCamera.Active) FreeFlyCamera.Land();
+        if (GroundUnitGallery.Active) GroundUnitGallery.Close();   // the A2 unit gallery also owns the camera
         Close();
         var cam = Camera.main;
         if (cam == null) { Debug.LogWarning("[Battlefield] no main camera."); return false; }
