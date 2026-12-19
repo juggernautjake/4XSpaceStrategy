@@ -42,7 +42,7 @@ public class FreeFlyCamera : MonoBehaviour
     void Update()
     {
         if (GenesisCamera.Active) { if (Active) Exit(); return; }
-        if (BattlefieldViewer.Active) return;   // the battlefield viewer owns the camera (G3)
+        if (BattlefieldViewer.Active || GroundUnitGallery.Active) return;   // the battlefield viewer (G3) / unit gallery (A2) own the camera
         if (!Active && !CanToggle()) return;
         if (CanToggle() && Input.GetKeyDown(Key) && !Mod())
         {
