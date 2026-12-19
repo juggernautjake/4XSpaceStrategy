@@ -246,6 +246,7 @@ public class SaveLoadMenu : MonoBehaviour
     void WriteSave(string name, SaveHeader replacing)
     {
         if (HomeworldOnboarding.BlocksSaving) return;
+        if (StrategicBattle.Active) { status.text = "A battle is being fought. Saving is disabled until it ends."; return; }   // 2026-12-18
         var game = GameStateSerializer.Capture(name);   // fresh savedAtIso and summary
         // Temp file swapped in: a failed write leaves the old save intact.
         if (!SaveSystem.Save(game, replacing != null ? replacing.fileName : null))

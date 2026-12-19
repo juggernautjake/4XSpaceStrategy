@@ -159,6 +159,20 @@ public sealed class SbSky
         return m;
     }
 
+    /// 2026-12-18 strategic battles: the real system as the backdrop — its star's colour on the glow, halo and
+    /// sunlight, and the gas giant / moon only if the system has worlds to stand in for (StrategicBattle).
+    public void Backdrop(Color star, bool planets, bool moons)
+    {
+        Color c = new Color(Mathf.Max(0.05f, star.r), Mathf.Max(0.05f, star.g), Mathf.Max(0.05f, star.b), 1f);
+        float m = Mathf.Max(c.r, Mathf.Max(c.g, c.b));
+        c = new Color(c.r / m, c.g / m, c.b / m, 1f);
+        if (sun != null) sun.color = Color.Lerp(Color.white, c, 0.6f);
+        if (glow != null) FxKit.SetColour(glow.GetComponent<Renderer>(), new Color(c.r * 3f, c.g * 3f, c.b * 3f, 1f));
+        if (halo != null) FxKit.SetColour(halo.GetComponent<Renderer>(), new Color(c.r * 0.7f, c.g * 0.7f, c.b * 0.7f, 0.5f));
+        if (planet != null) planet.SetActive(planets);
+        if (moon != null) moon.SetActive(moons);
+    }
+
     /// Keep the star sphere and the star's glow round the camera.
     public void Follow(Camera cam)
     {

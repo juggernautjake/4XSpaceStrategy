@@ -8,10 +8,10 @@ using UnityEngine;
 //  only above a ship size, set in Settings or with a fleet behaviour button shown when an owned fleet is
 //  selected." [Raptok, docs/decisions-2026-12-18.md item 6; docs/combat-instance-design.md step 2, "Choose"]
 //
-// NOTHING CALLS ShouldAsk YET. The battle instance (docs/combat-instance-design.md) is not built; today every
-// fight is resolved in the 4X world by CombatManager, which is what "Auto-resolve" will mean. This file is the
-// rule that instance will consult when a battle would start, and the settings behind it, so the player can set
-// them now and they are saved with the game:
+// 2026-12-18: StrategicBattle.OnEngage (called by CombatManager when a ship is about to open fire) asks
+// ShouldAsk for every space battle a player fleet starts; "Auto-resolve" is the fight in the 4X world by
+// CombatManager, as before; "Take command" opens the battle instance (docs/combat-instance-design.md). This file
+// is the rule it consults and the settings behind it (saved with the game):
 //
 //   ALWAYS ASK   (the default)  every battle offers Take command / Auto-resolve.
 //   AT SIZE      only ask when the ENEMY side has at least one ship of size class X or larger
@@ -51,7 +51,7 @@ public static class BattlePrompt
     /// Should the player be offered "Take command / Auto-resolve" for a battle between `mine` (the player's
     /// ships in it) and `enemy` (the hostile ships in it)? False = auto-resolve without asking.
     ///
-    /// Not called by anything yet — the battle instance that will call it is not built (see the header).
+    /// Called by StrategicBattle.OnEngage (see the header).
     public static bool ShouldAsk(IReadOnlyList<Unit> mine, IReadOnlyList<Unit> enemy)
     {
         int largestEnemy = LargestClass(enemy);

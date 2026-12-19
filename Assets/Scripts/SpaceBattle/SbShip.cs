@@ -99,6 +99,15 @@ public sealed class SbShip
     // stats
     public int kills, shotsFired, hits; public float dealt, taken;
 
+    // 2026-12-18 strategic battles (StrategicBattle): per-craft scales so a craft fights with its real Unit's
+    // numbers. All 1 (and maxHp = spec.hp) in the sandbox, which never sets them.
+    public float maxHp;                 // full hull (spec.hp unless a strategic battle scaled it)
+    public float dmgK = 1f;             // x every round this craft lands
+    public float armourK = 1f;          // x hull damage it takes (its Unit's armour as a share)
+    public float regenK = 1f;           // x the hull spec's shield regeneration
+    public float fireK = 1f;            // x gun cooldowns (low combat supply slows the guns)
+    public object tag;                  // what the craft stands for (StrategicBattle: its record)
+
     // view
     public GameObject go;
     public Transform tr;
@@ -114,7 +123,8 @@ public sealed class SbShip
     public Vector3 Fwd => rot * Vector3.forward;
     public Vector3 Up => rot * Vector3.up;
     public Vector3 Right => rot * Vector3.right;
-    public float Hull01 => spec.hp > 0f ? Mathf.Clamp01(hp / spec.hp) : 0f;
+    public float Hull01 => MaxHp > 0f ? Mathf.Clamp01(hp / MaxHp) : 0f;
+    public float MaxHp => maxHp > 0f ? maxHp : spec.hp;
     public float Shield01 => maxShield > 0f ? Mathf.Clamp01(shield / maxShield) : 0f;
     public Vector3 World(Vector3 local) => pos + rot * local;
     public string Label => name;
@@ -199,7 +209,7 @@ public sealed class SbShip
             if (!shieldBroken) { shieldBroken = true; shield = 0f; }
         }
         else if (now - lastHurt > spec.shieldDelay && shield < maxShield)
-            shield = Mathf.Min(maxShield, shield + spec.shieldRegen * dt);
+            shield = Mathf.Min(maxShield, shield + spec.shieldRegen * regenK * dt);
         // Heat.
         if (overheatT > 0f) { overheatT -= dt; if (overheatT <= 0f) heat = 0.4f; }
         else heat = Mathf.Max(0f, heat - dt * 0.45f);

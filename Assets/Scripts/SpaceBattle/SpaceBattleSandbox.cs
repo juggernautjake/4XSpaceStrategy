@@ -40,6 +40,11 @@ using UnityEngine;
 //                                          weapon once, lets the rounds land (<= 8 s) and reports hits
 //   SpaceBattleSandbox.Stop()
 // Sandbox window row: "Space battle: <mode> <craft>" with Start / Stop.
+//
+// STRATEGIC BATTLES (2026-12-18, StrategicBattle). StartStrategic(setup) opens the same arena with no mode
+// script: StrategicBattle builds both sides from real Units, drives input / camera / the HUD (SbHost hands
+// it the frame while Strategic), and writes the result back. In that mode the sandbox's own spawning keys
+// (C change craft, R respawn, B board, Enter replay) do nothing: every craft stands for a real ship.
 // ============================================================================================
 public static class SpaceBattleSandbox
 {
@@ -64,6 +69,14 @@ public static class SpaceBattleSandbox
     static readonly ArenaIsolation iso = new ArenaIsolation();
     static bool stopping;
     static bool boardingStart;
+
+    /// A strategic battle (StrategicBattle) owns the arena: real ships, its own input, camera and HUD.
+    public static bool Strategic { get; private set; }
+    /// Raised by Stop() after the arena is torn down (StrategicBattle writes its result back if it was not
+    /// the one stopping it).
+    public static event System.Action Stopped;
+    public static SbSky Sky => sky;
+    public static Camera Cam => cam;
 
     // =========================================================================================
     // start / stop
@@ -123,10 +136,47 @@ public static class SpaceBattleSandbox
         return true;
     }
 
+    /// Open the arena for a strategic battle: no mode script; `setup` spawns both sides (StrategicBattle).
+    public static bool StartStrategic(System.Action<SbWorld> setup, int skySeed)
+    {
+        Stop();
+        StationAssault.Stop();
+        cam = Camera.main;
+        if (cam == null) { Debug.LogWarning("[SpaceBattle] no main camera."); return false; }
+        if (GroundCombatSandbox.Active) GroundCombatSandbox.Stop();
+        if (VehicleSandbox.Running) VehicleSandbox.Stop();
+        if (BattlefieldViewer.Active) BattlefieldViewer.Close();
+        if (SurfaceCamera.Active) SurfaceCamera.Exit();
+        if (FreeFlyCamera.Active) FreeFlyCamera.Land();
+        if (GroundUnitGallery.Active) GroundUnitGallery.Close();
+        iso.Save(cam);
+        Mode = SpaceBattleMode.Fleet; Craft = SpaceCraft.Capital;
+        boardingStart = false;
+        host = new GameObject("StrategicSpaceBattle");
+        host.AddComponent<SbHost>();
+        host.AddComponent<SbHud>();
+        SbAudio.Attach(host);
+        World = new SbWorld(host.transform, Origin);
+        sky = new SbSky(host.transform, Origin, skySeed);
+        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = Color.black;
+        cam.nearClipPlane = 0.4f; cam.farClipPlane = 60000f;
+        sky.ApplyAmbient(1f);
+        Strategic = true;
+        CurrentOrder = SbOrder.Free;
+        Deaths = 0;
+        try { setup?.Invoke(World); }
+        catch (System.Exception e) { Debug.LogError($"[SpaceBattle] strategic setup failed: {e}"); Stop(); return false; }
+        Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+        Paused = false;
+        SbCamera.Reset();
+        return true;
+    }
+
     public static void Stop()
     {
         if (stopping) return;
         stopping = true;
+        bool wasStrategic = Strategic;
         try
         {
             bool had = World != null;
@@ -141,7 +191,8 @@ public static class SpaceBattleSandbox
                 SbAudio.LockState(0);
             }
         }
-        finally { stopping = false; }
+        finally { stopping = false; Strategic = false; }
+        if (wasStrategic) Stopped?.Invoke();
     }
 
     // =========================================================================================
@@ -298,17 +349,17 @@ public static class SpaceBattleSandbox
         var w = World; var p = w?.player;
         if (Input.GetKeyDown(KeyCode.H)) SbHud.ShowHelp = !SbHud.ShowHelp;
         if (Input.GetKeyDown(KeyCode.Escape)) { Paused = !Paused; Cursor.lockState = Paused ? CursorLockMode.None : CursorLockMode.Locked; Cursor.visible = Paused; }
-        if (w.mode != null && w.mode.winner >= 0 && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+        if (!Strategic && w.mode != null && w.mode.winner >= 0 && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
         {
             if (StationAssault.Running) StationAssault.Restart(); else Start(Mode, SelectedCraft);
             return;
         }
         if (Paused) return;
-        if (Input.GetKeyDown(KeyCode.C)) { CycleCraft(); return; }
-        if (Input.GetKeyDown(KeyCode.B) && w.mode != null && w.mode.boardingOpen && !w.mode.boardingRun) { LaunchBoarding(); return; }
+        if (!Strategic && Input.GetKeyDown(KeyCode.C)) { CycleCraft(); return; }
+        if (!Strategic && Input.GetKeyDown(KeyCode.B) && w.mode != null && w.mode.boardingOpen && !w.mode.boardingRun) { LaunchBoarding(); return; }
         if (p == null || !p.alive)
         {
-            if (Input.GetKeyDown(KeyCode.R)) Respawn();
+            if (!Strategic && Input.GetKeyDown(KeyCode.R)) Respawn();
             Vector2 md = new Vector2(Input.GetAxisRaw("Mouse X"), Input.GetAxisRaw("Mouse Y"));
             SbCamera.Orbit(md, Input.mouseScrollDelta.y);
             return;
@@ -558,6 +609,7 @@ public class SbHost : MonoBehaviour
     {
         if (SpaceBattleSandbox.World == null) { Destroy(gameObject); return; }
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+        if (SpaceBattleSandbox.Strategic) { StrategicBattle.HostUpdate(dt); return; }   // real ships: its own input and end
         if (Input.GetKeyDown(KeyCode.Backspace)) { if (StationAssault.Running) StationAssault.Stop(); else SpaceBattleSandbox.Stop(); return; }
         SpaceBattleSandbox.ReadInput(dt);
         if (SpaceBattleSandbox.World == null) return;
@@ -568,6 +620,7 @@ public class SbHost : MonoBehaviour
     void LateUpdate()
     {
         if (SpaceBattleSandbox.World == null) return;
+        if (SpaceBattleSandbox.Strategic) { StrategicBattle.HostLateUpdate(Mathf.Min(Time.unscaledDeltaTime, 0.1f)); return; }
         SpaceBattleSandbox.Draw(Mathf.Min(Time.unscaledDeltaTime, 0.1f));
     }
 

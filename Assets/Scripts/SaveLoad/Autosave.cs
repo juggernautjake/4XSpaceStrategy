@@ -132,6 +132,8 @@ public class Autosave : MonoBehaviour
         if (HomeworldOnboarding.BlocksSaving)
         { why = "Choose your homeworld and place its capitol before saving."; return false; }
         if (SaveLoadMenu.ConfirmOpen) { why = "The save menu is asking a question."; return false; }
+        // 2026-12-18: a battle instance is not saved mid-fight (the arena is not part of the save).
+        if (StrategicBattle.Active) { why = "A battle is being fought. Saving is disabled until it ends."; return false; }
         return true;
     }
 

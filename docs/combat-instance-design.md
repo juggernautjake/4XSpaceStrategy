@@ -8,8 +8,11 @@
 > ramming by a much faster ship (ramming tactics possible). Rocks block shots and ships must steer round
 > them (cover and ambushes).
 
-**Status:** design only. No code has been written. The questions at the end need answers from Jacob and Raptok
-before stage 1 starts.
+**Status (2026-12-18):** the **space** battle instance is built (see "Strategic battle instance (built
+2026-12-18)" below): the prompt, the arena with the real ships, the battle HUD, RTS orders and direct
+control, reserves and reinforcements, and the write-back. It compiles offline with 0 errors and has **not
+yet been run in Unity**. Ground battles wait (Raptok: space first). The sections between here and that one
+are the original design; where the build differs, the build section says so.
 
 ## What exists today
 
@@ -159,9 +162,9 @@ back out when both are at least 80% and its hull is at least 85% (`RivalTactics`
 
 **Battle HUD hook:** `FleetSupply.SideFraction(ships)` is one side's supply, 0–1 (the hull-weighted mean of each
 ship's lower supply), or −1 when no ship on that side carries supply. This is the green bar under each side's
-blue/red health bar (decisions item 7). No strategic battle HUD exists yet: combat still runs in the 4X world,
-and the space battle sandbox (`SpaceBattle/SbHud`) runs its own ships, not `Unit`s. The battle instance should
-read `SideFraction` for each side, and a side at 0 counts as out of supply. `Fleets.ConditionOf(ships)` is the
+blue/red health bar (decisions item 7). The battle instance (built later the same day, below) uses
+the same rule per ship (min of crew and combat supply, hull-weighted), drains it as ships fire, and a side at 0
+is out of supply. `Fleets.ConditionOf(ships)` is the
 matching hull fraction for the main bar.
 
 **Tuning:** every number is a constant at the top of `FleetSupply` (and `Magazines.FieldRearmMult`).
@@ -178,3 +181,107 @@ matching hull fraction for the main bar.
    (infantry, armour, artillery)?
 5. **Boarding and capture:** in or out for the first version?
 6. **Reinforcements:** can ships that arrive in the area during a battle join it?
+
+## Strategic battle instance (built 2026-12-18)
+
+Raptok: space battles first (`docs/decisions-2026-12-18b.md` answer 3), with the rules in
+`docs/decisions-2026-12-18.md` items 6–8, 11 and the extra notes. Code: `SpaceBattle/StrategicBattle.cs` (the
+loop, write-back, test API, the prompt window) and `SpaceBattle/StrategicBattleView.cs` (RTS layer `SbCommand`,
+HUD `SbStrategicHud`). It reuses the space battle sandbox's arena (`SpaceBattleSandbox.StartStrategic`), ships,
+AI, weapons and effects. Compiles offline with 0 errors; **not yet run in Unity**.
+
+**How it differs from the design above.** No additive scene and no in-memory save snapshot: the arena is
+built far below the galaxy (y = −60000) while the galaxy is paused, the same isolation the sandbox uses. The 4X
+state is never torn down, so there is nothing to reload; the result is written straight onto the Units. Saving
+is **disabled** while a battle (or its prompt) is open (`Autosave.CanSaveNow`, the save menu), with the reason
+shown. The arena does not copy the map's geometry: both sides start in battle lines, and the local system is
+the backdrop only (its star's colour, and the gas giant / moon only if the system has worlds). Planets, stations
+as terrain, and rocks from real belts are not in it yet (stage 2).
+
+**Flow.**
+1. **Trigger.** `CombatManager.Update` calls `StrategicBattle.OnEngage(ship, target)` when a ship is about to
+   open fire (after the hold-fire checks, so an ambush lying dark is not given away). A player-side ship
+   (yours or an ally's) meeting an enemy or unowned one, with at least one of **your** ships within
+   `GatherRadius` (40) of the exchange, gathers every hostile and friendly hull in that radius. AI-only fights
+   always auto-resolve.
+2. **Ask?** `BattlePrompt.ShouldAsk` (Always ask, ask at a ship size, or Never; per ship, per fleet, or the
+   Settings default). No: the fight goes on on the map as before.
+3. **Prompt.** The game pauses and a window shows both sides by size class, the estimated odds and the rule
+   in force: **Take command** (Enter) or **Auto-resolve** (A). Auto-resolve is today's map combat, unchanged;
+   that area is not asked about again until it has been quiet for 20 game seconds.
+4. **Build.** Each Unit becomes one craft by size class: Squadron → fighter (interceptor for Fighter III,
+   bomber for bombers), Light → gunboat, Medium/Destroyer → frigate (unarmed: freighter), Cruiser and up →
+   the cruiser hull, stations → the station hull. The sandbox models are used (`SbModels`); the strategic
+   meshes (ProceduralShips / ShipLOD) are not, because the arena's hit spheres and subsystems are tied to the
+   sandbox layouts. Hulls are tinted with the faction's colour over the side's blue / red. No craft launches
+   fighters from a hangar: every craft is a real ship.
+5. **Fight.** No time limit. A side **loses** when it has no ships left (dead, fled, none in reserve) or its
+   combat supply reaches 0; then it **routs**: all its ships run for the edge (30 s at most). Badly hurt ships
+   (hull below 25%) of a side holding under 35% of the health in the battle may break off on their own (35%
+   chance every 5 s). **Unit cap** `UnitCap` = 40 a side: the biggest ships make the opening line, the rest
+   wait in **reserve** and enter from their side's edge as slots free (one every 1.5 s), with a notice.
+   **Reinforcements:** a ship whose trip ends in the area within the battle's elapsed time (the galaxy clock
+   is stopped, so this is when it would have arrived) joins from its edge with a notice at the top
+   ("REINFORCEMENTS: 3 friendly ships arriving").
+6. **Result.** Written back exactly (`Apply`): hull and shield as fractions of the Unit's own maximum;
+   destroyed ships die through the map's own death (`CombatManager.DestroyFromBattle`: debris, notices,
+   experience); the share of ordnance fired is taken off every magazine (`Magazines.SpendOrdnanceShare`);
+   combat supply spent is added to `Unit.combatSupplyUsed`; ships that fled, and the whole losing side
+   (reserves included), are moved to a retreat point 70 units out on their own side (beyond the map's 48
+   weapon reach), idle. A late arrival that joined is set down as arrived. Leaving early (Backspace or
+   `End()`) writes back the damage so far and the rest is fought on the map. The game then resumes at the
+   speed it had, and a notice gives the summary.
+
+**Comparable strength (Take command vs Auto-resolve).** The battle uses the map fight's numbers: hull =
+`EffectiveHealth` × 10, shields = `MaxShield` × 10, armour = `Armor` as `CombatManager.ArmouredDamage`'s share
+(penetration 1) on every hull hit, and each craft's guns are scaled so its nominal damage per second is
+`EffectiveAttack` × 10 (`dmgK`; ordnance counts half, the spinal lance 30%). Every craft keeps its strategic
+ratio of damage to toughness. The prompt and `Predict()` show the Lanchester estimate (firepower × toughness)
+that both share. Not yet measured: arcade accuracy differs by hull (fighters miss more than batteries), so the
+two may drift; `Pace` and `HpScale` are the constants to tune once both have been run side by side.
+
+**Supply.** Each craft brings min(crew, combat) supply (the green bar's rule). Ordnance costs 25% per full
+magazine fired (a torpedo rearm between runs is paid the same way, and refused at 0); energy fire costs 0.17%
+per second of continuous fire (about ten minutes from full); below 25% the guns slow (×1 → ×1.6, as on the map).
+
+**HUD.** Top centre: blue (yours) and red (enemy) total-health bars meeting at the middle, a green supply bar
+under each (red below 25%), ships in the arena and in reserve, the battle clock; notices under them. Command
+view: a marker and a small hull / shield bar on each ship, brackets on the selection, the box, order markers, a
+selection panel (hull, shield, supply, order) and the controls line. Flying: the sandbox's flight HUD, plus
+the bars.
+
+**Controls.** Command view (default): WASD / arrows pan, Q / E turn, wheel zoom, middle-drag orbit, C centre on
+the selection. Left click / drag a box to select (Shift adds, Ctrl+A all, Tab next). Right click an enemy =
+**attack**; right click space = **move** there (formation kept). **H** hold (fight only near the spot), **G**
+engage freely, **R** retreat (off the nearest edge). **F** flies the first selected ship with the sandbox's
+controls; **X** returns. Space / Esc pause, Backspace leaves (auto-resolve the rest). Allies fight by
+themselves and cannot be ordered.
+
+**Test API** (Editor / unity-pipeline):
+- `StrategicBattle.DevStart()`: spawns a hostile fleet (cruiser, 2 frigates, 3 fighters) where the camera looks,
+  and a squadron of yours if none is near, and starts the battle. `DevStart(true)` opens the prompt instead.
+- `StrategicBattle.Choose(true|false)`: answer an open prompt.
+- `StrategicBattle.Status()`: sides, bars, every craft (hull, shield, dmgK, armour, order, supply, ammo).
+- `StrategicBattle.Simulate(60f)`: steps the battle 60 s at 50 Hz; finishes and writes back if it ends.
+- `StrategicBattle.Order("hold" | "engage" | "retreat" | "attack" | "move x z" | "fly" | "command")`: on all your ships.
+- `StrategicBattle.Reinforce(true, 3)`: 3 hostile (false: friendly) ships arrive and join.
+- `StrategicBattle.Predict()`, `StrategicBattle.End()`.
+- Sandbox window (TEST section, under the space battle rows): "Strategic battle: spawn hostiles + take
+  command", "Via prompt", "End".
+- `StrategicBattle.Enabled = false` turns the prompt off (every fight auto-resolves).
+
+**Files touched outside the new ones:** `SbShip` (per-craft scales: `maxHp`, `dmgK`, `armourK`, `regenK`,
+`fireK`, `tag`), `SbWorld` (`PostStep`, `Rearm` hooks; the scales in damage and cooldowns), `SbBrain` (RTS
+orders `SbCmd`; a retreating craft may cross the edge), `SpaceBattleSandbox` (`StartStrategic`, `Strategic`,
+`Stopped`; the sandbox's spawning keys are off in a strategic battle), `SbHud` (stands aside in the command
+view), `SbSky` (`Backdrop`), `CombatManager` (the hook, `DestroyFromBattle`), `CombatFlight.Forget`,
+`Magazines.SpendOrdnanceShare`, `Autosave` / `SaveLoadMenu` (saving disabled), `BattlePrompt` (header),
+`SandboxWindow` (the dev row). With nobody using it, the sandbox behaves exactly as before (all scales 1).
+
+**Open / next:**
+- Run it in the Editor: DevStart, Simulate, check the write-back on the map, then a real fleet meeting.
+- Measure Take command vs Auto-resolve on the same fleets and tune `Pace` / `HpScale`.
+- Strategic ship meshes (ProceduralShips / ShipLOD) in the arena, with hit spheres derived from them.
+- Planets, stations and real asteroid belts from the area as terrain (stage 2); LOD per player (item 8).
+- Capital ships are slow to turn and leave: a retreat order on a cruiser takes about two minutes.
+- Formations and stances beyond hold / engage / retreat; control groups.

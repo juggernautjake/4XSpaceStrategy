@@ -284,6 +284,11 @@ public class SandboxWindow : MonoBehaviour
         Stepper($"Craft: {SpaceBattleSandbox.SelectedCraft}", () => { SpaceBattleSandbox.SelectedCraft = (SpaceCraft)(((int)SpaceBattleSandbox.SelectedCraft + 4) % 5); Rebuild(); }, () => { SpaceBattleSandbox.SelectedCraft = (SpaceCraft)(((int)SpaceBattleSandbox.SelectedCraft + 1) % 5); Rebuild(); });
         Row(("Start space battle", () => Status(SpaceBattleSandbox.Start(SpaceBattleSandbox.SelectedMode, SpaceBattleSandbox.SelectedCraft) ? $"{SpaceBattleSandbox.SelectedMode} as {SpaceBattleSandbox.SelectedCraft}. H help, C change craft, Backspace leaves." : "Could not start (see console).", SpaceBattleSandbox.Running)),
             ("Stop", () => { SpaceBattleSandbox.Stop(); Status("Space battle closed."); }));
+        // Strategic battle (2026-12-18): a hostile fleet spawned where the camera looks (and a squadron of yours if none is
+        // near), fought as a battle instance with the real ships; results are written back to them (StrategicBattle).
+        Row(("Strategic battle: spawn hostiles + take command", () => Status(StrategicBattle.DevStart(), StrategicBattle.Running)),
+            ("Via prompt", () => Status(StrategicBattle.DevStart(true), StrategicBattle.Prompting)),
+            ("End", () => Status(StrategicBattle.End())));
         Stepper($"Station takeover: {StationAssault.SelectedPhase}", () => { StationAssault.SelectedPhase = (StationPhase)(((int)StationAssault.SelectedPhase + 3) % 4); Rebuild(); }, () => { StationAssault.SelectedPhase = (StationPhase)(((int)StationAssault.SelectedPhase + 1) % 4); Rebuild(); });
         Row(("Start station takeover", () => Status(StationAssault.Start(StationAssault.SelectedPhase) ? $"Station takeover: {StationAssault.SelectedPhase}. Backspace leaves." : "Could not start (see console).", StationAssault.Running)),
             ("Stop", () => { StationAssault.Stop(); Status("Station takeover closed."); }));
