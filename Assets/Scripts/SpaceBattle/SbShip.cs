@@ -106,7 +106,11 @@ public sealed class SbShip
     public float armourK = 1f;          // x hull damage it takes (its Unit's armour as a share)
     public float regenK = 1f;           // x the hull spec's shield regeneration
     public float fireK = 1f;            // x gun cooldowns (low combat supply slows the guns)
+    public float vsSmallK = 1f;         // x every round it lands on a SMALL craft (2026-12-19 accuracy table)
+    public bool screened;               // its Unit carries point defence (the map's PD kills interceptable rounds)
+    public float vsScreenedK = 1f;      // x every round it lands on a screened craft (its non-interceptable share)
     public object tag;                  // what the craft stands for (StrategicBattle: its record)
+    public bool realHull;               // 2026-12-19: drawn with its Unit's own design mesh (SbRealHull), not SbModels
 
     // view
     public GameObject go;

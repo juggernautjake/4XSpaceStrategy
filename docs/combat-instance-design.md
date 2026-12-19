@@ -245,7 +245,7 @@ two may drift; `Pace` and `HpScale` are the constants to tune once both have bee
 **Play-test fixes (2026-12-19, first Editor run).** DevStart 5 v 6 ran to t = 210 s without ending: fighter
 duels never killed anything (shield regeneration outpaced the few shots that land) and enemy frigates sat
 "holding" once no capital ship of yours was left. Now: battle shields refill only 2% a second once unhurt (the
-map's shields do not refill in combat at all); small craft's damage is ×3 (`SmallCraftAccuracyK`: they land far
+map's shields do not refill in combat at all); small craft's damage was ×3 (`SmallCraftAccuracyK`, replaced 2026-12-19 by the accuracy table below: they land far
 fewer shots than batteries); a capital ship with no capital target closes on the nearest enemy craft and circles
 it at flak range (`SbBrain.ThinkCapital`, sandbox too); the stalemate rule above. `Predict()` / Status now say
 "Odds at the start" (the prompt's estimate) and "Odds now" (ships still in the fight, their battle hull and
@@ -267,6 +267,43 @@ and again in `beginCameraRendering` for the arena camera. `RenderOrigin` now sta
 `SpaceBattleSandbox.OwnsCamera` (any arena). This applies to the sandbox and the asteroid surface too.
 `StrategicBattle.SkyStatus()` (= `SpaceBattleSandbox.SkyStatus()`) lists each sky renderer: active,
 enabled, layer, shader and queue, distance, in-frustum and drawn-last-frame.
+
+**Balance vs auto-resolve (2026-12-19).** `StrategicBattle.Compare(seed, runs[, "name"])` runs five scenarios
+(8 v 8 Fighter Mk II, 4 v 4 frigates, 2 cruisers v 11 fighters, the DevStart 5 v 6, a 10 v 10 mix) on fresh
+detached Units (neutral owner, rank 0, full) both ways: (a) the real arena, headless (`SbWorld.headless`: no
+views), both sides AI, 50 Hz; (b) a model of the map fight with the geometry taken out (Weaponry loadouts,
+cooldowns, magazines and capacitors, `CombatSpace.HitChance` at the shooter's `AccurateRange`, map point
+defence, shields, `DesignDefence`, armour with each weapon's penetration, threat + focus targeting; no regen).
+It reports wins, ships and hull left, length, how often the winners agree and the difference in losses (target:
+same winner, ±1 ship), and a DELIVERY table — damage landed per nominal attack-second for cap/small shooters
+on cap/small targets in each sim, with the accuracy-table value that would make the arena match the map.
+`StrategicBattle.Constants()` prints the tuning. Not run yet (no Editor in that session); the numbers below are
+reasoned from the formulas:
+- **Accuracy table** (replaces the flat ×3 on small craft): a craft's damage ×`AccSmallVsSmall` 4,
+  `AccSmallVsCap` 1.25, `AccCapVsSmall` 5, `AccCapVsCap` 1 by (its size, the target's size). The map lands
+  ~75–95% of rounds on anything (ships hold where their guns hit); the arena lands most rounds on a 180–420 m
+  hull but few in a dogfight or from a battery tracking a fighter. The old ×3 also tripled fighters against
+  capital ships, the likeliest reason the DevStart side with more small craft won 5 – 1.
+- **Map point defence** (`MirrorPointDefence`): on the map PD kills every interceptable round (missiles,
+  torpedoes, plasma) aimed at a ship carrying it. In the arena a craft whose Unit has PD now takes only the
+  shooter's non-interceptable share (a frigate ×0.48, a cruiser ×0.6, a bomber ×0.3 against it).
+- **Shield regeneration** 2% → 0.5% a second (`ShieldRegenShare`; the map has none in combat).
+- `HpScale` 10 and `Pace` 1 unchanged (they scale the whole fight's length, not who wins); all of these are now
+  static fields, tunable live.
+
+**Real ship looks (2026-12-19).** Each craft is drawn as its Unit's own ship (`SbRealHull`): a designed ship's
+generated model in its civ's style (`ShipModelCache`, shared with the map), else its civ's class art (with its
+LOD levels), with the map's livery (`HullMaterials`: owner tint, the player's `CivLivery`), scaled so its
+longest side is the size class's hull length and centred. Engine glows sit on its nozzles (`ShipHardpoints`),
+else across the stern; gun mounts move to its gun hardpoints (fixed guns to the forward-most, turrets to the
+nearest on their side), else onto the hull's box. Hit spheres, subsystems and flight stay the size class's, so
+gameplay is unchanged; subsystems have no drawn part on a real hull. No mesh → the SbModels model as before.
+`StrategicBattle.RealHulls = false` turns it off.
+
+**Polish (2026-12-19).** The gas giant sat ahead-left almost in front of the star, so the command camera saw
+its night side: it now sits ahead-right and the worlds are lit from between the star and the viewer
+(`SbSky.FaceBodiesToViewer`, gibbous, lit limb toward the star). Ship health bars follow the zoom (as wide as
+the ship on screen, 12–420 px, thicker as they grow; were clamped to 24–90 px).
 
 **Supply.** Each craft brings min(crew, combat) supply (the green bar's rule). Ordnance costs 25% per full
 magazine fired (a torpedo rearm between runs is paid the same way, and refused at 0); energy fire costs 0.17%
@@ -309,8 +346,9 @@ view), `SbSky` (`Backdrop`), `CombatManager` (the hook, `DestroyFromBattle`), `C
 
 **Open / next:**
 - Run it in the Editor: DevStart, Simulate, check the write-back on the map, then a real fleet meeting.
-- Measure Take command vs Auto-resolve on the same fleets and tune `Pace` / `HpScale`.
-- Strategic ship meshes (ProceduralShips / ShipLOD) in the arena, with hit spheres derived from them.
+- Run `StrategicBattle.Compare(1, 5)` in the Editor and feed the DELIVERY table's suggestions back into the
+  accuracy table; re-run until every scenario says OK.
+- Hit spheres derived from the real meshes (the look is in; gameplay still uses the size-class layouts).
 - Planets, stations and real asteroid belts from the area as terrain (stage 2); LOD per player (item 8).
 - Capital ships are slow to turn and leave: a retreat order on a cruiser takes about two minutes.
 - Formations and stances beyond hold / engage / retreat; control groups.
