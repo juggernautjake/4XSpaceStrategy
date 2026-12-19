@@ -175,7 +175,9 @@ From orbit, and on every other world, nothing changes.
 - Per cell: a height from the tile's elevation above the world's sea level (the lowest dry ground, as the
   relief texture uses) plus its type. Mountains +0.2 cells, volcanoes +0.22, cryovolcanoes +0.16, highlands
   +0.09, hills +0.055, glaciers +0.04; beaches, swamps and salt flats lie almost at sea level; canyons and
-  craters are sunk. Each type also has a roughness (ridged noise amplitude; mountains 0.1 cells, plains none).
+  craters are sunk. Each type also has a roughness (ridged noise amplitude; mountains 0.15 cells, plains none).
+  (2026-12-19 second pass: mountains +0.36, volcanoes +0.4, cryovolcanoes +0.28, highlands +0.17, hills +0.11,
+  lowland 0.03 + 0.15 × elevation; the first values read as flat at close zoom.)
 - Per cell corner: the mean of the cells meeting there (`SphereGrid.CornerCells`, so face seams and cube
   vertices agree), except that a corner touching water takes the lowest water level there. So the shore is
   exactly at the water's level and every water cell is FLAT: seas at 0, lakes and rivers a little below the
@@ -188,9 +190,9 @@ From orbit, and on every other world, nothing changes.
   `SurfaceBuildings3D` stands each model at exactly that height (`GlobeSurface.CellRise`), so nothing floats
   or sinks. The building signature includes `GlobeSurface.ReliefVersion`, so models re-place themselves when
   the relief switches on, off or is rebuilt.
-- **Cap: 0.4 cells** (`ReliefField.MaxRiseCells`). The surface camera's lowest point is `MinAltitude` = 1.6
-  cells along its view line at up to 70° of tilt, about 0.55 cells above the sea sphere, so the tallest peak
-  stays under it without touching the camera. More height needs a terrain-aware camera floor (below).
+- **Cap: 0.65 cells** (`ReliefField.MaxRiseCells`, about the cloud deck on a typical world; clouds fade out
+  while landed). `SurfaceCamera` climbs along its view line whenever the ground under it
+  (`GlobeSurface.GroundRise`) comes within a quarter cell, so it never enters a hill.
 
 **Mesh:** a cube-sphere grid with the same face table as `SphereGrid` (on cube worlds the vertices fall on the
 cell edges), 2 vertices per cell edge on Low, 3 on Medium, 4 on High/Ultra (`GraphicsQuality.sphereSegments`),
@@ -203,20 +205,17 @@ twice a second.
 
 **Shader (`PlanetSurface.shader`, `_Displaced`):** the vertices only move along their own direction, so the
 cell lookup, grid lines, marks, hover and cut corners are unchanged and sit on the relief. With the relief
-on, the mesh normal is the terrain's slope, the terminator and water use the sphere's own normal, the per-cell
-bump is cut to a third (the geometry carries it now) and steep slopes show bare rock.
+on, the mesh normal is the terrain's slope, the terminator and water use the sphere's own normal, the per-pixel
+bump (cell relief + fine noise: the hill shading and ground mottling of the smooth globe) is added on top at full
+strength, and steep slopes show bare rock. (The first pass cut the bump to a third; landed worlds then read as
+flat, single-colour cells.) Off the surface view `_Displaced` is 0 and the shader runs exactly as before.
 
 **API for others** (all in the globe's mesh space, radius 0.5): `GlobeSurface.GroundRise(body, dir)`,
 `CellRise(body, x, y)`, `MaxRise(body)`, `RayGround(body, origin, dir, out hit)`, `ReliefVersion(body)`.
 `CellWorld` includes the rise.
 
-**Not done here (camera files belong to the camera pass):**
-- `SurfaceCamera.PickLocal` still intersects the plain sphere. It should call
-  `GlobeSurface.RayGround(Body, o, d, out hit)` instead of `RaySphere(..., 0.5f, ...)`. Until then a cell on a
-  hillside is picked up to about one cell behind where it is drawn at full tilt (flat land and pads: about a
-  quarter of a cell at most).
-- `SurfaceCamera.MinAltitude` could add `GlobeSurface.GroundRise(Body, look) / 0.5` (radii) so the cap could
-  be raised.
+**Camera:** `SurfaceCamera.PickLocal` casts against the relief (`GlobeSurface.RayGround`, 85e8063) and the
+Surface phase climbs clear of the ground under the camera (2026-12-19).
 
 ## Ring shadow (2026-12-19)
 
@@ -266,8 +265,8 @@ ELECTRICAL stays whole because the tutorial names it. Smallest label size 8 pt.
 - Stage 11: building animation and vehicles are in; no hover tooltips on 3D vehicles yet (the 2D view has
   them), and construction convoys and real CityFreight shipments are not drawn on the globe yet (the 2D view
   only).
-- Terrain relief: picking and the camera floor still use the plain sphere (see Terrain relief, "Not done
-  here"). The seafloor is not modelled (water is opaque; depth is a colour).
+- Terrain relief: the seafloor is not modelled (water is opaque; depth is a colour). Clouds are not drawn
+  while landed (SurfaceCamera fades them below 0.5 radii, as before).
 - Moons use the same globe and camera path but have not been tested on screen yet.
 - The old window's Orbit and Terrain-editor tabs are reachable only through "Classic panel".
 

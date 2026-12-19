@@ -21,8 +21,8 @@ using UnityEngine.Rendering;
 ///   - BUILDING PADS: every footprint cell (placed or queued) is flattened to its building's mean ground
 ///     height, blended back to the raw terrain only along the building's outer edges, so a building stands
 ///     level and SurfaceBuildings3D sets it exactly at CellRise.
-///   - Capped at MaxRiseCells: the surface camera never goes below ~0.55 cells above the sea sphere (its
-///     MinAltitude 1.6 cells at up to 70 degrees of tilt), so the tallest peak stays under it.
+///   - Capped at MaxRiseCells (0.65: under the cloud deck). SurfaceCamera climbs along its view line when
+///     the ground under it comes within a quarter cell (GlobeSurface.GroundRise), so it never enters a hill.
 ///
 /// THE MESH: a cube-sphere grid (same face table as SphereGrid, so on cube worlds the vertices fall on the
 /// cell edges) with S vertices per cell (2 Low .. 4 High+, at most 320 per face side), normals from
@@ -45,7 +45,7 @@ public sealed class ReliefField
     public float maxCells;             // highest point (cells), for ray marching
 
     /// Highest any ground may stand, in cells (see the class comment on the camera floor).
-    public const float MaxRiseCells = 0.4f;
+    public const float MaxRiseCells = 0.65f;   // about the cloud deck on a 183-wide world (1.018 x radius); clouds fade out while landed
     /// Roughness below this gets no noise (plains, forests); full noise from 0.01 above it.
     public const float NoiseFrom = 0.012f;
 
@@ -241,17 +241,17 @@ public static class GlobeRelief
     /// Centre height and roughness of a land cell from its type and its elevation above sea (rel 0..1).
     static void LandShape(TerrainType t, float rel, out float hgt, out float rough)
     {
-        hgt = 0.03f + 0.1f * rel;
+        hgt = 0.03f + 0.15f * rel;
         rough = 0.01f;   // under ReliefField.NoiseFrom: plains, forests and the like stay smooth
         switch (t)
         {
-            case TerrainType.Mountains: hgt += 0.2f; rough = 0.1f; break;
-            case TerrainType.Volcano: hgt += 0.22f; rough = 0.05f; break;
-            case TerrainType.CryoVolcano: hgt += 0.16f; rough = 0.05f; break;
-            case TerrainType.Highlands: hgt += 0.09f; rough = 0.045f; break;
-            case TerrainType.Hills: hgt += 0.055f; rough = 0.045f; break;
-            case TerrainType.Glacier: hgt += 0.04f; rough = 0.02f; break;
-            case TerrainType.Badlands: hgt += 0.02f; rough = 0.04f; break;
+            case TerrainType.Mountains: hgt += 0.36f; rough = 0.15f; break;
+            case TerrainType.Volcano: hgt += 0.4f; rough = 0.06f; break;
+            case TerrainType.CryoVolcano: hgt += 0.28f; rough = 0.06f; break;
+            case TerrainType.Highlands: hgt += 0.17f; rough = 0.06f; break;
+            case TerrainType.Hills: hgt += 0.11f; rough = 0.06f; break;
+            case TerrainType.Glacier: hgt += 0.06f; rough = 0.025f; break;
+            case TerrainType.Badlands: hgt += 0.04f; rough = 0.05f; break;
             case TerrainType.CrystalField: rough = 0.035f; break;
             case TerrainType.Dunes: rough = 0.03f; break;
             case TerrainType.LavaRock: case TerrainType.MagmaField: case TerrainType.ObsidianFlat: rough = 0.022f; break;
@@ -261,7 +261,7 @@ public static class GlobeRelief
             case TerrainType.Island: hgt = 0.02f + 0.05f * rel; rough = 0.02f; break;
             case TerrainType.MoltenRock: hgt = 0.01f; rough = 0f; break;
         }
-        if (hgt > ReliefField.MaxRiseCells - 0.06f) hgt = ReliefField.MaxRiseCells - 0.06f;
+        if (hgt > ReliefField.MaxRiseCells - 0.1f) hgt = ReliefField.MaxRiseCells - 0.1f;
     }
 
     public static ReliefField MakeField(Input inp)
