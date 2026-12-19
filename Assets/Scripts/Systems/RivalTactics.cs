@@ -53,6 +53,7 @@ public class RivalTactics : MonoBehaviour
     class Raid
     {
         public int id; public Faction f; public CelestialBody target, home; public float arrivedDays = -1f;
+        public Faction targetOwner;   // who held the target when the band set out (2026-12-19: rivals are targets too)
         public readonly List<Unit> band = new List<Unit>();
     }
 
@@ -100,6 +101,35 @@ public class RivalTactics : MonoBehaviour
         return Mathf.Clamp(frac * 0.8f, 0.3f, 0.6f);
     }
 
+    /// RivalStrategy (2026-12-19) stations a warship: guard duty at `world`, or a patrol stop there. The ship
+    /// flies there now and treats it as home (returns to it after a fight). Not while raiding or withdrawing.
+    public static bool SetPost(Unit u, CelestialBody world)
+    {
+        if (u == null || world == null || u.IsDestroyed) return false;
+        if (!posts.TryGetValue(u, out var p)) { p = new Post { home = world }; posts[u] = p; }
+        if (p.raidId != 0 || p.retreating) return false;
+        p.home = world; p.quietFor = 0f;
+        var um = UnitManager.Instance;
+        if (um != null && u.location != world)
+        {
+            var one = new List<Unit>(1) { u };
+            um.IssueMove(one, world, false);
+            p.nextOrder = Time.time + ReorderCooldown;
+        }
+        return true;
+    }
+
+    /// The world a warship guards (null if it has no post yet), and whether it is busy (raiding or withdrawing).
+    public static CelestialBody PostWorld(Unit u) => u != null && posts.TryGetValue(u, out var p) ? p.home : null;
+    public static bool IsBusy(Unit u) => u != null && posts.TryGetValue(u, out var p) && (p.raidId != 0 || p.retreating);
+
+    /// Is this faction's war-band out right now, and where to? (RivalAudit.)
+    public static string RaidTargetOf(Faction f)
+    {
+        foreach (var r in raids) if (r.f == f && r.target != null) return $"{r.target.name} ({FactionManager.OwnerName(r.target.owner)}, {r.band.Count} ships)";
+        return null;
+    }
+
     /// The war-band a ship is part of, for the UI ("raiding Testhome"), or null.
     public static string RaidOf(Unit u)
     {
@@ -137,6 +167,7 @@ public class RivalTactics : MonoBehaviour
         {
             var doc = RaceDoctrine.For(u);
             if (doc == null || u.Info == null || u.Info.isStation) continue;
+            if (RivalStrategy.IsCivilian(u)) continue;   // 2026-12-19: colony ships and scouts fly RivalStrategy's missions
             if (u.status == UnitStatus.Traveling && u.location == null && !InSystemMove(um, u)) continue;   // crossing between stars
             var c = Contact(um, u, doc);
             if (c != null)
@@ -152,6 +183,7 @@ public class RivalTactics : MonoBehaviour
         {
             var doc = RaceDoctrine.For(u);
             if (doc == null || u.Info == null || u.Info.isStation) continue;
+            if (RivalStrategy.IsCivilian(u)) continue;
             if (u.status == UnitStatus.Traveling && u.location == null && !InSystemMove(um, u)) continue;
             Think(um, u, doc, contactOf.TryGetValue(u, out var c) ? c : null);
         }
@@ -400,7 +432,10 @@ public class RivalTactics : MonoBehaviour
         // (no profile: AIDifficulty.EmpireCount) never raids.
         foreach (var f in FactionManager.All)
         {
-            if (f == null || f.relation != FactionRelation.Enemy || FactionAI.ProfileFor(f) == null) continue;
+            // 2026-12-19 rival audit: allies of the player now strike back at the empires at war with it (the
+            // two sides CombatManager.AreHostile already sets); neutrals never start a fight.
+            if (f == null || (f.relation != FactionRelation.Enemy && f.relation != FactionRelation.Ally)
+                || FactionAI.ProfileFor(f) == null) continue;
             if (GameCalendar.TotalDays < RaidGraceDays * AIDifficulty.RaidGraceMult(f)) continue;
             var doc = RaceDoctrine.For(f);
             if (doc == null || doc.raidDrive <= 0f) continue;
@@ -423,46 +458,56 @@ public class RivalTactics : MonoBehaviour
         foreach (var u in um.Units)
         {
             if (u == null || u.owner != f || u.IsDestroyed || u.Info == null || u.Info.isStation) continue;
+            if (RivalStrategy.IsCivilian(u)) continue;   // colony ships and scouts never join a war-band
             if (u.status == UnitStatus.Traveling || u.HealthFraction < 0.75f) continue;
+            if (!FleetSupply.ToppedUp(u)) continue;      // 2026-12-19: no raid on half-empty magazines
             if (posts.TryGetValue(u, out var p) && (p.retreating || p.raidId != 0)) continue;
             ready.Add(u);
         }
-        int keepHome = doc.raidsOnlyWhenStronger ? 2 : 1;
+        // 2026-12-19 rival audit: a share of the fleet always stays home (more for a calmer empire), not just 1-2.
+        int keepHome = Mathf.Max(doc.raidsOnlyWhenStronger ? 2 : 1,
+                                 Mathf.CeilToInt(ready.Count * (1f - Mathf.Clamp(AIDifficulty.AttackShare(f) * 1.6f, 0.25f, 0.8f))));
         if (ready.Count <= keepHome) return;
 
-        // The target: the player's settled world nearest this faction's worlds.
         CelestialBody home = SafestWorld(f, null);
         if (home == null) return;
         Vector3 homePos = um.WorldPos(home);
-        CelestialBody target = null; float bestD = float.MaxValue;
+
+        // THE TARGET (2026-12-19): any settled world of an empire this one is at war with — the player and its
+        // allies for an Enemy empire, the Enemy empires for the player's ally — weighed by distance and by
+        // what defends it, so a war-band goes for the WEAKER neighbour. The player's worlds only after the
+        // raid grace (TickDays), as before. It was the player's nearest world, always.
+        CelestialBody target = null; float bestScore = float.MaxValue; float targetDefence = 0f;
         foreach (var b in SystemContext.AllBodies())
         {
-            if (b == null || b.owner != FactionManager.Player || !b.settled) continue;
+            if (b == null || !b.settled || b.owner == null || b.owner == f) continue;
+            if (!RivalStrategy.FactionsHostile(f, b.owner)) continue;
+            if (b.owner != FactionManager.Player && FactionAI.ProfileFor(b.owner) == null) continue;
+            float defence = DefenceAt(um, b, f);
             float d = Vector3.Distance(um.WorldPos(b), homePos);
-            if (d < bestD) { bestD = d; target = b; }
+            float score = d + defence * 40f;
+            if (score < bestScore) { bestScore = score; target = b; targetDefence = defence; }
         }
         if (target == null) return;
 
-        // Brash races send most of what they have; patient ones a measured detachment.
-        float share = doc.raidsOnlyWhenStronger ? 0.5f : 0.7f;
-        int n = Mathf.Clamp(Mathf.CeilToInt(ready.Count * share), 1, ready.Count - keepHome);
+        // Brash races send most of what they have; patient ones a measured detachment. An aggressive empire
+        // sends more (AIDifficulty.AttackShare; Normal is the old share).
+        float share = (doc.raidsOnlyWhenStronger ? 0.5f : 0.7f) * AIDifficulty.AttackShare(f) / 0.35f;
+        int n = Mathf.Clamp(Mathf.CeilToInt(ready.Count * Mathf.Clamp(share, 0.2f, 0.9f)), 1, ready.Count - keepHome);
         ready.Sort((a, b) => b.EffectiveAttack.CompareTo(a.EffectiveAttack));
         var band = ready.GetRange(0, n);
 
-        if (doc.raidsOnlyWhenStronger)
+        // Cautious races raid only when they outgun the defence; against another EMPIRE everyone checks (a
+        // war-band that dies at a fortress world wastes the fleet the strategy layer built).
+        if (doc.raidsOnlyWhenStronger || target.owner != FactionManager.Player)
         {
-            float mine = 0f, theirs = 0f;
+            float mine = 0f;
             foreach (var u in band) mine += Power(u);
-            var tPos = um.WorldPos(target);
-            var tSys = target.system;
-            foreach (var u in um.Units)
-                if (u != null && !u.IsDestroyed && u.owner == FactionManager.Player && u.EffectiveAttack > 0
-                    && ShipRoster.SystemAt(um.UnitPos(u)) == tSys) theirs += Power(u);
             // not a fight they expect to win; 1.3x on Normal, less for a more aggressive empire (2026-12-18b)
-            if (mine < theirs * AIDifficulty.RaidStrengthMargin(f) + 1f) return;
+            if (mine < targetDefence * AIDifficulty.RaidStrengthMargin(f) + 1f) return;
         }
 
-        var raid = new Raid { id = nextRaidId++, f = f, target = target, home = home };
+        var raid = new Raid { id = nextRaidId++, f = f, target = target, home = home, targetOwner = target.owner };
         raid.band.AddRange(band);
         raids.Add(raid);
         foreach (var u in band)
@@ -473,10 +518,27 @@ public class RivalTactics : MonoBehaviour
         }
         um.IssueMove(band, target, false);
 
+        RivalStrategy.Note(f, $"war-band of {band.Count} sent against {target.name} ({FactionManager.OwnerName(target.owner)})");
         var sp = FactionAI.SpeciesOf(f);
-        NotificationManager.Instance?.Push($"{f.name} war-band inbound",
-            $"{band.Count} {(sp != null ? sp.name : "enemy")} warships are heading for {target.name}. " +
-            $"{doc.title}: {doc.motto}.", null, NotifKind.Danger);
+        if (target.owner == FactionManager.Player)
+            NotificationManager.Instance?.Push($"{f.name} war-band inbound",
+                $"{band.Count} {(sp != null ? sp.name : "enemy")} warships are heading for {target.name}. " +
+                $"{doc.title}: {doc.motto}.", null, NotifKind.Danger);
+    }
+
+    /// What defends a world against `attacker`: the armed ships hostile to it in that system (stations
+    /// included), in Power units.
+    static float DefenceAt(UnitManager um, CelestialBody target, Faction attacker)
+    {
+        float theirs = 0f;
+        var tSys = target.system;
+        foreach (var u in um.Units)
+        {
+            if (u == null || u.IsDestroyed || u.owner == null || u.EffectiveAttack <= 0) continue;
+            if (!RivalStrategy.FactionsHostile(attacker, u.owner)) continue;
+            if (u.location == target || (tSys != null && ShipRoster.SystemAt(um.UnitPos(u)) == tSys)) theirs += Power(u);
+        }
+        return theirs;
     }
 
     static float Power(Unit u) => Mathf.Max(1f, u.EffectiveAttack) * Mathf.Max(1f, u.Health) * 0.01f;
@@ -497,8 +559,18 @@ public class RivalTactics : MonoBehaviour
             }
             if (arrived && r.arrivedDays < 0f) r.arrivedDays = 0f;
             if (r.arrivedDays >= 0f && !fighting) r.arrivedDays += dtDays;
+            // 2026-12-19 rival audit: a band that holds ANOTHER EMPIRE's world unopposed takes it (the same
+            // Conquest the player's ground war uses). A player world is taken only by ground war, not here.
+            if (r.arrivedDays >= RaidLingerDays * 0.75f && r.target.owner != FactionManager.Player
+                && r.target.owner != r.f && r.band.Count >= 3 && DefenceAt(um, r.target, r.f) <= 0f)
+            {
+                var lost = r.target.owner;
+                Conquest.Conquer(r.target, r.f, 0);
+                RivalStrategy.Note(r.f, $"took {r.target.name} from {FactionManager.OwnerName(lost)}");
+                RivalStrategy.Note(lost, $"lost {r.target.name} to {r.f.name}");
+            }
             // The world has changed hands, or the band has hung about with nothing left to fight: go home.
-            if (r.target.owner != FactionManager.Player || r.arrivedDays >= RaidLingerDays)
+            if (r.target.owner != r.targetOwner || r.arrivedDays >= RaidLingerDays)
             {
                 foreach (var u in r.band)
                     if (posts.TryGetValue(u, out var p)) { p.raidId = 0; p.home = r.home; p.quietFor = 0f; }

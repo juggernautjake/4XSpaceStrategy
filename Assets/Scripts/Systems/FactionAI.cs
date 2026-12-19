@@ -67,12 +67,54 @@ public class FactionAI : MonoBehaviour
     void Awake() { Instance = this; }
 
     // ---- New game: give every non-player faction a race + personality and a homeworld ----
-    public static void NewGame(Galaxy galaxy)
+    /// `dropHomeless` (2026-12-19 rival audit): an empire that finds no home world at all is removed from
+    /// the game rather than left as a profile with nothing — it used to sit at 0 worlds, 0 people, 0 ships
+    /// forever (the first rival play-test: two of five). The Sandbox keeps its races (its galaxy has no
+    /// worlds yet; the Sandbox window adds them).
+    public static void NewGame(Galaxy galaxy, bool dropHomeless = true)
     {
         _profiles.Clear();
+        RivalStrategy.Reset();
         if (galaxy == null) return;
         AssignProfiles(galaxy.visualSeed);
-        SeedHomeworlds(galaxy);
+        SeedHomeworlds(galaxy, dropHomeless);
+    }
+
+    /// After a load (GameStateSerializer.Apply, once the fleet is back): an empire with no world AND no ship
+    /// was never given a home (a save from before the 2026-12-19 fix, when a small galaxy could not fit
+    /// every rival). Give it one now if any world will do, else remove it cleanly. An empire that lost its
+    /// worlds in war but still has ships is a remnant and is left alone.
+    public static void RepairHomeless(Galaxy galaxy, bool sandbox)
+    {
+        if (galaxy == null || sandbox || _profiles.Count == 0) return;
+        var homeless = new List<int>();
+        foreach (var kv in _profiles)
+        {
+            var f = FactionManager.Get(kv.Key);
+            if (f == null || WorldCount(f) > 0) continue;
+            bool hasShips = false;
+            var um = UnitManager.Instance;
+            if (um != null) foreach (var u in um.Units) if (u != null && u.owner == f && !u.IsDestroyed) { hasShips = true; break; }
+            if (!hasShips) homeless.Add(kv.Key);
+        }
+        if (homeless.Count == 0) return;
+        var used = new HashSet<StarSystemData>();
+        foreach (var b in SystemContext.AllBodies())
+            if (b != null && b.owner != null && b.owner != FactionManager.Player && b.settled && b.system != null) used.Add(b.system);
+        foreach (int id in homeless)
+        {
+            var f = FactionManager.Get(id);
+            var prof = _profiles[id];
+            if (PlaceHome(galaxy, f, prof, used)) Debug.Log($"[FactionAI] {f.name} had no home in this save; settled one.");
+            else { _profiles.Remove(id); Debug.Log($"[FactionAI] {f.name} had no home in this save and none fits; removed from the game."); }
+        }
+    }
+
+    static int WorldCount(Faction f)
+    {
+        int n = 0;
+        foreach (var b in SystemContext.AllBodies()) if (b != null && b.owner == f && b.settled) n++;
+        return n;
     }
 
     // 2026-12-18b: only AIDifficulty.EmpireCount of the roster spawn (AIDifficulty.PickEmpires; a faction
@@ -120,36 +162,59 @@ public class FactionAI : MonoBehaviour
         return (drive + breed + grit).Trim();
     }
 
-    static void SeedHomeworlds(Galaxy galaxy)
+    // EVERY EMPIRE GETS A HOME (2026-12-19 rival audit). It used to demand a world rated 40%+ for the race
+    // and, failing that, simply gave the empire nothing — in the default 5-system galaxy two of five rivals
+    // spawned homeless. Now a home is looked for in falling tiers: a good world (40%+) in a system no other
+    // empire holds; a good world anywhere; any livable world (the race's own hardiness floor) in a free
+    // system; then the best settleable world left. Only when there is no settleable world at all is the
+    // empire dropped (dropHomeless) — the wizard's galaxy-size rule (AIDifficulty.MinSystems) makes that rare.
+    static void SeedHomeworlds(Galaxy galaxy, bool dropHomeless)
     {
         var usedSystems = new HashSet<StarSystemData>();
+        var homeless = new List<int>();
         foreach (var kv in _profiles)
         {
             var f = FactionManager.Get(kv.Key);
             if (f == null) continue;
-            var species = SpeciesDatabase.Get(kv.Value.speciesIndex);
+            if (!PlaceHome(galaxy, f, kv.Value, usedSystems)) homeless.Add(kv.Key);
+        }
+        foreach (int id in homeless)
+        {
+            var f = FactionManager.Get(id);
+            Debug.LogWarning($"[FactionAI] No world anywhere could take {(f != null ? f.name : "#" + id)}" +
+                             (dropHomeless ? "; it is not in this game." : "."));
+            if (dropHomeless) _profiles.Remove(id);
+        }
+    }
 
-            CelestialBody best = null; StarSystemData bestSys = null; float bestScore = -1f;
+    static bool PlaceHome(Galaxy galaxy, Faction f, Profile prof, HashSet<StarSystemData> usedSystems)
+    {
+        var species = SpeciesDatabase.Get(prof.speciesIndex);
+        for (int tier = 0; tier < 4; tier++)
+        {
+            CelestialBody best = null; StarSystemData bestSys = null; float bestScore = float.NegativeInfinity;
             foreach (var sys in galaxy.systems)
             {
                 if (sys == null || sys == galaxy.Home || sys.bodies == null) continue;
                 bool sysUsed = usedSystems.Contains(sys);
-                foreach (var b in sys.bodies)
+                if ((tier == 0 || tier == 2) && sysUsed) continue;
+                foreach (var b in sys.AllBodies())
                 {
                     if (!Settleable(b)) continue;
                     float hab = HabFor(b, species);
-                    if (hab < 40f) continue;                          // a civilisation starts on a decent world
+                    float floor = tier <= 1 ? 40f : tier == 2 ? Mathf.Min(prof.hardiness, 40f) : 0f;
+                    if (hab < floor) continue;                          // a civilisation starts on a decent world
                     float score = hab + Random.Range(0f, 10f) - (sysUsed ? 40f : 0f);   // spread the homeworlds out
-                    score += ResourceScore(b, kv.Value.speciesIndex, f);                // its own kind of ground (2026-12-14)
+                    score += ResourceScore(b, prof.speciesIndex, f);                // its own kind of ground (2026-12-14)
                     if (score > bestScore) { bestScore = score; best = b; bestSys = sys; }
                 }
             }
-            if (best != null)
-            {
-                Settle(best, f, species, true);
-                if (bestSys != null) usedSystems.Add(bestSys);
-            }
+            if (best == null) continue;
+            Settle(best, f, species, true);
+            if (bestSys != null) usedSystems.Add(bestSys);
+            return true;
         }
+        return false;
     }
 
     static readonly PerfSection PerfUpdate = PerfProbe.Section("FactionAI.Update");   // PerfOverlay / Unity Profiler
@@ -162,7 +227,13 @@ public class FactionAI : MonoBehaviour
         if (_accum < StepSeconds) return;
         float step = _accum;
         _accum = 0f;
+        Step(step);
+    }
 
+    /// One turn of growth and expansion for every empire, `step` days long. Public for RivalAudit.Simulate.
+    public static void Step(float step)
+    {
+        if (SystemContext.Galaxy == null || _profiles.Count == 0) return;
         foreach (var kv in _profiles)
         {
             var f = FactionManager.Get(kv.Key);
@@ -177,9 +248,21 @@ public class FactionAI : MonoBehaviour
             if (prof.expandCooldown <= 0f)
             {
                 // Its research matters (2026-12-08): Society logistics raise how many worlds it can hold.
-                if (worlds < MaxWorldsPerFaction + FactionResearch.ExtraWorlds(f)) TryExpand(f, prof, species);
+                // 2026-12-19 rival audit: a colony is now a real Colony Ship built at its capital and flown to
+                // the world (RivalStrategy) — this clock only says the empire wants one. Instant settling is
+                // kept for when the strategy layer is switched off.
+                if (worlds < MaxWorlds(f))
+                {
+                    if (RivalStrategy.Enabled) RivalStrategy.ColonyDue(f);
+                    else TryExpand(f, prof, species);
+                }
                 // More expansionist civilisations come back around sooner.
-                prof.expandCooldown = Mathf.Lerp(90f, 30f, prof.expansionism) * Random.Range(0.85f, 1.15f)
+                // 2026-12-19: with real colony ships the clock is a REQUEST, not a settling, so it runs slower —
+                // 200-330 days on Normal (was 30-90 days of "try to teleport"; it only looked calm because a small
+                // galaxy had no candidates). With the people gate (RivalStrategy.PopPerColony) and flight times this
+                // gives a Normal empire about 3-6 worlds at five years.
+                float span = RivalStrategy.Enabled ? Mathf.Lerp(330f, 200f, prof.expansionism) : Mathf.Lerp(90f, 30f, prof.expansionism);
+                prof.expandCooldown = span * Random.Range(0.85f, 1.15f)
                                       / FactionResearch.ExpansionSpeed(f)
                                       / AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level; 1 on Normal
             }
@@ -227,31 +310,65 @@ public class FactionAI : MonoBehaviour
         return count;
     }
 
-    // Colonise the best habitable unclaimed world this faction can reach — preferring systems where it
-    // already has a foothold, so its territory grows outward as a contiguous patch rather than scattering.
+    /// How many settled worlds an empire may hold: 10, plus what its Society logistics research adds.
+    public static int MaxWorlds(Faction f) => MaxWorldsPerFaction + FactionResearch.ExtraWorlds(f);
+
+    // Colonise the best habitable unclaimed world this faction can reach, at once (the pre-2026-12-19 rule,
+    // used only with RivalStrategy switched off).
     static void TryExpand(Faction f, Profile prof, Species species)
     {
-        CelestialBody best = null; float bestScore = -1f;
+        var best = PickColonyTarget(f, null, null, null);
+        if (best != null) Settle(best, f, species, false);
+    }
+
+    /// The world this empire would colonise next, or null. Preferring systems where it already has a
+    /// foothold, so its territory grows outward as a contiguous patch rather than scattering, and (2026-12-19)
+    /// nearer systems over far ones. `known` (optional) limits it to systems the empire has charted;
+    /// `exclude` skips worlds a colony ship is already flying to; `from` is where distance is measured.
+    ///
+    /// 2026-12-19 rival audit: the old rule took only planets the race rates at its hardiness (25-50%) or
+    /// better, and in a small galaxy that was often none — the play-test's rivals sat on one world for five
+    /// years. Sizable gas-giant moons now count (as they do for the player's second start), and when no
+    /// world clears the race's own floor it will settle a MARGINAL one (down to AiHabFloor + 10) — a small
+    /// colony that grows slowly, as a hardy outpost would.
+    public static CelestialBody PickColonyTarget(Faction f, HashSet<CelestialBody> exclude,
+                                                 HashSet<StarSystemData> known, Vector3? from)
+    {
+        var prof = ProfileFor(f);
+        if (prof == null) return null;
+        var species = SpeciesDatabase.Get(prof.speciesIndex);
+        float marginal = Mathf.Max(PopulationRules.AiHabFloor + 10f, prof.hardiness - 15f);
+        CelestialBody best = null; float bestScore = float.NegativeInfinity;
         foreach (var b in SystemContext.AllBodies())
         {
             if (!Settleable(b)) continue;
+            if (exclude != null && exclude.Contains(b)) continue;
+            if (known != null && b.system != null && !known.Contains(b.system)) continue;
             float hab = HabFor(b, species);
-            if (hab < prof.hardiness) continue;   // won't settle a world below its tolerance
+            if (hab < marginal) continue;   // won't settle a world it cannot live on
             float score = hab + Random.Range(0f, 12f);
+            if (hab < prof.hardiness) score -= 40f;   // below its tolerance: only when nothing better is left
             if (SystemHasOwner(b, f)) score += 25f;   // grow next to what it already holds
+            if (from.HasValue && b.system != null)
+                score -= Vector3.Distance(from.Value, b.system.galaxyPosition) * 0.01f * (1.2f - prof.expansionism);
             // 2026-12-14 (RaceResources): a world rich in what THIS race values — Pyrothians reach for volcanic,
             // metal-crusted worlds, Aquarii for seas, Cryithn for ice and crystal, Sylvans for bright living soil.
             score += ResourceScore(b, prof.speciesIndex, f);
             if (score > bestScore) { bestScore = score; best = b; }
         }
-        if (best != null) Settle(best, f, species, false);
+        return best;
     }
+
+    /// May a rival settle this world now? (RivalStrategy re-checks a colony ship's target on arrival.)
+    public static bool CanSettle(CelestialBody b) => Settleable(b);
 
     // ---- Helpers ----
 
     static bool Settleable(CelestialBody b)
     {
-        if (b == null || b.owner != null || b.parentBody != null) return false;
+        if (b == null || b.owner != null) return false;
+        // Moons only when sizable and round a gas giant (2026-12-19; the same test as the player's second start).
+        if (b.parentBody != null && !(b.parentBody.type == CelestialBodyType.GasGiant && b.mass >= GalaxyGenerator.MinStartMoonMass)) return false;
         if (b.type == CelestialBodyType.GasGiant || b.type == CelestialBodyType.Asteroid) return false;
         // A CONCEALED WORLD IS NOT A PLACE TO PUT A CIVILISATION.
         //

@@ -577,6 +577,9 @@ public static class GameStateSerializer
         AncientLore.Import(game.research != null ? game.research.schematics : 0);
         AncientClues.Import(game.research != null ? game.research.cluesFound : null);
         UnitManager.Instance?.ImportUnitDTOs(game.units, byId, home);
+        // 2026-12-19 rival audit: a rival with no world and no ship (an older save's homeless empire) is given
+        // a home now, or removed cleanly if none fits. After the fleet, which is how a remnant is told apart.
+        FactionAI.RepairHomeless(galaxy, game.sandbox);
 
         // A save from before format 2 may carry rival systems wrongly stamped `visited` by the old
         // presence rule (any settled world counted). Repaired here, after ownership AND the fleet are

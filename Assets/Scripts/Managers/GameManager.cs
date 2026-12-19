@@ -37,7 +37,7 @@ public class GameManager : MonoBehaviour
     }
 
     // Default new game — a small galaxy (fallback / used by the R debug key).
-    public void GenerateStartingSystem() => GenerateGalaxy(5);
+    public void GenerateStartingSystem() => GenerateGalaxy(AIDifficulty.RecommendedSystems(AIDifficulty.EmpireCount));   // 2026-12-19: room for every rival
 
     /// Generate a galaxy with a loading screen, a system at a time.
     ///
@@ -174,7 +174,9 @@ public class GameManager : MonoBehaviour
         ShipRepair.Reset();             // 2026-12-14: ...and the repair cache keyed on the old ships
         IndexToggles.ResetAll();        // ...and which index overlays were up, which is keyed on bodies
 
-        int count = GalaxyGenerator.ClampSystems(systemCount);
+        // Every rival needs a system of its own beside the player's (2026-12-19 rival audit: the default 5
+        // systems with 5 rivals left two empires homeless). The wizard already asks for enough; this is the floor.
+        int count = GalaxyGenerator.ClampSystems(Mathf.Max(systemCount, AIDifficulty.MinSystems(AIDifficulty.EmpireCount)));
 
         // PAUSED FOR THE WHOLE LOAD, and until the player has chosen a cradle (2026-12-13). The start menu
         // pauses on open, but New Game can also be started from a running game's Escape menu.
@@ -457,6 +459,8 @@ public class GameManager : MonoBehaviour
 
         SandboxMode.Set(false);   // a generated galaxy is an ordinary game (2026-12-18)
         ResetGameState();
+        // A system per rival beside the player's (2026-12-19 rival audit; AIDifficulty.MinSystems).
+        systemCount = Mathf.Max(systemCount, AIDifficulty.MinSystems(AIDifficulty.EmpireCount));
         Galaxy = GalaxyGenerator.Generate(solarSystemGenerator, systemCount, SpeciesManager.Current);
         FocusedSystem = Galaxy.Home;
 
@@ -532,7 +536,7 @@ public class GameManager : MonoBehaviour
         GalaxyLOD.RebuildNow();       // the camera's system framing reads it (ViewSystem below)
 
         PlayerEconomy.NewGame(null, SpeciesManager.Current);
-        FactionAI.NewGame(Galaxy);
+        FactionAI.NewGame(Galaxy, dropHomeless: false);   // the Sandbox window gives the races their worlds
         ResetForNewGalaxy();
         SandboxMode.Set(true);        // after ResetForNewGalaxy: the grant is this game's real tech set
         if (MusicDirector.Context == MusicContext.Menu) MusicDirector.SetContext(MusicContext.Gameplay);

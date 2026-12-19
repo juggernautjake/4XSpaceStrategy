@@ -65,6 +65,8 @@ Five nodes per axis, stored as levels −2..+2:
 | Raid chance × | 0.35 | 0.6 | 1 | 1.25 | 1.5 | RivalTactics (race raidDrive × this) |
 | Raid strength margin | 1.8 | 1.5 | 1.3 | 1.15 | 1.0 | RivalTactics (cautious races) |
 | Garrison × (average of both) | 0.6 | 0.75 | 1 | 1.3 | 1.6 | Ground/Garrison |
+| Fleet size × (2026-12-19) | 0.7 | 0.85 | 1 | 1.2 | 1.4 | RivalStrategy (warships wanted) |
+| Attack share (2026-12-19) | 0 | 0.2 | 0.35 | 0.45 | 0.6 | RivalTactics (war-band size, ships kept home) |
 
 - **Resulting difficulty** = the average of the two sliders: Very Easy, Easy, Normal, Hard, Very Hard, or
   "Between X and Y" for a half step. High economy with Low aggression reads Normal.
@@ -73,6 +75,8 @@ Five nodes per axis, stored as levels −2..+2:
   2 of 3) take exactly the chosen pair. The rest get −1..+1 on each axis, never the chosen pair, so even on
   Very Hard some empires are calmer. The deal is deterministic from the galaxy seed and uses its own
   `System.Random`, so the generation stream is untouched.
+- **Galaxy room (2026-12-19, docs/rival-ai.md):** every rival needs a system of its own beside the player's.
+  The wizard defaults to rivals + 3 systems and couples the two sliders; generation enforces rivals + 1.
 - **Empire count** (1..5, default all): `AIDifficulty.PickEmpires` picks which of the fixed roster spawn, by
   seed. One empire at war with the player is always included. A faction without a profile is skipped by
   every rival system.

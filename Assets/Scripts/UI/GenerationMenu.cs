@@ -157,7 +157,11 @@ public class GenerationMenu : MonoBehaviour
         startNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
 
         Heading(left, "GALAXY");
-        systemsS = UIFactory.LabeledSlider(left, "Number of systems", 1f, 12f, 5f, _ => UpdateSummary(), "F0");
+        // 2026-12-19 rival audit: the default leaves room for every rival — a system each beside yours plus
+        // two spare (AIDifficulty.RecommendedSystems: 8 for 5 rivals). It was 5, and two empires spawned homeless.
+        int startEmp = selectedEmpires < 0 ? AIDifficulty.MaxEmpires : selectedEmpires;
+        systemsS = UIFactory.LabeledSlider(left, "Number of systems", 1f, 12f,
+            Mathf.Min(12, AIDifficulty.RecommendedSystems(startEmp)), _ => OnSystemsChanged(), "F0");
 
         // The galaxy's shape: one button that cycles, so the column does not grow by four rows.
         var shapeBtn = UIFactory.Button(left, "", null, 32);
@@ -234,7 +238,7 @@ public class GenerationMenu : MonoBehaviour
         int maxEmp = Mathf.Max(1, AIDifficulty.MaxEmpires);
         empiresS = UIFactory.LabeledSlider(mid, "AI empires", 1f, maxEmp,
             selectedEmpires < 0 ? maxEmp : Mathf.Clamp(selectedEmpires, 1, maxEmp),
-            v => { selectedEmpires = Mathf.RoundToInt(v); UpdateSummary(); }, "F0", 40f);
+            v => OnEmpiresChanged(Mathf.RoundToInt(v)), "F0", 40f);
         empiresS.wholeNumbers = true;
         DrawTicks(empiresS, maxEmp);
         UIFactory.Tooltip(empiresS.gameObject,
@@ -534,6 +538,47 @@ public class GenerationMenu : MonoBehaviour
         }
     }
 
+    // GALAXY ROOM (2026-12-19 rival audit). Every rival needs a system of its own beside yours: asking for more
+    // empires grows the galaxy to the recommended size, and shrinking the galaxy lowers the empire count to
+    // what it can home (AIDifficulty.MaxEmpiresFor). `syncing` stops the one the other moved from moving it back.
+    bool syncing;
+
+    void OnEmpiresChanged(int empires)
+    {
+        selectedEmpires = empires;
+        if (!syncing && systemsS != null)
+        {
+            int want = Mathf.Min(12, AIDifficulty.RecommendedSystems(empires));
+            if (systemsS.value < want) { syncing = true; systemsS.value = want; syncing = false; }
+        }
+        UpdateSummary();
+    }
+
+    void OnSystemsChanged()
+    {
+        if (!syncing && empiresS != null && systemsS != null)
+        {
+            int cur = selectedEmpires < 0 ? AIDifficulty.MaxEmpires : selectedEmpires;
+            int cap = AIDifficulty.MaxEmpiresFor(Mathf.RoundToInt(systemsS.value));
+            if (cur > cap) { syncing = true; empiresS.value = cap; syncing = false; }
+        }
+        UpdateSummary();
+    }
+
+    /// The room note under the rival sliders: how many systems these rivals want, and what a tight galaxy means.
+    string RoomNote(int empires)
+    {
+        int systems = systemsS != null ? Mathf.RoundToInt(systemsS.value) : 0;
+        int rec = AIDifficulty.RecommendedSystems(empires);
+        int min = AIDifficulty.MinSystems(empires);
+        if (systems < min)   // GameManager raises the count to this floor
+            return $"\n<color=#E0A060>A rival needs a system of its own: the galaxy will have {min} systems.</color>";
+        if (systems < rec)
+            return $"\n<color=#E0A060>Tight galaxy: {empires} rival{(empires == 1 ? "" : "s")} get a home system each, " +
+                   $"but little room to expand ({rec}+ systems recommended).</color>";
+        return $"\nEvery rival gets a home system of its own ({empires} rival{(empires == 1 ? "" : "s")}: {rec}+ systems).";
+    }
+
     void UpdateSummary()
     {
         var s = SpeciesDatabase.Get(selectedSpecies);
@@ -554,7 +599,7 @@ public class GenerationMenu : MonoBehaviour
         }
         if (rivalResult != null)
             rivalResult.text = $"<color=#9FB4C8>Resulting difficulty:</color> <b>{result}</b>";
-        if (rivalNote != null) rivalNote.text = AIDifficulty.Describe(selectedEconomy, selectedAggression);
+        if (rivalNote != null) rivalNote.text = AIDifficulty.Describe(selectedEconomy, selectedAggression) + RoomNote(empires);
         RefreshSelection();
         RefreshSpeciesCard();
         RefreshGalaxySketch();

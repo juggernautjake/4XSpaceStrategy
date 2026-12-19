@@ -53,6 +53,17 @@ public static class AIDifficulty
     /// How many rival empires can exist: the fixed roster in FactionManager, less the player.
     public static int MaxEmpires => Mathf.Max(0, FactionManager.All.Count - 1);
 
+    // ---- galaxy room (2026-12-19 rival audit) -----------------------------------------------------
+    // A rival never settles the player's home system, so every empire needs a system of its own beside it,
+    // and a few spare ones to grow into. The first play-test's default (5 systems, 5 rivals) left two
+    // empires with no home at all.
+    /// Systems the New Game wizard asks for: one per rival, the player's, and two spare to expand into.
+    public static int RecommendedSystems(int empires) => Mathf.Max(5, empires + 3);
+    /// The hard floor generation enforces: the player's home plus one system per rival.
+    public static int MinSystems(int empires) => Mathf.Max(1, empires + 1);
+    /// The most rivals a galaxy of `systems` can home (each outside the player's system).
+    public static int MaxEmpiresFor(int systems) => Mathf.Clamp(systems - 1, 1, MaxEmpires);
+
     /// The share of empires guaranteed to take the chosen pair (rounded up): 5 -> 3, 4 -> 3, 3 -> 2.
     public const float MatchShare = 0.6f;
 
@@ -143,6 +154,12 @@ public static class AIDifficulty
         int a = AggressionOf(f);
         return a == 0 ? 1.3f : Node(a, 1.8f, 1.5f, 1.15f, 1.0f);
     }
+
+    /// How large a war fleet an empire keeps for its economy, and how much of it goes on the attack
+    /// (RivalStrategy, 2026-12-19): x0.7 .. x1.4 fleet, 0 .. 0.6 of it sent against weaker neighbours.
+    public static float FleetSizeMult(Faction f) { int a = AggressionOf(f); return a == 0 ? 1f : Node(a, 0.7f, 0.85f, 1.2f, 1.4f); }
+    static readonly float[] AttackShares = { 0f, 0.2f, 0.35f, 0.45f, 0.6f };
+    public static float AttackShare(Faction f) => AttackShares[AggressionOf(f) - MinLevel];
 
     /// Rival ground garrisons: the average of the empire's two levels.
     public static float GarrisonMult(Faction f)
