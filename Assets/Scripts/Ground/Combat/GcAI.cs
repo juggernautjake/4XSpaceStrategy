@@ -59,6 +59,16 @@ public sealed class GcSquad
     public bool pushing;
     public int pushPhase;
     float engagedT, pushPhaseT;
+    /// Stuck detector (pushUnderFire squads only): the squad's distance to its order point is sampled; if it
+    /// hasn't come down by 2 m in StuckAfter seconds the path is re-planned, and the second time in a row the
+    /// anchor jumps straight to the point. Either way the whole squad rushes its slots for RushFor seconds
+    /// (no cover-hugging half). `stuckEvents` counts the triggers (StationAssault reports it).
+    public const float StuckAfter = 15f, RushFor = 10f;
+    public float rushT;
+    public int stuckEvents;
+    float bestDist = float.MaxValue, noGainT;
+    int stuckRun;
+    Vector3 stuckFor;
     readonly GcWorld w;
 
     public GcSquad(GcWorld world, string name, int team) { w = world; this.name = name; this.team = team; }
@@ -136,6 +146,23 @@ public sealed class GcSquad
             pushPhaseT -= dt;
             if (pushPhaseT <= 0f) { pushPhaseT = 3.5f; pushPhase ^= 1; }
             pinnedT = 0f;
+            rushT = Mathf.Max(0f, rushT - dt);
+            if ((order == SquadOrder.Advance || order == SquadOrder.Attack) && AliveCount > 0)
+            {
+                if ((stuckFor - orderPos).sqrMagnitude > 1f) { stuckFor = orderPos; bestDist = float.MaxValue; noGainT = 0f; stuckRun = 0; }
+                Vector3 dd = orderPos - Centroid(); dd.y = 0f;
+                float dist = dd.magnitude;
+                if (dist < 6f || dist < bestDist - 2f) { bestDist = Mathf.Min(bestDist, dist); noGainT = 0f; if (dist < 6f) stuckRun = 0; }
+                else noGainT += dt;
+                if (noGainT > StuckAfter)
+                {
+                    noGainT = 0f; bestDist = dist; stuckEvents++; stuckRun++;
+                    PlanPath(orderPos);
+                    if (stuckRun >= 2) pathIdx = path.Count;   // straight for the point: the members route themselves through the doors
+                    rushT = RushFor;
+                }
+            }
+            else { noGainT = 0f; bestDist = float.MaxValue; }
         }
         if (pinnedT > 12f)
         {
@@ -211,6 +238,12 @@ public sealed class GcBrain
     Vector3 errDir;
     float burstT, pauseT;
     Vector3 goal;
+    /// Where Steer actually heads: the goal itself, or — inside an ICombatSpace with rooms — the next doorway
+    /// on the way to it (ICombatSpace.FindPath, re-asked each think). Soldiers used to steer in a straight line
+    /// at goals in the next room and pin themselves against the wall beside the door (2026-12-18: eight
+    /// boarders stalled in the corridor outside the crew quarters for 200 s).
+    Vector3 steerTo;
+    static readonly List<Vector3> hop = new List<Vector3>(16);
     bool hasGoal;
     bool coverGoal, inCover;
     float coverHoldT;
@@ -379,7 +412,7 @@ public sealed class GcBrain
         coverGoal = false;
         if (reviveTarget != null) { goal = reviveTarget.pos; hasGoal = true; state = "revive"; }
         else if (flankT > 0f) { goal = flankPos; hasGoal = true; state = "flank"; }
-        else if ((visible || w.time - seenAt < 5f || c.suppression > 0.3f) && c.squad != null && c.squad.pushing && c.squad.members.IndexOf(c) % 2 == c.squad.pushPhase)
+        else if ((visible || w.time - seenAt < 5f || c.suppression > 0.3f) && c.squad != null && (c.squad.rushT > 0f || (c.squad.pushing && c.squad.members.IndexOf(c) % 2 == c.squad.pushPhase)))
         {
             // Bounding (GcSquad.pushUnderFire): this half moves up to its slot, firing on the move; the other
             // half is in cover.
@@ -433,6 +466,19 @@ public sealed class GcBrain
         if (hasGoal && distGoal > 2f && (c.pos - lastPos).sqrMagnitude < 0.04f) stuckT += 0.2f; else stuckT = 0f;
         lastPos = c.pos;
         if (stuckT > 1.6f) { goal = w.FindStand(c.pos + Random.insideUnitSphere * 8f, 10f); stuckT = 0f; c.wantJump = true; }
+
+        // Route through doors (rooms only; open ground and FindPath-less spaces head straight for the goal).
+        steerTo = goal;
+        if (hasGoal && w.space != null)
+        {
+            hop.Clear();
+            if (w.space.FindPath(c.pos, goal, hop))
+                for (int i = 0; i < hop.Count; i++)
+                {
+                    Vector3 h = hop[i] - c.pos; h.y = 0f;
+                    if (i == hop.Count - 1 || h.sqrMagnitude > 2f * 2f) { steerTo = hop[i]; break; }
+                }
+        }
     }
 
     /// The slot holding a rocket launcher with rounds left, or -1.
@@ -504,7 +550,8 @@ public sealed class GcBrain
         Vector3 move = Vector3.zero;
         if (hasGoal)
         {
-            Vector3 to = goal - c.pos; to.y = 0f;
+            bool via = w.space != null && (steerTo - goal).sqrMagnitude > 0.01f;   // heading for a doorway on the way
+            Vector3 to = (w.space != null ? steerTo : goal) - c.pos; to.y = 0f;
             float d = to.magnitude;
             if (d > 1.1f)
             {
@@ -519,7 +566,7 @@ public sealed class GcBrain
                         if (!w.Blocked(c.pos + alt * 2.2f)) { move = alt; break; }
                     }
                 }
-                if (d < 3f) move *= d / 3f;
+                if (d < 3f && !via) move *= d / 3f;
             }
         }
         c.wishMove = move;
@@ -536,7 +583,8 @@ public sealed class GcBrain
 
         // Aim and shoot.
         bool hasVehicle = targetVehicle != null && !targetVehicle.Dead;
-        bool hasTarget = hasVehicle || (target != null && target.life != GcLife.Dead && w.time - seenAt < 0.6f) || (targetDeployable != null && targetDeployable.alive);
+        // [ICombatSpace 2026-12-18] in rooms, stop firing sooner once sight is lost (a door shut, a corner).
+        bool hasTarget = hasVehicle || (target != null && target.life != GcLife.Dead && w.time - seenAt < (w.space != null ? 0.25f : 0.6f)) || (targetDeployable != null && targetDeployable.alive);
         c.ads = hasTarget && c.wantAds && c.swapT <= 0f && !c.sprinting;
         if (hasTarget)
         {
