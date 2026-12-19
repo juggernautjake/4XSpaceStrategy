@@ -41,6 +41,13 @@ public static class TestBattleBuilder
 
     public static Layout Last { get; private set; }
 
+    /// Squads on an opening push: marching straight at the middle of the field (Attack order) until they
+    /// meet the enemy or OpeningPush seconds pass, then back to their mode's order (TestBattleRun does it).
+    /// Third Editor run: conquest squads spent 30 s choosing and capturing their own near points and never
+    /// met; this guarantees contact in the first ~15 s.
+    public static readonly List<GcSquad> Pushing = new List<GcSquad>();
+    public const float OpeningPush = 35f;
+
     /// Metres between the two sides' land anchors on land and urban fields.
     public static float SidesApart = 260f;
 
@@ -296,6 +303,7 @@ public static class TestBattleBuilder
                 GroundCombatSandbox.AddMember(w, team, cls, species, 0, A - side * 4f + side * (bn % 3) * 2.5f - axis.normalized * 2f, BlueNames[bn++ % BlueNames.Length]);
         team.anchor = A;
         bool waves = mode == TbMode.Survival;
+        Pushing.Clear();
         if (L.hasLand[0]) Squads(w, s.blue, 0, species, A, side, axis, B, mode, BlueNames, ref bn, waves);
         if (L.hasLand[1] && !waves) Squads(w, s.red, 1, redSp, B, side, -axis, A, mode, RedNames, ref rn, false);
         if (waves) foreach (var sq in w.squads) if (sq.team == 0) sq.noReinforce = true;
@@ -367,6 +375,13 @@ public static class TestBattleBuilder
                 sq.SetOrder(SquadOrder.Hold, hold);
             }
             else if (w.objectives.points.Count == 0) sq.SetOrder(SquadOrder.Attack, enemy);
+            else
+            {
+                // Opening push to the middle (spread across the front), then the capture points.
+                Vector3 mid = Vector3.Lerp(home, enemy, 0.5f) + side * off * 0.6f;
+                sq.SetOrder(SquadOrder.Attack, w.FindStand(mid, 30f));
+                Pushing.Add(sq);
+            }
         }
     }
 

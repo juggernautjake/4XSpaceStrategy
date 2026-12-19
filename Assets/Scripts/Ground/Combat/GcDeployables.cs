@@ -623,7 +623,7 @@ public sealed class GcStaticTurret : MonoBehaviour, IDrivable
         if (destroyed) return;
         empT = Mathf.Max(0f, empT - dt);
         if (gunner != null && gunner.life == GcLife.Dead) { gunner.vehicle = null; gunner = null; team = -1; trigger = false; }
-        if (gunner != null && !gunner.isPlayer && empT <= 0f) AiAim(w, dt);
+        if (gunner != null && !gunner.isPlayer && empT <= 0f) { if (w.aiFrozen) trigger = false; else AiAim(w, dt); }
         // Pose.
         if (kind == GcTurretKind.Artillery)
         {

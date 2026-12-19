@@ -556,6 +556,23 @@ public static class GroundCombatSandbox
         var sb = new StringBuilder();
         void Check(string what, bool ok, string info = "") => sb.Append(ok ? "ok   " : "FAIL ").Append(what).Append(info.Length > 0 ? " — " + info : "").Append('\n');
         Pause(false);
+        // Deterministic: the live battle's AI (soldiers, turret gunners, vehicles) holds still and holds fire
+        // until the last step, so no stray round kills the player mid-check (it did: the medkit and the last
+        // five weapons failed with the player dead).
+        w.aiFrozen = true;
+        try { SelfTestSteps(w, me, Check); }
+        catch (System.Exception e) { Check("self-test threw", false, e.Message); }
+        finally { w.aiFrozen = false; }
+        // Battle runs.
+        string s = SimulateSeconds(20f);
+        Check("20 s of battle", true, s.Replace('\n', ' '));
+        Pause(false);
+        return sb.ToString();
+    }
+
+    static void SelfTestSteps(GcWorld w, Combatant me, System.Action<string, bool, string> Check0)
+    {
+        void Check(string what, bool ok, string info = "") => Check0(what, ok, info);
 
         // Classes and loadouts.
         foreach (var cls in GcClasses.AllClasses)
@@ -567,13 +584,15 @@ public static class GroundCombatSandbox
         var back = GcLoadoutStore.FromJson(json);
         Check("loadout JSON round trip", back != null && back.cls == me.loadout.cls && back.primaryWeapon == me.loadout.primaryWeapon, $"{json.Length} chars");
 
-        // Every hand weapon: spawn a target 25 m ahead and shoot it.
+        // Every hand weapon: a fresh dummy 15 m ahead (melee 1.5 m), the player alive and topped up.
         SetClass(SoldierClass.Rifleman);
         foreach (var id in new[] { WeaponId.AssaultRifle, WeaponId.BattleRifle, WeaponId.Smg, WeaponId.Shotgun, WeaponId.Dmr, WeaponId.Sniper, WeaponId.Lmg, WeaponId.RocketLauncher, WeaponId.GrenadeLauncher, WeaponId.PlasmaRifle, WeaponId.BeamLance, WeaponId.Sidearm, WeaponId.MachinePistol, WeaponId.Knife })
         {
+            if (me.life != GcLife.Alive) Respawn(null, me.pos);
+            me.hp = me.maxHp; me.stance = GcStance.Stand; me.wantStance = GcStance.Stand; me.vel = Vector3.zero;
             me.weapons[0] = new GcWeaponState(GcWeapons.Get(id));
-            me.current = 0; me.RefreshWeaponMesh();
-            var t = SpawnEnemy(me.pos + me.Forward * (id == WeaponId.Knife ? 1.4f : id == WeaponId.Shotgun ? 8f : 22f));
+            me.current = 0; me.swapT = 0f; me.RefreshWeaponMesh();
+            var t = SpawnEnemy(w.FindStand(me.pos + me.Forward * (id == WeaponId.Knife ? 1.5f : 15f), 3f));
             t.brain = null;
             float hp0 = t.hp + t.shield;
             int hits = w.hitsLanded;
@@ -658,11 +677,6 @@ public static class GroundCombatSandbox
         Check("enter vehicle (E)", inVehicle, entered);
         if (inVehicle) { ExitVehicle(); Check("exit vehicle (E)", Player.driving == null && me.vehicle == null); }
 
-        // Battle runs.
-        string s = SimulateSeconds(20f);
-        Check("20 s of battle", true, s.Replace('\n', ' '));
-        Pause(false);
-        return sb.ToString();
     }
 }
 

@@ -181,6 +181,7 @@ public class VehicleAI : MonoBehaviour
     public void Tick(float dt)
     {
         if (V == null || V.Dead) { enabled = false; return; }
+        if (GcWorld.I != null && GcWorld.I.aiFrozen) { V.Drive(default, dt); return; }   // self-test freeze
         thinkT -= dt; pingT -= dt; losT -= dt;
         if (holdFire > 0f) holdFire -= dt;
         if (thinkT <= 0f) Think();

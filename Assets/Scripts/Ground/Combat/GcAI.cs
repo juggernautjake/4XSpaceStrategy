@@ -294,6 +294,10 @@ public sealed class GcBrain
                 if (dv >= vd) continue;
                 // Unguided rockets and rifles do not catch aircraft far off: only a close (low, slow) one.
                 if (v.Spec != null && v.Spec.Air && dv > 90f) continue;
+                // A rifle does nothing to armour: without a launcher, only light vehicles (buggies, drones, small
+                // boats) or anything right on top of us. (Combined arms, second Editor run: riflemen locked onto
+                // distant tanks, went to ground "engaged", and never walked on to meet the enemy infantry.)
+                if (atSlot < 0 && v.Spec != null && v.Spec.hp > 650f && dv > 45f) continue;
                 if (!w.Sees(eye, v.Centre + Vector3.up * 0.4f)) continue;
                 vd = dv; vbest = v;
             }
@@ -392,7 +396,9 @@ public sealed class GcBrain
         // the hip cone; now a trained shooter's drift that tightens while it stays on target, scaled by the
         // side's skill (test-battle difficulty).
         float spd = best != null ? new Vector2(best.vel.x, best.vel.z).magnitude : targetVehicle != null ? targetVehicle.Speed * 0.3f : 0f;
-        float errDeg = (0.3f + (visible ? engageD * 0.0065f : 1.5f) + c.suppression * 2.4f + spd * 0.16f + (distGoal > 2f ? 0.6f : 0f))
+        // (Third Editor run: 6.4 % soldier accuracy on the beach with 381 rounds stopped by cover: tightened
+        // toward ~12-20 % in the open.)
+        float errDeg = (0.22f + (visible ? engageD * 0.0045f : 1.5f) + c.suppression * 1.9f + spd * 0.13f + (distGoal > 2f ? 0.45f : 0f))
                        * Mathf.Lerp(1f, 0.5f, Mathf.Clamp01(onTargetT / 3f)) * AimSkill[Mathf.Clamp(c.team, 0, 1)];
         errDir = Random.insideUnitSphere * errDeg;
 

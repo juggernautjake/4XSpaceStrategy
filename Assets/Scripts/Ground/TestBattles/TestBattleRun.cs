@@ -108,6 +108,18 @@ public class TestBattleRun : MonoBehaviour
         }
         if (w.winner >= 0) { if (endedAt < 0f) EndNow(); return; }
         float t = w.time - started;
+        // The opening push ends on contact (or after OpeningPush s): back to taking the points.
+        var push = TestBattleBuilder.Pushing;
+        for (int i = push.Count - 1; i >= 0; i--)
+        {
+            var sq = push[i];
+            bool contact = w.time - sq.lastThreatT < 4f;
+            if (contact || t > TestBattleBuilder.OpeningPush || sq.order != SquadOrder.Attack)
+            {
+                if (sq.order == SquadOrder.Attack) sq.SetOrder(SquadOrder.Advance, sq.orderPos);
+                push.RemoveAt(i);
+            }
+        }
         switch (mode)
         {
             case TbMode.TeamDeathmatch:
@@ -231,6 +243,27 @@ public class TestBattleRun : MonoBehaviour
                $" | rounds stopped by cover {w.blockedShots}";
     }
 
+    /// Where the two sides are: alive soldiers' centroids and the gap between them, then each squad's order,
+    /// distance to its goal and its leader's state (to see why the sides do or do not meet).
+    public string Contact()
+    {
+        var cen = new Vector3[2]; var n = new int[2];
+        foreach (var c in w.all) if (c.life == GcLife.Alive && c.team >= 0 && c.team < 2 && c.vehicle == null) { cen[c.team] += c.pos; n[c.team]++; }
+        var sb = new StringBuilder();
+        for (int k = 0; k < 2; k++) if (n[k] > 0) cen[k] /= n[k];
+        sb.Append($"Soldiers: blue {n[0]} at {(n[0] > 0 ? w.Local(cen[0]).ToString() : "-")}, red {n[1]} at {(n[1] > 0 ? w.Local(cen[1]).ToString() : "-")}");
+        if (n[0] > 0 && n[1] > 0) sb.Append($", {Vector3.Distance(cen[0], cen[1]):0} m apart");
+        sb.Append($" (start {Vector3.Distance(w.spawn[0], w.spawn[1]):0} m apart; opening push {TestBattleBuilder.Pushing.Count} squads)");
+        foreach (var sq in w.squads)
+        {
+            if (sq.AliveCount == 0) continue;
+            var l = sq.Leader;
+            Vector3 cc = sq.Centroid();
+            sb.Append($"\n  {sq.name} [{(sq.team == 0 ? "B" : "R")}] {sq.AliveCount} alive, {sq.order}{(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? " " + w.objectives.points[sq.objective].name : "")}, {Vector3.Distance(cc, sq.orderPos):0} m to goal, path {sq.pathIdx}/{sq.path.Count}, leader {(l == null ? "-" : l.isPlayer ? "you" : l.brain?.state)}");
+        }
+        return sb.ToString();
+    }
+
     public string ModeLine()
     {
         switch (mode)
@@ -312,6 +345,7 @@ public class TestBattleRun : MonoBehaviour
             string tgt = ai == null ? (s.player ? "player" : "-") : ai.Target != null ? ai.Target.DisplayName : ai.TargetSoldier != null ? ai.TargetSoldier.name : "-";
             sb.Append($" [{(s.team == 0 ? "B" : "R")} {v.DisplayName} {(v.Dead ? "destroyed" : $"hp {v.Hp:0}")} -> {tgt}]");
         }
+        sb.Append('\n').Append(Contact());
         sb.Append('\n').Append(Summary());
         if (Finished) sb.Append('\n').Append(w.result);
         return sb.ToString();

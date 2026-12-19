@@ -133,6 +133,9 @@ public class GcWorld : MonoBehaviour
     public bool barsOff;
     /// Seconds a downed soldier bleeds out before dying (can crawl and use the sidearm meanwhile).
     public float downedSeconds = 25f;
+    /// Self-test: AI soldiers, AI turret gunners and AI vehicles stand still and hold fire, so a scripted
+    /// check is not decided by a stray round from the live battle.
+    public bool aiFrozen;
     bool shotHit, shotHitAny, shotBlocked;
 
     /// The side a drivable fights for (-1: empty turret, unknown).
@@ -657,7 +660,11 @@ public class GcWorld : MonoBehaviour
         for (int i = 0; i < all.Count; i++)
         {
             var c = all[i];
-            if (c.brain != null && c.life != GcLife.Dead) c.brain.Step(dt);
+            if (c.brain != null && c.life != GcLife.Dead)
+            {
+                if (aiFrozen) { c.trigger = false; c.wishMove = Vector3.zero; c.wantSprint = false; }
+                else c.brain.Step(dt);
+            }
         }
         for (int i = 0; i < all.Count; i++)
         {
