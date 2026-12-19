@@ -40,7 +40,7 @@ public enum GroundUnitKind
 public enum InfantryKit { Light, Medium, Heavy, Sealed, Powered }
 
 /// What the soldier carries.
-public enum InfantryWeapon { Rifle, HeavyGun, Launcher }
+public enum InfantryWeapon { Rifle, HeavyGun, Launcher, None }   // None (G6): arms in the rifle hold, no gun drawn (a separate weapon model is held)
 
 /// The flip-book frames.
 public enum InfantryPose { Stand, WalkA, WalkB, Aim, Prone }
@@ -112,6 +112,9 @@ public sealed class GroundUnitModel
     /// Ramp hinge angles (degrees about X; the plate runs back along -Z), the barrel's resting elevation
     /// (artillery stands raised), and the engines' resting tilt (dropship).
     public float rampOpenDeg, rampClosedDeg, restElevation, engineRestTilt;
+    /// Infantry only (G6 direct control): per pose, the frame of the held weapon (origin = trigger grip,
+    /// +Z along the barrel), of the head, and of the left shoulder, in model space (scale included).
+    public Matrix4x4[] weaponFrames, headFrames, shoulderFrames;
 
     public UnitPart Find(PartRole role)
     {

@@ -33,6 +33,9 @@ public class BattlefieldViewer : MonoBehaviour
 {
     public static BattlefieldViewer Instance { get; private set; }
     public static bool Active => Instance != null;
+    /// G6 direct control (2026-12-18, GroundCombatSandbox): while set, the viewer keeps drawing the field's
+    /// props but leaves the camera, keys and HUD to the combat sandbox.
+    public static bool ExternalControl;
     /// The field on show (null when closed). G4 and tests can read its grids.
     public static BattlefieldData Current => Instance != null && Instance.build != null ? Instance.build.data : null;
 
@@ -108,6 +111,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (Instance == null) return;
         var v = Instance;
         Instance = null;
+        ExternalControl = false;
         v.build?.Dispose();
         v.build = null;
         BattlefieldAtmosphere.Restore(v.savedAtmo);
@@ -299,6 +303,7 @@ public class BattlefieldViewer : MonoBehaviour
     {
         if (build == null) return;
         if (cam == null) { Close(); return; }
+        if (ExternalControl) return;
         bool typing = UIFactory.IsTypingInField();
         bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
@@ -348,7 +353,7 @@ public class BattlefieldViewer : MonoBehaviour
     void LateUpdate()
     {
         if (build == null || cam == null) return;
-        ApplyCamera();
+        if (!ExternalControl) ApplyCamera();
         build.instancer.Draw(bounds, true);
         build.seabed?.Draw(bounds);
     }
@@ -381,7 +386,7 @@ public class BattlefieldViewer : MonoBehaviour
 
     void OnGUI()
     {
-        if (build == null) return;
+        if (build == null || ExternalControl) return;
         if (hud == null) hud = new GUIStyle(GUI.skin.label) { fontSize = 13, richText = true };
         var d = build.data;
         // Below the game's top bar (it was drawn over the menu buttons).

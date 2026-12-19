@@ -227,6 +227,12 @@ public class SandboxWindow : MonoBehaviour
                 Status(ok && d != null ? $"Battlefield on {b.name}: {d.cellsAcross}x{d.cellsAcross} cells, built in {d.buildMs:F0} ms. Backspace closes."
                                        : "Could not build a battlefield here (see console).", ok);
             })));
+        // G6 direct control (2026-12-18): play a ground battle as one soldier on this world's battlefield.
+        Row(("Play ground battle (direct control)", () => WithWorld(b =>
+            {
+                if (GroundCombatSandbox.Active) { GroundCombatSandbox.Stop(); Status("Ground battle ended."); return; }
+                Status(GroundCombatSandbox.Start(b), GroundCombatSandbox.Active);
+            })));
         // Building models (2026-12-18): stamp a representative town round the selected world's seat (then
         // view it on the globe or the battlefield), or open the gallery of every type x level far below.
         Row(("Stamp showcase town at selected world", () => WithWorld(b => Status(BuildingShowcase.StampTown(b)))),
