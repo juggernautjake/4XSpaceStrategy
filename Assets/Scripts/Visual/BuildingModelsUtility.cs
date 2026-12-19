@@ -24,6 +24,14 @@ using M = BuildingKit.Mat;
 ///   power node    a lattice pylon with insulators and cables strung to the cell edges (they meet the next)
 ///   distribution  a fenced substation: transformers with fins and bushings, busbar gantries, control hut
 ///   capacitor     rows of tall banks ringed with cyan light
+///
+/// Second pass (2026-12-18, "really good and iconic"): motion and readability from the surface camera.
+/// Rotors turn (wind), steam billows from cooling towers, geothermal stacks and well heads, smoke from the
+/// combustion chimneys, mist at the dam's spillway; fusion plasma, capacitor rings (a charging wave down the
+/// rows), the solar receiver and substation bushings pulse; pylons carry a blinking top light and, on the
+/// globe, both cross-arms; wind farms put a second, smaller turbine on fill cells; the steam turbine plant got
+/// its own look (a long turbine hall with a big exhaust duct and a mechanical-draught cooling block instead
+/// of borrowing the reactor's hyperboloid) so it no longer reads as a small fission plant.
 public static partial class BuildingModels
 {
     /// A round pipe from a to b.
@@ -218,7 +226,7 @@ public static partial class BuildingModels
         }
     }
 
-    static void BandedStack(BuildingKit k, float x, float z, float r, float h)
+    static void BandedStack(BuildingKit k, float x, float z, float r, float h, bool smoke = false)
     {
         int bands = 6;
         for (int i = 0; i < bands; i++)
@@ -227,7 +235,8 @@ public static partial class BuildingModels
             float r0 = Mathf.Lerp(r, r * 0.7f, y0 / h), r1 = Mathf.Lerp(r, r * 0.7f, y1 / h);
             k.Lathe(new Vector3(x, y0, z), new[] { r0, r1 }, new[] { 0f, y1 - y0 }, 12, (i & 1) == 1 ? HazardRed : PaintWhite, i == bands - 1);
         }
-        if (k.Full) k.Sphere(new Vector3(x, h + 0.4f, z), 0.4f, Beacon, 6, true);
+        TopLight(k, new Vector3(x + r * 0.6f, h + 0.3f, z));
+        if (smoke) Plume(k, new Vector3(x, h + r * 0.6f, z), r * 1.5f, h * 0.45f, Smoke, 3, 0.11f);
     }
 
     static void Fission(BuildingKit k)
@@ -262,19 +271,60 @@ public static partial class BuildingModels
         }
     }
 
+    /// A mechanical-draught cooling block: a long low box crowned with a row of fan stacks, each steaming.
+    static void CoolingCells(BuildingKit k, float x, float z, float w, float d, int fans)
+    {
+        float h = 7f;
+        float top = k.Block(x, z, w, d, h, Concrete.Shade(0.97f));
+        if (top < h - 0.3f) return;
+        if (k.Full) for (int i = 0; i < 3; i++) k.Block(x, z - d * 0.5f - 0.05f, w * 0.92f, 0.12f, 1.2f, DarkMetal, 1.2f + i * 1.8f, 0f, false);
+        for (int i = 0; i < fans; i++)
+        {
+            float fx = x - w * 0.5f + (i + 0.5f) * w / fans;
+            float r = Mathf.Min(w / fans, d) * 0.38f;
+            k.Lathe(new Vector3(fx, h, z), new[] { r, r * 1.08f }, new[] { 0f, 2.6f }, 14, Concrete.Shade(1.05f), false);
+            k.Lathe(new Vector3(fx, h + 0.6f, z), new[] { r * 0.95f, r * 0.95f }, new[] { 0f, 1.9f }, 14, ConcreteDark.Shade(0.4f), true);
+            if (k.Full)
+            {
+                // the fan, turning
+                Spin(k, new Vector3(fx, h + 2.3f, z), Vector3.up, 3f);
+                for (int b = 0; b < 3; b++) k.BoxQ(new Vector3(fx, h + 2.3f, z), new Vector3(r * 1.8f, 0.12f, 0.5f), Quaternion.Euler(0f, b * 60f, 0f), DarkMetal, true);
+                k.EndAnim();
+            }
+            Plume(k, new Vector3(fx, h + 3.4f, z), r * 1.1f, 12f, Steam, 2, 0.12f);
+        }
+    }
+
     static void SteamTurbine(BuildingKit k)
     {
+        // Pre-space-age steam: a long turbine hall under a raised exhaust duct, a tall boiler house with
+        // twin stacks, and a mechanical-draught cooling block (fans, not a hyperboloid: that is fission's).
         int lv = k.level;
         if (k.Anchor)
         {
-            TurbineHall(k, -3f, -6f, 22f, 10f, 10f + lv);
-            float top = k.Block(-9f, 7f, 9f, 9f, 18f + lv * 2f, Rust.Shade(0.9f));
-            if (top > 15f) k.Cyl(-9f, 7f, 1.1f, 10f, DarkMetal, top);
-            if (k.Single) CoolingTower(k, 8f, 7f, 7.5f, 24f + lv * 4f);
+            TurbineHall(k, -2f, -7f, 26f, 10f, 9f + lv);
+            float bh = 18f + lv * 2f;
+            float top = k.Block(-8f, 7f, 11f, 10f, bh, Brick.Glow(0.25f));
+            if (top > bh - 0.5f)
+            {
+                k.Block(-8f, 7f, 11.4f, 10.4f, 0.8f, DarkMetal, top - 0.8f, 0f, false);
+                for (int c = 0; c < 2; c++)
+                {
+                    float cx = -11f + c * 6f;
+                    k.Lathe(new Vector3(cx, top, 7f), new[] { 1.3f, 1.0f }, new[] { 0f, 12f + lv * 2f }, 10, DarkMetal, true);
+                    Plume(k, new Vector3(cx, top + 12.5f + lv * 2f, 7f), 1.8f, 14f, SmokeLight, 2, 0.12f);
+                }
+            }
+            // the exhaust duct from boiler to turbine hall
+            k.BoxQ(new Vector3(-2f, 12f + lv, 0f), new Vector3(3f, 2.6f, 9f), Quaternion.identity, Rust, true);
+            if (k.Single) CoolingCells(k, 8f, 8f, 13f, 7f, 2);
             else Tank(k, 9f, 8f, 3.5f, 8f, Metal);
             return;
         }
-        CoolingTower(k, 0f, 0f, 10f, 30f + lv * 6f);
+        CoolingCells(k, 0f, -4f, 28f, 10f, 3 + (lv >= 3 ? 1 : 0));
+        Pipe(k, new Vector3(-14f, 1.5f, 6f), new Vector3(14f, 1.5f, 6f), 0.9f, Metal);
+        Pipe(k, new Vector3(-14f, 1.5f, 8.5f), new Vector3(14f, 1.5f, 8.5f), 0.9f, Rust);
+        if (k.Full) Tank(k, 10f, 12f, 2.5f, 5f, White);
     }
 
     static void Combustion(BuildingKit k)
@@ -284,8 +334,8 @@ public static partial class BuildingModels
         {
             float top = k.Block(-4f, -3f, 16f, 14f, 20f + lv * 2f, Rust.Shade(0.95f).Glow(0.15f));
             if (top > 18f && k.Full) k.Block(-4f, -3f, 16.2f, 3f, 1.5f, DarkMetal, top - 6f, 0f, false);
-            BandedStack(k, 8f, -9f, 1.8f, 44f + lv * 6f);
-            if (!k.Single) BandedStack(k, 8f, -2f, 1.8f, 40f + lv * 6f);
+            BandedStack(k, 8f, -9f, 1.8f, 44f + lv * 6f, true);
+            if (!k.Single) BandedStack(k, 8f, -2f, 1.8f, 40f + lv * 6f, true);
             TurbineHall(k, -4f, 10f, 18f, 6f, 9f);
             if (k.Single)
                 k.Lathe(new Vector3(9f, 0f, 9f), new[] { 5.5f, 2f, 0.3f }, new[] { 0f, 3.5f, 4.2f }, 10, Mk(0.12f, 0.12f, 0.13f), true);
@@ -320,14 +370,28 @@ public static partial class BuildingModels
                     k.Torus(p, rt + 0.25f, 0.35f, DarkMetal, 12, 4, q * Quaternion.Euler(90f, 0f, 0f));
                 }
             }
-            // the plasma line
+            // the plasma line, breathing
+            Pulse(k, 0.45f);
             k.Torus(new Vector3(0f, cy + rt * 0.75f, 0f), R, 0.32f, GlowBlue, 40, 6, null, true);
             k.Torus(new Vector3(0f, cy, 0f), R + rt * 0.92f, 0.25f, GlowBlue, 40, 6, null, true);
+            k.EndAnim();
             // central glass dome and injector spire
             float dr = R - rt - 0.4f;
             k.Dome(0f, 0f, dr, dr * 1.1f + lv, GlassPale.Glow(0.6f), 1.4f, 20);
             k.Cone(0f, 0f, 0.9f, 0.1f, 18f + lv * 5f, White, 1.4f + dr, 8);
-            k.Sphere(new Vector3(0f, 1.4f + dr + 18f + lv * 5f, 0f), 0.5f, GlowBlue, 6, true);
+            Pulse(k, 1.1f);
+            k.Sphere(new Vector3(0f, 1.4f + dr + 18f + lv * 5f, 0f), 0.7f, GlowBlue, 6, true);
+            k.EndAnim();
+            // the outer ring of four field coil pylons, glowing at the top: a crown that reads from orbit
+            for (int i = 0; i < 4; i++)
+            {
+                float a = i * Mathf.PI * 0.5f + Mathf.PI * 0.25f, pr = R + rt + 2.6f;
+                float px = Mathf.Cos(a) * pr, pz = Mathf.Sin(a) * pr;
+                k.Lathe(new Vector3(px, 0f, pz), new[] { 1.1f, 0.7f }, new[] { 0f, 9f + lv * 2f }, 8, White, true);
+                Pulse(k, 0.45f, i * 0.25f);
+                k.Sphere(new Vector3(px, 9.6f + lv * 2f, pz), 0.75f, GlowBlue, 6, true);
+                k.EndAnim();
+            }
             return;
         }
         // radiators and cryo tanks
@@ -348,11 +412,7 @@ public static partial class BuildingModels
                 float x = 8f, z = -9f + i * 9f;
                 k.Lathe(new Vector3(x, 0f, z), new[] { 3.6f, 3.2f, 3.4f }, new[] { 0f, 10f + lv * 2f, 12f + lv * 2f }, 16, Concrete, false);
                 k.Lathe(new Vector3(x, 9f + lv * 2f, z), new[] { 3.1f, 3.1f }, new[] { 0f, 2.9f }, 16, ConcreteDark.Shade(0.4f), true);
-                if (k.ruin == 0)
-                {
-                    k.Sphere(new Vector3(x, 13f + lv * 2f, z), 3.2f, Steam, 10);
-                    k.Sphere(new Vector3(x + 1.5f, 17f + lv * 2f, z + 0.8f), 3.6f, Steam, 10);
-                }
+                Plume(k, new Vector3(x, 12f + lv * 2f, z), 3.2f, 18f, Steam, 3, 0.09f);
             }
             Pipe(k, new Vector3(-14f, 2.5f, 9f), new Vector3(14f, 2.5f, 9f), 0.7f, Metal);
             return;
@@ -372,7 +432,10 @@ public static partial class BuildingModels
         Pipe(k, new Vector3(3f, 7f, 6f), new Vector3(3f, 2.5f, 6f), 0.55f, Metal);
         Pipe(k, new Vector3(3f, 2.5f, 6f), new Vector3(15f, 2.5f, 6f), 0.55f, Metal);
         if (k.Full) for (int s = -12; s <= 12; s += 4) k.Beam(new Vector3(s, 0f, 6f), new Vector3(s, 2f, 6f), 0.3f, Concrete, true);
-        if (k.ruin == 0) k.Sphere(new Vector3(0f, 3f, -8f), 1.8f, Steam, 8);
+        // a fumarole in the well field: a hot turquoise pool, steaming
+        k.Lathe(new Vector3(0f, 0f, -8f), new[] { 3.6f, 3.2f, 2.8f }, new[] { 0f, 0.35f, 0.35f }, 14, Mk(0.78f, 0.74f, 0.62f), false);
+        k.Lathe(new Vector3(0f, 0.3f, -8f), new[] { 2.8f, 2.8f }, new[] { 0f, 0.04f }, 14, Mk(0.22f, 0.66f, 0.70f, 0.9f), true);
+        Plume(k, new Vector3(0f, 1.5f, -8f), 1.8f, 9f, Steam, 3, 0.13f);
     }
 
     static void Hydro(BuildingKit k)
@@ -395,6 +458,9 @@ public static partial class BuildingModels
         Pipe(k, new Vector3(5f, h * 0.6f, 0f), new Vector3(5f, 2f, -6f), 0.9f, Metal);
         Pipe(k, new Vector3(11f, h * 0.6f, 0f), new Vector3(11f, 2f, -6f), 0.9f, Metal);
         if (k.Full) { StreetLamp(k, -12f, 1.5f); k.Block(-12f, -9f, 5f, 5f, 4f, Concrete); }
+        // tailrace water below the dam and mist where the spillway lands
+        k.Block(-2f, -13.5f, 20f, 5f, 0.3f, Water, 0f, 0f, false, true);
+        Plume(k, new Vector3(0f, 1f, -12.5f), 2.6f, 6f, Steam.WithCol(new Color(0.9f, 0.94f, 0.97f)), 3, 0.2f);
     }
 
     static void Tidal(BuildingKit k)
@@ -439,7 +505,10 @@ public static partial class BuildingModels
             {
                 // a solar power tower: a receiver glowing at the top
                 k.Lathe(new Vector3(6f, 0f, 11f), new[] { 2.2f, 1.4f }, new[] { 0f, 38f }, 12, Concrete, true);
+                Pulse(k, 0.25f);
                 k.Cyl(6f, 11f, 2.2f, 4f, GlowOrange.WithCol(new Color(1f, 0.85f, 0.5f)), 38f, 12, true);
+                k.EndAnim();
+                TopLight(k, new Vector3(6f, 42.5f, 11f));
             }
         }
     }
@@ -451,6 +520,8 @@ public static partial class BuildingModels
         Vector3 top = new Vector3(x, h, z);
         k.BoxQ(top + q * new Vector3(0f, 1.1f, -1.2f), new Vector3(2.2f, 2.4f, 6f), q, White, true);
         Vector3 hub = top + q * new Vector3(0f, 1.1f, 2.2f);
+        // the rotor turns about the nacelle's axis (real ones ~15 rpm)
+        Spin(k, hub, q * Vector3.forward, 1.3f);
         k.Sphere(hub, 1.1f, White, 8, true);
         float L = h * 0.48f;
         for (int b = 0; b < 3; b++)
@@ -459,15 +530,25 @@ public static partial class BuildingModels
             // tapered blade: root, mid, tip
             k.BoxQ(hub + bq * new Vector3(0f, L * 0.25f, 0.2f), new Vector3(1.6f, L * 0.5f, 0.35f), bq, White, true);
             k.BoxQ(hub + bq * new Vector3(0f, L * 0.75f, 0.2f), new Vector3(0.9f, L * 0.5f, 0.25f), bq, White, true);
+            // a red tip band, so the turning reads even when the blade is a sliver
+            if (k.Full) k.BoxQ(hub + bq * new Vector3(0f, L * 0.95f, 0.2f), new Vector3(0.92f, L * 0.1f, 0.27f), bq, HazardRed, true);
         }
+        k.EndAnim();
         if (k.Full) { k.Block(x + 3f, z + 2f, 2.4f, 2f, 2.5f, Metal); k.Sphere(top + new Vector3(0f, 2.4f, 0f), 0.25f, Beacon, 6, true); }
     }
 
     static void Wind(BuildingKit k)
     {
+        // Every rotor on a world faces the same prevailing wind (variant only nudges it).
         float h = 40f + k.level * 12f;
-        float yaw = 30f + k.variant * 7f;
-        Turbine(k, 0f, 0f, h, yaw, k.R(0f, 120f));
+        float yaw = 30f + k.variant * 4f;
+        if (k.Anchor || k.Single) Turbine(k, 0f, 0f, h, yaw, k.R(0f, 120f));
+        else
+        {
+            // fill cells: two smaller turbines on the diagonal, so a farm reads as a FIELD of rotors
+            Turbine(k, -7f, -7f, h * 0.72f, yaw, k.R(0f, 120f));
+            Turbine(k, 7f, 7f, h * 0.72f, yaw, k.R(0f, 120f));
+        }
         if (k.Full) Hedge(k, 6f, -10f, 10f, 0.01f, Gravel, 0.1f);
     }
 
@@ -475,6 +556,7 @@ public static partial class BuildingModels
     {
         float h = 22f + k.level * 4f;
         Pylon(k, 0f, 0f, h, 0f);
+        TopLight(k, new Vector3(0f, h + 0.4f, 0f), 0.5f);
         if (k.Full)
         {
             // cables to the cell edges, where the next pylon's meet them
@@ -515,6 +597,10 @@ public static partial class BuildingModels
         k.BoxQ(new Vector3(0f, 11f, 9f), new Vector3(24.5f, 0.6f, 0.6f), Quaternion.identity, Metal, true);
         if (k.Full) for (int l = -1; l <= 1; l++) k.BoxQ(new Vector3(l * 5f, 9.8f, 6.5f), new Vector3(0.15f, 0.15f, 5f), Quaternion.identity, DarkMetal);
         Tower(k, 10f, 13f, 7f, 4f, 1, Concrete, Facade.Bands, Glass, 0f);
+        // live busbars: a faint electric-blue hum along the gantry
+        Pulse(k, 0.8f);
+        k.BoxQ(new Vector3(0f, 10.4f, 6.5f), new Vector3(24f, 0.22f, 0.22f), Quaternion.identity, GlowBlue.Emit(0.7f), true);
+        k.EndAnim();
         if (k.Full)
         {
             // fence
@@ -532,8 +618,12 @@ public static partial class BuildingModels
             {
                 float x = -11f + c * 22f / Mathf.Max(1, cols - 1), z = -9f + r * 7.5f;
                 k.Lathe(new Vector3(x, 0.5f, z), new[] { 1.6f, 1.6f, 1.3f }, new[] { 0f, h, h + 0.6f }, 14, SteelBlue, true);
-                k.Torus(new Vector3(x, 0.5f + h * 0.7f, z), 1.65f, 0.16f, GlowCyan, 16, 4);
-                k.Torus(new Vector3(x, 0.5f + h * 0.4f, z), 1.65f, 0.16f, GlowCyan, 16, 4);
+                // a charging wave runs down the rows
+                Pulse(k, 0.5f, c / (float)cols * 0.6f + r * 0.13f);
+                k.Torus(new Vector3(x, 0.5f + h * 0.7f, z), 1.65f, 0.16f, GlowCyan, 16, 4, null, true);
+                k.Torus(new Vector3(x, 0.5f + h * 0.4f, z), 1.65f, 0.16f, GlowCyan, 16, 4, null, true);
+                k.Cyl(x, z, 0.9f, 0.3f, GlowCyan, 1.1f + h, 10, true);
+                k.EndAnim();
             }
         k.Block(0f, 12.5f, 14f, 4f, 3.5f, Metal);
         if (k.Full) for (int f = 0; f < 4; f++) k.Cyl(-5f + f * 3.4f, 12.5f, 1.2f, 0.4f, DarkMetal, 3.5f, 10);

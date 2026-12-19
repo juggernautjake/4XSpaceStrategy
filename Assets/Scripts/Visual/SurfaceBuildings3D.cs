@@ -29,6 +29,13 @@ using UnityEngine.Rendering;
 /// (Graphics.RenderMeshInstanced), one batch per colour, so a city costs a handful of draw calls.
 /// Per-world instance lists are cached and rebuilt only when that world's buildings or build queue
 /// change. Per frame they are just multiplied by the globe's moving matrix.
+///
+/// 2026-12-18 second pass, MODEL LOD: each model batch now has two meshes. Far (the default) is the
+/// library's globe LOD; when one building's cell covers at least NearCellPx pixels (the surface camera
+/// close in) that instance switches to the FULL model (windows, mullions, spokes, rotor tip bands ...),
+/// built lazily, at most NearBuildsPerFrame a frame, so landing never hitches. Instances past the
+/// globe's horizon are skipped. Both LODs stand on the category apron (BuildingModels.Apron) and carry the
+/// shader animation (turning rotors, billowing steam).
 public class SurfaceBuildings3D : MonoBehaviour
 {
     static SurfaceBuildings3D instance;
@@ -38,9 +45,23 @@ public class SurfaceBuildings3D : MonoBehaviour
     {
         public long sig = long.MinValue;
         public readonly Dictionary<int, List<Matrix4x4>> local = new Dictionary<int, List<Matrix4x4>>();   // per colour key
-        public readonly Dictionary<Mesh, List<Matrix4x4>> models = new Dictionary<Mesh, List<Matrix4x4>>();   // per library model
+        public readonly Dictionary<Mesh, ModelBatch> models = new Dictionary<Mesh, ModelBatch>();   // per library model (far mesh)
         public MaterialPropertyBlock mpb;
     }
+
+    /// One library model's instances on a world: the far (globe LOD) mesh, and the full model to swap in
+    /// for instances close to the camera (built on first need).
+    sealed class ModelBatch
+    {
+        public SurfaceBuildingType type; public int level, variant, ruin; public BuildingModels.Role role;
+        public Mesh far, near; public bool nearTried;
+        public readonly List<Matrix4x4> local = new List<Matrix4x4>();
+    }
+
+    /// A cell this many pixels across (or more) draws the full model instead of the globe LOD.
+    public const float NearCellPx = 120f;
+    const int NearBuildsPerFrame = 3;
+    readonly List<Matrix4x4> nearScratch = new List<Matrix4x4>(256);
 
     /// Draw BuildingModels' globe LOD (true) or the old category-coloured blocks (false).
     public static bool UseModels = true;
@@ -132,7 +153,7 @@ public class SurfaceBuildings3D : MonoBehaviour
     void Rebuild(CelestialBody b, WorldSet ws)
     {
         foreach (var l in ws.local.Values) l.Clear();
-        foreach (var l in ws.models.Values) l.Clear();
+        foreach (var l in ws.models.Values) l.local.Clear();
         if (UseModels) { RebuildModels(b, ws); return; }
         var s = b.surface;
         var list = SurfaceBuildManager.On(b);
@@ -178,8 +199,8 @@ public class SurfaceBuildings3D : MonoBehaviour
                     var role = BuildingModels.RoleFor(i == anchor, i, fp.Count);
                     // Two variants on the globe (half the meshes to draw), each turned its own way.
                     int v = BuildingModels.VariantOf(c.x, c.y, p.type);
-                    var model = BuildingModels.Get(p.Type, level, v & 1, role, true, ruin);
-                    AddModel(ws, model.mesh, s, c, (p.rotation + (v >> 1) * 2) * 90f, 1f);
+                    var model = BuildingModels.Get(p.Type, level, v & 1, role, true, ruin, true);
+                    AddModel(ws, model.mesh, p.Type, level, v & 1, role, ruin, s, c, (p.rotation + (v >> 1) * 2) * 90f, 1f);
                 }
             }
         var jobs = SurfaceBuildQueue.Peek(b);
@@ -188,7 +209,7 @@ public class SurfaceBuildings3D : MonoBehaviour
             {
                 float prog = JobProgress(j);
                 var model = BuildingModels.Get(j.type, 1, 0, BuildingModels.Role.Site, true, 0);
-                foreach (var c in j.cells) AddModel(ws, model.mesh, s, c, 0f, Mathf.Lerp(0.25f, 1f, prog));
+                foreach (var c in j.cells) AddModel(ws, model.mesh, j.type, 1, 0, BuildingModels.Role.Site, 0, s, c, 0f, Mathf.Lerp(0.25f, 1f, prog));
             }
         BuildingModels.LogBuildReport("globe " + b.name);
     }
@@ -203,7 +224,7 @@ public class SurfaceBuildings3D : MonoBehaviour
         return best;
     }
 
-    void AddModel(WorldSet ws, Mesh mesh, PlanetSurface s, Vector2Int c, float rotDeg, float heightScale)
+    void AddModel(WorldSet ws, Mesh mesh, SurfaceBuildingType t, int level, int variant, BuildingModels.Role role, int ruin, PlanetSurface s, Vector2Int c, float rotDeg, float heightScale)
     {
         if (mesh == null || c.y < 0 || c.y >= s.height) return;
         int x = SphereGrid.WrapX(s, c.x);
@@ -213,8 +234,9 @@ public class SurfaceBuildings3D : MonoBehaviour
         float hs = Mathf.Min(we, hn) * k * GlobeHeight * heightScale;
         var m = Matrix4x4.TRS(up * 0.5f, Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
               * Matrix4x4.Rotate(Quaternion.Euler(0f, rotDeg, 0f));
-        if (!ws.models.TryGetValue(mesh, out var l)) ws.models[mesh] = l = new List<Matrix4x4>();
-        l.Add(m);
+        if (!ws.models.TryGetValue(mesh, out var l))
+            ws.models[mesh] = l = new ModelBatch { type = t, level = level, variant = variant, role = role, ruin = ruin, far = mesh };
+        l.local.Add(m);
     }
 
     /// The cell's up and north, and its extents (radians on the unit sphere) east and north.
@@ -302,10 +324,19 @@ public class SurfaceBuildings3D : MonoBehaviour
         return key;
     }
 
+    int nearBuilds;
+
+    static void Draw(RenderParams rp, Mesh mesh, List<Matrix4x4> list)
+    {
+        for (int start = 0; start < list.Count; start += 1023)
+            Graphics.RenderMeshInstanced(rp, mesh, 0, list, Mathf.Min(1023, list.Count - start), start);
+    }
+
     void LateUpdate()
     {
         var cam = Camera.main;
         if (cam == null || cube == null) return;
+        nearBuilds = 0;
         float lodK = Mathf.Max(0.3f, GraphicsQuality.D.lodDistance);
         for (int g = 0; g < GlobeSurface.All.Count; g++)
         {
@@ -329,14 +360,35 @@ public class SurfaceBuildings3D : MonoBehaviour
             {
                 UpdateProps(globe, b, ws);
                 var mrp = new RenderParams(BuildingModels.Material) { shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = ws.mpb };
+                Vector3 camPos = cam.transform.position, gc = globe.transform.position;
+                float gr = Mathf.Max(1e-4f, globe.transform.lossyScale.x * 0.5f);
+                float cellW = globe.CellSizeWorld;
+                float pxK = cam.pixelHeight / (2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad)) * lodK;
+                float nearDist = cellW * pxK / NearCellPx;        // closer than this: the full model
+                float horizon = -0.6f * cellW * gr;               // dot(up * r, toCam) below this: over the horizon
                 foreach (var kv in ws.models)
                 {
-                    var list = kv.Value;
+                    var b2 = kv.Value;
+                    var list = b2.local;
                     if (list.Count == 0 || kv.Key == null) continue;
-                    scratch.Clear();
-                    for (int i = 0; i < list.Count; i++) scratch.Add(l2w * list[i]);
-                    for (int start = 0; start < scratch.Count; start += 1023)
-                        Graphics.RenderMeshInstanced(mrp, kv.Key, 0, scratch, Mathf.Min(1023, scratch.Count - start), start);
+                    scratch.Clear(); nearScratch.Clear();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var w = l2w * list[i];
+                        Vector3 pos = new Vector3(w.m03, w.m13, w.m23);
+                        Vector3 toCam = camPos - pos;
+                        if (Vector3.Dot(pos - gc, toCam) < horizon) continue;
+                        if (toCam.sqrMagnitude < nearDist * nearDist) nearScratch.Add(w); else scratch.Add(w);
+                    }
+                    if (nearScratch.Count > 0 && b2.near == null && !b2.nearTried && nearBuilds < NearBuildsPerFrame)
+                    {
+                        b2.nearTried = true; nearBuilds++;
+                        b2.near = BuildingModels.Get(b2.type, b2.level, b2.variant, b2.role, false, b2.ruin, true).mesh;
+                        BuildingModels.LogBuildReport("near LOD " + b.name);
+                    }
+                    if (nearScratch.Count > 0 && b2.near == null) { scratch.AddRange(nearScratch); nearScratch.Clear(); }
+                    Draw(mrp, kv.Key, scratch);
+                    if (nearScratch.Count > 0) Draw(mrp, b2.near, nearScratch);
                 }
                 continue;
             }

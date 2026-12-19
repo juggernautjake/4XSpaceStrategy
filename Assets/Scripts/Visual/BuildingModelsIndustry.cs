@@ -26,6 +26,11 @@ using M = BuildingKit.Mat;
 ///   shipyard        twin lattice gantry towers with a bridge crane over a hull in its cradle
 ///   orbital foundry a mass-driver rail on trestles ringed with glowing coils, the foundry hall
 ///   site            (any building under construction) slab, scaffolding, tower crane
+///
+/// Second pass (2026-12-18): motion. Headframe sheave wheels (now spoked) and the deep-core drill head turn,
+/// the factory chimneys smoke, the refinery flare and forge vents flicker, the accelerator ring, the
+/// mass-driver coils (a wave running up the rail) and the deep-core shaft pulse, research and deep-space
+/// dishes slowly slew, the spaceport tower's radar sweeps and the construction crane's jib swings.
 public static partial class BuildingModels
 {
     // ============================================================================================
@@ -50,9 +55,17 @@ public static partial class BuildingModels
                 k.BoxQ(P(0f, y, -0.6f), new Vector3(w * 2f, 0.25f, 0.25f), q, m);
             }
         k.BoxQ(P(0f, h + 0.5f, 0f), new Vector3(3.2f, 1f, 2.4f), q, DarkMetal, true);
-        // sheave wheels
-        k.Torus(P(-0.7f, h + 2.2f, 0f), 1.6f, 0.2f, DarkMetal, 16, 4, q * Quaternion.Euler(0f, 0f, 90f), true);
-        k.Torus(P(0.7f, h + 2.2f, 0f), 1.6f, 0.2f, DarkMetal, 16, 4, q * Quaternion.Euler(0f, 0f, 90f), true);
+        // sheave wheels, spoked, winding
+        for (int w = -1; w <= 1; w += 2)
+        {
+            Vector3 c = P(w * 0.7f, h + 2.2f, 0f);
+            Spin(k, c, q * Vector3.right, w * 1.6f);
+            k.Torus(c, 1.6f, 0.2f, DarkMetal, 16, 4, q * Quaternion.Euler(0f, 0f, 90f), true);
+            if (k.Full)
+                for (int sp = 0; sp < 3; sp++)
+                    k.BoxQ(c, new Vector3(0.15f, 3.1f, 0.15f), q * Quaternion.Euler(sp * 60f, 0f, 0f), Metal);
+            k.EndAnim();
+        }
     }
 
     static void SpoilHeap(BuildingKit k, float x, float z, float r, float h, M m)
@@ -113,8 +126,11 @@ public static partial class BuildingModels
             if (k.globe)
             {
                 k.Lathe(Vector3.zero, new[] { 10f, 10f }, new[] { 0f, 0.4f }, 16, Mk(0.15f, 0.14f, 0.13f), true, false, null, true);
-                k.Torus(new Vector3(0f, 0.5f, 0f), 4f, 0.8f, GlowOrange, 16, 4, null, true);
             }
+            // the shaft's glowing throat, breathing (the battlefield cuts the pit; on the globe it is a disc)
+            Pulse(k, 0.35f);
+            k.Torus(new Vector3(0f, 0.5f, 0f), 4f, 0.8f, GlowOrange, 16, 4, null, true);
+            k.EndAnim();
             // derrick off to the pit's rim
             float h = 34f + lv * 8f;
             float bx = 11.5f, bz = -10.5f;
@@ -131,6 +147,10 @@ public static partial class BuildingModels
                 }
             k.Block(bx, bz, 2.2f, 2.2f, 4f, DarkMetal, h);
             k.Sphere(new Vector3(bx, h + 4.4f, bz), 0.4f, Beacon, 6, true);
+            // the rotary table at the derrick's foot, turning the string
+            Spin(k, new Vector3(bx, 1f, bz), Vector3.up, 2.2f);
+            k.BoxQ(new Vector3(bx, 1.2f, bz), new Vector3(4.2f, 0.8f, 1.2f), Quaternion.identity, PaintYellow, true);
+            k.EndAnim();
             for (int i = 0; i < 3; i++) Tank(k, 12.5f, 1f + i * 4.6f, 1.9f, 8f + lv * 2f, Metal);
             k.Block(-11f, 12f, 8f, 6f, 6f, DarkMetal.Glow(0.3f));
             return;
@@ -167,7 +187,8 @@ public static partial class BuildingModels
         if (lv >= 2 || k.Anchor) k.Lathe(new Vector3(12.5f, 0f, -5f), new[] { 1.1f, 0.8f }, new[] { 0f, stack * 0.8f }, 12, Brick, true);
         Tower(k, -8f, 11.5f, 12f, 6f, 2 + (lv >= 3 ? 1 : 0), Concrete, Facade.Bands, Glass, 0f);
         Tank(k, 8f, 11f, 2.6f, 6f, Metal);
-        if (k.Full && k.ruin == 0) k.Sphere(new Vector3(12.5f, stack + 2f, -10f), 2f, Steam.Shade(0.85f), 8);
+        Plume(k, new Vector3(12.5f, stack + 1f, -10f), 2f, 14f, Smoke, 3, 0.12f);
+        if (lv >= 2 || k.Anchor) Plume(k, new Vector3(12.5f, stack * 0.8f + 1f, -5f), 1.6f, 11f, SmokeLight, 2, 0.14f);
     }
 
     static void FracColumn(BuildingKit k, float x, float z, float r, float h)
@@ -201,7 +222,10 @@ public static partial class BuildingModels
             // flare stack
             float fh = 30f + lv * 5f;
             k.Cyl(12f, -12f, 0.6f, fh, HazardRed, 0f, 8);
+            Pulse(k, 1.7f);
             k.Cone(12f, -12f, 1.2f, 0.05f, 3.5f, GlowOrange, fh, 8, true);
+            k.EndAnim();
+            Plume(k, new Vector3(12f, fh + 3.8f, -12f), 1.2f, 8f, Smoke, 2, 0.18f);
             // pipe rack
             for (int p = 0; p < 3; p++) Pipe(k, new Vector3(-14f, 4f + p * 0.9f, -1f), new Vector3(14f, 4f + p * 0.9f, -1f), 0.35f, p == 1 ? Rust : Metal);
             if (k.Full) for (int s = -12; s <= 12; s += 6) { k.Beam(new Vector3(s, -0.5f, -1f), new Vector3(s, 6f, -1f), 0.4f, DarkMetal, true); }
@@ -226,7 +250,9 @@ public static partial class BuildingModels
         for (int i = 0; i < 6; i++)
         {
             float a = i * Mathf.PI / 3f + 0.5f;
+            Pulse(k, 0.6f, i / 6f);
             k.BoxQ(new Vector3(-3f + Mathf.Cos(a) * 10.8f, 2.5f, -2f + Mathf.Sin(a) * 10.8f), new Vector3(2.2f, 1.6f, 0.4f), Quaternion.Euler(0f, -a * Mathf.Rad2Deg + 90f, 0f), GlowOrange, true);
+            k.EndAnim();
         }
         k.Lathe(new Vector3(10f, 0f, 10f), new[] { 2f, 4f, 4f }, new[] { 0f, 3f, 3.3f }, 14, basalt, false);
         k.Lathe(new Vector3(10f, 2.8f, 10f), new[] { 3.6f, 3.6f }, new[] { 0f, 0.1f }, 14, GlowOrange, true, false, null, true);
@@ -235,6 +261,7 @@ public static partial class BuildingModels
             float h = 22f + k.level * 5f - c * 4f;
             k.Lathe(new Vector3(-6f + c * 6f, 0f, -2f), new[] { 1.8f, 1.2f }, new[] { 0f, h }, 10, basalt, false);
             k.Lathe(new Vector3(-6f + c * 6f, h - 0.6f, -2f), new[] { 1.21f, 1.21f }, new[] { 0f, 0.6f }, 10, GlowOrange, true, false, null, true);
+            Plume(k, new Vector3(-6f + c * 6f, h + 0.5f, -2f), 1.8f, 12f, Smoke, 2, 0.12f);
         }
     }
 
@@ -256,7 +283,7 @@ public static partial class BuildingModels
         Observatory(k, 9f, 7f, 4f + lv * 0.5f, 5f);
         k.Cyl(-12f, 9f, 0.2f, 14f + lv * 3f, Metal, 0f, 6, true);
         k.Sphere(new Vector3(-12f, 14.2f + lv * 3f, 9f), 0.35f, Beacon, 6, true);
-        if (lv >= 2) Dish(k, -4f, 10f, 3.5f, 50f, 200f, 3f);
+        if (lv >= 2) { Rock(k, new Vector3(-4f, 0f, 10f), Vector3.up, 40f, 0.03f); Dish(k, -4f, 10f, 3.5f, 50f, 200f, 3f); k.EndAnim(); }
     }
 
     static void ResearchCenter(BuildingKit k)
@@ -266,7 +293,10 @@ public static partial class BuildingModels
         {
             Tower(k, -2f, -5f, 24f, 14f, 4 + lv, Concrete, Facade.Curtain, k.Pick(GlassTints), 0f);
             Observatory(k, 9f, 9f, 5f + lv * 0.5f, 6f);
+            Rock(k, new Vector3(-9f, 0f, 9f), Vector3.up, 35f, 0.025f);
             Dish(k, -9f, 9f, 5f + lv, 55f, 150f, 4f);
+            k.EndAnim();
+            TopLight(k, new Vector3(-2f + 10f, (4 + lv) * Floor + 0.5f, -5f - 5f));
             return;
         }
         Tower(k, -6f, -2f, 12f, 22f, 3 + lv, White, Facade.Bands, Glass, 0f);
@@ -281,7 +311,9 @@ public static partial class BuildingModels
         {
             float R = 12.5f;
             k.Torus(new Vector3(0f, 0.6f, 0f), R, 1.6f, Concrete, 48, 8);
+            Pulse(k, 0.7f);
             k.Torus(new Vector3(0f, 2.15f, 0f), R, 0.25f, GlowViolet, 48, 4, null, true);
+            k.EndAnim();
             // detector hall straddling the ring, injector and service blocks
             float top = k.Block(R, 0f, 7f, 9f, 10f + lv * 2f, White);
             if (top > 9f && k.Full) k.Lathe(new Vector3(R, top, 0f), new[] { 2.5f, 2.5f }, new[] { 0f, 1.2f }, 12, SteelBlue, true);
@@ -292,7 +324,9 @@ public static partial class BuildingModels
         }
         // beamline berm along x, klystron gallery beside it
         k.Prism(0f, 0f, 32f, new[] { new Vector2(-4f, 0f), new Vector2(4f, 0f), new Vector2(2f, 2.5f), new Vector2(-2f, 2.5f) }, Leaf.Shade(0.9f), 0f, 0f);
+        Pulse(k, 0.7f, k.R());
         k.Block(0f, 2.4f, 32f, 0.5f, 0.2f, GlowViolet, 2.5f, 0f, false, true);
+        k.EndAnim();
         k.Block(0f, -9f, 24f, 5f, 4f + lv, White);
         if (k.Full) for (int i = 0; i < 6; i++) k.Block(-10f + i * 4f, -12.5f, 1.5f, 1.5f, 2f, Metal);
     }
@@ -300,7 +334,10 @@ public static partial class BuildingModels
     static void DeepSpaceArray(BuildingKit k)
     {
         float r = k.Anchor ? 11f + k.level : 7.5f + k.level * 0.5f;
+        // every dish in the array tracks the same sky: a slow slew to and fro
+        k.Anim(BuildingKit.AnimRock, new Vector3(0f, 0f, -1f), Vector3.up * 30f, 0.02f, 0f);
         Dish(k, 0f, -1f, r, 45f + k.variant * 8f, 30f + k.variant * 40f + (int)k.role * 25f, 5f + k.level);
+        k.EndAnim();
         k.Block(10f, 12f, 8f, 5f, 3.2f, Concrete);
     }
 
@@ -399,6 +436,10 @@ public static partial class BuildingModels
         k.Cyl(x, z, 3.3f, 0.6f, White, h + 4.4f, 12);
         k.Cyl(x, z, 0.15f, 6f, Metal, h + 5f, 6, true);
         k.Sphere(new Vector3(x, h + 11f, z), 0.4f, Beacon, 6, true);
+        // the sweeping radar on the cab roof
+        Spin(k, new Vector3(x, h + 6.2f, z), Vector3.up, 1.6f);
+        k.BoxQ(new Vector3(x, h + 6.2f, z) + new Vector3(0f, 0f, 0.5f), new Vector3(5f, 1.1f, 0.3f), Quaternion.Euler(-12f, 0f, 0f), White, true);
+        k.EndAnim();
     }
 
     static void Shuttle(BuildingKit k, float x, float z, float yaw)
@@ -491,6 +532,7 @@ public static partial class BuildingModels
                 float ch = top + 8f + c * 3f;
                 k.Lathe(new Vector3(-10f + c * 6f, 0f, 6f), new[] { 1.3f, 1.0f }, new[] { 0f, ch }, 10, DarkMetal, false);
                 k.Lathe(new Vector3(-10f + c * 6f, ch - 0.5f, 6f), new[] { 1.01f, 1.01f }, new[] { 0f, 0.5f }, 10, GlowOrange, true, false, null, true);
+                Plume(k, new Vector3(-10f + c * 6f, ch + 0.6f, 6f), 1.5f, 10f, Smoke, 2, 0.13f);
             }
         }
         // the mass driver rail: rising along x on trestles, ringed with coils
@@ -503,7 +545,9 @@ public static partial class BuildingModels
             float t = (i + 0.5f) / coils;
             Vector3 p = Vector3.Lerp(a, b, t);
             var q = Quaternion.FromToRotation(Vector3.up, (b - a).normalized);
+            if (i % 2 == 0) Pulse(k, 0.9f, -t);
             k.Torus(p, 2.2f, 0.4f, i % 2 == 0 ? GlowBlue : DarkMetal, 16, 6, q, true);
+            k.EndAnim();
             k.Beam(new Vector3(p.x, -1f, p.z - 1.5f), p + new Vector3(0f, -0.8f, -0.8f), 0.5f, Concrete, true);
             k.Beam(new Vector3(p.x, -1f, p.z + 1.5f), p + new Vector3(0f, -0.8f, 0.8f), 0.5f, Concrete, true);
         }
@@ -537,8 +581,12 @@ public static partial class BuildingModels
         // tower crane
         float ch = h + 12f;
         k.Beam(new Vector3(12f, -1f, 12f), new Vector3(12f, ch, 12f), 1.2f, PaintYellow, true);
+        // the jib slews to and fro over the site
+        Rock(k, new Vector3(12f, ch, 12f), Vector3.up, 50f, 0.04f);
         k.BoxQ(new Vector3(4f, ch + 0.5f, 12f), new Vector3(22f, 0.8f, 0.8f), Quaternion.identity, PaintYellow, true);
         k.Block(15f, 12f, 3f, 2f, 1.6f, ConcreteDark, ch, 0f, false, true);
         if (k.Full) k.Beam(new Vector3(-2f, ch, 12f), new Vector3(-2f, h * 0.6f, 12f), 0.08f, DarkMetal, true);
+        k.EndAnim();
+        TopLight(k, new Vector3(12f, ch + 1.3f, 12f));
     }
 }

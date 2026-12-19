@@ -15,6 +15,12 @@
 //              the system's star and night is the world's own night side, exactly like the globe's lights.
 //   tint       the owner's colour (_Tint, alpha = strength) on parts flagged for it (roofs, flags, trim).
 //   emission   reactor rings, beacons (blinking), forge vents: always on.
+//   animation  (2026-12-18 second pass) uv1 = (pivot, mode + phase), uv2 = (axis / rise, speed), only on
+//              meshes that move: turbine rotors and radars SPIN, steam and smoke puffs BILLOW (grow, rise,
+//              shrink away, loop), plasma and capacitor rings PULSE, pump arms ROCK. Mode codes start at 2,
+//              so a mesh without the channels (zeros, or a default w = 1) never moves. Phase is offset per
+//              instance (from its position), so a wind farm's rotors don't turn in lock-step. The shadow
+//              and depth passes move the same way.
 Shader "Buildings/Procedural"
 {
     Properties
@@ -41,6 +47,47 @@ Shader "Buildings/Procedural"
         CBUFFER_END
 
         float _BuildingNight;   // global (Shader.SetGlobalFloat), 0 day .. 1 night
+
+        float InstancePhase()
+        {
+            float4x4 o2w = GetObjectToWorldMatrix();
+            float3 objPos = float3(o2w._m03, o2w._m13, o2w._m23);
+            return frac(sin(dot(floor(objPos * 0.37), float3(12.9898, 78.233, 37.719))) * 43758.5453);
+        }
+
+        float3 RotateAbout(float3 v, float3 k, float a)
+        {
+            float c = cos(a), s = sin(a);
+            return v * c + cross(k, v) * s + k * dot(k, v) * (1 - c);
+        }
+
+        // Moves an object-space vertex by its animation channels (see the header). Modes: 2 spin, 3 billow,
+        // 4 pulse (emission only: nothing to do here), 5 rock.
+        void Animate(inout float3 p, inout float3 n, float4 a, float4 b, float instPhase)
+        {
+            float mode = floor(a.w + 0.001);
+            if (mode < 1.5 || mode > 5.5) return;
+            float phase = frac(a.w) + instPhase;
+            float axisLen2 = dot(b.xyz, b.xyz);
+            if (mode < 2.5 || mode > 4.5)
+            {
+                if (axisLen2 < 1e-8) return;
+                float len = sqrt(axisLen2);
+                float3 k = b.xyz / len;
+                float ang = mode < 2.5
+                    ? _Time.y * b.w + phase * 6.2831853
+                    : sin((_Time.y * b.w + phase) * 6.2831853) * len * 0.01745329;
+                p = a.xyz + RotateAbout(p - a.xyz, k, ang);
+                n = RotateAbout(n, k, ang);
+            }
+            else if (mode < 3.5)
+            {
+                // a puff: born small at the vent, swells as it rises, thins to nothing at the top
+                float t = frac(_Time.y * b.w + phase);
+                float s = sqrt(sin(t * 3.14159265)) * (0.45 + 0.85 * t);
+                p = a.xyz + (p - a.xyz) * s + b.xyz * t;
+            }
+        }
         ENDHLSL
 
         Pass
@@ -66,6 +113,8 @@ Shader "Buildings/Procedural"
                 float3 normalOS : NORMAL;
                 half4 color : COLOR;
                 float4 uv0 : TEXCOORD0;
+                float4 uv1 : TEXCOORD1;
+                float4 uv2 : TEXCOORD2;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
 
@@ -78,16 +127,22 @@ Shader "Buildings/Procedural"
                 float4 data : TEXCOORD2;      // glow, tint, emission, blink
                 float4 cellOS : TEXCOORD3;    // object-space position (window cells) + w = instance seed
                 half fog : TEXCOORD4;
+                float3 pulse : TEXCOORD5;     // 1 = pulsing emission, phase, speed
             };
 
             Varyings vert(Attributes v)
             {
                 Varyings o = (Varyings)0;
                 UNITY_SETUP_INSTANCE_ID(v);
-                VertexPositionInputs p = GetVertexPositionInputs(v.positionOS.xyz);
+                float instPhase = InstancePhase();
+                float3 posOS = v.positionOS.xyz, nOS = v.normalOS;
+                Animate(posOS, nOS, v.uv1, v.uv2, instPhase);
+                VertexPositionInputs p = GetVertexPositionInputs(posOS);
                 o.positionCS = p.positionCS;
                 o.positionWS = p.positionWS;
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.normalWS = TransformObjectToWorldNormal(nOS);
+                float pm = floor(v.uv1.w + 0.001);
+                o.pulse = float3(abs(pm - 4) < 0.5 ? 1 : 0, frac(v.uv1.w) + instPhase, v.uv2.w);
                 o.color = v.color;
                 o.data = v.uv0;
                 float4x4 o2w = GetObjectToWorldMatrix();
@@ -164,6 +219,7 @@ Shader "Buildings/Procedural"
                 if (e > 0.001)
                 {
                     half b = i.data.w > 0.5 ? step(0.55, frac(_Time.y * 0.7 + i.cellOS.w)) : 1;
+                    if (i.pulse.x > 0.5) b *= 0.3 + 0.7 * (0.5 + 0.5 * sin((_Time.y * i.pulse.z + i.pulse.y) * 6.2831853));
                     col += i.color.rgb * e * 2.0 * b;
                 }
                 col = MixFog(col, i.fog);
@@ -190,15 +246,17 @@ Shader "Buildings/Procedural"
 
             float3 _LightDirection;
 
-            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 uv1 : TEXCOORD1; float4 uv2 : TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct VS { float4 positionCS : SV_POSITION; };
 
             VS vertShadow(A v)
             {
                 VS o;
                 UNITY_SETUP_INSTANCE_ID(v);
-                float3 p = TransformObjectToWorld(v.positionOS.xyz);
-                float3 nn = TransformObjectToWorldNormal(v.normalOS);
+                float3 posOS = v.positionOS.xyz, nOS = v.normalOS;
+                Animate(posOS, nOS, v.uv1, v.uv2, InstancePhase());
+                float3 p = TransformObjectToWorld(posOS);
+                float3 nn = TransformObjectToWorldNormal(nOS);
                 float4 c = TransformWorldToHClip(ApplyShadowBias(p, nn, _LightDirection));
                 #if UNITY_REVERSED_Z
                     c.z = min(c.z, UNITY_NEAR_CLIP_VALUE);
@@ -226,14 +284,16 @@ Shader "Buildings/Procedural"
             #pragma fragment fragDepth
             #pragma multi_compile_instancing
 
-            struct A { float4 positionOS : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float4 uv1 : TEXCOORD1; float4 uv2 : TEXCOORD2; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct VS { float4 positionCS : SV_POSITION; };
 
             VS vertDepth(A v)
             {
                 VS o;
                 UNITY_SETUP_INSTANCE_ID(v);
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                float3 posOS = v.positionOS.xyz, nOS = v.normalOS;
+                Animate(posOS, nOS, v.uv1, v.uv2, InstancePhase());
+                o.positionCS = TransformObjectToHClip(posOS);
                 return o;
             }
 

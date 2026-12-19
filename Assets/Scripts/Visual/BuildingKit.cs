@@ -17,6 +17,12 @@ using UnityEngine.Rendering;
 ///   uv0.y        faction tint weight: roofs, flags and trim take the owner's colour
 ///   uv0.z        constant emission (reactor glow, beacons, forge vents)
 ///   uv0.w        1 = blinking (aviation beacons)
+///   uv1, uv2     ANIMATION (only on meshes that have any; 2026-12-18 second pass): uv1 = (pivot xyz, mode +
+///                phase), uv2 = (axis or rise vector xyz, speed). The shader moves the vertex: SPIN about the
+///                axis through the pivot (turbine rotors, radar, sheave wheels, dishes slewing), BILLOW (a puff
+///                born at the pivot grows, rises along the vector and shrinks away, looping: steam and smoke),
+///                PULSE (emission breathes: plasma, capacitor rings, flares), ROCK (swings to and fro by
+///                |axis| degrees). Everything between Anim() and EndAnim() takes it; ruins never move.
 ///
 /// UNITS: metres, one surface cell = 32 m square centred on the origin (x east, z north, y up, ground y = 0).
 ///
@@ -68,6 +74,27 @@ public sealed class BuildingKit
     public readonly List<Solid> solids = new List<Solid>();
     public int parts;
     public float top;
+
+    // ---- animation (see the header; shader: BuildingLit.shader Animate) -----------------------------
+    public const int AnimSpin = 2, AnimBillow = 3, AnimPulse = 4, AnimRock = 5;
+    readonly List<Vector4> A1 = new List<Vector4>(4096);
+    readonly List<Vector4> A2 = new List<Vector4>(4096);
+    Vector4 animA, animB;
+    bool anyAnim;
+    public bool Animated => anyAnim;
+
+    /// Following parts move: `mode` (AnimSpin/Billow/Pulse/Rock) about/along `axis` through `pivot` (both
+    /// in the current frame), at `speed` (radians/s for spin, cycles/s for billow/pulse/rock), offset by
+    /// `phase` 0..1 so neighbours don't move in step. Ruins stay still.
+    public void Anim(int mode, Vector3 pivot, Vector3 axis, float speed, float phase = 0f)
+    {
+        if (ruin > 0) { EndAnim(); return; }
+        Vector3 wp = P(pivot), wa = D(axis);
+        animA = new Vector4(wp.x, wp.y, wp.z, mode + Mathf.Repeat(phase, 1f) * 0.98f);
+        animB = new Vector4(wa.x, wa.y, wa.z, speed);
+        anyAnim = true;
+    }
+    public void EndAnim() { animA = Vector4.zero; animB = Vector4.zero; }
 
     Matrix4x4 xf = Matrix4x4.identity;
     float xfYaw;
@@ -125,6 +152,7 @@ public sealed class BuildingKit
         int n = Mathf.Clamp(Mathf.RoundToInt(lostHeight * spread * 0.08f), 1, 7);
         var rm = new Mat(Color.Lerp(col * 0.7f, new Color(0.36f, 0.34f, 0.31f), 0.6f), 0.05f);
         var save = xf; var saveYaw = xfYaw; xf = Matrix4x4.identity; xfYaw = 0f;
+        var saveA = animA; var saveB = animB; animA = Vector4.zero; animB = Vector4.zero;
         int saveRuin = ruinGuard; ruinGuard = 1;
         for (int i = 0; i < n; i++)
         {
@@ -136,7 +164,7 @@ public sealed class BuildingKit
         }
         // a low heap
         Lathe(new Vector3(at.x, 0f, at.z), new[] { spread * 0.75f, spread * 0.4f, 0.2f }, new[] { 0f, Mathf.Min(2.5f, lostHeight * 0.12f + 0.6f), Mathf.Min(3.2f, lostHeight * 0.15f + 0.9f) }, 7, rm, true, false);
-        ruinGuard = saveRuin; xf = save; xfYaw = saveYaw;
+        ruinGuard = saveRuin; xf = save; xfYaw = saveYaw; animA = saveA; animB = saveB;
     }
     int ruinGuard;   // >0 while emitting rubble (never clipped)
 
@@ -149,6 +177,7 @@ public sealed class BuildingKit
         if (n.y < 0.5f && p.y < 5f) { float ao = Mathf.Lerp(0.7f, 1f, Mathf.Clamp01(p.y / 5f)); col = new Color(col.r * ao, col.g * ao, col.b * ao); }
         col.a = m.gloss;
         V.Add(p); N.Add(n); C.Add(col); U.Add(new Vector4(m.glow, m.tint, m.emit, m.blink));
+        A1.Add(animA); A2.Add(animB);
         if (p.y > top) top = p.y;
         return V.Count - 1;
     }
@@ -478,6 +507,7 @@ public sealed class BuildingKit
         var mesh = new Mesh { name = name };
         if (V.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
         mesh.SetVertices(V); mesh.SetNormals(N); mesh.SetColors(C); mesh.SetUVs(0, U);
+        if (anyAnim) { mesh.SetUVs(1, A1); mesh.SetUVs(2, A2); }
         mesh.SetTriangles(T, 0, true);
         mesh.UploadMeshData(true);
         return mesh;
