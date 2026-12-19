@@ -48,6 +48,8 @@ using UnityEngine;
 // its nominal damage per second is EffectiveAttack x HpScale x Pace, and its hull is EffectiveHealth x
 // HpScale: every craft keeps its strategic ratio of damage to toughness, so the side that would win on the
 // map wins here unless it is commanded worse. Predict() gives the Lanchester estimate both use.
+// 2026-12-19: Compare() measures the two side by side (StrategicBattleCompare.cs); the accuracy table and the map's
+// point defence (tuning block) close the gaps found by reasoning; each craft is drawn as its own ship (SbRealHull).
 //
 // SUPPLY. Each craft carries min(crew, combat) supply in (the HUD's green bar; FleetSupply.SideFraction's
 // rule). Ordnance costs FleetSupply.OrdnancePerMagazine per full magazine fired (and a rearm between
@@ -65,23 +67,38 @@ using UnityEngine;
 //   StrategicBattle.Predict()             Lanchester estimate for the battle (or the open prompt)
 //   StrategicBattle.End()                 leave now and write back; the rest is auto-resolved on the map
 // ============================================================================================
-public static class StrategicBattle
+public static partial class StrategicBattle
 {
     // ---- tuning ----
     public static bool Enabled = true;          // false: every fight auto-resolves (as before 2026-12-18)
+    public static bool RealHulls = true;        // 2026-12-19: each craft drawn as its Unit's own ship (false: the sandbox models)
     public static int UnitCap = 40;             // craft per side in the arena at once; the rest wait in reserve
     public const float GatherRadius = 40f;      // strategic units round the first exchange that join the battle
     public const float SuppressSeconds = 20f;   // game seconds of quiet before an auto-resolved area asks again
     public const float RetreatDistance = 70f;   // fled ships end up this far out (> CombatManager's 48 reach)
-    public const float HpScale = 10f;           // battle hit points per strategic hit point
-    public const float Pace = 1f;               // battle damage per second per strategic attack point, / HpScale
+    // ---- balance vs auto-resolve (2026-12-19; measure with Compare(), see BALANCE in StrategicBattleCompare.cs) ----
+    // Static fields, not constants, so a Compare() sweep or the console can change them live; Constants() prints them.
+    public static float HpScale = 10f;          // battle hit points per strategic hit point
+    public static float Pace = 1f;              // battle damage per second per strategic attack point, / HpScale (fight length only)
     public const float EnergyPerSecond = 0.0017f;   // combat supply per second of continuous energy fire (~10 min)
     public const float RoutSeconds = 30f;
     public const float ArenaR = 6500f;
     public const float StalemateSeconds = 40f;
     public const float StalemateGrace = 75f;    // the stalemate clock only runs after this much battle time  // no hull damage for this long: the weaker side breaks off
-    public const float SmallCraftAccuracyK = 3f;   // small craft land far fewer of their shots than batteries do
-    public const float ShieldRegenShare = 0.02f;   // battle shields refill 2% a second once unhurt (the map: none in combat)
+    // THE ACCURACY TABLE. The map lands roughly the same share of every gun's rounds on anything (ships close to
+    // where their guns hit: CombatSpace.AccurateRange, ~75-95%); the arena does not — a battery tracking a
+    // fighter, or a fighter in a turning fight, lands a small share, while anything shooting a 180-420 m hull
+    // lands most. So a craft's damage is x this by (its size, the target's size). Replaces the flat
+    // SmallCraftAccuracyK = 3 of the first play-test (it also tripled fighters against capital ships).
+    public static float AccSmallVsSmall = 4f;   // fighters in a dogfight (was 3)
+    public static float AccSmallVsCap = 1.25f;  // fighters / bombers strafing a capital hull (was 3)
+    public static float AccCapVsSmall = 5f;     // batteries, flak and PD on small craft (was 1)
+    public static float AccCapVsCap = 1f;       // broadsides on capital hulls (was 1)
+    // The map's point defence kills EVERY interceptable round (missiles, torpedoes, plasma) aimed at a ship that
+    // carries PD (ProjectileRenderer.InterceptIncoming: 2 a mount every 0.2 s). True: a craft whose Unit has PD
+    // takes only the shooter's non-interceptable share (Weaponry loadout shares), as on the map.
+    public static bool MirrorPointDefence = true;
+    public static float ShieldRegenShare = 0.005f;  // battle shields refill 0.5% a second once unhurt (the map: none in combat; was 2%)
     const float StepDt = 0.02f;
 
     public enum Phase { None, Fighting, Rout, Over }
@@ -343,6 +360,9 @@ public static class StrategicBattle
             sky.Backdrop(star, planets, moons);
             // In the command camera's view (it looks down-range from above): just below the horizon, ahead-left.
             sky.AimSun(new Vector3(-0.41f, -0.21f, 0.89f));
+            // The gas giant ahead-RIGHT (it used to sit ahead-left, right in front of the star: night side to the
+            // camera), lit from between the star and the camera so its day side faces the command view.
+            sky.FaceBodiesToViewer(new Vector3(15000f, -4000f, 22000f), 1.6f);
             sky.ApplyAmbient(1.1f);
         }
         if (SpaceBattleSandbox.Cam != null) SpaceBattleSandbox.Cam.backgroundColor = new Color(0.006f, 0.008f, 0.018f);
@@ -426,11 +446,17 @@ public static class StrategicBattle
         s.brain = new SbBrain(s, SbBrain.RoleFor(hull));
         if (s.Capital) { s.speed = 0f; s.vel = Vector3.zero; }
         Scale(s, r);
-        // Faction colours over the side's tint (blue / red stays readable).
-        Color side = r.team == 0 ? SbModels.BlueTint : SbModels.RedTint;
-        Color fac = u.owner != null ? u.owner.color : new Color(0.6f, 0.6f, 0.6f);
-        Color tint = Color.Lerp(side, fac, 0.55f);
-        if (s.rends != null) foreach (var rd in s.rends) if (rd != null) GroundUnitModels.SetTint(rd, tint);
+        // 2026-12-19: drawn as its Unit's own ship (its design's generated mesh, or its civ's class art) with the
+        // faction livery, scaled to the craft; hit spheres and subsystems stay the size class's (SbRealHull).
+        if (!w.headless && RealHulls) SbRealHull.Dress(w, s, u);
+        if (!s.realHull)
+        {
+            // Faction colours over the side's tint (blue / red stays readable).
+            Color side = r.team == 0 ? SbModels.BlueTint : SbModels.RedTint;
+            Color fac = u.owner != null ? u.owner.color : new Color(0.6f, 0.6f, 0.6f);
+            Color tint = Color.Lerp(side, fac, 0.55f);
+            if (s.rends != null) foreach (var rd in s.rends) if (rd != null) GroundUnitModels.SetTint(rd, tint);
+        }
         if (u.BaseAttack <= 0) { s.brain.cmd = SbCmd.Hold; s.brain.cmdPoint = s.pos; }
     }
 
@@ -472,9 +498,39 @@ public static class StrategicBattle
         if (s.spec.spinal > 0f && u.BaseAttack > 0) dps += SbSpecs.Lance.damage / SbSpecs.Lance.interval * 0.3f;
         float want = Mathf.Max(0f, u.EffectiveAttack) * HpScale * Pace;
         s.dmgK = dps > 0f ? want / dps : 0f;
-        if (s.Small) s.dmgK *= SmallCraftAccuracyK;   // play-test: fighter duels never ended (most shots miss)
+        // The accuracy table (see the tuning block): x its rate on capital hulls, and x (small / capital) on small craft.
+        float onCap = s.Small ? AccSmallVsCap : AccCapVsCap, onSmall = s.Small ? AccSmallVsSmall : AccCapVsSmall;
+        s.dmgK *= onCap;
+        s.vsSmallK = onCap > 0f ? onSmall / onCap : 1f;
+        // The map's point defence (see MirrorPointDefence).
+        s.screened = MirrorPointDefence && CarriesPd(u);
+        s.vsScreenedK = MirrorPointDefence ? 1f - InterceptableShare(u) : 1f;
         r.lastFired = new int[s.guns.Count];
         s.fireK = FireK(r.Supply);
+    }
+
+    /// Does this Unit carry point defence (a PD mount in its loadout)? The map's PD screens it (see the tuning block).
+    public static bool CarriesPd(Unit u)
+    {
+        var lo = u != null ? Weaponry.For(u) : null;
+        if (lo == null) return false;
+        foreach (var w in lo) if (w != null && w.cls == WeaponClass.PointDefence) return true;
+        return false;
+    }
+
+    /// The share of this Unit's attack on interceptable mounts (missiles, torpedoes, plasma): what map PD stops.
+    public static float InterceptableShare(Unit u)
+    {
+        var lo = u != null ? Weaponry.For(u) : null;
+        if (lo == null) return 0f;
+        float all = 0f, stop = 0f;
+        foreach (var w in lo)
+        {
+            if (w == null || w.attackShare <= 0f) continue;
+            all += w.attackShare;
+            if (w.interceptable) stop += w.attackShare;
+        }
+        return all > 0f ? Mathf.Clamp01(stop / all) : 0f;
     }
 
     static float FireK(float supply) => 1f + 0.6f * Mathf.Clamp01((FleetSupply.LowAt - supply) / FleetSupply.LowAt);

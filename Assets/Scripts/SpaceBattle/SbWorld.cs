@@ -67,6 +67,10 @@ public sealed class SbWorld
     // reserves, the end), and asked before a craft rearms its torpedoes between runs (null = free, the sandbox).
     public System.Action<SbWorld, float> PostStep;
     public System.Func<SbShip, SbGun, bool> Rearm;
+    // 2026-12-19 (StrategicBattle.Compare): every hit's damage (shield + hull + subsystem, battle points), shooter
+    // first; and a world with no views at all (no GameObjects per craft) for the headless comparison runs.
+    public System.Action<SbShip, SbShip, float> Dealt;
+    public bool headless;
 
     public SbWorld(Transform root, Vector3 origin)
     {
@@ -90,7 +94,7 @@ public sealed class SbWorld
         };
         s.speed = spec.maxSpeed * 0.6f; s.vel = s.Fwd * s.speed; s.throttle = 0.6f;
         var lay = SbModels.Layout(hull, team);
-        SbModels.Instantiate(s, lay, root);
+        if (!headless) SbModels.Instantiate(s, lay, root);
         foreach (var g in lay.guns)
             s.guns.Add(new SbGun { spec = g.spec, mounts = g.mounts, side = g.side, sub = g.sub, ammo = g.spec.ammo });
         foreach (var d in lay.subs)
@@ -580,6 +584,9 @@ public sealed class SbWorld
     {
         if (!o.alive || o.dying) return;
         float dmg = sp.damage * k * (src != null ? src.dmgK : 1f);
+        // 2026-12-19 strategic battles: the accuracy table (a craft's rounds on small craft) and the map's point
+        // defence (a screened craft is safe from the shooter's interceptable share). Both 1 in the sandbox.
+        if (src != null) { if (o.Small) dmg *= src.vsSmallK; if (o.screened) dmg *= src.vsScreenedK; }
         o.lastHurt = time;
         if (src != null) { o.lastAttacker = src; src.hits++; hits[src.team]++; }
         o.brain?.Hurt(src);
@@ -617,7 +624,7 @@ public sealed class SbWorld
             if (o.Capital) fx.Scar(o, at, Mathf.Clamp01(hd / 300f));
         }
         o.taken += dealt;
-        if (src != null) { src.dealt += dealt; damage[src.team] += dealt; }
+        if (src != null) { src.dealt += dealt; damage[src.team] += dealt; Dealt?.Invoke(src, o, dealt); }
         if (o.isPlayer) SbAudio.Hurt(o.shield > 0.5f);
         if (src != null && src.isPlayer) SbAudio.HitMarker();
         if (o.immortal && o.hp < o.MaxHp * 0.25f) o.hp = o.MaxHp * 0.25f;

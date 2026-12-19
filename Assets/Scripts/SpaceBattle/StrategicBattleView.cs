@@ -275,11 +275,15 @@ public class SbStrategicHud : MonoBehaviour
             else Box(new Rect(g.x - 3f, g.y - 3f, 6f, 6f), new Color(c.r, c.g, c.b, 0.85f));
             if (pr > 10f || selected || s.Capital)
             {
-                float bw = Mathf.Clamp(pr * 1.6f, 24f, 90f);
-                float by = g.y - pr - 10f;
-                Box(new Rect(g.x - bw * 0.5f, by, bw, 4f), new Color(0f, 0f, 0f, 0.6f));
-                Box(new Rect(g.x - bw * 0.5f, by, bw * s.Hull01, 4f), c);
-                if (s.maxShield > 0f) Box(new Rect(g.x - bw * 0.5f, by - 3f, bw * s.Shield01, 2f), new Color(0.5f, 0.85f, 1f, 0.9f));
+                // 2026-12-19: the bar follows the zoom — as wide as the ship on screen (was clamped at 24-90 px, so
+                // zoomed in a cruiser filling the screen wore a sliver, zoomed out a speck wore a bar 4x its size),
+                // and thicker as it grows.
+                float bw = Mathf.Clamp(pr * 1.6f, 12f, 420f);
+                float bh = Mathf.Clamp(bw / 22f, 2f, 10f), sh = Mathf.Max(1.5f, bh * 0.5f);
+                float by = g.y - pr - bh - 4f;
+                Box(new Rect(g.x - bw * 0.5f, by, bw, bh), new Color(0f, 0f, 0f, 0.6f));
+                Box(new Rect(g.x - bw * 0.5f, by, bw * s.Hull01, bh), c);
+                if (s.maxShield > 0f) Box(new Rect(g.x - bw * 0.5f, by - sh - 1f, bw * s.Shield01, sh), new Color(0.5f, 0.85f, 1f, 0.9f));
             }
             if (s == SbCommand.Hover) GUI.Label(new Rect(g.x + pr + 6f, g.y - 9f, 260f, 18f), $"{s.name}  H {s.Hull01 * 100f:0}%  S {s.Shield01 * 100f:0}%", small);
             // Where a selected ship was sent.

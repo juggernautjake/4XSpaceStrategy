@@ -40,6 +40,7 @@ public sealed class SbSky
     public const float SkyK = 0.05f;
     // True (unscaled) places and sizes of the bodies; their GameObjects are the scaled proxies.
     Vector3 planetAt, moonAt;
+    Vector3 skyOrigin;
     readonly System.Collections.Generic.List<Material> owned = new System.Collections.Generic.List<Material>();
     Material bodyMat;          // FX/SkyBody, shared by planet and moon (null = fallback to GroundUnit, true distance)
     Camera followCam;
@@ -105,6 +106,7 @@ public sealed class SbSky
             bodyMat = Own(new Material(sh) { name = "SbSky Body", renderQueue = 1003 });
             bodyMat.SetVector("_SunDir", sunDir);
         }
+        skyOrigin = origin;
         planetAt = origin + new Vector3(-16000f, -5200f, 21000f);
         moonAt = origin + new Vector3(9000f, 3000f, 26000f);
         planet = Body("SbPlanet", planetAt, 9000f, rng, true);
@@ -267,6 +269,23 @@ public sealed class SbSky
         sunDir = dir.normalized;
         if (sun != null) sun.transform.rotation = Quaternion.LookRotation(-sunDir);
         if (bodyMat != null) bodyMat.SetVector("_SunDir", sunDir);
+    }
+
+    /// 2026-12-19 strategic battles (play-test: the gas giant was mostly dark — the star sat almost straight behind
+    /// it as the command camera sees them, so the camera looked at its night side). Puts the gas giant at
+    /// `planetLocal` (true distance, from the arena origin) and lights the worlds from between the star and the
+    /// viewer: FX/SkyBody's light direction = normalise(sunDir + toViewer x viewerBias). 0 = true sunlight; ~1.5
+    /// = gibbous, the lit limb still on the star's side. (The GroundUnit fallback is lit by the scene sun: only
+    /// the move applies.)
+    public void FaceBodiesToViewer(Vector3 planetLocal, float viewerBias)
+    {
+        planetAt = skyOrigin + planetLocal;
+        if (planet != null && bodyMat == null) planet.transform.position = planetAt;
+        if (bodyMat == null) return;
+        Vector3 toViewer = (skyOrigin - planetAt).normalized;
+        Vector3 l = sunDir + toViewer * Mathf.Max(0f, viewerBias);
+        if (l.sqrMagnitude < 1e-6f) l = toViewer;
+        bodyMat.SetVector("_SunDir", l.normalized);
     }
 
     /// Keep the sky round the camera (LateUpdate; placed again just before that camera renders).
