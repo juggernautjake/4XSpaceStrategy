@@ -17,7 +17,7 @@ using UnityEngine;
 //   (c) INTERIOR   the ground shooter (GcWorld / GcPlayer / GcHud, unchanged) on the station's decks
 //                  (StationInterior: an ICombatSpace). You come in where you breached: the hangar, or an airlock.
 //                  Stage 1: capture the two control nodes (cargo hold, crew quarters). That unlocks the reactor.
-//                  Stage 2: take the reactor and hold it for 45 s. That unlocks the bridge's blast door.
+//                  Stage 2: take the reactor and hold it for 30 s. That unlocks the bridge's blast door.
 //                  Stage 3: take the command bridge. The station is yours.
 //                  The boarding party wears sealed suits (the breached corridor and the airlocks are in vacuum:
 //                  unsealed defenders caught there take decompression damage); the cargo hold's gravity is off.
@@ -50,7 +50,7 @@ public static class StationAssault
 {
     public static readonly Vector3 InteriorOrigin = new Vector3(0f, -90000f, 0f);
     public static readonly Vector3 SurfaceOrigin = new Vector3(0f, -95000f, 0f);
-    public const float ReactorHold = 45f, RespawnDelay = 5f;
+    public const float ReactorHold = 30f, RespawnDelay = 5f;
 
     public static bool Running { get; private set; }
     public static StationPhase Phase { get; private set; }
@@ -82,7 +82,15 @@ public static class StationAssault
 
     /// The garrison's reinforcements beyond the starting 20 (waves of 3). Finite: a boarding party that keeps
     /// killing them wins; one that dawdles meets every one of them.
-    public const int GarrisonReserveStart = 21;
+    public const int GarrisonReserveStart = 12;
+    /// Boarders' reinforcement tickets at the breach, and the bonus for each stage taken (the fleet sends more
+    /// once the station is visibly falling). Blue waves (3) come every BlueWaveEvery s while fewer than
+    /// BlueWaveBelow AI boarders are alive.
+    public const int TicketsStart = 24, TicketsPerStage = 6, BlueWaveBelow = 9, RedAliveCap = 12;
+    public const float BlueWaveEvery = 20f;
+    /// Defeat: no tickets left and this few boarders (or fewer) still standing.
+    public const int SpentAt = 3;
+    static readonly bool[] nodeTurret = new bool[2];
     public static int GarrisonReserve { get; private set; }
     /// Interior time (s) each stage was reached: [0] the breach (0), [1] both nodes, [2] reactor secured,
     /// [3] bridge taken (victory). -1 = not (yet).
@@ -323,7 +331,7 @@ public static class StationAssault
         Vector3 spine = O + L.CellCentre(new Vector2Int(5, 6));   // the north junction, in front of the bridge
         Squad(w, "Spine Patrol", 1, spine, new[] { SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Engineer }, SquadOrder.Hold, rs, ref rn);
         Vector3 rp = O + L.reactorPoint, rc = O + L.RoomCentre(L.reactor);
-        var reactorGuard = Squad(w, "Reactor Guard", 1, rp, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Rifleman }, SquadOrder.Hold, rs, ref rn);
+        var reactorGuard = Squad(w, "Reactor Guard", 1, rp, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic }, SquadOrder.Hold, rs, ref rn);
         Vector3 bp = O + L.bridgePoint;
         var bridgeGuard = Squad(w, "Bridge Guard", 1, bp + Vector3.forward * 3f, new[] { SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Recon, SoldierClass.Assault, SoldierClass.Pilot }, SquadOrder.Hold, rs, ref rn);
 
@@ -331,20 +339,28 @@ public static class StationAssault
         Vector3 rdoor = O + L.doors[L.reactorDoor].centre, bdoor = O + L.doors[L.bridgeDoor].centre;
         Vector3 side = Vector3.Cross(Vector3.up, (rdoor - rc).normalized);
         AddSentry(w, w.FindStand(rc + (rdoor - rc).normalized * 5f + side * 6f, 6f), YawTo(rc, rdoor), 0);
-        AddSentry(w, w.FindStand(rc + (rdoor - rc).normalized * 5f - side * 6f, 6f), YawTo(rc, rdoor), 1);
         AddSentry(w, w.FindStand(bp + new Vector3(-7f, 0f, 2f), 6f), YawTo(bp, bdoor), 0);
         AddSentry(w, w.FindStand(bp + new Vector3(7f, 0f, 2f), 6f), YawTo(bp, bdoor), 0);
         var nest = GcStaticTurret.Create(w, GcTurretKind.MgNest, w.FindStand(bp + Vector3.forward * 6f, 6f), YawTo(bp, bdoor));
         if (bridgeGuard.members.Count > 4) nest.Man(bridgeGuard.members[4]);
 
         me.yaw = YawTo(entryPos, O + L.CellCentre(new Vector2Int(5, 3)));
-        Stage = 0; Tickets = 20; redWaveT = 40f; blueWaveT = 25f; ReactorHeld = 0f;
+        Stage = 0; Tickets = TicketsStart; redWaveT = 40f; blueWaveT = BlueWaveEvery; ReactorHeld = 0f;
+        nodeTurret[0] = nodeTurret[1] = false;
         GarrisonReserve = GarrisonReserveStart;
         lastOwner.Clear();
         for (int i = 0; i < StageAt.Length; i++) StageAt[i] = -1f;
         StageAt[0] = 0f;
         AddEvent($"breached at {(entry < 2 ? "the hangar" : entry == 2 ? "the west ring airlock" : "the east ring airlock")} ({L.Describe()})");
         UpdateObjectiveText();
+    }
+
+    /// Each stage taken: more tickets, and the next blue wave comes straight away.
+    static void StageBonus()
+    {
+        Tickets += TicketsPerStage;
+        blueWaveT = 0.5f;
+        AddEvent($"+{TicketsPerStage} boarding tickets ({Tickets})");
     }
 
     static void AddEvent(string what) => Events.Add(new Event { t = World != null ? World.time : 0f, what = what });
@@ -366,6 +382,18 @@ public static class StationAssault
             if (pts[i].owner == lastOwner[i]) continue;
             lastOwner[i] = pts[i].owner;
             AddEvent(pts[i].owner < 0 ? $"{pts[i].name} neutralised" : $"{pts[i].name} captured by {(pts[i].owner == 0 ? "Blue" : "Red")}");
+            // A control node taken for the first time: its console turns the room's security sentry over to us
+            // (so a node isn't simply walked back into while the boarders push on to the next).
+            int ni = i == pointA ? 0 : i == pointB ? 1 : -1;
+            if (ni >= 0 && pts[i].owner == 0 && !nodeTurret[ni])
+            {
+                nodeTurret[ni] = true;
+                Vector3 toCore = Interior.origin + Interior.L.CellCentre(new Vector2Int(5, 5)) - pts[i].pos;
+                var s = new GcSentry(w, w.FindStand(pts[i].pos - new Vector3(2f, 0f, 2f), 5f), Mathf.Atan2(toCore.x, toCore.z) * Mathf.Rad2Deg, 0, null, 0) { until = float.MaxValue };
+                w.deployables.Add(s);
+                w.AddFeed($"Node {pts[i].name}: station security sentry now ours", w.teamColor[0]);
+                AddEvent($"node {pts[i].name} sentry turned over to Blue");
+            }
         }
     }
 
@@ -427,6 +455,7 @@ public static class StationAssault
             if (Stage == 0 && pts[pointA].owner == 0 && pts[pointB].owner == 0)
             {
                 SetStage(1, "both control nodes held, reactor door unlocked");
+                StageBonus();
                 pts[pointA].bias = pts[pointB].bias = StageDoneBias;   // done: nobody needs to go back for them
                 Interior.Unlock(L.reactorDoor);
                 if (L.reactorHatch >= 0) Interior.Unlock(L.reactorHatch);
@@ -443,6 +472,7 @@ public static class StationAssault
                 if (ReactorHeld >= ReactorHold)
                 {
                     SetStage(2, $"reactor held {ReactorHold:0} s, bridge blast door unlocked");
+                    StageBonus();
                     p.bias = StageDoneBias;
                     Interior.Unlock(L.bridgeDoor);
                     var bpnt = w.objectives.Add("BR", O + L.bridgePoint, 1); bpnt.radius = 9f;
@@ -456,7 +486,7 @@ public static class StationAssault
                 if (World != null) StageAt[3] = World.time;
                 End(0, "VICTORY — the station is ours: the bridge has fallen.");
             }
-            if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) == 0) End(1, "DEFEAT — the boarding party is spent.");
+            if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) <= SpentAt) End(1, $"DEFEAT — the boarding party is spent (no reinforcements, {CountAlive(w, 0)} left standing).");
         }
 
         // Reinforcements.
@@ -467,14 +497,14 @@ public static class StationAssault
             {
                 redWaveT = RedWaveInterval(w);
                 // Nowhere safe to muster (boarders all over the core): try again shortly.
-                if (CountAlive(w, 1) < 16 && GarrisonReserve > 0 && !RedWave(w)) redWaveT = 8f;
+                if (CountAlive(w, 1) < RedAliveCap && GarrisonReserve > 0 && !RedWave(w)) redWaveT = 8f;
             }
             blueWaveT -= dt;
             if (blueWaveT <= 0f)
             {
-                blueWaveT = 25f;
+                blueWaveT = BlueWaveEvery;
                 int aiAlive = CountAlive(w, 0) - (w.player != null && w.player.life != GcLife.Dead ? 1 : 0);
-                if (aiAlive < 6 && Tickets > 0) BlueWave(w);
+                if (aiAlive < BlueWaveBelow && Tickets > 0) BlueWave(w);
             }
         }
         UpdateObjectiveText();
@@ -503,10 +533,16 @@ public static class StationAssault
         var classes = new SoldierClass[k];
         for (int i = 0; i < k; i++) classes[i] = i == 0 ? SoldierClass.Assault : SoldierClass.Rifleman;
         int n = waveN * 3;
-        var sq = Squad(w, $"Garrison Wave {++waveN}", 1, at, classes, inBridge ? SquadOrder.Hold : SquadOrder.Advance, redSpecies, ref n);
-        if (inBridge) sq.SetOrder(SquadOrder.Hold, O + L.bridgePoint);
+        // While the garrison still holds a point of the current stage, a wave reinforces it (Hold there); only
+        // when the stage's points are all lost does it counter-attack (Advance). Waves used to Advance always,
+        // and walked straight back into the first node the boarders had taken.
+        int hold = inBridge ? pointBridge : RedHeldStagePoint(w);
+        var pts = w.objectives.points;
+        Vector3 holdAt = hold >= 0 ? pts[hold].pos : at;
+        var sq = Squad(w, $"Garrison Wave {++waveN}", 1, at, classes, hold >= 0 ? SquadOrder.Hold : SquadOrder.Advance, redSpecies, ref n);
+        if (hold >= 0) sq.SetOrder(SquadOrder.Hold, holdAt);
         w.AddFeed("Station garrison reinforcements", w.teamColor[1]);
-        AddEvent($"red wave {waveN} ({k}) at {where}, reserve {GarrisonReserve} left");
+        AddEvent($"red wave {waveN} ({k}) at {where}, {(hold >= 0 ? "reinforcing " + pts[hold].name : "counter-attacking")}, reserve {GarrisonReserve} left");
         return true;
     }
 
@@ -514,6 +550,23 @@ public static class StationAssault
     /// last redoubt) while no boarder is in it or within 25 m of the spot; otherwise a pressurised corridor
     /// within 40 m of the bridge door (the station's core) with no boarder within 28 m or in that module, and
     /// not by a point the boarders hold or stand in — the one nearest the bridge door.
+    /// The current stage's point the garrison still owns (B in stage 0 once A has fallen, the reactor, the
+    /// bridge), or -1. Stage 0 with both nodes red: the one the boarders are nearer to taking (or B).
+    static int RedHeldStagePoint(GcWorld w)
+    {
+        var pts = w.objectives.points;
+        int a = -1, b = -1;
+        switch (Stage)
+        {
+            case 0: a = pointA; b = pointB; break;
+            case 1: a = pointReactor; break;
+            case 2: a = pointBridge; break;
+        }
+        bool A = a >= 0 && a < pts.Count && pts[a].owner == 1, B = b >= 0 && b < pts.Count && pts[b].owner == 1;
+        if (A && B) return pts[a].progress > pts[b].progress ? a : b;
+        return A ? a : B ? b : -1;
+    }
+
     static bool RedMuster(GcWorld w, out Vector3 at, out bool inBridge, out string where)
     {
         var L = Interior.L; Vector3 O = Interior.origin;
@@ -863,7 +916,7 @@ public static class StationAssault
                 var w = World;
                 string layout = Interior != null ? $"{(Interior.L.mirror ? "mirrored, " : "")}{(Interior.L.westLoop ? "west" : "east")} loop" : "no interior";
                 string Ts(int k) => StageAt[k] >= 0f ? $"{StageAt[k]:0}s" : "-";
-                string outcome = Winner == 0 ? "VICTORY" : Winner == 1 ? "DEFEAT" : w == null ? "no breach" : $"stage {Stage} at time-out";
+                string outcome = Winner == 0 ? "VICTORY" : Winner == 1 ? "DEFEAT" : w == null ? "no breach" : $"stage {Stage} at time-out{(Tickets <= 0 ? " (out of tickets)" : "")}";
                 sb.Append($"run {r + 1} (layout seed {Seed}, {layout}, random {rs}): {outcome} | nodes {Ts(1)}, reactor {Ts(2)}, bridge {Ts(3)}");
                 if (w != null)
                 {

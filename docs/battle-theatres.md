@@ -271,11 +271,18 @@ Units live in a band and change bands over time. What makes it its own game:
 - In stage 2, waves appeared inside the bridge's capture ring.
 
 Changes, all in `StationAssault`:
-- The garrison now has a finite reserve (21).
+- The garrison now has a finite reserve (12; waves only while fewer than 12 red are alive).
 - Waves muster only in a corridor near the bridge door, with no boarder within 28 m. In stage 2 they muster in the bridge until a boarder gets in.
 - Waves muster 10 s slower for each control node lost.
 - Interior squads bound forward under fire (`GcSquad.pushUnderFire`) and take cover inside the ring of the point they are taking.
 - Points from a finished stage stop drawing squads back (`GcObjectives.Point.bias`).
+- Rebalance after the first Editor soak (0 of 4 runs past the nodes; red fielded 35–38 against blue's 22–29). Changes:
+  - Blue gets 24 tickets, plus 6 more and an immediate wave for each stage taken.
+  - Blue waves come every 20 s while fewer than 9 AI boarders are alive.
+  - A captured node's security sentry turns to blue.
+  - Red waves reinforce the current stage's red-held point and counter-attack only when it has fallen.
+  - The reactor has a guard of 4 and one sentry, and a 30 s hold.
+  - Defeat comes when tickets are gone and 3 or fewer boarders are standing.
 
 Test hooks:
 - `Simulate` lists timed events: captures, stage changes and waves.
