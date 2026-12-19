@@ -78,6 +78,7 @@ public class SurfaceBuildings3D : MonoBehaviour
         if (instance != null) return;
         var go = new GameObject("SurfaceBuildings3D");
         instance = go.AddComponent<SurfaceBuildings3D>();
+        GlobeTraffic.Ensure();   // stage 11: vehicles on the landed globe
     }
 
     void Awake()
@@ -134,7 +135,7 @@ public class SurfaceBuildings3D : MonoBehaviour
 
     static long Signature(CelestialBody b)
     {
-        long sig = 17;
+        long sig = 17 + GlobeSurface.ReliefVersion(b) * 1000003L;   // the ground moved (relief on/off/rebuilt)
         var list = SurfaceBuildManager.On(b);
         if (list != null)
             foreach (var p in list) sig = sig * 31 + (p.type * 7919 + p.x * 131 + p.y + p.TileCount * 104729 + p.level + p.rotation * 17 + BuildingModels.RuinOf(p.health) * 5);
@@ -150,8 +151,11 @@ public class SurfaceBuildings3D : MonoBehaviour
         return j.duration > 0f ? Mathf.Clamp01(j.elapsed / j.duration) : 0f;
     }
 
+    CelestialBody building;   // the world Rebuild is placing on (for the ground height)
+
     void Rebuild(CelestialBody b, WorldSet ws)
     {
+        building = b;
         foreach (var l in ws.local.Values) l.Clear();
         foreach (var l in ws.models.Values) l.local.Clear();
         if (UseModels) { RebuildModels(b, ws); return; }
@@ -232,7 +236,9 @@ public class SurfaceBuildings3D : MonoBehaviour
         CellExtents(s, x, c.y, out Vector3 up, out Vector3 north, out float we, out float hn);
         float k = 0.5f / BuildingModels.CellMetres;   // globe-local units per metre (local radius 0.5)
         float hs = Mathf.Min(we, hn) * k * GlobeHeight * heightScale;
-        var m = Matrix4x4.TRS(up * 0.5f, Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
+        // Standing on the terrain relief while it is shown (GlobeRelief flattens the cell to exactly this).
+        float rise = GlobeSurface.CellRise(building, x, c.y);
+        var m = Matrix4x4.TRS(up * (0.5f + rise), Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
               * Matrix4x4.Rotate(Quaternion.Euler(0f, rotDeg, 0f));
         if (!ws.models.TryGetValue(mesh, out var l))
             ws.models[mesh] = l = new ModelBatch { type = t, level = level, variant = variant, role = role, ruin = ruin, far = mesh };
@@ -302,7 +308,7 @@ public class SurfaceBuildings3D : MonoBehaviour
         float cellW = Mathf.Min(we, hn);
         float height = heightCells * cellW;
         // Local space of the globe mesh is radius 0.5: halve everything.
-        Vector3 centre = up * (1f + height * 0.5f) * 0.5f;
+        Vector3 centre = up * ((1f + height * 0.5f) * 0.5f + GlobeSurface.CellRise(building, x, c.y));
         var rot = Quaternion.LookRotation(north, up);
         var scale = new Vector3(we * inset, height, hn * inset) * 0.5f;
         if (!ws.local.TryGetValue(key, out var l)) ws.local[key] = l = new List<Matrix4x4>();

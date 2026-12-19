@@ -15,6 +15,8 @@
 //              the system's star and night is the world's own night side, exactly like the globe's lights.
 //   tint       the owner's colour (_Tint, alpha = strength) on parts flagged for it (roofs, flags, trim).
 //   emission   reactor rings, beacons (blinking), forge vents: always on.
+//   lamps      (2026-12-19, globe vehicles) a night glow of 2 or more is a LAMP in the part's own colour
+//              (headlights, tail lights, train strips), at strength glow - 1: full at night, faint by day.
 //   animation  (2026-12-18 second pass) uv1 = (pivot, mode + phase), uv2 = (axis / rise, speed), only on
 //              meshes that move: turbine rotors and radars SPIN, steam and smoke puffs BILLOW (grow, rise,
 //              shrink away, loop), plasma and capacitor rings PULSE, pump arms ROCK. Mode codes start at 2,
@@ -203,7 +205,9 @@ Shader "Buildings/Procedural"
 
                 // Windows at night: a hash per ~window cell (3 m wide, 3.2 m floors) turns some on.
                 half glow = i.data.x;
-                if (glow > 0.001 && night > 0.001)
+                if (glow > 1.5)
+                    col += i.color.rgb * (glow - 1.0) * 2.0 * max(night, 0.12);
+                else if (glow > 0.001 && night > 0.001)
                 {
                     // Sample half a metre INSIDE the face: a wall lying exactly on a cell boundary flipped
                     // between two cells per pixel (2026-12-18 play-test: lit walls read as static noise).

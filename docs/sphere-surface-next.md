@@ -30,6 +30,15 @@ On `main` now (484980c):
   cruiser / battleship / dreadnought; titan = diamond between bars). Catalogue ships keep the role glyph. LOD
   ranges unchanged. Sandbox > DESIGNS > "Spawn one ship of every hull" to see them all.
 - Still open from the list below: Q9 belt check.
+- **Surface look pass (2026-12-19, see `docs/surface-view.md`):**
+  - **Terrain relief** on the landed globe (`Visual/GlobeRelief.cs`): mountains, hills, coast shelves, flat
+    water at its level, building pads; capped at 0.4 cells under the camera floor. Built on a worker thread.
+  - **Ring shadow** on ringed planets (`PlanetSurface.shader`, fed by `RingVisual.ShadowFor`).
+  - **Stage 11 vehicles** (`Visual/GlobeTraffic.cs`): cars and trucks with night lights, hover-freight on
+    interstates, drones, cargo shuttles landing and lifting at ports, aircraft circling cities, boats off ports.
+  - Build tab category strip: even rows, "AGRI".
+  - Open: `SurfaceCamera.PickLocal` should use `GlobeSurface.RayGround` (picking on hillsides) and the camera
+    floor could use `GlobeSurface.GroundRise`; both are camera-file changes. Not yet seen in the Editor.
 
 
 Jacob answered the 25 questions on 2026-12-17. The answers are in `docs/sphere-surface-questions.md` (marked
@@ -87,5 +96,5 @@ or run in Unity. Merge it into main and test it first:
     Mode, which already hides the Terrain tab.
 12. **Q24.** Push every stage to main; Jacob and Raptok tune as they go.
 
-Still open from before: stage 11 (vehicles and animations), real building models, terrain relief, ring shadow on
-planets, and the hand play-test lists in TEST-PLAN §20–22. Gas giants are 1.7× wider; Jacob hasn't confirmed that.
+Still open from before: the hand play-test lists in TEST-PLAN §20–22. (Stage 11 vehicles, terrain relief and the
+ring shadow were built on 2026-12-19, status above; real building models were built on 2026-12-18.) Gas giants are 1.7× wider; Jacob hasn't confirmed that.

@@ -35,6 +35,24 @@ public class RingVisual : MonoBehaviour
 
     static Shader shader;
     static bool warned;
+
+    // ---- ring shadow on the planet (2026-12-19, GlobeSurface.SetRingShadow / PlanetSurface.shader) ----
+    static readonly System.Collections.Generic.Dictionary<CelestialBody, RingVisual> byPlanet = new System.Collections.Generic.Dictionary<CelestialBody, RingVisual>();
+    /// How dark the densest band's shadow is (1 = black).
+    public const float ShadowStrength = 0.85f;
+
+    /// The ring round `planet` as a shadow caster: its plane normal (world), inner and outer edge (world
+    /// units from the planet's centre) and the density strip (alpha = optical depth, inner -> outer).
+    public static bool ShadowFor(CelestialBody planet, out Vector3 normal, out float inner, out float outer, out Texture profile)
+    {
+        normal = Vector3.up; inner = outer = 0f; profile = null;
+        if (planet == null || planet.ring == null || !byPlanet.TryGetValue(planet, out var rv) || rv == null) return false;
+        if (rv.zone == null || rv.tex == null || rv.mf == null || rv.mf.sharedMesh == null) return false;
+        normal = rv.zone.rot * Vector3.up;
+        inner = rv.builtInner; outer = rv.builtOuter;
+        profile = rv.tex;
+        return outer > inner;
+    }
     static readonly int SunPosId = Shader.PropertyToID("_SunPos");
     static readonly int PlanetPosId = Shader.PropertyToID("_PlanetPos");
     static readonly int NearFadeId = Shader.PropertyToID("_NearFade");
@@ -61,6 +79,7 @@ public class RingVisual : MonoBehaviour
         go.transform.SetParent(parent, false);
         var rv = go.AddComponent<RingVisual>();
         rv.planet = planet; rv.sys = sys; rv.beltId = beltId;
+        if (planet != null) byPlanet[planet] = rv;
         if (planet == null) rv.speck = BeltSpeckle.Attach(go.transform);   // Q9: rocks through the whole belt
     }
 
@@ -79,6 +98,7 @@ public class RingVisual : MonoBehaviour
 
     void OnDestroy()
     {
+        if (planet != null && byPlanet.TryGetValue(planet, out var rv) && rv == this) byPlanet.Remove(planet);
         if (mat != null) Destroy(mat);
         if (tex != null) Destroy(tex);
         if (mf != null && mf.sharedMesh != null) Destroy(mf.sharedMesh);

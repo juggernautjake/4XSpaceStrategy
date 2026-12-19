@@ -49,6 +49,18 @@
 //   _Detail      fine colour variation on land, from object-space noise.
 //   Light: the star only (no URP main-light fill), a soft terminator warmed by _TermTint, a near-black
 //   night side (_Ambient from C#), city lights on the night side, and a sun glint on water.
+//
+// RELIEF AND RING SHADOW (2026-12-19, docs/surface-view.md "Terrain relief" / "Ring shadow"):
+//   _Displaced   1 while the globe wears GlobeRelief's displaced mesh (landed). Its vertices are moved
+//                along their own direction, so the cell lookup (from the direction) is unchanged. Then the
+//                mesh normal is the terrain's slope (lighting), the terminator and water still use the
+//                sphere's own normal (from d), the per-cell bump is cut to a third (the geometry already
+//                carries it) and steep slopes show bare rock.
+//   _RingN       xyz = the ring plane's normal (world), w = 1 when this world has a ring.
+//   _RingR       x, y = the ring's inner / outer edge (world units from the centre), z = shadow strength.
+//   _RingTex     the ring's density strip (RingVisual: a = optical depth, inner -> outer). A ray from the
+//                pixel toward the star is cut with the ring plane; where it crosses the ring, the star's
+//                light is dimmed by the band's density.
 Shader "Planet/Surface"
 {
     Properties
@@ -78,6 +90,10 @@ Shader "Planet/Surface"
         _TermTint ("Terminator Tint", Color) = (1, 0.62, 0.42, 1)
         [HDR] _CityLights ("City Lights", Color) = (2.2, 1.5, 0.75, 1)
         _Swell ("Swell (x world wind flip, y strength)", Vector) = (1, 0.6, 0, 0)
+        _Displaced ("Relief Mesh (0/1)", Float) = 0
+        _RingN ("Ring Normal (w = 1: ringed)", Vector) = (0, 1, 0, 0)
+        _RingR ("Ring (inner, outer, shadow)", Vector) = (0, 0, 0, 0)
+        _RingTex ("Ring Density Strip", 2D) = "black" {}
     }
     SubShader
     {
@@ -110,6 +126,7 @@ Shader "Planet/Surface"
             TEXTURE2D(_MarkTex);     SAMPLER(sampler_MarkTex);
             TEXTURE2D(_EmissionMap); SAMPLER(sampler_EmissionMap);
             TEXTURE2D(_ReliefTex);   SAMPLER(sampler_ReliefTex);
+            TEXTURE2D(_RingTex);     SAMPLER(sampler_RingTex);
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
@@ -131,6 +148,9 @@ Shader "Planet/Surface"
                 half4 _TermTint;
                 half4 _CityLights;
                 float4 _Swell;
+                float _Displaced;
+                float4 _RingN;
+                float4 _RingR;
             CBUFFER_END
 
             // Value noise in 3D (hash per lattice point, smooth interpolation), 0..1.
@@ -283,13 +303,26 @@ Shader "Planet/Surface"
                 float dn1 = Fbm3(d * 70.0);
                 col.rgb *= 1 + (dn1 - 0.5) * 0.16 * detailFade;
 
+                // Normals: the mesh's (the terrain slope on the relief mesh; the sphere's, or an asteroid's
+                // rock, otherwise) and the sphere's own, which sets the terminator.
+                float3 nMesh = normalize(i.normalWS);
+                float3 nGeo = nMesh;
+                if (_Displaced > 0.5)
+                {
+                    nGeo = normalize(TransformObjectToWorldNormal(d));
+                    // Steep slopes on the relief show bare rock (cliffs, mountain flanks), not the biome.
+                    float slope = 1 - saturate(dot(nMesh, nGeo));
+                    float rockK = smoothstep(0.1, 0.32, slope) * (1 - isWater) * 0.6;
+                    half lum = dot(col.rgb, half3(0.3, 0.59, 0.11));
+                    col.rgb = lerp(col.rgb, lum * half3(0.92, 0.86, 0.8) * 0.9 + half3(0.035, 0.03, 0.025), rockK);
+                }
+
                 // ---- the lens (overlay), lit with the ground ----
                 half4 lens = CellTex(TEXTURE2D_ARGS(_OverlayTex, sampler_OverlayTex), cell);
                 col.rgb = lerp(col.rgb, lens.rgb, lens.a * crisp + lens.a * 0.6 * (1 - crisp));
 
                 // ---- relief: tilt the normal by the height's slope (surface gradient) ----
-                float3 nGeo = normalize(i.normalWS);
-                float3 n = nGeo;
+                float3 n = nMesh;
                 if (_Relief > 0.001)
                 {
                     // In OBJECT space (2026-12-18 fix): the world position of a planet far from the origin
@@ -306,7 +339,12 @@ Shader "Planet/Surface"
                     float3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
                     float3 nO = abs(det) * d - grad * 6.0;
                     float nn = dot(nO, nO);
-                    if (nn > 1e-30 && !any(isnan(nO))) n = normalize(TransformObjectToWorldNormal(nO * rsqrt(nn)));
+                    if (nn > 1e-30 && !any(isnan(nO)))
+                    {
+                        float3 nB = normalize(TransformObjectToWorldNormal(nO * rsqrt(nn)));
+                        // On the relief mesh only a third of the bump is added to the real slope.
+                        n = _Displaced > 0.5 ? normalize(nMesh + (nB - nGeo) * 0.33) : nB;
+                    }
                 }
 
                 // ---- lighting: the star, a soft warm terminator, a dark night ----
@@ -319,7 +357,25 @@ Shader "Planet/Surface"
                 // so a bump can't light a slope on the night side.
                 day = smoothstep(-0.06, 0.18, nlGeo);
                 float nl = saturate(dot(n, Lw) * 0.85 + 0.15);
-                sun = nl * day * (_SunPos.w > 0.5 ? _SunStrength : 0.85);
+                // Ring shadow: from this point toward the star, through the ring plane.
+                float ringSh = 1;
+                if (_RingN.w > 0.5)
+                {
+                    float3 relW = mul((float3x3)GetObjectToWorldMatrix(), i.dirOS);   // from the centre, no translation
+                    float ln = dot(Lw, _RingN.xyz);
+                    if (abs(ln) > 1e-4)
+                    {
+                        float tR = -dot(relW, _RingN.xyz) / ln;
+                        if (tR > 0)
+                        {
+                            float rr = length(relW + Lw * tR);
+                            float ru = (rr - _RingR.x) / max(_RingR.y - _RingR.x, 1e-5);
+                            if (ru > 0 && ru < 1)
+                                ringSh = 1 - SAMPLE_TEXTURE2D_LOD(_RingTex, sampler_RingTex, float2(ru, 0.5), 0).a * _RingR.z;
+                        }
+                    }
+                }
+                sun = nl * day * ringSh * (_SunPos.w > 0.5 ? _SunStrength : 0.85);
                 // Low sun reddens: light crossing the most air.
                 half3 warm = lerp(_TermTint.rgb, half3(1, 1, 1), smoothstep(0.0, 0.35, nlGeo));
                 float3 V = normalize(_WorldSpaceCameraPos.xyz - i.positionWS);
@@ -395,7 +451,7 @@ Shader "Planet/Surface"
                     float nhW = saturate(dot(nW, Hh));
                     float glint = pow(nhG, 90) * 0.22 + pow(nhG, 700) * 1.2
                                 + pow(nhW, 160) * 0.45 * waveAmp;
-                    lit += glint * (0.3 + _Smoothness) * isWater * day * warm * (0.6 + fres);
+                    lit += glint * (0.3 + _Smoothness) * isWater * day * ringSh * warm * (0.6 + fres);
 
                     // Shore foam, once cells are big enough on screen to hold it.
                     float foamFade = saturate((cellPx - 5.0) / 12.0);
