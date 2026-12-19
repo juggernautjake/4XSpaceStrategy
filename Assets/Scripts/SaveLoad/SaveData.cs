@@ -416,6 +416,7 @@ public class BodyDTO
     public int shipyardLevel;
     public int researchCenterLevel;
     public int population;
+    public float popAccum;          // 2026-12-18b: the fractional birth/death carry (0 in older saves — harmless)
     public int cities;
     public bool terraforming;
     public bool biosphereActive;    // did this world generate with (or get Microbial-Seeded into) plant life

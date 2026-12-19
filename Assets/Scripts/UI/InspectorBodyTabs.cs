@@ -178,7 +178,7 @@ public partial class InspectorWindow
             string hex = Habitability.ScoreColorHex(b.habitability);
             return $"<color={hex}><b>{b.habitability:F0}%</b> ({Habitability.Label(b.habitability, b.isHabitable)})</color>" +
                    $" <color=#9FB4C8>for {SpeciesManager.Current.name}</color>" +
-                   HabitabilityYield.InfoSuffix(b);   // 2026-12-18b: a starting world's production multiplier
+                   HabitabilityYield.InfoSuffix(b);   // 2026-12-18b: a staffed building's output on this world
         });
         // What its ground, ores and world features are worth to the player's race (2026-12-14, RaceResources):
         // "Prized for Pyrothians  + volcanic ground · + Geothermal ground". The same appraisal rivals settle by.
@@ -616,8 +616,10 @@ public partial class InspectorWindow
 
         Header(p, "POPULATION");
         var card = Card(p);
-        Stat(card, "People", () => $"{Population.Format(b.population)} <color=#9FB4C8>of {Population.Format(Colony.PopTarget(b))} capacity</color>");
+        Stat(card, "People", () => $"{Population.Format(b.population)} <color=#9FB4C8>of {Population.Format(Colony.PopTarget(b))} capacity</color>  {Population.Arrow(b)}");
         Stat(card, "Cities", () => b.cities.ToString());
+        // 2026-12-18b population: who staffs the buildings (Workforce) — farms first, the rest after.
+        Stat(card, "Workforce", () => Workforce.Line(b));
         Bar(p, () =>
         {
             int t = Colony.PopTarget(b);
@@ -664,6 +666,8 @@ public partial class InspectorWindow
                 : $"\n<color=#9FB4C8>Birth rate ×{mult:0.00} from satisfaction · " +
                   $"{Population.Format(Mathf.RoundToInt(Population.BirthRate(b, InfrastructureGrowth(b)) * 60f))} per minute" +
                   $"{Population.Forecast(b, InfrastructureGrowth(b))}</color>");
+            // 2026-12-18b: every growth factor, the losses, migration and staffing (Population.Explain).
+            sb.AppendLine().Append(Population.Explain(b));
             return sb.ToString();
         });
 
@@ -692,13 +696,7 @@ public partial class InspectorWindow
     // The colony's total capacity to raise people: every building's popGrowthPerSec, scaled by how well
     // each was sited. Mirrors what ColonyManager feeds to Population.BirthRate, so the readout and the
     // simulation can't disagree.
-    static float InfrastructureGrowth(CelestialBody b)
-    {
-        float g = 0f;
-        foreach (int id in b.buildings) g += BuildingDatabase.Get((BuildingType)id).popGrowthPerSec;
-        g += SurfaceBuildManager.PopGrowthPerSec(b);
-        return g;
-    }
+    static float InfrastructureGrowth(CelestialBody b) => Population.Infrastructure(b);
 
     // ---------------- Production ----------------
     void BuildBodyProduction(Transform p)

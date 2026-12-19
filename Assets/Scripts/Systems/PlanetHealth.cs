@@ -62,6 +62,13 @@ public static class PlanetHealth
     public static float MaxHP(CelestialBody b) => IsMajor(b) ? Mass(b) * DesignBalance.Current.hpPerMass : 0f;
     public static float HP(CelestialBody b) { var s = Peek(b); return Mathf.Max(0f, MaxHP(b) - (s != null ? s.hpLost : 0f)); }
     public static float HP01(CelestialBody b) { float m = MaxHP(b); return m > 0f ? HP(b) / m : 0f; }
+    /// Game days since this world was last struck (a large number if never). Population reads it: births
+    /// stop and people flee for a few days after a bombardment (PopulationRules.BombardShockDays).
+    public static float DaysSinceHit(CelestialBody b)
+    {
+        var s = Peek(b);
+        return s == null ? 9999f : (float)(GameCalendar.TotalDays - s.lastHitDay);
+    }
 
     public static float MaterialMax(CelestialBody b) => IsMajor(b) ? Mass(b) * DesignBalance.Current.materialPerMass : 0f;
     public static float Material(CelestialBody b)

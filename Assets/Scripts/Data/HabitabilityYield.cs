@@ -6,19 +6,19 @@ using UnityEngine;
 // "The starting world's habitability for your species IS the difficulty level. Higher habitability gives
 //  higher resource output. (Population mechanics need work; this is the hook for it.)"
 //
-// ONE multiplier, ONE place to tune. SurfaceOutput.Run and SurfaceOutput.Energy (Systems/Industry.cs)
-// multiply every building's metal, water, research, energy and Industry by Mult(world), so the economy
-// tick, the world's books and the building card all agree. The world's info (Inspector Overview, the
+// ONE curve, ONE place to tune. Since the population pass (2026-12-18b, docs/population.md) it is the yield
+// of a STAFFED building: Workforce.OutputMult blends from automated (PopulationRules.AutomatedOutput) to this
+// by how staffed the world is, and SurfaceOutput.Run / Energy (Systems/Industry.cs) multiply every job
+// building's metal, water, research, energy and Industry by that. The world's info (Inspector Overview, the
 // planet panel) shows it as "output x1.15".
 //
 //   habitability   100%    85%    70%    55%      (the start's levels, GameConfig.StartLevels)
 //   multiplier     x1.15   x1.00  x0.90  x0.80    piecewise-linear through these points, clamped
 //
-// WHICH WORLDS: only the STARTING worlds for now — the cradle and the second option, the bodies whose
-// rating was set by the start and locked (habitabilityLocked). Every other world (outposts on barren
-// moons, mining colonies, terraformed worlds) is x1, exactly as before, so turning this on did not
-// quietly halve every airless mine in the galaxy. When population mechanics are reworked, AppliesTo is
-// the one line to widen.
+// WHICH WORLDS: every INHABITED world (settled, with people) plus the locked starting worlds. A world with
+// nobody on it has no staff, so its buildings run automated and this never reaches them; buildings with no
+// jobs (housing, storage, relays, roads) ignore it everywhere. That is what keeps an automated outpost on a
+// barren moon from being crushed by its 0% rating.
 //
 // Nothing here is saved: it is derived from the world's rating and lock flag, which already are.
 // ============================================================================================
@@ -30,7 +30,8 @@ public static class HabitabilityYield
     public const float WorstHab = 55f, WorstMult = 0.80f;
 
     /// Does the multiplier apply to this world at all? See the header.
-    public static bool AppliesTo(CelestialBody b) => b != null && b.habitabilityLocked;
+    public static bool AppliesTo(CelestialBody b)
+        => b != null && (b.habitabilityLocked || (b.settled && b.population > 0));
 
     /// The multiplier for a rating, whatever the world.
     public static float ForRating(float hab)
@@ -42,7 +43,8 @@ public static class HabitabilityYield
     /// This world's production multiplier (1 when it does not apply).
     public static float Mult(CelestialBody b) => AppliesTo(b) ? ForRating(b.habitability) : 1f;
 
-    /// " · output x1.15" for the world's info, or "" when it does not apply.
+    /// " · output x1.15" for the world's info, or "" when it does not apply. The figure is a staffed
+    /// building's; Workforce.Line says how staffed the world is.
     public static string InfoSuffix(CelestialBody b)
     {
         if (!AppliesTo(b)) return "";

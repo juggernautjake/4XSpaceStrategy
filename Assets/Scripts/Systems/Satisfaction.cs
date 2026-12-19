@@ -205,9 +205,11 @@ public static class Satisfaction
     }
 
     // Growth multiplier: a miserable colony stops having children, a happy one booms.
-    public static float GrowthMultiplier(CelestialBody b)
+    public static float GrowthMultiplier(CelestialBody b) => GrowthMultiplierFor(For(b));
+
+    /// The same curve for a bare satisfaction figure (PopulationAudit's model world reads it).
+    public static float GrowthMultiplierFor(float s)
     {
-        float s = For(b);
         if (s < 25f) return 0f;                                  // nobody is starting a family here
         return Mathf.Lerp(0.25f, 1.6f, Mathf.InverseLerp(25f, 100f, s));
     }

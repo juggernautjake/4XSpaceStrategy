@@ -25,11 +25,15 @@ public static class CoreSystems
         RivalFleets.Reset();
         RivalTactics.Reset();         // race doctrines' posts and war-bands (2026-12-14); runtime only
         TradeRoutes.Reset();
+        Migration.Reset();
+        Workforce.Reset();
         FogOwnerRings.Reset();
         OrbitalStructures.Reset();    // placed structures and construction sites (2026-12-10)
         Hyperlanes.Reset();           // charted hyperlanes and lane scans (2026-12-10, FTL)
         TechDiscovery.Reset();        // secret-tech discovery stages and clues (2026-12-10, tech tree v2 A5)
         AutoRoads.Reset();            // 2026-12-14 auto-roads: per-world toggles, "no road" tiles, plans
+        Migration.Reset();            // 2026-12-18b population: migration carries (runtime only)
+        Workforce.Reset();
         ShipDesignLibrary.Clear();
         EmpireStart.Apply();          // starting techs + chosen weapon/FTL, then default designs
     }
@@ -53,6 +57,7 @@ public static class CoreSystems
             laneScans = Hyperlanes.ExportScans(),
             routes = RouteResearch.Export(),
             autoRoads = AutoRoads.Export(),   // 2026-12-14 auto-roads
+            popVersion = PopulationVersion,   // 2026-12-18b population (docs/population.md)
         };
         foreach (var v in ResearchManager.ExportPools()) d.researchPools.Add(v);
         foreach (var v in ResearchManager.ExportFocus()) d.researchFocus.Add(v);
@@ -71,6 +76,8 @@ public static class CoreSystems
         RivalFleets.Reset();
         RivalTactics.Reset();         // race doctrines' posts and war-bands (2026-12-14); runtime only
         TradeRoutes.Reset();
+        Migration.Reset();
+        Workforce.Reset();
         // Placed structures / construction sites (2026-12-10). Absent in older saves: nothing placed, and
         // every existing station stays docked where it was.
         OrbitalStructures.Import(d != null ? d.orbital : null);
@@ -81,6 +88,10 @@ public static class CoreSystems
         RouteResearch.Import(d != null ? d.routes : null);
         // 2026-12-14 auto-roads: per-world toggles and "no road" tiles. Older saves: none (every world on the default).
         AutoRoads.Import(d != null ? d.autoRoads : null);
+        // 2026-12-18b population: a save from before it gives every settled world with nobody on it a
+        // sensible population from its housing (Population.DeriveStart). Bodies, buildings, owners and the
+        // species are all restored by now.
+        if (d == null || d.popVersion < PopulationVersion) MigratePopulation();
         if (d == null || !d.present)
         {
             // A save from before the core systems: forget the last session's hidden-tech state and choices,
@@ -122,6 +133,22 @@ public static class CoreSystems
     /// already flies, so loading never takes away a ship it could build before. Grant skips what is known.
     /// The hull's own prerequisite chain comes with it, so a granted Dreadnought hull doesn't sit on top of
     /// an empire that still can't build Frigates.
+    /// Bumped when the population model changes in a way an older save must be converted for.
+    public const int PopulationVersion = 1;
+
+    static void MigratePopulation()
+    {
+        if (SystemContext.Galaxy == null) return;
+        int fixedWorlds = 0;
+        foreach (var b in SystemContext.AllBodies())
+        {
+            if (b == null || !b.settled || b.owner == null || b.population > 0) continue;
+            b.population = Population.DeriveStart(b);
+            fixedWorlds++;
+        }
+        if (fixedWorlds > 0) Debug.Log($"Population: an older save had {fixedWorlds} settled world(s) with no people; derived from their housing.");
+    }
+
     static void GrantFlownHulls()
     {
         if (UnitManager.Instance == null) return;
@@ -160,6 +187,8 @@ public class CoreSystemsDTO
     public RouteResearchDTO routes = new RouteResearchDTO();
     /// 2026-12-14 auto-roads (AutoRoads): per-world toggles and "no road" tiles. Empty in older saves.
     public AutoRoadsDTO autoRoads = new AutoRoadsDTO();
+    // 2026-12-18b population: 0 in older saves (CoreSystems.MigratePopulation runs), PopulationVersion after.
+    public int popVersion;
 }
 
 // ============================================================================================
