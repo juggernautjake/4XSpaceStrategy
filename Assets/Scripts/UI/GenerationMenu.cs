@@ -2,10 +2,17 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
-// New-game wizard: name your faction, pick your species and difficulty, choose how many star systems
-// the galaxy holds, then generate. How full each of those systems is is not a setting — it comes from
-// the mass of the system's own star (see SolarSystemGenerator). The home system always gets a
-// difficulty-appropriate habitable home world your faction owns (with its moons).
+// New-game wizard: name your faction, pick your species and your start, set the rivals, choose how many
+// star systems the galaxy holds, then generate. How full each of those systems is is not a setting — it
+// comes from the mass of the system's own star (see SolarSystemGenerator).
+//
+// DIFFICULTY (2026-12-18b, docs/difficulty.md) is two things now:
+//   START    one start; its only dial is the starting world's habitability for your species (55 / 70 / 85 /
+//            100%, GameConfig.StartLevels). The rating is the difficulty, and HabitabilityYield turns it
+//            into the world's output.
+//   RIVALS   an Economy slider, an Aggression slider (five snapping nodes each, Normal in the middle) and
+//            how many AI empires spawn, with the live "resulting difficulty" (the two sliders' average).
+//            Most empires take the chosen pair, the rest vary round Normal (AIDifficulty.Mix).
 public class GenerationMenu : MonoBehaviour
 {
     public static GenerationMenu Instance;
@@ -17,9 +24,10 @@ public class GenerationMenu : MonoBehaviour
     TMP_Text summary;
 
     int selectedSpecies = 0;
-    Difficulty selectedDifficulty = Difficulty.Medium;
-    // 2026-12-18: the RIVALS' difficulty (AIDifficulty.cs) — a second row under the player's own difficulty.
-    AIDifficultyLevel selectedRivals = AIDifficultyLevel.Normal;
+    // 2026-12-18b difficulty: the start's level (index into GameConfig.StartLevels) and the rivals' sliders.
+    int selectedStart = 1;                 // 85%, Normal
+    int selectedEconomy = 0, selectedAggression = 0;
+    int selectedEmpires = -1;              // -1: every rival in the roster
 
     // ============================================================================================
     // LAYOUT (2026-12-14). "The New Game wizard is cramped (starting weapon/FTL rows cut off at 720p) —
@@ -32,8 +40,8 @@ public class GenerationMenu : MonoBehaviour
     //   WHO YOU ARE              | WHAT YOU LOOK LIKE AND START WITH | PREVIEW
     //   faction name             | colours & mark (identity block)   | species card: colour, signature,
     //   species (5)              | starting weapon | starting FTL    |   description, attribute bars,
-    //   difficulty (3 in a row)  |                                   |   habitat and air
-    //   galaxy size + shape      |                                   | galaxy sketch: shape + systems
+    //   start (habitability)     | rivals: economy, aggression,      |   habitat and air
+    //   galaxy size + shape      |   empire count, resulting level   | galaxy sketch: shape + systems
     //
     // with a footer bar under all three: the one-line summary and a large START GAME. The scroll view is
     // kept round the columns as a safety net for very small windows; at 720p nothing needs it.
@@ -45,12 +53,9 @@ public class GenerationMenu : MonoBehaviour
 
     Button[] speciesButtons;
     Outline[] speciesFrames;
-    Button[] difficultyButtons;
-    Outline[] difficultyFrames;
-    TMP_Text difficultyNote;
-    Button[] rivalButtons;
-    Outline[] rivalFrames;
-    TMP_Text rivalNote;
+    TMP_Text startNote;
+    TMP_Text rivalResult, rivalNote;
+    Slider startS, economyS, aggressionS, empiresS;
     NewGameIdentityBlock identity;
 
     // ---- the preview column ----
@@ -139,43 +144,17 @@ public class GenerationMenu : MonoBehaviour
             speciesFrames[i] = so;
         }
 
-        Heading(left, "DIFFICULTY");
-        var diffRow = Row(left, "DifficultyRow");
-        diffRow.GetComponent<HorizontalLayoutGroup>().spacing = 6f;
-        var diffs = new[] { Difficulty.Easy, Difficulty.Medium, Difficulty.Hard };
-        difficultyButtons = new Button[diffs.Length];
-        difficultyFrames = new Outline[diffs.Length];
-        for (int i = 0; i < diffs.Length; i++)
-        {
-            var d = diffs[i];
-            var b = UIFactory.Button(diffRow, d.ToString(), () => { selectedDifficulty = d; UpdateSummary(); }, 34);
-            var le = UIFactory.Ensure<LayoutElement>(b.gameObject);
-            le.flexibleWidth = 1f; le.minWidth = 80f;
-            var fr = b.gameObject.AddComponent<Outline>();
-            fr.effectColor = UITheme.Accent; fr.effectDistance = new Vector2(1.5f, -1.5f); fr.enabled = false;
-            difficultyButtons[i] = b; difficultyFrames[i] = fr;
-        }
-        difficultyNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
-
-        // RIVALS (2026-12-18): how hard the AI empires push — AIDifficulty.cs holds every effect.
-        Heading(left, "RIVALS");
-        var rivalRow = Row(left, "RivalDifficultyRow");
-        rivalRow.GetComponent<HorizontalLayoutGroup>().spacing = 6f;
-        var levels = AIDifficulty.All;
-        rivalButtons = new Button[levels.Length];
-        rivalFrames = new Outline[levels.Length];
-        for (int i = 0; i < levels.Length; i++)
-        {
-            var lv = levels[i];
-            var b = UIFactory.Button(rivalRow, lv.ToString(), () => { selectedRivals = lv; UpdateSummary(); }, 30);
-            var le = UIFactory.Ensure<LayoutElement>(b.gameObject);
-            le.flexibleWidth = 1f; le.minWidth = 60f;
-            var fr = b.gameObject.AddComponent<Outline>();
-            fr.effectColor = UITheme.Accent; fr.effectDistance = new Vector2(1.5f, -1.5f); fr.enabled = false;
-            UIFactory.Tooltip(b.gameObject, $"<b>{lv} rivals</b>\n{AIDifficulty.Describe(lv)}");
-            rivalButtons[i] = b; rivalFrames[i] = fr;
-        }
-        rivalNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
+        // START (2026-12-18b): one start, one dial — the starting world's habitability for the species.
+        // Left to right: harshest to kindest (GameConfig.StartLevels is best first, so the index flips).
+        Heading(left, "START");
+        int nStart = GameConfig.StartLevels.Length;
+        startS = NodeSlider(left, "Starting world habitability", nStart, nStart - 1 - selectedStart,
+            i => GameConfig.StartLevelNames[nStart - 1 - i] + $" ({GameConfig.StartLevels[nStart - 1 - i]:0}%)",
+            i => { selectedStart = nStart - 1 - i; UpdateSummary(); });
+        UIFactory.Tooltip(startS.gameObject,
+            "<b>Starting world habitability</b>\nHow well your home world suits your species. This is the start's " +
+            "difficulty: a kinder world produces more (x0.80 at 55% up to x1.15 at 100%).");
+        startNote = UIFactory.WrapText(left, "", UITheme.SmallSize, UITheme.SubText);
 
         Heading(left, "GALAXY");
         systemsS = UIFactory.LabeledSlider(left, "Number of systems", 1f, 12f, 5f, _ => UpdateSummary(), "F0");
@@ -235,6 +214,33 @@ public class GenerationMenu : MonoBehaviour
                 () => { EmpireStart.Ftl = fv; UpdateSummary(); });
         }
 
+        // ---- RIVALS (2026-12-18b): economy, aggression, how many -----------------------------------------
+        // Each slider snaps to its five nodes while dragged (wholeNumbers), ticks drawn at each node.
+        var rivals = Row(mid, "RivalsHeadingRow");
+        Heading(rivals, "RIVALS");
+        rivalResult = UIFactory.Label(rivals, "", UITheme.SmallSize, UITheme.Text, 18);
+        rivalResult.alignment = TextAlignmentOptions.MidlineRight;
+        Flexible(rivalResult.gameObject, 120f);
+        economyS = NodeSlider(mid, "Economy", AIDifficulty.NodeCount, selectedEconomy - AIDifficulty.MinLevel,
+            i => AIDifficulty.LevelNames[i], i => { selectedEconomy = i + AIDifficulty.MinLevel; UpdateSummary(); });
+        UIFactory.Tooltip(economyS.gameObject,
+            "<b>Rival economy</b>\nHow fast most rival empires research, grow, settle, build ships and develop " +
+            "their worlds (x0.55 to x1.5).");
+        aggressionS = NodeSlider(mid, "Aggression", AIDifficulty.NodeCount, selectedAggression - AIDifficulty.MinLevel,
+            i => AIDifficulty.LevelNames[i], i => { selectedAggression = i + AIDifficulty.MinLevel; UpdateSummary(); });
+        UIFactory.Tooltip(aggressionS.gameObject,
+            "<b>Rival aggression</b>\nHow soon, how often and how readily most hostile empires send war-bands " +
+            "against you.");
+        int maxEmp = Mathf.Max(1, AIDifficulty.MaxEmpires);
+        empiresS = UIFactory.LabeledSlider(mid, "AI empires", 1f, maxEmp,
+            selectedEmpires < 0 ? maxEmp : Mathf.Clamp(selectedEmpires, 1, maxEmp),
+            v => { selectedEmpires = Mathf.RoundToInt(v); UpdateSummary(); }, "F0", 40f);
+        empiresS.wholeNumbers = true;
+        DrawTicks(empiresS, maxEmp);
+        UIFactory.Tooltip(empiresS.gameObject,
+            "<b>AI empires</b>\nHow many rival empires spawn. At least one of them is at war with you.");
+        rivalNote = UIFactory.WrapText(mid, "", UITheme.SmallSize, UITheme.SubText);
+
         // ---- RIGHT: the preview ------------------------------------------------------------------------
         BuildSpeciesCard(right);
         BuildGalaxyCard(right);
@@ -264,6 +270,51 @@ public class GenerationMenu : MonoBehaviour
         UIFactory.Ensure<LayoutElement>(start.gameObject).ignoreLayout = true;
 
         root.SetActive(false);
+    }
+
+    // ---- Node sliders (2026-12-18b) ------------------------------------------------------------------
+
+    /// A slider of `nodes` definite levels (0..nodes-1): it snaps to the nearest node while dragged
+    /// (wholeNumbers), draws a tick at each, and its readout names the level rather than the number.
+    static Slider NodeSlider(Transform parent, string label, int nodes, int initial,
+                             System.Func<int, string> name, System.Action<int> onChanged)
+    {
+        TMP_Text readout = null;
+        var slider = UIFactory.LabeledSlider(parent, label, 0f, nodes - 1, Mathf.Clamp(initial, 0, nodes - 1), v =>
+        {
+            int i = Mathf.RoundToInt(v);
+            if (readout != null) readout.text = name(i);
+            onChanged?.Invoke(i);
+        }, "F0", 40f);
+        slider.wholeNumbers = true;
+        // LabeledSlider's second text is its readout (caption first); it writes the number, then calls back.
+        var texts = slider.transform.parent.GetComponentsInChildren<TMP_Text>(true);
+        if (texts.Length > 1) readout = texts[1];
+        if (readout != null) readout.text = name(Mathf.RoundToInt(slider.value));
+        DrawTicks(slider, nodes);
+        return slider;
+    }
+
+    /// Small ticks at each of `nodes` positions, inside the handle's slide area so they line up with
+    /// where the handle stops. Behind the handle; not raycast targets.
+    static void DrawTicks(Slider slider, int nodes)
+    {
+        if (slider == null || slider.handleRect == null || nodes < 2) return;
+        var area = slider.handleRect.parent;
+        for (int i = 0; i < nodes; i++)
+        {
+            float x = i / (float)(nodes - 1);
+            bool mid = (nodes % 2 == 1) && i == nodes / 2;
+            var tick = UIFactory.Panel(area, "Tick" + i,
+                mid ? new Color(UITheme.Accent.r, UITheme.Accent.g, UITheme.Accent.b, 0.9f) : new Color(0.75f, 0.85f, 0.95f, 0.55f));
+            tick.raycastTarget = false;
+            var rt = tick.rectTransform;
+            rt.anchorMin = rt.anchorMax = new Vector2(x, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(2f, mid ? 16f : 12f);
+            rt.anchoredPosition = Vector2.zero;
+            tick.transform.SetSiblingIndex(0);   // behind the handle
+        }
     }
 
     static void Heading(Transform parent, string text)
@@ -486,18 +537,24 @@ public class GenerationMenu : MonoBehaviour
     void UpdateSummary()
     {
         var s = SpeciesDatabase.Get(selectedSpecies);
-        summary.text = $"<b>{s.name}</b>  ·  <b>{selectedDifficulty}</b>  ·  {selectedRivals} rivals  ·  " +
+        int empires = selectedEmpires < 0 ? AIDifficulty.MaxEmpires : selectedEmpires;
+        string result = AIDifficulty.ResultingName(selectedEconomy, selectedAggression);
+        summary.text = $"<b>{s.name}</b>  ·  <b>{GameConfig.StartLevels[selectedStart]:0}%</b> start  ·  " +
+                       $"{empires} rival{(empires == 1 ? "" : "s")}, {result}  ·  " +
                        $"{Mathf.RoundToInt(systemsS.value)} systems, {GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape)}  ·  " +
                        $"{EmpireStart.WeaponName(EmpireStart.Weapon)}  ·  {EmpireStart.FtlName(EmpireStart.Ftl)}";
         if (shapeLabel != null) shapeLabel.text = "Shape: " + GalaxyGenerator.ShapeName(GalaxyGenerator.CurrentShape);
-        if (difficultyNote != null)
-            // Matches GameConfig.HomeHabitability / SecondOptionChance / SecondOptionMin.
-            difficultyNote.text = selectedDifficulty == Difficulty.Easy
-                ? "Home world 95%+, likely a second at 90%+. Rich start, fast research."
-                : selectedDifficulty == Difficulty.Medium
-                    ? "Home world 80%+, a 50% chance of a second at 70%+."
-                    : "One world at 70%+. Scarce resources, slow research.";
-        if (rivalNote != null) rivalNote.text = AIDifficulty.Describe(selectedRivals);
+        if (startNote != null)
+        {
+            // Matches GameConfig (StartLevelDifficulty, SecondOptionChance / SecondOptionRating) and HabitabilityYield.
+            float hab = GameConfig.StartLevels[selectedStart];
+            startNote.text = $"<b>{GameConfig.StartLevelDifficulty[selectedStart]}.</b> Home world output " +
+                             $"x{HabitabilityYield.ForRating(hab):0.00}. Sometimes a second, poorer world in reach " +
+                             "(another planet, or a large gas-giant moon).";
+        }
+        if (rivalResult != null)
+            rivalResult.text = $"<color=#9FB4C8>Resulting difficulty:</color> <b>{result}</b>";
+        if (rivalNote != null) rivalNote.text = AIDifficulty.Describe(selectedEconomy, selectedAggression);
         RefreshSelection();
         RefreshSpeciesCard();
         RefreshGalaxySketch();
@@ -524,26 +581,6 @@ public class GenerationMenu : MonoBehaviour
                 bool on = i == selectedSpecies;
                 NewGameIdentityBlock.PaintButton(speciesButtons[i], on ? selBg : UITheme.ButtonBg);
                 if (speciesFrames[i] != null) speciesFrames[i].enabled = on;
-            }
-        }
-        if (difficultyButtons != null)
-        {
-            var selBg = Color.Lerp(UITheme.ButtonBg, UITheme.Accent, 0.30f);
-            for (int i = 0; i < difficultyButtons.Length; i++)
-            {
-                bool on = (int)selectedDifficulty == i;
-                NewGameIdentityBlock.PaintButton(difficultyButtons[i], on ? selBg : UITheme.ButtonBg);
-                if (difficultyFrames[i] != null) difficultyFrames[i].enabled = on;
-            }
-        }
-        if (rivalButtons != null)
-        {
-            var selBg = Color.Lerp(UITheme.ButtonBg, UITheme.Accent, 0.30f);
-            for (int i = 0; i < rivalButtons.Length; i++)
-            {
-                bool on = AIDifficulty.All[i] == selectedRivals;
-                NewGameIdentityBlock.PaintButton(rivalButtons[i], on ? selBg : UITheme.ButtonBg);
-                if (rivalFrames[i] != null) rivalFrames[i].enabled = on;
             }
         }
         if (weaponOptions != null)
@@ -680,8 +717,10 @@ public class GenerationMenu : MonoBehaviour
     void StartGame()
     {
         SpeciesManager.Select(selectedSpecies);
-        GameConfig.CurrentDifficulty = selectedDifficulty;
-        AIDifficulty.Set(selectedRivals);   // 2026-12-18 rival difficulty
+        // 2026-12-18b difficulty: the start's habitability and the rivals' sliders + count.
+        GameConfig.StartHabitability = GameConfig.StartLevels[selectedStart];
+        AIDifficulty.Set(selectedEconomy, selectedAggression,
+                         selectedEmpires < 0 ? AIDifficulty.MaxEmpires : selectedEmpires);
         string fn = string.IsNullOrWhiteSpace(nameInput.text) ? "Your Empire" : nameInput.text.Trim();
         GameConfig.FactionName = fn;
         if (FactionManager.Player != null) FactionManager.Player.name = fn;

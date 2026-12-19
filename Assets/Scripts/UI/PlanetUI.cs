@@ -218,7 +218,8 @@ public class PlanetUI : MonoBehaviour
             sb.AppendLine($"Surface: {MapMetrics.SurfW(body)}x{MapMetrics.SurfH(body)}");
             string habLabel = Habitability.Label(body.habitability, body.isHabitable);
             string habColor = Habitability.ScoreColorHex(body.habitability);
-            sb.AppendLine($"Habitability ({SpeciesManager.Current.name}): <color={habColor}><b>{body.habitability:F0}/100</b> ({habLabel})</color>");
+            sb.AppendLine($"Habitability ({SpeciesManager.Current.name}): <color={habColor}><b>{body.habitability:F0}/100</b> ({habLabel})</color>"
+                          + HabitabilityYield.InfoSuffix(body));   // 2026-12-18b: a starting world's production multiplier
             if (!body.isHabitable && body.type != CelestialBodyType.GasGiant)
             {
                 string tColor = Habitability.ScoreColorHex(body.terraformability);

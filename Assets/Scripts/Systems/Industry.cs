@@ -63,7 +63,8 @@ public static class SurfaceOutput
         => p.OutputMult * PowerGrid.PowerFactor(b, p)
          * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p) + TradeRoutes.OutputBonus(b))
          * CapitalRange.OutputMult(b, p)
-         * Occupation.OutputMult(b);   // 2026-12-18 ground warfare G1: a conquered world's unrest (1 otherwise)
+         * Occupation.OutputMult(b)    // 2026-12-18 ground warfare G1: a conquered world's unrest (1 otherwise)
+         * HabitabilityYield.Mult(b);  // 2026-12-18b: a starting world's habitability (x0.8..x1.15; 1 otherwise)
 
     // x SpeciesEconomy.OutputMult (2026-12-10): the owner race's own take on the building (Sylvan mines dig
     // less). 1 for a race without a profile.
@@ -88,7 +89,8 @@ public static class SurfaceOutput
          : p.Info.energyPerSec * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p) + CityLogistics.SpecialisationBonus(b, p) + TradeRoutes.OutputBonus(b))
            * CapitalRange.OutputMult(b, p) * SpeciesEconomy.OutputMult(b, p)   // the race's take (Sylvan Leaf Arrays)
            * RaceResources.GroundMult(b, p)                                    // ...and its ground (2026-12-14)
-           * Occupation.OutputMult(b);                                         // 2026-12-18: occupation unrest
+           * Occupation.OutputMult(b)                                          // 2026-12-18: occupation unrest
+           * HabitabilityYield.Mult(b);                                        // 2026-12-18b: starting world's habitability
 
     /// Storage ceiling this building adds. A drawn depot bigger than its authored footprint holds
     /// proportionally more (it used to hold the same whatever size it was drawn); never less than before.

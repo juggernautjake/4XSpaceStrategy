@@ -366,20 +366,21 @@ public class RivalTactics : MonoBehaviour
         if (um == null || SystemContext.Galaxy == null) return;
 
         UpdateRaids(um, dtDays);
-        // 2026-12-18 rival difficulty (AIDifficulty.cs): the grace, the interval and the chance; all unchanged on Normal.
-        if (GameCalendar.TotalDays < RaidGraceDays * AIDifficulty.RaidGraceMult) return;
-
+        // 2026-12-18b rival difficulty (AIDifficulty.cs): each empire's OWN aggression level sets its grace,
+        // interval, chance and (TryRaid) strength margin; all unchanged on Normal. An empire not in this game
+        // (no profile: AIDifficulty.EmpireCount) never raids.
         foreach (var f in FactionManager.All)
         {
-            if (f == null || f.relation != FactionRelation.Enemy) continue;
+            if (f == null || f.relation != FactionRelation.Enemy || FactionAI.ProfileFor(f) == null) continue;
+            if (GameCalendar.TotalDays < RaidGraceDays * AIDifficulty.RaidGraceMult(f)) continue;
             var doc = RaceDoctrine.For(f);
             if (doc == null || doc.raidDrive <= 0f) continue;
             if (!raidClock.TryGetValue(f.id, out float t))
-                t = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.6f, 1.2f) * AIDifficulty.RaidIntervalMult;
+                t = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.6f, 1.2f) * AIDifficulty.RaidIntervalMult(f);
             t -= dtDays;
             if (t > 0f) { raidClock[f.id] = t; continue; }
-            raidClock[f.id] = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.75f, 1.25f) * AIDifficulty.RaidIntervalMult;
-            if (Random.value > AIDifficulty.RaidChance(doc.raidDrive)) continue;
+            raidClock[f.id] = Mathf.Lerp(RaidMaxDays, RaidMinDays, doc.raidDrive) * Random.Range(0.75f, 1.25f) * AIDifficulty.RaidIntervalMult(f);
+            if (Random.value > AIDifficulty.RaidChance(f, doc.raidDrive)) continue;
             TryRaid(um, f, doc);
         }
     }
@@ -428,7 +429,8 @@ public class RivalTactics : MonoBehaviour
             foreach (var u in um.Units)
                 if (u != null && !u.IsDestroyed && u.owner == FactionManager.Player && u.EffectiveAttack > 0
                     && ShipRoster.SystemAt(um.UnitPos(u)) == tSys) theirs += Power(u);
-            if (mine < theirs * 1.3f + 1f) return;   // not a fight they expect to win
+            // not a fight they expect to win; 1.3x on Normal, less for a more aggressive empire (2026-12-18b)
+            if (mine < theirs * AIDifficulty.RaidStrengthMargin(f) + 1f) return;
         }
 
         var raid = new Raid { id = nextRaidId++, f = f, target = target, home = home };

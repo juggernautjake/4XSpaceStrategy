@@ -177,7 +177,8 @@ public partial class InspectorWindow
             if (!b.Surveyed) return "<color=#7E8B9C>Not surveyed</color>";
             string hex = Habitability.ScoreColorHex(b.habitability);
             return $"<color={hex}><b>{b.habitability:F0}%</b> ({Habitability.Label(b.habitability, b.isHabitable)})</color>" +
-                   $" <color=#9FB4C8>for {SpeciesManager.Current.name}</color>";
+                   $" <color=#9FB4C8>for {SpeciesManager.Current.name}</color>" +
+                   HabitabilityYield.InfoSuffix(b);   // 2026-12-18b: a starting world's production multiplier
         });
         // What its ground, ores and world features are worth to the player's race (2026-12-14, RaceResources):
         // "Prized for Pyrothians  + volcanic ground · + Geothermal ground". The same appraisal rivals settle by.

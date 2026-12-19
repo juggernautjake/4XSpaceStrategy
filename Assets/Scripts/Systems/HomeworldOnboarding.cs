@@ -40,8 +40,8 @@ public static class HomeworldOnboarding
     /// The world the generator built for the species. Set by GalaxyGenerator.ForceHomeWorld.
     public static CelestialBody Cradle;
 
-    /// Every world the player may start on: the cradle, plus the second option Easy and Medium can roll
-    /// (GalaxyGenerator.AddSecondOption). Only these can be chosen, and only these get a green ring
+    /// Every world the player may start on: the cradle, plus the second option the start can roll
+    /// (GalaxyGenerator.AddSecondOption — another planet or a gas giant's sizable moon, never the cradle's moon). Only these can be chosen, and only these get a green ring
     /// while choosing — a moon of a habitable world is not ringed unless it is one of them.
     public static readonly HashSet<CelestialBody> Options = new HashSet<CelestialBody>();
 
@@ -121,7 +121,7 @@ public static class HomeworldOnboarding
         if (home == null || b.system != home) { why = "choose a world in your home system"; return false; }
         if (b.type == CelestialBodyType.GasGiant) { why = "a gas giant has no surface to build on"; return false; }
         if (b.type == CelestialBodyType.Asteroid) { why = "an asteroid is too small to found a civilisation on"; return false; }
-        // Difficulty decides how many worlds are on offer (GameConfig.SecondOptionChance); the rest of
+        // The start decides how many worlds are on offer (GameConfig.SecondOptionChance); the rest of
         // the system is for later.
         if (Options.Count > 0 && !Options.Contains(b))
         { why = "your people can't live there — choose a world with a green ring"; return false; }

@@ -25,6 +25,10 @@ public class FactionAI : MonoBehaviour
         public float hardiness;      // the minimum habitability (%) it will settle — hardy races go lower
         public float expandCooldown; // seconds until its next colonisation attempt
         public string temperament;   // flavour label for the UI
+        // 2026-12-18b difficulty (AIDifficulty.cs): this empire's own levels, -2..2 (0 = Normal). Dealt at
+        // game creation from the Economy / Aggression sliders; most take the chosen pair, the rest vary.
+        public int economyLevel;
+        public int aggressionLevel;
     }
 
     static readonly Dictionary<int, Profile> _profiles = new Dictionary<int, Profile>();
@@ -42,7 +46,9 @@ public class FactionAI : MonoBehaviour
         var p = ProfileFor(f);
         if (p == null) return null;
         var sp = SpeciesDatabase.Get(p.speciesIndex);
-        return $"{sp.name} · {p.temperament}";
+        // Dev Mode only (2026-12-18b): the empire's difficulty profile, for testing the slider mix.
+        string dev = GameMode.DevMode ? $" · <color=#FFBF4D>[Dev] {AIDifficulty.ProfileLine(f)}</color>" : "";
+        return $"{sp.name} · {p.temperament}{dev}";
     }
 
     // How often each faction takes a turn of thought (game-seconds; scales with game speed since it uses
@@ -65,16 +71,24 @@ public class FactionAI : MonoBehaviour
     {
         _profiles.Clear();
         if (galaxy == null) return;
-        AssignProfiles();
+        AssignProfiles(galaxy.visualSeed);
         SeedHomeworlds(galaxy);
     }
 
-    static void AssignProfiles()
+    // 2026-12-18b: only AIDifficulty.EmpireCount of the roster spawn (AIDifficulty.PickEmpires; a faction
+    // with no profile is skipped by every rival system), and each spawned empire is dealt its economy /
+    // aggression levels (AIDifficulty.Mix). Both from the galaxy seed on their own System.Random, so the
+    // shared generation stream below is drawn exactly as before.
+    static void AssignProfiles(int seed)
     {
         int speciesCount = Mathf.Max(1, SpeciesDatabase.All.Count);
+        var active = AIDifficulty.PickEmpires(AIDifficulty.EmpireCount, seed);
+        var levels = AIDifficulty.Mix(active.Count, AIDifficulty.Economy, AIDifficulty.Aggression, seed);
         foreach (var f in FactionManager.All)
         {
             if (f == null || f.relation == FactionRelation.Player) continue;
+            int slot = active.IndexOf(f.id);
+            if (slot < 0) continue;   // not in this game
 
             var sp = SpeciesDatabase.Get(f.id % speciesCount);   // a distinct race per faction where possible
             float fert = sp.fertility / 10f, adapt = sp.adaptability / 10f, dur = sp.durability / 10f;
@@ -90,6 +104,8 @@ public class FactionAI : MonoBehaviour
                 // Durable, wide-tolerance races will colonise worlds that would kill a softer species.
                 hardiness = Mathf.Clamp(52f - dur * 2.6f - (sp.tolerance - 1f) * 8f, 25f, 50f),
                 expandCooldown = Random.Range(25f, 70f),
+                economyLevel = levels[slot].x,
+                aggressionLevel = levels[slot].y,
             };
             p.temperament = Temperament(p, sp);
             _profiles[f.id] = p;
@@ -165,7 +181,7 @@ public class FactionAI : MonoBehaviour
                 // More expansionist civilisations come back around sooner.
                 prof.expandCooldown = Mathf.Lerp(90f, 30f, prof.expansionism) * Random.Range(0.85f, 1.15f)
                                       / FactionResearch.ExpansionSpeed(f)
-                                      / AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty; 1 on Normal
+                                      / AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level; 1 on Normal
             }
         }
     }
@@ -192,7 +208,7 @@ public class FactionAI : MonoBehaviour
                 // A logistic term (fast in the middle, tapering near the cap) plus a small constant crawl so
                 // a young colony of a handful of people still gets going.
                 float grow = (Mathf.Max(1f, b.population) * room * 0.02f + 0.15f) * prof.growthDrive * habF * step
-                             * FactionResearch.GrowthMult(f) * AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty
+                             * FactionResearch.GrowthMult(f) * AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level
                 b.popAccum += grow;   // NonSerialized fractional carry; ColonyManager never touches non-player worlds
                 if (b.popAccum >= 1f)
                 {
@@ -313,15 +329,21 @@ public class FactionAI : MonoBehaviour
                 hardiness = p.hardiness,
                 expandCooldown = p.expandCooldown,
                 temperament = p.temperament,
+                economyLevel = p.economyLevel,
+                aggressionLevel = p.aggressionLevel,
+                difficultySet = true,
             });
         }
         return list;
     }
 
-    public static void LoadDTOs(List<FactionAIDTO> dtos)
+    /// `legacyLevel`: an older save's single rival dial (-1 Easy .. 2 Brutal), applied to every empire it
+    /// carries no levels for — they all played at that level, so that is what they keep (2026-12-18b).
+    public static void LoadDTOs(List<FactionAIDTO> dtos, int legacyLevel = 0)
     {
         _profiles.Clear();
         if (dtos == null) return;
+        int legacy = AIDifficulty.FromLegacy(legacyLevel);
         foreach (var d in dtos)
             _profiles[d.factionId] = new Profile
             {
@@ -332,6 +354,8 @@ public class FactionAI : MonoBehaviour
                 hardiness = d.hardiness,
                 expandCooldown = d.expandCooldown,
                 temperament = string.IsNullOrEmpty(d.temperament) ? "Measured" : d.temperament,
+                economyLevel = d.difficultySet ? AIDifficulty.Clamp(d.economyLevel) : legacy,
+                aggressionLevel = d.difficultySet ? AIDifficulty.Clamp(d.aggressionLevel) : legacy,
             };
     }
 }

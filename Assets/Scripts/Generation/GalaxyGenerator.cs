@@ -408,8 +408,8 @@ public static class GalaxyGenerator
         }
     }
 
-    // Builds the species' cradle (habitability at the difficulty's floor) with 1-3 moons, plus sometimes a
-    // second starting option. Nothing is owned — the player chooses (HomeworldOnboarding).
+    // Builds the species' cradle (rated at the start's habitability dial, GameConfig.StartHabitability) with
+    // 1-3 moons, plus sometimes a second starting option (never one of those moons). Nothing is owned — the player chooses (HomeworldOnboarding).
     static void ForceHomeWorld(StarSystemData home, Species species, List<StarData> homeStars)
     {
         // The cluster (1-3 suns) comes from the plan rolled in Begin, NOT from a fresh roll here — that is
@@ -719,27 +719,26 @@ public static class GalaxyGenerator
         planet.visited = true;
         planet.explorationProgress = 1f;
 
-        // Extra starting resources by difficulty — the cradle's deposits, worth having if it is chosen.
+        // Extra starting resources — the cradle's deposits, worth having if it is chosen. A fixed bonus since
+        // the one start (2026-12-18b); the start's habitability is the dial now (HabitabilityYield).
         var keys = new List<ResourceType>(planet.resources.resources.Keys);
         foreach (var k in keys) planet.resources.resources[k] *= GameConfig.HomeResourceBonus;
 
-        // A DIFFICULTY FLOOR FOR THIS SPECIES. The cradle is built from the species' own climate, air and mass,
-        // so its real rating usually clears this unaided; the difficulty figure and the 85 floor are the
-        // backstop for the cases that miss, locked so a re-rate on load or a species switch doesn't take
-        // the guarantee away.
-        float real = Habitability.Rate(home.combinedStar, species, planet);
+        // THE RATING IS THE DIFFICULTY (2026-12-18b). "The starting world's habitability for your species
+        // is the difficulty level." The cradle is built from the species' own climate, air and mass, so its
+        // physical rating is near-perfect; the game's rating is SET to the start's dial
+        // (GameConfig.StartHabitability: 100 / 85 / 70 / 55) and locked, so a re-rate on load or a species
+        // switch keeps it. It used to be max(real, floor), which made Medium and Easy near-identical.
+        // HabitabilityYield turns the rating into the world's production multiplier.
         planet.isHabitable = true;
-        // The floor is the DIFFICULTY's (GameConfig.HomeHabitability: Easy 95+, Medium 80+, Hard 70+),
-        // which replaced the flat 85 on 2026-10-09.
-        planet.habitability = Mathf.Clamp(Mathf.Max(real, GameConfig.HomeHabitability()), 0f, 100f);
+        planet.habitability = Mathf.Clamp(GameConfig.StartHabitability, 0f, 100f);
         planet.habitabilityLocked = true;
         HomeworldOnboarding.Cradle = planet;
         HomeworldOnboarding.Options.Clear();
         HomeworldOnboarding.Options.Add(planet);
 
-        // A SECOND STARTING OPTION, by difficulty (GameConfig.SecondOptionChance): Easy usually, Medium
-        // half the time, Hard never.
-        // Gated so Hard draws nothing from the shared random stream.
+        // A SECOND STARTING OPTION (GameConfig.SecondOptionChance), on every start level since 2026-12-18b;
+        // rated below the cradle so it is never the better start.
         if (GameConfig.SecondOptionChance > 0f && Random.value < GameConfig.SecondOptionChance)
             AddSecondOption(home, planet, species, inner, outer);
 
@@ -760,9 +759,22 @@ public static class GalaxyGenerator
         RingRules.RollSystem(home.bodies, home.combinedStar);
     }
 
+    /// The smallest moon that may be made a starting world (Earth masses, before MakeHabitable).
+    public const float MinStartMoonMass = 0.3f;
+
+    /// May this moon be a starting option (2026-12-18b)? "The second habitable world must not be the
+    /// homeworld's own moon. A cradle moon is only for sizable moons, such as those around a gas giant."
+    /// So: a moon of a GAS GIANT, of at least MinStartMoonMass, and never a moon of the cradle. A rocky
+    /// world's whole moon allowance is a quarter of its mass (MassRules.MoonBudget), so its moons fail the
+    /// size test anyway; the parent test makes the rule explicit. DifficultyAudit checks it.
+    public static bool IsSizableStartMoon(CelestialBody m, CelestialBody cradle)
+        => m != null && m.parentBody != null && m.parentBody != cradle
+           && m.parentBody.type == CelestialBodyType.GasGiant && m.mass >= MinStartMoonMass;
+
     /// Make a second world in the home system's habitable zone a real starting option: another planet
-    /// if one orbits in the zone (and is not a giant), otherwise a moon of a world in the zone, otherwise
-    /// one of the cradle's own moons. Rated at GameConfig.SecondOptionMin or better, locked.
+    /// if one orbits in the zone (and is not a giant), otherwise a sizable moon of a gas giant in the zone
+    /// (IsSizableStartMoon). Never one of the cradle's own moons, and nothing if neither exists. Rated
+    /// below the cradle (GameConfig.SecondOptionRating), locked.
     static void AddSecondOption(StarSystemData home, CelestialBody cradle, Species species, float inner, float outer)
     {
         CelestialBody pick = null;
@@ -790,20 +802,25 @@ public static class GalaxyGenerator
             if (miss < best) { best = miss; inZone = b; }
         }
 
+        // 2026-12-18b: the moon branch only takes a sizable moon of a GAS GIANT, and the old last resort
+        // (the cradle's own largest moon — "Medium often gives a habitable moon") is gone.
+        CelestialBody bigMoon = null;
+        if (inZone != null && inZone.moons != null)
+            foreach (var m in inZone.moons)
+                if (IsSizableStartMoon(m, cradle) && (bigMoon == null || m.mass > bigMoon.mass)) bigMoon = m;
+
         if (inZone != null && inZone.type != CelestialBodyType.GasGiant && Random.value < 0.6f)
             pick = inZone;
-        else if (inZone != null && inZone.moons != null && inZone.moons.Count > 0)
-            pick = Largest(inZone.moons);
+        else if (bigMoon != null)
+            pick = bigMoon;
         else if (inZone != null && inZone.type != CelestialBodyType.GasGiant)
             pick = inZone;
-        else if (cradle.moons != null && cradle.moons.Count > 0)
-            pick = Largest(cradle.moons);
-        if (pick == null) return;
+        if (pick == null || pick == cradle || pick.parentBody == cradle) return;
 
         MakeHabitable(pick, species, home);
-        float real = Habitability.Rate(home.combinedStar, species, pick);
         pick.isHabitable = true;
-        pick.habitability = Mathf.Clamp(Mathf.Max(real, GameConfig.SecondOptionMin + Random.Range(0f, 8f)), 0f, 100f);
+        // Below the cradle by 5-15 points (2026-12-18b), whatever its physical rating: the dial is the start.
+        pick.habitability = Mathf.Clamp(GameConfig.SecondOptionRating(Random.value), 0f, 100f);
         pick.habitabilityLocked = true;
         pick.visited = true;
         pick.explorationProgress = 1f;

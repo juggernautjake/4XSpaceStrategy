@@ -216,14 +216,16 @@ public class WorldConsistencyTests
     [Test, Category("Slow")]
     public void EveryDifficultyStartsInTheZone()
     {
-        var difficulties = new[] { Difficulty.Easy, Difficulty.Medium, Difficulty.Hard };
+        // 2026-12-18b: one start; its dial is the cradle's habitability (GameConfig.StartLevels).
         Sweep((gen, log) =>
         {
-            foreach (var diff in difficulties)
+            for (int li = 0; li < GameConfig.StartLevels.Length; li++)
                 for (int seed = 1; seed <= SeedsPerDifficulty; seed++)
                 {
-                    GameConfig.CurrentDifficulty = diff;
-                    Generate(gen, 0, 1000 * (int)diff + seed, 4, $"{diff} seed {seed}", log);
+                    GameConfig.StartHabitability = GameConfig.StartLevels[li];
+                    Generate(gen, 0, 1000 * li + seed, 4, $"start {GameConfig.StartLevels[li]:0}% seed {seed}", log);
+                    Assert.AreEqual(GameConfig.StartLevels[li], HomeworldOnboarding.Cradle.habitability, 0.01f,
+                        "the cradle is rated exactly the start's dial");
                 }
         });
     }
@@ -233,7 +235,7 @@ public class WorldConsistencyTests
     {
         Sweep((gen, log) =>
         {
-            GameConfig.CurrentDifficulty = Difficulty.Easy;   // the most starting options to check
+            GameConfig.SecondOptionChance = 1f;   // the most starting options to check
             for (int s = 0; s < SpeciesDatabase.All.Count; s++)
                 for (int seed = 1; seed <= SeedsPerSpecies; seed++)
                     Generate(gen, s, 5000 + 100 * s + seed, 2, $"{SpeciesDatabase.Get(s).name} seed {seed}", log);
@@ -244,13 +246,14 @@ public class WorldConsistencyTests
     {
         var go = new GameObject("WorldConsistencyTests generator");
         var gen = go.AddComponent<SolarSystemGenerator>();
-        var savedDifficulty = GameConfig.CurrentDifficulty;
+        float savedStart = GameConfig.StartHabitability, savedChance = GameConfig.SecondOptionChance;
         int savedSpecies = SpeciesManager.CurrentIndex;
         var log = new List<string>();
         try { body(gen, log); }
         finally
         {
-            GameConfig.CurrentDifficulty = savedDifficulty;
+            GameConfig.StartHabitability = savedStart;
+            GameConfig.SecondOptionChance = savedChance;
             SpeciesManager.Select(savedSpecies);
             HomeworldOnboarding.ForgetWorlds();
             Object.DestroyImmediate(go);
@@ -283,6 +286,16 @@ public class WorldConsistencyTests
         }
         var cradle = HomeworldOnboarding.Cradle;
         Assert.IsNotNull(cradle, label);
+        // 2026-12-18b: a second option is never the cradle's own moon, and a moon option is a sizable
+        // moon of a gas giant (GalaxyGenerator.IsSizableStartMoon); it never rates above the cradle.
+        foreach (var o in HomeworldOnboarding.Options)
+        {
+            if (o == cradle) continue;
+            Assert.AreNotEqual(cradle, o.parentBody, $"{label}: the second option {o.name} is the cradle's own moon");
+            if (o.parentBody != null)
+                Assert.IsTrue(GalaxyGenerator.IsSizableStartMoon(o, cradle), $"{label}: moon option {o.name} is not a sizable gas-giant moon");
+            Assert.LessOrEqual(o.habitability, cradle.habitability, $"{label}: the second option out-rates the cradle");
+        }
         Assert.AreEqual(0, cradle.beltId, $"{label}: the cradle is a belt rock");
         // ONE RULE (2026-10-11): the cradle sits in the band species mode draws, and rates as excellent
         // for its own species on its own merits — before any difficulty floor.
