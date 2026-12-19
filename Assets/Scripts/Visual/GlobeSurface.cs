@@ -183,6 +183,7 @@ public class GlobeSurface : MonoBehaviour
     {
         All.Remove(this);
         Free();
+        if (reliefMesh != null) { Destroy(reliefMesh); reliefMesh = null; }
         if (filter != null && originalMesh != null) filter.sharedMesh = originalMesh;
     }
 
@@ -201,7 +202,7 @@ public class GlobeSurface : MonoBehaviour
     public static void TerrainChanged(CelestialBody b)
     {
         var g = Of(b);
-        if (g != null) g.splitsDirty = true;
+        if (g != null) { g.splitsDirty = true; g.reliefSig = long.MinValue; }
     }
 
     /// How strongly a world's relief shades: rugged airless rock the most, oceans and giants not at all.
@@ -364,12 +365,13 @@ public class GlobeSurface : MonoBehaviour
         return t >= 0f;
     }
 
-    /// World position of a cell centre on the globe's surface (plus `lift` in world units).
+    /// World position of a cell centre on the globe's surface (plus `lift` in world units). Stands on the
+    /// terrain relief while it is shown.
     public Vector3 CellWorld(int x, int y, float lift = 0f)
     {
         Vector3 dir = SphereGrid.CellDir(Body.surface, x, y);
         float r = transform.lossyScale.x * 0.5f;
-        return transform.position + transform.rotation * dir * (r + lift);
+        return transform.position + transform.rotation * dir * (r + lift + CellRise(Body, x, y) * transform.lossyScale.x);
     }
 
     /// World-space up (surface normal) at a cell.
@@ -400,6 +402,116 @@ public class GlobeSurface : MonoBehaviour
         north = Vector3.Cross(east, up).normalized;
     }
 
+
+    // ---- terrain relief (GlobeRelief.cs; docs/surface-view.md "Terrain relief") ---------------------
+
+    Mesh reliefMesh;
+    ReliefField reliefShown;        // the field the drawn relief mesh was built from (null = smooth sphere)
+    System.Threading.Tasks.Task<GlobeRelief.Result> reliefJob;
+    long reliefSig = long.MinValue, reliefJobSig;
+    int reliefSeg;
+    float reliefCheckAt;
+    int reliefVersion;
+    static readonly int DisplacedId = Shader.PropertyToID("_Displaced");
+
+    /// Changes whenever the drawn ground height changes (relief on/off/rebuilt): things standing on the
+    /// globe (SurfaceBuildings3D, GlobeTraffic) re-place themselves when it does.
+    public static int ReliefVersion(CelestialBody b)
+    {
+        var g = b != null && b.visualObject != null && b.visualObject.TryGetComponent<GlobeSurface>(out var gs) ? gs : null;
+        return g != null ? g.reliefVersion : 0;
+    }
+
+    static ReliefField ShownField(CelestialBody b)
+        => b != null && b.visualObject != null && b.visualObject.TryGetComponent<GlobeSurface>(out var g) ? g.reliefShown : null;
+
+    /// Ground height above the sea sphere at a body-local direction, in MESH units (globe radius 0.5). 0
+    /// while the relief is not shown (orbit view, giants, asteroids).
+    public static float GroundRise(CelestialBody b, Vector3 dirLocal)
+    {
+        var F = ShownField(b);
+        if (F == null || dirLocal.sqrMagnitude < 1e-12f) return 0f;
+        return F.Height(dirLocal.normalized) * F.unit;
+    }
+
+    /// Ground height at a cell's centre in mesh units: a building's pad (it is flattened to exactly this).
+    public static float CellRise(CelestialBody b, int x, int y)
+    {
+        var F = ShownField(b);
+        if (F == null || x < 0 || y < 0 || x >= F.w || y >= F.h) return 0f;
+        return F.HeightIn(x, y, 0.5f, 0.5f, SphereGrid.CellDir(F.w, F.h, x, y)) * F.unit;
+    }
+
+    /// The highest ground can stand on this world while the relief is shown, in mesh units.
+    public static float MaxRise(CelestialBody b)
+    {
+        var F = ShownField(b);
+        return F != null ? F.maxCells * F.unit : 0f;
+    }
+
+    /// Ray against the drawn ground in MESH space (radius 0.5 at the origin, the world's own rotation): the
+    /// same frame SurfaceCamera.PickLocal works in. Falls back to the plain sphere with no relief. FOR THE
+    /// CAMERA OWNER: PickLocal should call this instead of RaySphere so a cell on a hillside is picked
+    /// where it is drawn (parallax up to ~1 cell on the tallest peaks at full tilt otherwise).
+    public static bool RayGround(CelestialBody b, Vector3 originLocal, Vector3 dirLocal, out Vector3 hitLocal)
+        => GlobeRelief.Ray(ShownField(b), originLocal, dirLocal.normalized, out hitLocal);
+
+    /// Keep the relief mesh in step: wanted only while the surface camera is on this world.
+    void TickRelief(Material m)
+    {
+        bool want = SurfaceCamera.Active && SurfaceCamera.Body == Body && GlobeRelief.Wants(Body)
+                    && !SurfaceGridPreview.Showing(Body) && !TryGetComponent<TerrainMorph>(out _)
+                    && Body.surface != null && Body.surface.width == w && Body.surface.height == h;
+        if (!want)
+        {
+            if (reliefShown != null || reliefMesh != null)
+            {
+                reliefShown = null;
+                reliefVersion++;
+                if (filter != null && filter.sharedMesh == reliefMesh) filter.sharedMesh = SphereMesh(64);
+                if (reliefMesh != null) { Destroy(reliefMesh); reliefMesh = null; }
+                meshLevel = -1;   // back to the LOD spheres (the next visible frame picks the level)
+            }
+            reliefJob = null;
+            reliefSig = long.MinValue;
+            if (m != null) m.SetFloat(DisplacedId, 0f);
+            return;
+        }
+
+        // A finished job: swap its mesh in.
+        if (reliefJob != null && reliefJob.IsCompleted)
+        {
+            var r = reliefJob.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? reliefJob.Result : null;
+            reliefJob = null;
+            if (r == null || r.error != null) Debug.LogWarning("GlobeRelief: build failed on " + Body.name + ": " + (r != null ? r.error : "task faulted"));
+            else if (r.field.w == w && r.field.h == h)
+            {
+                reliefMesh = GlobeRelief.ToMesh(r, reliefMesh);
+                reliefShown = r.field;
+                reliefVersion++;
+                if (filter != null) filter.sharedMesh = reliefMesh;
+                meshLevel = 99;
+            }
+        }
+
+        // What it depends on changed (a building placed, terrain repainted, quality): rebuild in the background.
+        float now = Time.unscaledTime;
+        if (reliefJob == null && now >= reliefCheckAt)
+        {
+            reliefCheckAt = now + 0.5f;
+            int seg = GlobeRelief.SegmentsPerCell();
+            long sig = GlobeRelief.Signature(Body) * 31 + seg;
+            if (sig != reliefSig || seg != reliefSeg)
+            {
+                reliefSig = sig; reliefSeg = seg;
+                var inp = GlobeRelief.Capture(Body, seg);
+                reliefJob = System.Threading.Tasks.Task.Run(() => GlobeRelief.Build(inp));
+            }
+        }
+        if (reliefShown != null && filter != null && filter.sharedMesh != reliefMesh) filter.sharedMesh = reliefMesh;
+        if (m != null) m.SetFloat(DisplacedId, reliefShown != null ? 1f : 0f);
+    }
+
     // ---- per frame: light, LOD ------------------------------------------------------------------
 
     static readonly int AmbientId = Shader.PropertyToID("_Ambient");
@@ -415,6 +527,7 @@ public class GlobeSurface : MonoBehaviour
         if (splitsDirty) RebuildSplits();
         else if (Body.placedBuildings != null && Body.placedBuildings.Count != litBuildings) RebuildRelief();
         if (marksDirty && markPx != null && EnsureMarks() != null) { marksDirty = false; markTex.SetPixels32(markPx); markTex.Apply(false); }
+        TickRelief(rend.sharedMaterial != null && rend.sharedMaterial.shader == GetShader() ? rend.sharedMaterial : null);
         if (!rend.isVisible) return;
         var cam = Camera.main;
         if (cam == null) return;
@@ -422,6 +535,7 @@ public class GlobeSurface : MonoBehaviour
         if (m == null || m.shader != shader) return;
 
         PlanetAppearance.SetRimSun(m, Body, transform);
+        SetRingShadow(m);
         // Landed on the surface the player is building, not admiring a terminator: lift the night side
         // enough to read terrain and buildings. From orbit the planet keeps its real day/night look.
         float fill = SurfaceCamera.Active && SurfaceCamera.Body == Body ? Mathf.Lerp(0.42f, 0.16f, Mathf.InverseLerp(0.3f, 1.6f, SurfaceCamera.Altitude)) : OrbitAmbient;
@@ -449,7 +563,7 @@ public class GlobeSurface : MonoBehaviour
         // Mesh LOD by on-screen radius, scaled by the quality's LOD distance.
         float lodR = radiusPx / Mathf.Max(0.3f, q.lodDistance);
         int level = lodR < 70f ? 0 : lodR < 350f ? 1 : 2;
-        if (level != meshLevel && filter != null)
+        if (reliefShown == null && level != meshLevel && filter != null)   // (the relief mesh, TickRelief, owns it while up)
         {
             meshLevel = level;
             // Asteroids keep their own rock shape at every level (AsteroidMesh); round worlds use the
@@ -457,6 +571,26 @@ public class GlobeSurface : MonoBehaviour
             filter.sharedMesh = AsteroidMesh.IsAsteroid(Body) ? AsteroidMesh.For(Body, level)
                 : SphereMesh(level == 0 ? 40 : level == 1 ? 64 : Mathf.Max(64, q.sphereSegments));
         }
+    }
+
+
+    // ---- ring shadow (2026-12-19) -------------------------------------------------------------------
+
+    static readonly int RingNId = Shader.PropertyToID("_RingN");
+    static readonly int RingRId = Shader.PropertyToID("_RingR");
+    static readonly int RingTexId = Shader.PropertyToID("_RingTex");
+
+    /// A ringed world: the ring's plane, its edges (world units from the centre) and its density strip,
+    /// for the shader's ring shadow (a ray from the ground toward the star, against the ring plane).
+    void SetRingShadow(Material m)
+    {
+        if (RingVisual.ShadowFor(Body, out Vector3 n, out float inner, out float outer, out Texture tex))
+        {
+            m.SetVector(RingNId, new Vector4(n.x, n.y, n.z, 1f));
+            m.SetVector(RingRId, new Vector4(inner, outer, RingVisual.ShadowStrength, 0f));
+            m.SetTexture(RingTexId, tex);
+        }
+        else m.SetVector(RingNId, Vector4.zero);
     }
 
     // ---- shared UV-sphere meshes, radius 0.5 like Unity's primitive --------------------------------

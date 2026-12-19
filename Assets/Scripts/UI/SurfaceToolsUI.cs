@@ -692,23 +692,42 @@ public class SurfaceToolsUI : MonoBehaviour
 
     // ---- the category strip ----
 
+    // Two rows of EVEN tabs (2026-12-19: "AGRICULTURE" was squeezed to 7 pt in a row of four while the
+    // second row's three tabs were wider): every row holds the same number of slots, the short row is padded
+    // with an empty slot, and the long names have short strip labels (the tooltip keeps the full name).
     void CategoryStrip(SortedDictionary<SurfaceBuildingCategory, List<SurfaceBuildingInfo>> byCat, SurfaceBuildingCategory? flagged)
     {
-        const int PerRow = 4;
         var cats = (SurfaceBuildingCategory[])System.Enum.GetValues(typeof(SurfaceBuildingCategory));
         int total = 0;
         foreach (var kv in byCat) total += kv.Value.Count;
 
+        int slots = cats.Length + 1;                    // ALL + each category
+        int perRow = (slots + 1) / 2;
         Transform row = StripRow();
         CategoryTab(row, null, total, false);
         int i = 1;
         foreach (var c in cats)
         {
-            if (i % PerRow == 0) row = StripRow();
+            if (i % perRow == 0) row = StripRow();
             CategoryTab(row, c, byCat.TryGetValue(c, out var l) ? l.Count : 0, flagged.HasValue && flagged.Value == c);
             i++;
         }
+        for (; i % perRow != 0; i++) StripSpacer(row);
     }
+
+    /// An empty slot the size of a tab, so a short last row keeps the tabs the same width as the row above.
+    static void StripSpacer(Transform row)
+    {
+        var go = UIFactory.NewUI(row, "CategorySpacer");
+        var le = go.AddComponent<LayoutElement>();
+        le.minWidth = 0f; le.preferredWidth = 0f; le.flexibleWidth = 1f;
+        le.minHeight = 22f; le.preferredHeight = 22f;
+    }
+
+    /// The strip's label: the category's name, shortened where it would not fit a quarter of the panel
+    /// (ELECTRICAL stays whole: the tutorial's instructions name it).
+    static string StripLabel(SurfaceBuildingCategory c)
+        => c == SurfaceBuildingCategory.Agriculture ? "AGRI" : SurfaceBuildingCategoryStyle.Name(c);
 
     Transform StripRow()
     {
@@ -726,7 +745,7 @@ public class SurfaceToolsUI : MonoBehaviour
     {
         bool active = buildFilter == cat;
         Color tint = cat.HasValue ? SurfaceBuildingCategoryStyle.Of(cat.Value) : UITheme.Accent;
-        string label = cat.HasValue ? SurfaceBuildingCategoryStyle.Name(cat.Value) : "ALL";
+        string label = cat.HasValue ? StripLabel(cat.Value) : "ALL";
         var btn = UIFactory.Button(row, label, () =>
         {
             buildFilter = cat;
@@ -748,7 +767,7 @@ public class SurfaceToolsUI : MonoBehaviour
         var lbl = btn.GetComponentInChildren<TMP_Text>();
         if (lbl != null)
         {
-            lbl.enableAutoSizing = true; lbl.fontSizeMin = 7f; lbl.fontSizeMax = 10f;
+            lbl.enableAutoSizing = true; lbl.fontSizeMin = 8f; lbl.fontSizeMax = 10f;
             lbl.textWrappingMode = TextWrappingModes.NoWrap;
             lbl.margin = new Vector4(2, 0, 2, 0);
             lbl.color = active ? LabelOn(tint) : count > 0 ? tint : Dim(tint, 0.7f);

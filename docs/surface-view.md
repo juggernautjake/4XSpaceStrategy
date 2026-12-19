@@ -17,7 +17,7 @@ Sister notes: `docs/lod-and-graphics.md` (stages 4 and 12) and `docs/rings-and-s
 | 8 | Left-docked surface tools (Build / Lens / World / Terraform) | built; placement tested by script |
 | 9 | 3D buildings and overlays (lens) | procedural models (see Building models); lens built |
 | 10 | Old 2D window retired, new Minerals icon | window kept behind a switch (as decided); crystal icon done |
-| 11 | Animations and vehicles | not started |
+| 11 | Animations and vehicles | buildings animate; vehicles, shuttles, trains, boats and aircraft on the landed globe (2026-12-19, below) |
 
 ## Decisions taken without Jacob or Raptok
 
@@ -157,11 +157,109 @@ saves and every other reader keep the real grid; building is off while a preview
 Terraforming that repaints the globe ends the preview by itself; so do leaving and hopping worlds. A terraformed
 world's preview shows the generated terrain, not the terraformed one.
 
+## Terrain relief (2026-12-19)
+
+While the surface camera is on a world (from the start of the dive until the climb out), its globe wears a
+DISPLACED mesh instead of the smooth sphere: `Visual/GlobeRelief.cs`, driven by `GlobeSurface.TickRelief`.
+From orbit, and on every other world, nothing changes.
+
+**Height field** (`ReliefField.Height`, cells above the sea sphere):
+- Per cell: a height from the tile's elevation above the world's sea level (the lowest dry ground, as the
+  relief texture uses) plus its type. Mountains +0.2 cells, volcanoes +0.22, cryovolcanoes +0.16, highlands
+  +0.09, hills +0.055, glaciers +0.04; beaches, swamps and salt flats lie almost at sea level; canyons and
+  craters are sunk. Each type also has a roughness (ridged noise amplitude; mountains 0.1 cells, plains none).
+- Per cell corner: the mean of the cells meeting there (`SphereGrid.CornerCells`, so face seams and cube
+  vertices agree), except that a corner touching water takes the lowest water level there. So the shore is
+  exactly at the water's level and every water cell is FLAT: seas at 0, lakes and rivers a little below the
+  dry ground beside them. Ocean depth stays a colour (the depth shading), not geometry.
+- Inside a cell: bilinear between the corners plus a bump toward the cell's own value (zero on every edge),
+  so the ground is continuous across cells and seams. Coasts run down to the water as shelves.
+- Ridged 3D noise by direction (seamless), times the roughness, faded out near the shore.
+- **Building pads:** every footprint cell (placed or queued) is flattened to its building's mean ground
+  height, blending back to the raw terrain only along the building's outer edges and outside corners.
+  `SurfaceBuildings3D` stands each model at exactly that height (`GlobeSurface.CellRise`), so nothing floats
+  or sinks. The building signature includes `GlobeSurface.ReliefVersion`, so models re-place themselves when
+  the relief switches on, off or is rebuilt.
+- **Cap: 0.4 cells** (`ReliefField.MaxRiseCells`). The surface camera's lowest point is `MinAltitude` = 1.6
+  cells along its view line at up to 70° of tilt, about 0.55 cells above the sea sphere, so the tallest peak
+  stays under it without touching the camera. More height needs a terrain-aware camera floor (below).
+
+**Mesh:** a cube-sphere grid with the same face table as `SphereGrid` (on cube worlds the vertices fall on the
+cell edges), 2 vertices per cell edge on Low, 3 on Medium, 4 on High/Ultra (`GraphicsQuality.sphereSegments`),
+at most 320 per face side. A 183 × 122 world at Medium is 6 × 184² ≈ 203,000 vertices, 400,000 triangles, one
+draw. Normals come from central differences over a one-vertex border taken on the neighbouring faces, so there
+is no lighting seam. Built on a worker thread from a snapshot of the tiles (about 0.1-0.3 s outside Unity;
+expect 2-3× in the Editor's Mono). The smooth sphere stays until it is ready. Rebuilt when a building is
+placed or removed, a job is queued, terraforming repaints (`TerrainChanged`) or the quality changes; checked
+twice a second.
+
+**Shader (`PlanetSurface.shader`, `_Displaced`):** the vertices only move along their own direction, so the
+cell lookup, grid lines, marks, hover and cut corners are unchanged and sit on the relief. With the relief
+on, the mesh normal is the terrain's slope, the terminator and water use the sphere's own normal, the per-cell
+bump is cut to a third (the geometry carries it now) and steep slopes show bare rock.
+
+**API for others** (all in the globe's mesh space, radius 0.5): `GlobeSurface.GroundRise(body, dir)`,
+`CellRise(body, x, y)`, `MaxRise(body)`, `RayGround(body, origin, dir, out hit)`, `ReliefVersion(body)`.
+`CellWorld` includes the rise.
+
+**Not done here (camera files belong to the camera pass):**
+- `SurfaceCamera.PickLocal` still intersects the plain sphere. It should call
+  `GlobeSurface.RayGround(Body, o, d, out hit)` instead of `RaySphere(..., 0.5f, ...)`. Until then a cell on a
+  hillside is picked up to about one cell behind where it is drawn at full tilt (flat land and pads: about a
+  quarter of a cell at most).
+- `SurfaceCamera.MinAltitude` could add `GlobeSurface.GroundRise(Body, look) / 0.5` (radii) so the cap could
+  be raised.
+
+## Ring shadow (2026-12-19)
+
+A ringed world's globe gets the ring's shadow: in `PlanetSurface.shader` a ray from the pixel toward the star
+is cut with the ring plane; where it crosses the ring, the star's light (and the water glint) is dimmed by the
+density of the band it crosses (`_RingTex` = RingVisual's density strip, `_RingN` the plane normal, `_RingR`
+the inner/outer edge and strength 0.85). `GlobeSurface.SetRingShadow` feeds it every frame from
+`RingVisual.ShadowFor`. The planet's shadow on the ring was already in `PlanetRing.shader`.
+
+## Vehicles (stage 11, 2026-12-19)
+
+`Visual/GlobeTraffic.cs` draws the globe's traffic while the surface camera is on a world. The trips are the
+2D Planet View's (`SurfaceTrafficRoutes`), so each vehicle has a real reason:
+- **Cars** (commuters, civic, data runs) and **trucks** (ore, metal, goods, food, water, fuel, repair,
+  construction) drive their lane's path keeping right, pause at each end and drive back. Headlights and tail
+  lights come on at night.
+- **Hover-freight:** a freight lane that runs mostly along Interstate cells is a four-car hover train with
+  glowing strips.
+- **Drones** fly the air lanes (lifters) a little above the ground with blinking nav lights.
+- **Cargo shuttles** on the orbit lanes drop onto a pad of the port's footprint, sit, lift off and climb out of
+  sight (at most 6).
+- **Aircraft** circle the capitol, cities, city centres, arcologies, the administration and the spaceport,
+  banked (at most 6).
+- **Boats** potter between open-water cells near any port, city, town, settlement, desalination plant or
+  tidal generator on a coast, checking the way stays on water (at most 8).
+
+Positions are directions on the ball plus a height: the ground's (`GroundRise`, so they ride the relief) plus a
+cruise height. Paths from the atlas are turned into directions once per rebuild, so nothing hops across a
+cube seam. Models are `BuildingKit` boxes drawn with the building material (star light, the world's night
+side, owner tint). Lamps use a new BuildingLit channel: a night glow of 2 or more is a lamp in the part's own
+colour, full at night and faint by day.
+
+Cost: 7 meshes, one `Graphics.RenderMeshInstanced` per kind, matrices through `RenderOrigin.ToRender`, no
+per-frame allocation. Counts follow Settings > "Surface traffic" (Off draws nothing; High allows 140). Nothing
+is drawn while a cell is under 8 px; vehicles over the horizon are skipped. Vehicles are drawn 1.5× life size
+close in, growing to 5× as the camera climbs so they still read. The set is rebuilt (vehicles re-placed) when
+the route signature changes, checked twice a second.
+
+## Build tab category strip (2026-12-19)
+
+The strip is two rows with the same number of slots (ALL + 6 categories = 4 + 3 and an empty slot), so every
+tab is the same width. AGRICULTURE reads "AGRI" on its tab (tooltip and headings keep the full name);
+ELECTRICAL stays whole because the tutorial names it. Smallest label size 8 pt.
+
 ## Known gaps / next
 
-- Stage 11: buildings animate (rotors, steam, smoke, pulsing glows; see Building models). Vehicles on roads have not been started on the globe.
-- Terrain height is not raised or sunk (the globe stays a smooth sphere). The grid is drawn flat with height shading only.
-- Rings don't cast a shadow on their planet yet; that belongs in `PlanetSurface.shader`.
+- Stage 11: building animation and vehicles are in; no hover tooltips on 3D vehicles yet (the 2D view has
+  them), and construction convoys and real CityFreight shipments are not drawn on the globe yet (the 2D view
+  only).
+- Terrain relief: picking and the camera floor still use the plain sphere (see Terrain relief, "Not done
+  here"). The seafloor is not modelled (water is opaque; depth is a colour).
 - Moons use the same globe and camera path but have not been tested on screen yet.
 - The old window's Orbit and Terrain-editor tabs are reachable only through "Classic panel".
 
