@@ -23,7 +23,15 @@ using UnityEngine.EventSystems;
 ///                    orbit camera (right-drag orbit, WASD pan, wheel zoom, N night/day, [ ] sun,
 ///                    Backspace closes). Call again to close. Focus(type) puts the camera on a row.
 ///
-/// Both are buttons in the Sandbox window, next to "View battlefield at selected world".
+///   Grid(level, globeLod, apron)   (2026-12-18 second pass) SCREENSHOT GRID: every type once, as it
+///                    stands on a world — its real footprint, anchor and fill cells in place, on its
+///                    category apron — grouped in rows by category (civil in growth order: settlement,
+///                    town, city block, city, city centre, arcology, then the seats; power; farms and
+///                    water; industry; science; military), names on the ground, framed from above at the
+///                    surface camera's angle. Shot(path) saves a PNG (default Screenshots/ beside Assets).
+///                    Rotors turn and steam billows in it (the shader animates).
+///
+/// All three are buttons in the Sandbox window, next to "View battlefield at selected world".
 [DefaultExecutionOrder(10001)]
 public class BuildingShowcase : MonoBehaviour
 {
@@ -248,11 +256,72 @@ public class BuildingShowcase : MonoBehaviour
     public static string Gallery()
     {
         if (Instance != null) { Close(); return "Building gallery closed."; }
+        var g = Open(out string err);
+        if (g == null) return err;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int n = g.Build();
+        sw.Stop();
+        BuildingModels.LogBuildReport("gallery");
+        g.ApplyLight();
+        g.focus = Origin + new Vector3(160f, 0f, 0f);
+        g.ApplyCamera();
+        return $"Building gallery: {g.rows} types, {n} models, built in {sw.Elapsed.TotalMilliseconds:F0} ms. N = night, Backspace closes.";
+    }
+
+    /// The screenshot grid (see the header). level 1..3; globeLod = the simplified model the globe draws
+    /// from orbit (false = the full model the surface camera swaps in close up); apron = the category ground.
+    public static string Grid(int level = 3, bool globeLod = false, bool apron = true)
+    {
+        if (Instance != null) Close();
+        var g = Open(out string err);
+        if (g == null) return err;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int n = g.BuildGrid(Mathf.Clamp(level, 1, 3), globeLod, apron, out Bounds bounds);
+        sw.Stop();
+        BuildingModels.LogBuildReport("grid");
+        g.ApplyLight();
+        g.focus = bounds.center; g.focus.y = Origin.y;
+        g.yaw = 0f; g.pitch = 52f;
+        float span = Mathf.Max(bounds.size.x, bounds.size.z * 1.4f);
+        g.dist = Mathf.Clamp(span * 0.5f / Mathf.Tan(22.5f * Mathf.Deg2Rad) * 1.05f, 60f, 3000f);
+        g.ApplyCamera();
+        return $"Building grid: {g.rows} types at level {level} ({(globeLod ? "globe LOD" : "full")}), {n} cells, built in {sw.Elapsed.TotalMilliseconds:F0} ms. BuildingShowcase.Shot() saves a PNG; Backspace closes.";
+    }
+
+    /// Save what the camera sees now (gallery or grid) as a PNG. Returns the path. superSize 2 = double
+    /// resolution. Written at the end of the frame (Unity's ScreenCapture).
+    public static string Shot(string path = null, int superSize = 1)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots"));
+            System.IO.Directory.CreateDirectory(dir);
+            path = System.IO.Path.Combine(dir, $"buildings-{System.DateTime.Now:yyyyMMdd-HHmmss}.png");
+        }
+        ScreenCapture.CaptureScreenshot(path, Mathf.Clamp(superSize, 1, 4));
+        Debug.Log("[BuildingShowcase] screenshot -> " + path);
+        return path;
+    }
+
+    /// Camera on the showcase: yaw/pitch in degrees, distance in metres, optionally re-centred (local x, z
+    /// from the showcase origin). For lining up a screenshot.
+    public static void View(float yawDeg, float pitchDeg, float distance, float? x = null, float? z = null)
+    {
+        if (Instance == null) return;
+        Instance.yaw = yawDeg; Instance.pitch = Mathf.Clamp(pitchDeg, 3f, 89f); Instance.dist = Mathf.Clamp(distance, 15f, 3000f);
+        if (x.HasValue) Instance.focus.x = Origin.x + x.Value;
+        if (z.HasValue) Instance.focus.z = Origin.z + z.Value;
+        Instance.ApplyCamera();
+    }
+
+    static BuildingShowcase Open(out string err)
+    {
+        err = null;
         if (BattlefieldViewer.Active) BattlefieldViewer.Close();
-        if (SurfaceCamera.Active) return "Leave the surface view first (scroll out to orbit).";
+        if (SurfaceCamera.Active) { err = "Leave the surface view first (scroll out to orbit)."; return null; }
         if (FreeFlyCamera.Active) FreeFlyCamera.Land();
         var cam = Camera.main;
-        if (cam == null) return "No main camera.";
+        if (cam == null) { err = "No main camera."; return null; }
         var go = new GameObject("BuildingGallery");
         go.transform.position = Origin;
         var g = go.AddComponent<BuildingShowcase>();
@@ -264,14 +333,7 @@ public class BuildingShowcase : MonoBehaviour
         g.savedAtmo = BattlefieldAtmosphere.Save();
         if (SpaceBackground.Instance != null && SpaceBackground.Instance.gameObject.activeSelf)
         { SpaceBackground.Instance.gameObject.SetActive(false); g.hidSpace = true; }
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        int n = g.Build();
-        sw.Stop();
-        BuildingModels.LogBuildReport("gallery");
-        g.ApplyLight();
-        g.focus = Origin + new Vector3(160f, 0f, 0f);
-        g.ApplyCamera();
-        return $"Building gallery: {g.rows} types, {n} models, built in {sw.Elapsed.TotalMilliseconds:F0} ms. N = night, Backspace closes.";
+        return g;
     }
 
     public static void Close()
@@ -387,6 +449,111 @@ public class BuildingShowcase : MonoBehaviour
         return count;
     }
 
+    // ---- the screenshot grid ---------------------------------------------------------------------
+
+    static readonly SurfaceBuildingType[] CivilOrder =
+    {
+        SurfaceBuildingType.Settlement, SurfaceBuildingType.Town, SurfaceBuildingType.CityBlock, SurfaceBuildingType.City,
+        SurfaceBuildingType.CityCenter, SurfaceBuildingType.Arcology, SurfaceBuildingType.PlanetCapitol, SurfaceBuildingType.PlanetaryAdministration,
+        SurfaceBuildingType.Habitat, SurfaceBuildingType.ColonyShipBase, SurfaceBuildingType.StorageFacility, SurfaceBuildingType.StorageDepot,
+        SurfaceBuildingType.LogisticsHub,
+    };
+
+    static int OrderInCategory(SurfaceBuildingType t)
+    {
+        int i = System.Array.IndexOf(CivilOrder, t);
+        return i >= 0 ? i : 100 + (int)t;
+    }
+
+    void Label(string text, Vector3 local, float size, Color col, TextAnchor anchor)
+    {
+        var label = new GameObject("label " + text);
+        label.transform.SetParent(transform, false);
+        label.transform.localPosition = local;
+        label.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        var tm = label.AddComponent<TextMesh>();
+        var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        tm.text = text; tm.font = font; tm.fontSize = 64; tm.characterSize = size;
+        tm.anchor = anchor; tm.color = col;
+        label.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+    }
+
+    int BuildGrid(int level, bool globeLod, bool apron, out Bounds bounds)
+    {
+        const float Cell = BuildingModels.CellMetres, Gap = 22f, LineWidth = 640f;
+        var mpb = new MaterialPropertyBlock();
+        mpb.SetColor(BuildingModels.TintId, new Color(0.25f, 0.45f, 0.9f, 0.85f));
+        mpb.SetVector(BuildingModels.GlobeCentreId, Vector4.zero);
+        var groundMat = new Material(Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard")) { color = new Color(0.34f, 0.40f, 0.30f) };
+        if (groundMat.HasProperty("_BaseColor")) groundMat.SetColor("_BaseColor", new Color(0.34f, 0.40f, 0.30f));
+        owned.Add(groundMat);
+
+        var types = new List<SurfaceBuildingType>((SurfaceBuildingType[])System.Enum.GetValues(typeof(SurfaceBuildingType)));
+        SurfaceBuildingCategory CatOf(SurfaceBuildingType t) { var i = SurfaceBuildingDatabase.Get(t); return i != null ? i.category : SurfaceBuildingCategory.Industry; }
+        SurfaceBuildingCategory[] cats = { SurfaceBuildingCategory.Civil, SurfaceBuildingCategory.Electrical, SurfaceBuildingCategory.Agriculture,
+                                           SurfaceBuildingCategory.Industry, SurfaceBuildingCategory.Science, SurfaceBuildingCategory.Military };
+        int count = 0; rows = 0;
+        float z = 0f, maxX = 0f;
+        foreach (var cat in cats)
+        {
+            var list = types.FindAll(t => CatOf(t) == cat);
+            list.Sort((a, b) => OrderInCategory(a).CompareTo(OrderInCategory(b)));
+            if (list.Count == 0) continue;
+            Label(cat.ToString().ToUpperInvariant(), new Vector3(-14f, 0.3f, z + Cell * 0.5f), 0.6f, SurfaceBuildingCategoryStyle.Of(cat), TextAnchor.MiddleRight);
+            float x = 0f, lineDepth = 0f;
+            foreach (var t in list)
+            {
+                Vector2Int[] cells = null;
+                try { cells = SurfaceBuildingDatabase.CellsOf(t, 0); } catch { }
+                if (cells == null || cells.Length == 0) cells = new[] { Vector2Int.zero };
+                int minX = int.MaxValue, minY = int.MaxValue, mxX = int.MinValue, mxY = int.MinValue;
+                Vector2 mid = Vector2.zero;
+                foreach (var c in cells) { minX = Mathf.Min(minX, c.x); minY = Mathf.Min(minY, c.y); mxX = Mathf.Max(mxX, c.x); mxY = Mathf.Max(mxY, c.y); mid += c; }
+                mid /= cells.Length;
+                int anchor = 0; float bd = float.MaxValue;
+                for (int i = 0; i < cells.Length; i++) { float d = ((Vector2)cells[i] - mid).sqrMagnitude; if (d < bd) { bd = d; anchor = i; } }
+                float w = (mxX - minX + 1) * Cell, d2 = (mxY - minY + 1) * Cell;
+                if (x > 0f && x + w > LineWidth) { z += lineDepth + Gap + 10f; x = 0f; lineDepth = 0f; }
+                rows++;
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    var c = cells[i];
+                    var role = BuildingModels.RoleFor(i == anchor, i, cells.Length);
+                    var m = BuildingModels.Get(t, level, BuildingModels.VariantOf(c.x, c.y, (int)t), role, globeLod, 0, apron);
+                    var go = new GameObject($"{t} L{level} {role}");
+                    go.transform.SetParent(transform, false);
+                    go.transform.localPosition = new Vector3(x + (c.x - minX + 0.5f) * Cell, 0f, z + (c.y - minY + 0.5f) * Cell);
+                    if (globeLod) go.transform.localScale = new Vector3(1f, SurfaceBuildings3D.GlobeHeight, 1f);
+                    go.AddComponent<MeshFilter>().sharedMesh = m.mesh;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = BuildingModels.Material;
+                    mr.SetPropertyBlock(mpb);
+                    count++;
+                }
+                Label(t.ToString(), new Vector3(x + w * 0.5f, 0.3f, z - 5f), 0.28f, new Color(1f, 0.95f, 0.8f), TextAnchor.MiddleCenter);
+                x += w + Gap;
+                lineDepth = Mathf.Max(lineDepth, d2);
+                maxX = Mathf.Max(maxX, x);
+            }
+            z += lineDepth + Gap + 26f;
+        }
+        var ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Destroy(ground.GetComponent<Collider>());
+        ground.name = "Grid ground";
+        ground.transform.SetParent(transform, false);
+        ground.transform.localPosition = new Vector3(maxX * 0.5f - 40f, -0.6f, z * 0.5f - 20f);
+        ground.transform.localScale = new Vector3(maxX + 200f, 1f, z + 120f);
+        ground.GetComponent<MeshRenderer>().sharedMaterial = groundMat;
+
+        var sg = new GameObject("Gallery sun");
+        sg.transform.SetParent(transform, false);
+        sun = sg.AddComponent<Light>();
+        sun.type = LightType.Directional; sun.shadows = LightShadows.Soft;
+        RenderSettings.sun = sun;
+        bounds = new Bounds(transform.position + new Vector3(maxX * 0.5f - 20f, 0f, z * 0.5f - 20f), new Vector3(maxX + 40f, 1f, z + 20f));
+        return count;
+    }
+
     void ApplyLight()
     {
         float elev = BattlefieldAtmosphere.SunElevation(hour);
@@ -423,6 +590,7 @@ public class BuildingShowcase : MonoBehaviour
         bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
         float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
         if (Input.GetKeyDown(KeyCode.Backspace)) { Close(); return; }
+        if (Input.GetKeyDown(KeyCode.P)) Shot();
         if (Input.GetKeyDown(KeyCode.N)) { hour = BattlefieldAtmosphere.SunElevation(hour) < 0f ? 14f : 22f; ApplyLight(); }
         if (Input.GetKeyDown(KeyCode.LeftBracket)) { hour = Mathf.Repeat(hour - 1f, 24f); ApplyLight(); }
         if (Input.GetKeyDown(KeyCode.RightBracket)) { hour = Mathf.Repeat(hour + 1f, 24f); ApplyLight(); }
@@ -454,6 +622,6 @@ public class BuildingShowcase : MonoBehaviour
 
     void OnGUI()
     {
-        GUI.Label(new Rect(12, 12, 900, 24), "Building gallery — right-drag orbit, WASD pan, Q/E turn, wheel zoom, N night/day, [ ] hour, Backspace close");
+        GUI.Label(new Rect(12, 12, 1000, 24), "Building gallery — right-drag orbit, WASD pan, Q/E turn, wheel zoom, N night/day, [ ] hour, P screenshot, Backspace close");
     }
 }

@@ -22,6 +22,10 @@ using UnityEngine;
 ///   globe       the simplified LOD for the planet view (small parts dropped, fewer segments).
 ///   ruin        0 intact, 1 damaged, 2 wrecked: the same building broken off under a ragged collapse
 ///               line with rubble heaped round it (BuildingKit).
+///   apron       (globe surface only) the CATEGORY GROUND the building stands on: a pad edged in the build
+///               menu's category colour (power yellow, industry orange, science violet, military red, civil
+///               = the owner's colour with street lights), so a cell says what it is from orbit before its
+///               silhouette does. The battlefield paints its own ground and asks without it.
 ///
 /// UNITS: metres; a cell is CellMetres (32 m) square, centred on the origin, ground at y = 0.
 ///
@@ -143,19 +147,21 @@ public static partial class BuildingModels
     static int builtCount, builtVerts; static double builtMs;
     static int totalBuilt; static double totalMs;
 
-    static long KeyOf(SurfaceBuildingType t, int level, int variant, Role role, bool globe, int ruin)
-        => ((long)(int)t << 16) | ((long)Mathf.Clamp(level, 1, 3) << 12) | ((long)(variant & 7) << 8) | ((long)role << 4) | (globe ? 8L : 0L) | (long)Mathf.Clamp(ruin, 0, 2);
+    static long KeyOf(SurfaceBuildingType t, int level, int variant, Role role, bool globe, int ruin, bool apron)
+        => ((long)(int)t << 16) | ((long)Mathf.Clamp(level, 1, 3) << 12) | ((long)(variant & 7) << 8) | ((long)role << 4) | (globe ? 8L : 0L) | (apron ? 4L : 0L) | (long)Mathf.Clamp(ruin, 0, 2);
 
-    /// The model for one cell of a building (built on first use, then cached).
-    public static Model Get(SurfaceBuildingType t, int level, int variant, Role role, bool globe = false, int ruin = 0)
+    /// The model for one cell of a building (built on first use, then cached). `apron`: stand it on its
+    /// category ground (the globe surface does; the battlefield paints its own).
+    public static Model Get(SurfaceBuildingType t, int level, int variant, Role role, bool globe = false, int ruin = 0, bool apron = false)
     {
         variant = ((variant % Variants) + Variants) % Variants;
-        long key = KeyOf(t, level, variant, role, globe, ruin);
+        long key = KeyOf(t, level, variant, role, globe, ruin, apron);
         if (cache.TryGetValue(key, out var m) && m.mesh != null) return m;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var k = new BuildingKit(t, level, variant, role, globe, ruin);
         try
         {
+            if (apron && role != Role.Site) Apron(k);
             if (role == Role.Site) Site(k);
             else GeneratorOf(t)(k);
         }
@@ -163,7 +169,7 @@ public static partial class BuildingModels
         if (k.VertexCount == 0) k.Block(0f, 0f, 8f, 8f, 4f, Concrete, 0f, 0f, true, true);
         m = new Model
         {
-            mesh = k.ToMesh($"Bld_{t}_L{level}_v{variant}_{role}{(globe ? "_g" : "")}{(ruin > 0 ? "_r" + ruin : "")}"),
+            mesh = k.ToMesh($"Bld_{t}_L{level}_v{variant}_{role}{(globe ? "_g" : "")}{(apron ? "_a" : "")}{(ruin > 0 ? "_r" + ruin : "")}"),
             solids = k.solids.ToArray(), parts = k.parts, vertices = k.VertexCount, height = k.top,
         };
         cache[key] = m;

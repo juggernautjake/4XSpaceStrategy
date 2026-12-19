@@ -15,6 +15,13 @@ using M = BuildingKit.Mat;
 /// government are LANDMARKS: the Planet Capitol a colonnaded hall on a stepped podium under a set-back
 /// tower with a spire (round tower and dome on odd variants), the City Center a sloped-top glass tower
 /// over a civic atrium, the Planetary Administration a great rotunda with wings and a comms mast.
+///
+/// Second pass (2026-12-18): the GROWTH LADDER reads by skyline alone — settlement (pitched roofs among
+/// trees, under 8 m) -> town (2-4 storeys, red roofs, a clock tower) -> city block (flat-roofed mid-rise
+/// round courtyards, 15-30 m) -> city (setback towers; the anchor cell carries a crowned supertall with a
+/// lit spire) -> city centre (the glass tower with a sloped crown over a plaza) -> arcology (the stepped
+/// ziggurat). Habitat domes and the colony ship got blinking masts and a glowing airlock ring; cooling
+/// towers steam (animated); pylons keep both cross-arms on the globe.
 public static partial class BuildingModels
 {
     // ============================================================================================
@@ -209,7 +216,8 @@ public static partial class BuildingModels
         if (k.globe)
         {
             k.Lathe(new Vector3(x, 0f, z), new[] { b, t, 0.01f }, new[] { 0f, h * 0.92f, h }, 4, steel, false, false, null, true);
-            k.BoxQ(new Vector3(x, h * 0.8f, z), new Vector3(h * 0.4f, 0.6f, 0.6f), q, steel, true);
+            k.BoxQ(new Vector3(x, h * 0.72f, z), new Vector3(h * 0.84f, 0.7f, 0.7f), q, steel, true);
+            k.BoxQ(new Vector3(x, h * 0.88f, z), new Vector3(h * 0.6f, 0.7f, 0.7f), q, steel, true);
             return h;
         }
         for (int c = 0; c < 4; c++)
@@ -291,13 +299,9 @@ public static partial class BuildingModels
                 k.Beam(p0, p1, 0.5f, Concrete);
             }
         }
-        // a plume of steam (pale lumps) on top
-        if (k.ruin == 0)
-        {
-            float pr = rr[n - 1];
-            k.Sphere(new Vector3(x, h + pr * 0.2f, z), pr * 0.9f, Steam, 10);
-            k.Sphere(new Vector3(x + pr * 0.4f, h + pr * 1.1f, z + pr * 0.2f), pr * 0.75f, Steam, 10);
-        }
+        // a plume of steam on top, billowing (animated in the shader)
+        float pr = rr[n - 1];
+        Plume(k, new Vector3(x, h + pr * 0.15f, z), pr * 0.85f, pr * 3.6f, Steam, 3, 0.07f);
     }
 
     /// A parabolic dish on a mount, tilted up by `elev` degrees, facing `yaw`.
@@ -521,6 +525,12 @@ public static partial class BuildingModels
                 int floors = Mathf.RoundToInt((k.RI(8, 18) + (k.level - 1) * 7) * boost);
                 var wall = k.Pick(Facades); var glass = k.Pick(GlassTints);
                 float pick = k.R();
+                if ((k.Anchor || k.Single) && bx == 1 && bz == 1)
+                {
+                    // the city's landmark: a supertall with a lit crown and spire, a head above the rest
+                    Supertall(k, cx, cz, s, Mathf.RoundToInt(floors * 1.5f) + 6, glass);
+                    continue;
+                }
                 if (pick < 0.45f)
                     Tower(k, cx, cz, s * 0.92f, s * 0.92f, floors, wall, Facade.Setback, glass, 0f);
                 else if (pick < 0.75f)
@@ -536,6 +546,19 @@ public static partial class BuildingModels
                 }
             }
         if (k.Full) { StreetLamp(k, 0f, -14.8f); StreetLamp(k, 0f, 14.8f); StreetLamp(k, -14.8f, 0f); StreetLamp(k, 14.8f, 0f); }
+    }
+
+    /// A supertall on a podium: a glass shaft, a tapering crown ringed with light, a spire with a beacon.
+    static void Supertall(BuildingKit k, float x, float z, float s, int floors, M glass)
+    {
+        k.Block(x, z, s * 0.96f, s * 0.96f, Floor * 2f, ConcreteDark.Glow(0.4f));
+        float top = Tower(k, x, z, s * 0.66f, s * 0.66f, floors, Concrete, Facade.Curtain, glass, 0f, false, Floor * 2f);
+        if (top < Floor * 2f + floors * Floor - 0.5f) return;
+        float cw = s * 0.66f;
+        k.Lathe(new Vector3(x, top, z), new[] { cw * 0.62f, cw * 0.5f, cw * 0.3f }, new[] { 0f, 6f, 11f }, 4, GlassPale.Glow(0.8f).Tinted(0.35f), true, false, Quaternion.Euler(0f, 45f, 0f));
+        k.Lathe(new Vector3(x, top + 2.5f, z), new[] { cw * 0.6f, cw * 0.6f }, new[] { 0f, 0.5f }, 4, LampWarm, false, false, Quaternion.Euler(0f, 45f, 0f), true);
+        k.Cone(x, z, 0.5f, 0.05f, 16f, Metal, top + 11f, 6, true);
+        TopLight(k, new Vector3(x, top + 27.2f, z), 0.55f);
     }
 
     static void Arcology(BuildingKit k)
@@ -571,11 +594,16 @@ public static partial class BuildingModels
         k.Cyl(7f, 6f, r2, 1.0f, Concrete);
         k.Dome(7f, 6f, r2 * 0.95f, r2 * 0.75f, White.Glow(0.4f), 1.0f, 18);
         k.Beam(new Vector3(-5f, 2.2f, -3f), new Vector3(7f, 2.2f, 6f), 2.2f, White);
+        // owner-coloured band round the big dome, and a softly lit ring at its foot
+        k.Lathe(new Vector3(-5f, 1.2f, -3f), new[] { r1 * 0.97f, r1 * 0.97f }, new[] { 0f, 0.9f }, 20, Trim, false, false, null, true);
+        Pulse(k, 0.2f);
+        k.Torus(new Vector3(-5f, 0.6f, -3f), r1 + 0.3f, 0.3f, GlowCyan, 24, 4, null, true);
+        k.EndAnim();
+        k.Cyl(-12f, 10f, 0.2f, 12f, Metal, 0f, 6, true);
+        TopLight(k, new Vector3(-12f, 12.2f, 10f), 0.5f);
         if (k.Full)
         {
             k.Block(8f, -9f, 4f, 3f, 3f, Metal);
-            k.Cyl(-12f, 10f, 0.2f, 12f, Metal, 0f, 6, true);
-            k.Sphere(new Vector3(-12f, 12f, 10f), 0.4f, Beacon, 6, true);
             k.Block(-5f, -3f, r1 * 0.5f, r1 * 0.5f, 1f, Leaf, 1.25f, 0f, false);
         }
     }
@@ -679,7 +707,9 @@ public static partial class BuildingModels
             k.Sphere(new Vector3(0f, y + r * 0.85f + 4.2f, -4f), 0.45f, Beacon, 6, true);
         }
         // crown ring of light round the tower
-        if (k.Full && lv >= 2) k.Torus(new Vector3(0f, baseY + H * 0.5f, -4f), 8.5f, 0.25f, LampWarm, 32, 6);
+        if (lv >= 2) { Pulse(k, 0.15f); k.Torus(new Vector3(0f, baseY + H * 0.5f, -4f), 8.5f, 0.3f, LampWarm, 32, 6, null, true); k.EndAnim(); }
+        // the seat's banner: a tall owner-coloured drape down the tower's face, readable from orbit
+        k.BoxQ(new Vector3(0f, baseY + H * 0.3f, -4f + (round ? 6.6f : 5.6f)), new Vector3(3.2f, H * 0.42f, 0.2f), Quaternion.identity, Flag, true);
         // flags across the front of the plaza
         if (k.Full) for (int i = 0; i < 4; i++) FlagMast(k, -10.5f + i * 7f, 14.5f, 9f + (i == 1 || i == 2 ? 2f : 0f));
     }
@@ -785,6 +815,10 @@ public static partial class BuildingModels
                 for (int w = 0; w < 6; w++) k.BoxQ(new Vector3(-8f + w * 3f, 6.5f, 4.45f), new Vector3(1.2f, 0.6f, 0.3f), Quaternion.Euler(-15f, 0f, 0f), Glass);
                 k.Sphere(new Vector3(-13f, 5f, 0f), 0.4f, Beacon, 6, true);
             }
+            // engines idling: a pulsing glow in the bells at the stern
+            Pulse(k, 0.3f);
+            k.Lathe(new Vector3(13.2f, 5f, 0f), new[] { 1.6f, 1.6f }, new[] { 0f, 0.4f }, 12, GlowOrange, true, false, Quaternion.Euler(0f, 0f, -90f), true);
+            k.EndAnim();
         }
         else
         {
@@ -794,7 +828,12 @@ public static partial class BuildingModels
             k.Dome(6f, 7f, 5.7f, 4.5f, GlassPale, 1f, 18);
             k.Block(6f, 7f, 7f, 7f, 0.3f, Leaf, 1.05f, 0f, false);
             Tank(k, -9f, 8f, 2f, 5f, Metal);
-            if (k.Full) { k.Cyl(-12f, 0f, 0.15f, 10f, Metal, 0f, 6, true); k.Sphere(new Vector3(-12f, 10.3f, 0f), 0.4f, Beacon, 6, true); }
+            k.Cyl(-12f, 0f, 0.15f, 10f, Metal, 0f, 6, true);
+            TopLight(k, new Vector3(-12f, 10.3f, 0f), 0.5f);
+            // a little radar on the mast, turning
+            Spin(k, new Vector3(-12f, 8.5f, 0f), Vector3.up, 1.2f);
+            k.BoxQ(new Vector3(-12f, 8.5f, 0f), new Vector3(3.2f, 0.7f, 0.25f), Quaternion.identity, White, true);
+            k.EndAnim();
         }
     }
 

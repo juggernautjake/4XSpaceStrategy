@@ -237,6 +237,10 @@ public class SandboxWindow : MonoBehaviour
         // view it on the globe or the battlefield), or open the gallery of every type x level far below.
         Row(("Stamp showcase town at selected world", () => WithWorld(b => Status(BuildingShowcase.StampTown(b)))),
             ("Building gallery (every type × level)", () => Status(BuildingShowcase.Gallery())));
+        // 2026-12-18 second pass: every type once, real footprint on its category apron, framed for a screenshot
+        // (P in the grid, or BuildingShowcase.Shot(), saves a PNG to Screenshots/).
+        Row(("Building grid L3 (screenshot)", () => Status(BuildingShowcase.Active ? CloseShowcase() : BuildingShowcase.Grid(3, false, true))),
+            ("Building grid, globe LOD", () => Status(BuildingShowcase.Active ? CloseShowcase() : BuildingShowcase.Grid(3, true, true))));
         // Vegetation (2026-12-18): every tree, plant, grass, rock, sea-life species and ground surface, far below.
         Row(("Vegetation gallery (every species)", () => Status(VegetationGallery.Toggle())),
             ("Wind: calm / normal / gale", () => { BattlefieldVegetation.WindSetting = BattlefieldVegetation.WindSetting < 0.5f ? 1f : BattlefieldVegetation.WindSetting < 1.5f ? 2.5f : 0.25f; Status($"Wind x{BattlefieldVegetation.WindSetting:F2}"); }));
@@ -488,4 +492,6 @@ public class SandboxWindow : MonoBehaviour
         UIFactory.AddLayout(row, 28);
         foreach (var (label, act) in buttons) UIFactory.Button(row.transform, label, act, 26);
     }
+
+    static string CloseShowcase() { BuildingShowcase.Close(); return "Building showcase closed."; }
 }
