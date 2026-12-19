@@ -3610,13 +3610,7 @@ public partial class PlanetViewWindow : MonoBehaviour
     // The colony's total capacity to raise people — every building's popGrowthPerSec scaled by siting,
     // plus surface structures. Mirrors what ColonyManager feeds Population.BirthRate, so the readout and
     // the simulation can't disagree. Ported from the Inspector's Society tab.
-    static float InfrastructureGrowth(CelestialBody b)
-    {
-        float g = 0f;
-        foreach (int id in b.buildings) g += BuildingDatabase.Get((BuildingType)id).popGrowthPerSec;
-        g += SurfaceBuildManager.PopGrowthPerSec(b);
-        return g;
-    }
+    static float InfrastructureGrowth(CelestialBody b) => Population.Infrastructure(b);
 
     // The research-centre ladder, folded from the Colony window. A tier of research centre adds a point
     // of research CAPACITY (how many technologies can study at once). It's ground infrastructure, so it

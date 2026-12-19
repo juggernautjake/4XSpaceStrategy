@@ -177,6 +177,9 @@ public class ColonyManager : MonoBehaviour
             Index2.Recheck(b);
         }
 
+        // Migration (2026-12-18b, Migration.cs): people drift toward the better worlds of every empire.
+        Migration.Tick(step);
+
         // Drinking water (2026-12-09): after every world has paid its income this step, the people drink
         // from the pooled stock — and the shortage it measures is what the next step's growth reads.
         WaterSupply.Tick(step);
@@ -473,10 +476,6 @@ public class ColonyManager : MonoBehaviour
         //
         // `oreRich` and the Industry ore-yield bonus move WITH the mines, to SurfaceBuildManager.
         // ============================================================================================
-        float growth = 0f;
-        foreach (int id in b.buildings)
-            growth += BuildingDatabase.Get((BuildingType)id).popGrowthPerSec;
-
         // Structures physically placed on the surface grid, each scaled by how well it was SITED (see
         // SurfaceBuildManager.EfficiencyAt) — a mine on a rich seam earns its keep, one on dead rock
         // never will. This is now the ONLY source of surface resource income.
@@ -505,7 +504,9 @@ public class ColonyManager : MonoBehaviour
                 ResearchManager.AddPoints((ResearchPool)i, q);
             }
         }
-        growth += SurfaceBuildManager.PopGrowthPerSec(b);
+        // The abstract list's growth plus the surface's, scaled by siting (Population.Infrastructure —
+        // the same sum the UI reads).
+        float growth = Population.Infrastructure(b);
 
         if (researchAccum >= 1f) { int p = Mathf.FloorToInt(researchAccum); researchAccum -= p; ResearchManager.AddPoints(p); }
 
@@ -519,42 +520,27 @@ public class ColonyManager : MonoBehaviour
         // every tick, and every multiplier above it was thrown away. One unit is 100,000 people, so
         // that was 100k people a second on every colony regardless of how well it was run. The whole
         // satisfaction system was decorative.
+        // 2026-12-18b (docs/population.md): births and losses are netted into the one accumulator, so a
+        // world can grow and starve at once only when the numbers say so, and every loss — starvation,
+        // thirst, bombardment, a hostile world, overcrowding — lives in Population.DeclineRate.
         int capacity = Colony.PopTarget(b);
-        float rate = Population.BirthRate(b, growth);
-        if (rate > 0f && b.population < capacity)
+        float births = b.population < capacity ? Population.BirthRate(b, growth) : 0f;
+        float losses = Population.DeclineRate(b);
+        b.popAccum += (births - losses) * dt;
+        if (b.popAccum >= 1f)
         {
-            b.popAccum += rate * dt;
-            if (b.popAccum >= 1f)
-            {
-                int whole = Mathf.FloorToInt(b.popAccum);
-                b.popAccum -= whole;
-                b.population = Mathf.Min(capacity, b.population + whole);
-            }
+            int whole = Mathf.FloorToInt(b.popAccum);
+            b.popAccum -= whole;
+            b.population = Mathf.Min(Mathf.Max(capacity, b.population), b.population + whole);
         }
-        else
+        else if (b.popAccum <= -1f)
         {
-            // ---- Starvation ----
-            // A world that outgrew its farms LOSES people. Growth stopping isn't enough on its own: a
-            // colony parked at exactly its food ceiling forever is a stalemate, not a consequence, and
-            // overpopulation only means something if overshooting costs you.
-            //
-            // The same fractional accumulator as births, running the other way — one unit is 100,000
-            // people, so rounding a sub-unit death toll up to 1 every tick would depopulate a world in
-            // seconds regardless of how mild the shortage was.
-            // ...and a world that has gone without WATER long enough loses people the same way
-            // (WaterSupply.DehydrationRate: nothing for the first waterDeclineDelayDays of a drought).
-            float starve = Carrying.StarvationRate(b) + WaterSupply.DehydrationRate(b);
-            if (starve > 0f && b.population > 0)
-            {
-                b.popAccum -= starve * dt;
-                if (b.popAccum <= -1f)
-                {
-                    int lost = Mathf.FloorToInt(-b.popAccum);
-                    b.popAccum += lost;
-                    b.population = Mathf.Max(0, b.population - lost);
-                }
-            }
+            int lost = Mathf.FloorToInt(-b.popAccum);
+            b.popAccum += lost;
+            b.population = Mathf.Max(0, b.population - lost);
         }
+        // A world at its ceiling with no losses banks nothing: births stop there, they don't queue up.
+        if (births <= 0f && losses <= 0f) b.popAccum = Mathf.Min(b.popAccum, 0f);
 
         // A research centre analyses ore samples that ships have brought to this world. The analysis
         // COSTS research points, and a bigger laboratory can work through more of them at once — a

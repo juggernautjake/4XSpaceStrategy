@@ -17,6 +17,10 @@ using UnityEngine.UI;
 /// last row for the world-wide bills no single city owns (the people's drinking water, the factories'
 /// metal while something is building, terraforming).
 ///
+/// POPULATION (2026-12-18b, docs/population.md): the bar opens with the world's people and a growth arrow
+/// (Population.Arrow: births - losses + migration, per day); hovering it explains every growth factor and
+/// the staffing (Population.Explain). Each city row shows its share of the people (Population.OfCity).
+///
 /// Cheap: the figures are recomputed twice a second while it is showing, and nothing at all runs while
 /// it is hidden beyond one visibility test.
 public class PlanetIncomeBar : MonoBehaviour
@@ -74,7 +78,11 @@ public class PlanetIncomeBar : MonoBehaviour
         btn.targetGraphic = strip;
         btn.onClick.AddListener(() => { SimpleAudio.Instance?.PlayClick(); open = !open; nextRefresh = 0f; });
         strip.gameObject.AddComponent<ButtonHoverSound>();
-        UIFactory.Tooltip(strip.gameObject, "This world's own income: stock / storage and net per day. Click for each city.");
+        // A live tip (2026-12-18b): the income note, then why the population is doing what it is.
+        var tip = strip.gameObject.AddComponent<LiveHoverTip>();
+        tip.text = () => shownFor == null ? null
+            : "<color=#9FB4C8>This world's own income: stock / storage and net per day. Click for each city.</color>\n\n"
+              + Population.Explain(shownFor);
 
         // ---- The drop-down: one row per city ----
         var dbg = UIFactory.Panel(canvas, "PlanetIncomeCities", new Color(stripColor.r, stripColor.g, stripColor.b, 0.96f));
@@ -136,6 +144,8 @@ public class PlanetIncomeBar : MonoBehaviour
 
         var sb = new StringBuilder();
         sb.Append("<b>").Append(b.name).Append("</b>   ");
+        sb.Append(ResourceIcons.Tag(ResourceKind.Population)).Append(Population.Short(b.population))
+          .Append(" <size=10>").Append(Population.Arrow(b)).Append("</size>   ");
         sb.Append(One(b, ResourceType.Metal, k.metal - k.metalUpkeep)).Append("   ");
         sb.Append(One(b, ResourceType.Energy, k.EnergyNet)).Append("   ");
         sb.Append(One(b, ResourceType.Water, k.water - k.waterUpkeep)).Append("   ");
@@ -207,7 +217,8 @@ public class PlanetIncomeBar : MonoBehaviour
             var sb = new StringBuilder();
             sb.Append("<b>").Append(name).Append("</b>");
             if (c.isCapital) sb.Append(" <size=10><color=#FFD75A>seat</color></size>");
-            sb.Append("   ");
+            sb.Append("   ").Append(ResourceIcons.Tag(ResourceKind.Population))
+              .Append(Population.ShortF(Population.OfCity(b, c))).Append("   ");
             Flow(sb, ResourceKind.Metal, cb.metal);
             Flow(sb, ResourceKind.Energy, cb.energyMade - cb.energyUsed);
             Flow(sb, ResourceKind.Water, cb.water);
@@ -227,7 +238,8 @@ public class PlanetIncomeBar : MonoBehaviour
             if (waterUp > 0.05f) sb.Append(ResourceIcons.Cost(ResourceKind.Water, waterUp, "0.0")).Append("   ");
             SetRow(row++, sb.ToString());
         }
-        SetRow(row++, "<size=10><color=#7E8B9C>Per day. Every building counts toward its nearest city.</color></size>");
+        SetRow(row++, $"<size=10><color=#9FB4C8>Workforce: {Workforce.Line(b)}</color></size>");
+        SetRow(row++, "<size=10><color=#7E8B9C>Per day. Every building counts toward its nearest city; people live where its housing is.</color></size>");
         for (int i = row; i < rows.Count; i++) if (rows[i].gameObject.activeSelf) rows[i].gameObject.SetActive(false);
     }
 

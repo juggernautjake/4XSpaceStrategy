@@ -9,7 +9,7 @@ using UnityEngine;
 /// multipliers), never typed in, so a building added, removed or rebalanced shows up correctly on both.
 ///
 ///   Makes   what one gives, at its smallest legal size on ideal ground, level 1 (green "+N")
-///   Takes   what it costs to run: power draw, a factory's metal (red "-N")
+///   Takes   what it costs to run: power draw, a factory's metal, the staff it employs (red "-N")
 ///   Build   the price, the Labor it ties up while going up, and how long it takes
 public static class BuildCardInfo
 {
@@ -49,6 +49,11 @@ public static class BuildCardInfo
         if (draw > 0f) costs.Add(ResourceIcons.Cost(ResourceKind.Energy, draw));
         if (info.type == SurfaceBuildingType.Factory)
             costs.Add(ResourceIcons.Cost(ResourceKind.Metal, Industry.PerFactory * outMult * Industry.MetalPerPoint) + " <size=10><color=#7E8B9C>while building</color></size>");
+
+        // 2026-12-18b population: the people it employs once standing (Workforce). Unstaffed it runs automated.
+        float jobs = PopulationRules.JobsFor(info, tiles);
+        if (jobs > 0f)
+            costs.Add($"{ResourceIcons.Tag(ResourceKind.Population)}<color=#FF9A5C>{Population.ShortF(jobs)} staff</color>");
 
         if (drawn && tiles > 1) footnote = $"per day, at its smallest ({tiles} tiles), ideal ground; bigger builds give more";
         else if (drawn) footnote = "per day, per tile on ideal ground; bigger builds give more";

@@ -234,7 +234,7 @@ public static class GameStateSerializer
             distanceFromStar = b.distanceFromStar, habitability = b.habitability, isHabitable = b.isHabitable,
             buildings = new List<int>(b.buildings),
             shipyardLevel = b.shipyardLevel, researchCenterLevel = b.researchCenterLevel,
-            population = b.population, cities = b.cities,
+            population = b.population, popAccum = b.popAccum, cities = b.cities,
             terraforming = b.terraforming, terraformability = b.terraformability,
             biosphereActive = b.biosphereActive,
             // Both written: `atmospheres` is the truth, `atmosphereThickness` is the derived 0..1 kept
@@ -662,7 +662,7 @@ public static class GameStateSerializer
             owner = dto.ownerId >= 0 ? FactionManager.Get(dto.ownerId) : null,
             parentBody = parent,
             shipyardLevel = dto.shipyardLevel, researchCenterLevel = dto.researchCenterLevel,
-            population = dto.population, cities = dto.cities,
+            population = dto.population, popAccum = Mathf.Clamp(dto.popAccum, -1f, 1f), cities = dto.cities,
             terraforming = dto.terraforming, terraformability = dto.terraformability,
             biosphereActive = dto.biosphereActive,
             atmospheres = dto.atmospheres, hasMagneticField = dto.hasMagneticField,

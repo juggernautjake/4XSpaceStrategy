@@ -38,12 +38,13 @@ reads, for example, "Terrans · 85% start · 5 rivals, Normal · ...".
 - The cradle is still physically built for the species. Its rating is **set** to the chosen level and locked
   (`habitabilityLocked`). Before this change it was `max(real, floor)`, so Easy and Medium came out almost
   the same.
-- **Production hook:** `Data/HabitabilityYield.cs`. `SurfaceOutput.Run` and `SurfaceOutput.Energy`
-  (Systems/Industry.cs) multiply all metal, water, research, energy and Industry by `HabitabilityYield.Mult(world)`,
-  a piecewise-linear curve through the table above. For now it applies only to starting worlds (the cradle
-  and the second option, the locked ratings), so outposts on barren rock are unchanged. When population
-  mechanics are reworked, widen `AppliesTo`. Food from farms (Carrying) does not use it yet.
-  The Inspector's Habitability line and the planet panel show "· output ×1.15".
+- **Production hook:** `Data/HabitabilityYield.cs`, a piecewise-linear curve through the table above.
+  Since the population pass (docs/population.md) it is the output of a **staffed** building on any inhabited
+  world: `Workforce.OutputMult` blends from automated (×0.6) to this curve by how staffed the world is, and
+  `SurfaceOutput.Run` / `SurfaceOutput.Energy` (Systems/Industry.cs) multiply every job building's metal,
+  water, research, energy and Industry by it. Buildings with no jobs (housing, storage, relays, roads) ignore
+  it. A Normal start is fully staffed, so it still opens at ×1.00. The Inspector's Habitability line and the
+  planet panel show "· output ×1.15".
 - Starting stock, research speed, starting research and cradle deposits are fixed at the old Medium values
   (`GameConfig` constants).
 - **Second option:** 50% of starts on every level (`GameConfig.SecondOptionChance`). It is rated 5–15 points

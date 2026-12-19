@@ -104,8 +104,10 @@ public static class Carrying
     /// What one farm feeds, before FarmTechMult (FoodSupply applies that to the whole sum).
     /// x synergy since 2026-12-09: an Irrigation Hub in reach (SupportBuildings) waters it.
     /// x the race's ground under it (2026-12-14, RaceResources: Sylvan soil, Aquarii shallows).
+    /// x staffing since 2026-12-18b (Workforce: farms are staffed first; an unstaffed farm runs at x0.6).
     static float FarmFood(CelestialBody b, PlacedBuilding p, float farmMult)
-        => FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p)) * RaceResources.GroundMult(b, p);
+        => FoodPerFarm * farmMult * p.OutputMult * (1f + SurfaceSynergy.Bonus(b, p)) * RaceResources.GroundMult(b, p)
+         * Workforce.OutputMult(b, p);
 
     /// People one placed farm feeds, tech included — 0 for anything that is not a farm. The per-city
     /// figure the planet income bar's drop-down quotes (PlanetIncomeBar); FoodSupply is these summed,
@@ -143,9 +145,14 @@ public static class Carrying
     public static int LandCap(CelestialBody b)
     {
         if (b == null) return 0;
-        float live = Population.Liveability(b);
-        float land = Mathf.Max(4, b.surfaceSize) * 6f;
-        float natural = land * Mathf.Lerp(0.35f, 3.2f, Mathf.Pow(live, 1.6f));
+        return LandCapFor(b.surfaceSize, Population.Liveability(b));
+    }
+
+    /// LandCap for a bare size and liveability (0..1) — PopulationAudit's model world reads it.
+    public static int LandCapFor(int surfaceSize, float live)
+    {
+        float land = Mathf.Max(4, surfaceSize) * 6f;
+        float natural = land * Mathf.Lerp(0.35f, 3.2f, Mathf.Pow(Mathf.Clamp01(live), 1.6f));
         natural *= DensityTolerance(SpeciesManager.Current) * DensityTechMult();
         return Mathf.Max(1, Mathf.RoundToInt(natural * Population.LongevityFactor(SpeciesManager.Current)));
     }
@@ -263,7 +270,7 @@ public static class Carrying
         return b.population * f * StarvationScale;
     }
 
-    public const float StarvationScale = 0.004f;
+    public const float StarvationScale = PopulationRules.StarvationPerDay;
 
     /// A colony's food situation in one line, for the UI.
     public static string FoodLine(CelestialBody b)

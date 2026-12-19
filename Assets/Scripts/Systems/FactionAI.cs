@@ -198,24 +198,26 @@ public class FactionAI : MonoBehaviour
 
             float hab = HabFor(b, species);
             int cap = CapacityFor(b, species, hab);
-            // Floor at 20% (not 30%) so a HARDY race's marginal colony — which it will settle down to its
-            // ~25% hardiness — still grows, just slowly, rather than sitting frozen at its seed population.
-            float habF = Mathf.InverseLerp(20f, 100f, hab);
 
-            if (b.population < cap)
+            // 2026-12-18b (docs/population.md): the shared rules — logistic toward the ceiling plus a crawl,
+            // scaled by habitability (floor PopulationRules.AiHabFloor so a HARDY race's marginal colony still
+            // grows), no births and people fleeing while it is bombarded, losses on a hostile or overfull
+            // world. The same numbers as before on a quiet world. Rival worlds have no farms or housing to
+            // read, so food and housing are folded into the ceiling (CapacityFor).
+            float rate = PopulationRules.AiGrowthPerDay(b, cap, hab, prof.growthDrive);
+            if (rate > 0f) rate *= FactionResearch.GrowthMult(f) * AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level
+            b.popAccum += rate * step;   // NonSerialized fractional carry; ColonyManager never touches non-player worlds
+            if (b.popAccum >= 1f)
             {
-                float room = 1f - (float)b.population / Mathf.Max(1, cap);
-                // A logistic term (fast in the middle, tapering near the cap) plus a small constant crawl so
-                // a young colony of a handful of people still gets going.
-                float grow = (Mathf.Max(1f, b.population) * room * 0.02f + 0.15f) * prof.growthDrive * habF * step
-                             * FactionResearch.GrowthMult(f) * AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level
-                b.popAccum += grow;   // NonSerialized fractional carry; ColonyManager never touches non-player worlds
-                if (b.popAccum >= 1f)
-                {
-                    int add = Mathf.FloorToInt(b.popAccum);
-                    b.population = Mathf.Min(cap, b.population + add);
-                    b.popAccum -= add;
-                }
+                int add = Mathf.FloorToInt(b.popAccum);
+                b.population = Mathf.Min(Mathf.Max(cap, b.population), b.population + add);
+                b.popAccum -= add;
+            }
+            else if (b.popAccum <= -1f)
+            {
+                int lost = Mathf.FloorToInt(-b.popAccum);
+                b.population = Mathf.Max(1, b.population - lost);   // a rival world is conquered, not emptied
+                b.popAccum += lost;
             }
 
             // Cities thicken as the population grows — one per ~60 people, capped so it stays believable.
@@ -285,6 +287,23 @@ public class FactionAI : MonoBehaviour
         return false;
     }
 
+    /// A rival world's population ceiling for its owner's race (Migration reads it). 0 for a world with
+    /// no rival profile.
+    public static int CapacityOf(CelestialBody b)
+    {
+        var prof = b != null ? ProfileFor(b.owner) : null;
+        if (prof == null) return 0;
+        var species = SpeciesDatabase.Get(prof.speciesIndex);
+        return CapacityFor(b, species, HabFor(b, species));
+    }
+
+    /// A rival world's habitability for its owner's race (Migration reads it).
+    public static float HabitabilityOf(CelestialBody b)
+    {
+        var prof = b != null ? ProfileFor(b.owner) : null;
+        return prof == null ? (b != null ? b.habitability : 0f) : HabFor(b, SpeciesDatabase.Get(prof.speciesIndex));
+    }
+
     static int CapacityFor(CelestialBody b, Species species, float hab)
     {
         float size = Mathf.Max(1, b.surfaceSize);
@@ -299,7 +318,9 @@ public class FactionAI : MonoBehaviour
         b.owner = f;
         b.settled = true;
         if (b.cities < 1) b.cities = 1;
-        if (b.population <= 0) b.population = homeworld ? Random.Range(40, 80) : Random.Range(6, 16);
+        // A new colony is a colony ship's beachhead, by the same rule as the player's (Population.ColonyStart,
+        // 2026-12-18b; it was 6-16 units, a city's worth, before). A homeworld is an established civilisation.
+        if (b.population <= 0) b.population = homeworld ? Random.Range(40, 80) : Population.ColonyStart(b, species);
 
         // The first civilisation to settle a system flies its flag over it, so the galaxy view and the
         // system window show who holds it (persisted via the system's ownerId).

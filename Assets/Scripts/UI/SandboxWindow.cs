@@ -309,6 +309,12 @@ public class SandboxWindow : MonoBehaviour
                 int d = TechAudit.DuplicateUnlocks().Count;
                 Status(d == 0 ? "Tech audit: no building or part is unlocked by two techs (report in the console)."
                               : $"Tech audit: {d} item(s) unlocked by two techs — see the console.", d == 0);
+            }),
+            // 2026-12-18b: the population balance table (PopulationAudit) — model world + your worlds.
+            ("Population audit (console)", () =>
+            {
+                PopulationAudit.Report();
+                Status("Population audit: model world at five habitabilities, plus your worlds — see the console.");
             }));
         UIFactory.WrapText(list, "<b>Rival research (AI)</b>", UITheme.SmallSize, UITheme.Accent);
         aiText = UIFactory.WrapText(list, AiReadout(), UITheme.SmallSize, UITheme.Text);
