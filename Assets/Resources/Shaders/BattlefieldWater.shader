@@ -13,6 +13,14 @@
 //             crests when looking toward the sun (subsurface).
 //   FOAM      a broken, drifting band along the shore.
 // Transparent, no shadow casting; receives the main light's shadow on the glint.
+//
+// FROM BELOW (2026-12-18, docs/battle-theatres.md §5, A3; Jacob: "...and maybe even under water
+// battles"). A second pass ("Underside", Cull Front) draws the same sheet's back faces, which only a camera
+// under the water sees: a bright moving ceiling. Rays from the eye are refracted out through the wavy
+// surface (Snell, n = 1.333): inside SNELL'S WINDOW (about 49° round straight up) they reach the sky, which
+// is bright, brightest toward the sun's blurred disc and at the window's rim; outside it they are totally
+// reflected and show the dark water below. Fog (the sea colour, set by BattlefieldUnderwater) closes it off
+// with distance. The from-above look is unchanged.
 Shader "Battlefield/Water"
 {
     Properties
@@ -29,22 +37,9 @@ Shader "Battlefield/Water"
     {
         Tags { "RenderType" = "Transparent" "Queue" = "Transparent" "RenderPipeline" = "UniversalPipeline" "IgnoreProjector" = "True" }
 
-        Pass
-        {
-            Name "Water"
-            Tags { "LightMode" = "UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
-            ZWrite Off
-            Cull Back
-
-            HLSLPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #pragma multi_compile_fog
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _ShallowColor;
@@ -112,6 +107,22 @@ Shader "Battlefield/Water"
                 return s;
             }
 
+        ENDHLSL
+
+        Pass
+        {
+            Name "Water"
+            Tags { "LightMode" = "UniversalForward" }
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             half4 frag(Varyings i) : SV_Target
             {
                 float t = _Time.y;
@@ -166,6 +177,58 @@ Shader "Battlefield/Water"
                 float a = saturate(lerp(_ShallowColor.a, _DeepColor.a, depth) + fres * 0.5 + spec + foam);
                 c = MixFog(c, i.fog);
                 return half4(c, a);
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Underside"
+            Tags { "LightMode" = "SRPDefaultUnlit" }
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            Cull Front
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragUnder
+            #pragma multi_compile_fog
+
+            float4 _BattlefieldSeaColor;
+
+            half4 fragUnder(Varyings i) : SV_Target
+            {
+                float t = _Time.y;
+                float camDist = distance(_WorldSpaceCameraPos.xyz, i.positionWS);
+                float near = 1.0 / (1.0 + camDist / 90.0);
+                float2 slope = WaveSlope(i.positionWS.xz, t) * _WaveStrength * near * 1.6;
+                float3 n = normalize(float3(-slope.x, 1.0, -slope.y));          // the surface's up normal
+                float3 vdir = normalize(i.positionWS - _WorldSpaceCameraPos.xyz);   // eye -> surface (upward)
+                Light light = GetMainLight();
+                float3 L = light.direction;
+                float sunUp = saturate(L.y * 4.0 + 0.2);
+
+                // Out through the surface, water (1.333) to air: refract() returns 0 on total reflection.
+                float3 r = refract(vdir, -n, 1.333);
+                float inside = dot(r, r) > 1e-4 ? 1.0 : 0.0;
+
+                float3 ambient = SampleSH(float3(0, 1, 0));
+                float3 deep = _BattlefieldSeaColor.rgb;
+                if (dot(deep, deep) < 1e-6) deep = _DeepColor.rgb;
+                // Inside the window: the sky, brightest toward the sun and at the window's rim.
+                float rim = inside * (1.0 - saturate(r.y * 1.6));
+                float sd = saturate(dot(r, L));
+                float sunDisc = (pow(sd, 300.0) * 6.0 + pow(sd, 24.0) * 0.9 + pow(sd, 4.0) * 0.25) * sunUp;
+                float3 sky = ambient * 1.6 + light.color * 0.12 * sunUp;
+                float3 win = sky * (0.75 + 0.9 * rim) + light.color * sunDisc;
+                // Outside: total internal reflection of the water below, with glints on the wave faces.
+                float glint = pow(saturate(abs(slope.x) + abs(slope.y)), 2.0) * 0.6;
+                float3 tir = deep * (0.55 + glint) + light.color * glint * 0.08 * sunUp;
+                float3 c = lerp(tir, win, inside);
+                // A soft rippling brightness across the sheet.
+                c *= 0.85 + 0.3 * (GradNoise(i.positionWS.xz * 0.12 + float2(t * 0.17, -t * 0.13)).x * 0.5 + 0.5);
+                c = MixFog(c, i.fog);
+                return half4(c, 1.0);
             }
             ENDHLSL
         }

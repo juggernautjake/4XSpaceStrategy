@@ -227,6 +227,16 @@ public class SandboxWindow : MonoBehaviour
                 Status(ok && d != null ? $"Battlefield on {b.name}: {d.cellsAcross}x{d.cellsAcross} cells, built in {d.buildMs:F0} ms. Backspace closes."
                                        : "Could not build a battlefield here (see console).", ok);
             })));
+        // Underwater battlefield A3 (2026-12-18): the deepest, most open sea near the selected world's capital
+        // (or the oceanic world), a demo seabed colony if none is built there, camera 25 m under.
+        Row(("Sea battlefield + dive", () =>
+            {
+                if (BattlefieldViewer.Active) { BattlefieldViewer.Close(); Status("Battlefield closed."); return; }
+                bool ok = BattlefieldViewer.OpenSea(PlanetUI.Selected) && BattlefieldViewer.Dive(25f);
+                var d = BattlefieldViewer.Current;
+                Status(ok && d != null ? $"Sea battlefield on {d.body.name}: sea to {d.maxSeaDepth:F0} m. Z/X sink/rise, R/F tilt. Backspace closes."
+                                       : "No open sea found (see console).", ok);
+            }));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),

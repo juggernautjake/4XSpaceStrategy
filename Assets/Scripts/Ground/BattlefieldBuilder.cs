@@ -26,6 +26,17 @@ using Debug = UnityEngine.Debug;
 ///   6. MESHES   64 x 64-tile chunks (65 x 65 vertices), vertex-coloured (Battlefield/Terrain shader);
 ///               water chunks only where the ground dips under the water (Battlefield/Water).
 ///
+/// THE SEABED (2026-12-18, docs/battle-theatres.md §5 / §6 A3). Jacob: "...and maybe even under water
+/// battles", and "Please really work on how water is rendered at every level of play". Ocean cells used
+/// to sit a flat 10 m under the surface. Now an ocean's depth comes from how far the cell's elevation is
+/// below the world's sea level (SeaDepthMetres: a few metres at the waterline, tens on the shelf,
+/// hundreds where the elevation is lowest), capped near land by a continental-shelf ramp (SeaDepthLattice:
+/// distance from the nearest land point), so a beach still runs into shallows and only then drops away.
+/// SeabedDetail gives it a floor: sand ripples in the shallows, rock outcrops and silt swells deeper,
+/// canyon-like trenches in the deep, stepped reef shelves on Reef cells. Land is unchanged. Buildings
+/// on ocean cells leave BattlefieldStructures' plan and become seabed structures, and the seabed gets
+/// its own props and sway-animated plants (BattlefieldSeabed); going under is BattlefieldUnderwater.
+///
 /// Budget: under ~1 s for 24 x 24 cells (25 x 25 x 256 = 160k tiles). Timing is logged per stage.
 public static class BattlefieldBuilder
 {
@@ -35,6 +46,8 @@ public static class BattlefieldBuilder
         public BattlefieldData data;
         public GameObject root;
         public BattlefieldInstancer instancer;
+        /// Seabed plants, vent plumes, vents and pens (null when the field has no open sea).
+        public BattlefieldSeabed.Layer seabed;
         public readonly List<Mesh> meshes = new List<Mesh>();
         public readonly List<Material> materials = new List<Material>();
 
@@ -45,6 +58,7 @@ public static class BattlefieldBuilder
             foreach (var m in materials) if (m != null) Object.Destroy(m);
             meshes.Clear(); materials.Clear();
             instancer?.Dispose();
+            if (seabed != null) { seabed.Dispose(); seabed = null; BattlefieldSeabed.ClearGlobals(); }
         }
     }
 
@@ -91,6 +105,7 @@ public static class BattlefieldBuilder
     }
 
     static bool IsSea(TerrainType t) => t == TerrainType.Ocean || t == TerrainType.Reef || t == TerrainType.FrozenSea;
+    static bool IsOpenSea(TerrainType t) => t == TerrainType.Ocean || t == TerrainType.Reef;
     static bool IsLava(TerrainType t) => t == TerrainType.MagmaField || t == TerrainType.MoltenRock || t == TerrainType.Volcano;
 
     /// The colour of bare ground of a terrain on the battlefield: the map colour (TerrainColorMap), a
@@ -125,7 +140,9 @@ public static class BattlefieldBuilder
 
     // ---- build ---------------------------------------------------------------------------------
 
-    public static Result Build(CelestialBody body, int cx, int cy, int radius)
+    /// `stampSeabed`: a dev option: when no building stands on the field's sea, stamp a demo seabed
+    /// colony (domes, tubes, kelp farm, fish pens, power hub, cables) so the look can be judged.
+    public static Result Build(CelestialBody body, int cx, int cy, int radius, bool stampSeabed = false)
     {
         var sw = Stopwatch.StartNew();
         var s = body.surface;
@@ -167,7 +184,7 @@ public static class BattlefieldBuilder
         var queue = new Queue<Vector2Int>();
         var nb = new List<Vector2Int>(8);
         queue.Enqueue(start);
-        bool anySea = false;
+        bool anySea = false, openSea = false;
         while (queue.Count > 0)
         {
             var c = queue.Dequeue();
@@ -175,6 +192,7 @@ public static class BattlefieldBuilder
             var bc = MakeCell(d, s, c);
             if (dist <= radius + 0.01f) d.regionCells.Add(c);
             if (bc.tile != null && IsSea(bc.tile.type)) anySea = true;
+            if (bc.tile != null && IsOpenSea(bc.tile.type) && bc.inRegion) openSea = true;
             SphereGrid.Neighbours8(W, H, c.x, c.y, nb);
             foreach (var n in nb)
             {
@@ -189,18 +207,26 @@ public static class BattlefieldBuilder
 
         // ---- 2. plan the structures (they shape the ground) ----
         var plan = BattlefieldStructures.MakePlan(d);
+        // Buildings on open-sea cells come out of the land plan: they become seabed structures.
+        var seaSites = BattlefieldSeabed.TakeSeaPlots(d, plan);
+        if (openSea && seaSites.Count == 0 && stampSeabed) seaSites = BattlefieldSeabed.StampDemo(d);
 
         // ---- 3. lattice of cell heights (one point per cell, local frame), lightly smoothed ----
         int pad = 2, L = d.cellsAcross + pad * 2;
         float half = d.HalfCells;
         var lat = new float[L * L];
+        var latCell = new BattlefieldCell[L * L];
         for (int j = 0; j < L; j++)
             for (int i = 0; i < L; i++)
             {
                 var c = d.Locate(i - (radius + pad), j - (radius + pad), out _, out _);
-                lat[j * L + i] = GetCell(d, s, c, seaElev, anySea).surfaceHeight;
+                var bc = GetCell(d, s, c, seaElev, anySea);
+                latCell[j * L + i] = bc;
+                lat[j * L + i] = bc.surfaceHeight;
             }
         lat = Smooth3(lat, L);
+        // Sea depth (metres below the surface) on the same lattice: 0 on land, real depth offshore.
+        float[] seaLat = openSea ? SeaDepthLattice(latCell, L, seaElev) : null;
 
         // ---- 4. per-vertex sampling ----
         int V = d.vertsX, VV = V * V;
@@ -211,6 +237,7 @@ public static class BattlefieldBuilder
         var vCarve = new float[VV];
         var chRoll = new float[VV]; var chCrag = new float[VV]; var chRipple = new float[VV]; var chFlat = new float[VV];
         var chLava = new float[VV]; var chWater = new float[VV]; var chDepth = new float[VV];
+        var chSea = new float[VV]; var chReef = new float[VV];
         var vBase = new float[VV];
         float seed = body.terrainSeed;
         float ox = Mathf.Repeat(seed * 0.0137f, 1f) * 500f + 11.3f, oz = Mathf.Repeat(seed * 0.0291f, 1f) * 500f + 47.9f;
@@ -235,6 +262,15 @@ public static class BattlefieldBuilder
                 var lk = LookOf(type);
                 chRoll[vi] = lk.roll; chCrag[vi] = lk.crag; chRipple[vi] = lk.ripple; chFlat[vi] = lk.flat;
                 chLava[vi] = lk.lava; chWater[vi] = lk.water; chDepth[vi] = lk.water * lk.depth;
+                if (seaLat != null && IsOpenSea(type))
+                {
+                    float sd = Mathf.Max(0f, CatmullRom(seaLat, L, u + radius + pad, v + radius + pad));
+                    // Open sea: the real depth (never less than a few metres, so the coast still drops off);
+                    // reefs stay shallow shelves.
+                    chDepth[vi] = type == TerrainType.Reef ? Mathf.Clamp(sd * 0.3f, 1.4f, 6f) : Mathf.Max(4f, sd);
+                    chSea[vi] = 1f;
+                    if (type == TerrainType.Reef) chReef[vi] = 1f;
+                }
 
                 // Built things: crisp, unwarped, in the cell's own frame.
                 var cu = d.Locate(u, v, out float fx, out float fy);
@@ -245,7 +281,7 @@ public static class BattlefieldBuilder
 
         // ---- 5. blend the style channels across edges ----
         var tmp = new float[VV];
-        foreach (var ch in new[] { chRoll, chCrag, chRipple, chFlat, chLava, chWater, chDepth })
+        foreach (var ch in new[] { chRoll, chCrag, chRipple, chFlat, chLava, chWater, chDepth, chSea, chReef })
         {
             BoxBlur(ch, tmp, V, 3); BoxBlur(ch, tmp, V, 3);
         }
@@ -274,7 +310,14 @@ public static class BattlefieldBuilder
                 float land = b + (roll + crag + ripple + micro) * keep - chLava[vi] * 1.2f - vCarve[vi] + chFlat[vi] * 0.2f;
                 float wf = Mathf.Clamp01(chWater[vi]);
                 float depth = wf > 1e-3f ? chDepth[vi] / wf : 0f;
-                d.height[vi] = Mathf.Lerp(land, b - depth, wf);
+                float bed = b - depth;
+                float sea = Mathf.Clamp01(chSea[vi]);
+                if (sea > 0.01f)
+                {
+                    bed += SeabedDetail(mx, mz, depth, Mathf.Clamp01(chReef[vi]), ca, sa) * sea;
+                    if (sea > 0.5f) bed = Mathf.Min(bed, b - 0.4f);   // reef tops and ridges stay under
+                }
+                d.height[vi] = Mathf.Lerp(land, bed, wf);
                 d.waterY[vi] = wf > 0.01f ? b - (1f - wf) * 1f : float.NaN;
             }
         float tHeight = (float)sw.Elapsed.TotalMilliseconds;
@@ -315,6 +358,7 @@ public static class BattlefieldBuilder
         d.structureCells = plan.plots.Count + plan.roadHalf.Count;
         d.structureCount = BattlefieldStructures.Generate(d, plan, res.instancer);
         d.propCount = BattlefieldProps.ScatterAll(d, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f));
+        if (openSea) res.seabed = BattlefieldSeabed.Generate(d, seaSites, res.instancer, Mathf.RoundToInt(Mathf.Repeat(seed, 1000f) * 1000f) + 5);
         res.instancer.Seal();
         float tProps = (float)sw.Elapsed.TotalMilliseconds;
 
@@ -329,20 +373,22 @@ public static class BattlefieldBuilder
                 float hd = d.height[Mathf.Max(0, vz - 1) * V + vx], hu = d.height[Mathf.Min(V - 1, vz + 1) * V + vx];
                 var n = new Vector3(hl - hr, 2f * tm, hd - hu).normalized;
                 normals[vi] = n;
-                colours[vi] = VertexColour(d, vi, vx, vz, vType[vi], vCelsius[vi], vPaint[vi], chLava[vi], n.y, ox, oz);
+                colours[vi] = VertexColour(d, vi, vx, vz, vType[vi], vCelsius[vi], vPaint[vi], chLava[vi], n.y, ox, oz, chSea[vi]);
             }
         res.root = new GameObject("Battlefield");
         res.root.transform.position = d.origin;
         BuildMeshes(res, colours, normals);
         float tMesh = (float)sw.Elapsed.TotalMilliseconds;
 
+        if (res.seabed != null) BattlefieldSeabed.ApplyGlobals(d);
         d.buildMs = tMesh;
         d.summary = d.Describe();
         d.timing = $"gather {tGather:F0} ms, sample {tSample - tGather:F0}, heights {tHeight - tSample:F0}, tiles {tTiles - tHeight:F0}, " +
                    $"structures+props {tProps - tTiles:F0}, meshes {tMesh - tProps:F0}";
         Debug.Log($"[Battlefield] {body.name} at ({cx},{cy}) r={radius}: {d.regionCells.Count} region cells ({d.cells.Count} read), " +
                   $"{d.tilesX}x{d.tilesX} tiles, {d.structureCount} structure parts on {d.structureCells} cells, {d.propCount} props, " +
-                  $"{res.instancer.Count} instances in {res.instancer.Batches} batches. Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
+                  $"{res.instancer.Count} instances in {res.instancer.Batches} batches" +
+                  (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + ". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
         return res;
     }
 
@@ -385,6 +431,122 @@ public static class BattlefieldBuilder
         if (IsSea(t.type)) return 0f;
         if (t.type == TerrainType.Lake || t.type == TerrainType.River) return anySea ? Mathf.Max(h, 0f) : h;
         return anySea ? Mathf.Max(h, 0.8f) : h;
+    }
+
+    // ---- the seabed -----------------------------------------------------------------------------
+
+    /// Metres of water over an open-sea cell from how far its elevation sits below sea level (elevation
+    /// units): a few metres at the waterline, ~40 m at 0.02 under, ~150 m at 0.1, ~210 m at 0.2, and the
+    /// lowest basins fall away into trenches (to ~450 m). Shallower than the globe's 12 km/unit readout
+    /// on purpose: a battle field is under a kilometre across, and a 1 km hole would just be black.
+    public static float SeaDepthMetres(float below)
+    {
+        below = Mathf.Max(0f, below);
+        float m = 4f + 260f * (1f - Mathf.Exp(-below / 0.12f));
+        if (below > 0.2f) m += Mathf.Min((below - 0.2f) * 600f, 190f);
+        return m;
+    }
+
+    /// The sea-depth lattice (one point per cell, the same lattice as the heights): each open-sea point's
+    /// SeaDepthMetres, capped by a continental shelf that deepens with distance from the nearest land point
+    /// (1 cell out ~22 m, 2 ~60 m, 3 ~115 m), then smoothed. Land (and ice) points are 0. The lattice is
+    /// the local flat frame, so stepping i +/- 1 here is fine (it is not the cube-sphere atlas).
+    static float[] SeaDepthLattice(BattlefieldCell[] cells, int L, float seaElev)
+    {
+        var raw = new float[L * L];
+        var dist = new float[L * L];
+        const float Far = 1e6f;
+        for (int k = 0; k < raw.Length; k++)
+        {
+            var t = cells[k] != null ? cells[k].tile : null;
+            bool sea = t != null && IsOpenSea(t.type);
+            raw[k] = sea ? SeaDepthMetres(seaElev - t.elevation) : 0f;
+            if (sea && t.type == TerrainType.Reef) raw[k] = Mathf.Min(raw[k], 6f);
+            dist[k] = sea ? Far : 0f;
+        }
+        // Chamfer distance transform (two passes, 1 / 1.414) to the nearest land point.
+        const float D1 = 1f, D2 = 1.4142f;
+        for (int j = 0; j < L; j++)
+            for (int i = 0; i < L; i++)
+            {
+                int k = j * L + i; float v = dist[k];
+                if (i > 0) v = Mathf.Min(v, dist[k - 1] + D1);
+                if (j > 0) v = Mathf.Min(v, dist[k - L] + D1);
+                if (i > 0 && j > 0) v = Mathf.Min(v, dist[k - L - 1] + D2);
+                if (i < L - 1 && j > 0) v = Mathf.Min(v, dist[k - L + 1] + D2);
+                dist[k] = v;
+            }
+        for (int j = L - 1; j >= 0; j--)
+            for (int i = L - 1; i >= 0; i--)
+            {
+                int k = j * L + i; float v = dist[k];
+                if (i < L - 1) v = Mathf.Min(v, dist[k + 1] + D1);
+                if (j < L - 1) v = Mathf.Min(v, dist[k + L] + D1);
+                if (i < L - 1 && j < L - 1) v = Mathf.Min(v, dist[k + L + 1] + D2);
+                if (i > 0 && j < L - 1) v = Mathf.Min(v, dist[k + L - 1] + D2);
+                dist[k] = v;
+            }
+        for (int k = 0; k < raw.Length; k++)
+        {
+            if (raw[k] <= 0f) continue;
+            float dd = dist[k];
+            if (dd >= Far * 0.5f) continue;                       // no land anywhere near: open ocean
+            float shelf = 3f + 10f * dd + 9f * dd * dd;
+            raw[k] = Mathf.Min(raw[k], shelf);
+        }
+        return Smooth3(raw, L);
+    }
+
+    /// Relief of the sea floor (metres, added to the bed) at depth D: sand ripples in the shallows, rock
+    /// outcrops from ~15 m, broad silt swells offshore, canyon-like trenches in the deep, and stepped reef
+    /// shelves where `reef` (0..1). The vertex grid is 2 m, so ripples are ~8 m long (finer would alias).
+    static float SeabedDetail(float mx, float mz, float D, float reef, float ca, float sa)
+    {
+        float sand = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(4f, 25f, D));
+        float rock = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(15f, 70f, D));
+        float deep = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(90f, 220f, D));
+        float h = 0f;
+        if (sand > 0.01f)
+        {
+            float w = Mathf.Sin((mx * ca + mz * sa) / 1.3f + P(mx / 30f, mz / 30f) * 5f) * 0.5f + 0.5f;
+            h += (w * w - 0.35f) * 0.5f * sand;
+        }
+        if (rock > 0.01f)
+            h += (Ridge(mx / 38f, mz / 38f) * 0.8f + Ridge(mx / 14f + 3f, mz / 14f + 7f) * 0.35f - 0.45f) * rock * Mathf.Min(D * 0.15f, 14f);
+        h += (Fbm(mx / 140f + 3.1f, mz / 140f + 8.3f) - 0.5f) * 2f * Mathf.Min(D * 0.12f, 20f) * (1f - sand);
+        if (deep > 0.01f)
+        {
+            float r = Ridge(mx / 160f + 11f, mz / 160f + 5f);
+            h -= r * r * r * deep * Mathf.Min(D * 0.4f, 80f);
+        }
+        if (reef > 0.01f)
+        {
+            float q = Fbm(mx / 22f + 1.7f, mz / 22f + 4.2f) * 4f;
+            float step = Mathf.Floor(q) + Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.75f, 1f, q - Mathf.Floor(q)));
+            h += (step / 4f - 0.5f) * 3.2f * reef;
+        }
+        return h;
+    }
+
+    /// The colour of the open-sea floor: pale rippled sand in the shallows (with darker sea-grass meadows),
+    /// grey-green silt offshore, dark ooze in the deep; reefs warm, patchy coral pinks.
+    static Color SeabedColour(float depth, bool reef, float vary, float mx, float mz, float ripple)
+    {
+        var sand = new Color(0.72f, 0.65f, 0.48f) * (0.92f + 0.16f * ripple);
+        var silt = new Color(0.38f, 0.39f, 0.34f);
+        var ooze = new Color(0.25f, 0.26f, 0.26f);
+        var c = Color.Lerp(sand, silt, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(10f, 70f, depth)));
+        c = Color.Lerp(c, ooze, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(120f, 260f, depth)));
+        float meadow = P(mx / 26f + 5.5f, mz / 26f + 2.5f);
+        if (depth < 18f && meadow > 0.58f) c = Color.Lerp(c, new Color(0.30f, 0.36f, 0.20f), Mathf.Clamp01((meadow - 0.58f) * 6f) * 0.7f);
+        if (reef)
+        {
+            var coral = Color.Lerp(new Color(0.70f, 0.55f, 0.44f), new Color(0.62f, 0.42f, 0.50f), P(mx / 9f + 1.3f, mz / 9f + 7.1f));
+            c = Color.Lerp(c, coral, 0.75f);
+        }
+        c *= 0.9f + 0.2f * vary;
+        c.a = 1f;
+        return c;
     }
 
     // ---- interpolation and filters --------------------------------------------------------------
@@ -459,7 +621,7 @@ public static class BattlefieldBuilder
 
     // ---- colour --------------------------------------------------------------------------------
 
-    static Color VertexColour(BattlefieldData d, int vi, int vx, int vz, TerrainType type, float celsius, Color paint, float lava, float ny, float ox, float oz)
+    static Color VertexColour(BattlefieldData d, int vi, int vx, int vz, TerrainType type, float celsius, Color paint, float lava, float ny, float ox, float oz, float sea)
     {
         float tm = BattlefieldScale.TileMetres;
         float mx = vx * tm, mz = vz * tm;
@@ -475,6 +637,12 @@ public static class BattlefieldBuilder
             if (depth > 0f)
             {
                 var bed = Color.Lerp(new Color(0.62f, 0.56f, 0.40f), new Color(0.22f, 0.26f, 0.24f), Mathf.Clamp01(depth / 6f));
+                if (sea > 0.01f)
+                {
+                    // The open sea floor (seen from under the water as well as through it).
+                    float ripple = Mathf.Sin(mx * 0.77f + mz * 0.31f + P(mx / 30f, mz / 30f) * 5f) * 0.5f + 0.5f;
+                    bed = Color.Lerp(bed, SeabedColour(depth, type == TerrainType.Reef, vary, mx + ox * 3f, mz + oz * 3f, ripple), Mathf.Clamp01(sea * 1.5f));
+                }
                 c = Color.Lerp(c, bed, Mathf.Clamp01(depth * 2f));
             }
         }
@@ -524,6 +692,14 @@ public static class BattlefieldBuilder
         {
             waterMat = new Material(waterShader) { name = "BattlefieldWater" };
             res.materials.Add(waterMat);
+            // Alien seas (methane, ammonia, sulphur...) take the world's sea colour; Earth-like seas keep the
+            // tuned turquoise-to-navy look.
+            if (d.hasSea && d.alienSea)
+            {
+                var sc = d.seaColor;
+                waterMat.SetColor("_ShallowColor", new Color(Mathf.Min(1f, sc.r * 1.8f + 0.08f), Mathf.Min(1f, sc.g * 1.8f + 0.08f), Mathf.Min(1f, sc.b * 1.8f + 0.08f), 0.35f));
+                waterMat.SetColor("_DeepColor", new Color(sc.r * 0.45f, sc.g * 0.45f, sc.b * 0.45f, 0.95f));
+            }
         }
 
         var pos = new List<Vector3>(); var nor = new List<Vector3>(); var col = new List<Color>(); var tri = new List<int>();
