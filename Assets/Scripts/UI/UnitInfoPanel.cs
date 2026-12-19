@@ -161,9 +161,9 @@ public class UnitInfoPanel : MonoBehaviour
 
         var row2 = UIFactory.NewUI(content, "Row2"); UIFactory.AddLayout(row2, 30);
         var h2 = row2.AddComponent<HorizontalLayoutGroup>(); h2.spacing = 6; h2.childControlWidth = true; h2.childControlHeight = true; h2.childForceExpandWidth = true;
-        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, false); root.SetActive(false); } }, 28);
+        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { if (current != null) { PlayerCommands.DestroyUnit(current, false); root.SetActive(false); } }, 28);
         var sdc = sd.colors; sdc.normalColor = new Color(0.4f, 0.15f, 0.15f); sd.colors = sdc;
-        scrapBtn = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.Scrap) + "Scrap (20-30%)", () => { if (current != null) { UnitManager.Instance?.DestroyUnit(current, true); root.SetActive(false); } }, 28);
+        scrapBtn = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.Scrap) + "Scrap (20-30%)", () => { if (current != null) { PlayerCommands.DestroyUnit(current, true); root.SetActive(false); } }, 28);
 
         root.SetActive(false);
     }
@@ -250,14 +250,14 @@ public class UnitInfoPanel : MonoBehaviour
     {
         var t = ActionTarget();
         if (current == null || t == null || !current.Info.canExplore) return;
-        UnitManager.Instance?.IssueAction(new List<Unit> { current }, OrderKind.Survey, t, QueueMode);
+        PlayerCommands.IssueAction(new List<Unit> { current }, OrderKind.Survey, t, QueueMode);
     }
 
     void DoResearch()
     {
         var t = ActionTarget();
         if (current == null || t == null || !current.Info.canResearch) return;
-        UnitManager.Instance?.IssueAction(new List<Unit> { current }, OrderKind.Research, t, QueueMode);
+        PlayerCommands.IssueAction(new List<Unit> { current }, OrderKind.Research, t, QueueMode);
     }
 
     void DoColonize()
@@ -265,14 +265,14 @@ public class UnitInfoPanel : MonoBehaviour
         var t = ActionTarget();
         if (current == null || t == null || !current.Info.canColonize) return;
         if (!Claim.ColonyShipMayTarget(t)) return;
-        UnitManager.Instance?.IssueAction(new List<Unit> { current }, OrderKind.Colonize, t, QueueMode);
+        PlayerCommands.IssueAction(new List<Unit> { current }, OrderKind.Colonize, t, QueueMode);
     }
 
     void DoTerraform()
     {
         var t = ActionTarget();
         if (current == null || t == null || !current.Info.canTerraform) return;
-        UnitManager.Instance?.IssueAction(new List<Unit> { current }, OrderKind.Terraform, t, QueueMode);
+        PlayerCommands.IssueAction(new List<Unit> { current }, OrderKind.Terraform, t, QueueMode);
     }
 
     // One-line summary of a station/worker's passive effects (matches the shipyard card).
@@ -291,8 +291,8 @@ public class UnitInfoPanel : MonoBehaviour
         return string.Join("   ", parts);
     }
 
-    void DoStop() { if (current != null) UnitManager.Instance?.StopAll(current); }
-    void TogglePause() { if (current != null) UnitManager.Instance?.SetPaused(current, !current.queuePaused); }
+    void DoStop() { if (current != null) PlayerCommands.StopAll(current); }
+    void TogglePause() { if (current != null) PlayerCommands.SetPaused(current, !current.queuePaused); }
 
     void DoSend()
     {
@@ -323,7 +323,7 @@ public class UnitInfoPanel : MonoBehaviour
     void DoReturn()
     {
         if (current == null || current.location == null) return;
-        UnitManager.Instance?.SendUnitsHome(new List<Unit> { current });
+        PlayerCommands.SendUnitsHome(new List<Unit> { current });
     }
 
     void Update()
@@ -480,7 +480,7 @@ public class UnitInfoPanel : MonoBehaviour
         UpdateColonizeButton(u, t);
 
         // Scan for Hyperlanes: only on ships with Survey Scopes (2026-12-10, Hyperlanes).
-        bool scopes = u.owner == FactionManager.Player && Hyperlanes.ScopeCount(u) > 0;
+        bool scopes = u.owner == LocalPlayer.Faction && Hyperlanes.ScopeCount(u) > 0;
         laneBtn.gameObject.SetActive(scopes);
         if (scopes)
         {
@@ -562,7 +562,7 @@ public class UnitInfoPanel : MonoBehaviour
             var lbl = UIFactory.Text(rowGo.transform, $"{tag} {ResourceIcons.OrderTag(o.kind)}{o.Describe()}", UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
             var le = lbl.gameObject.AddComponent<LayoutElement>(); le.flexibleWidth = 1;
 
-            var rm = UIFactory.Button(rowGo.transform, "X", () => UnitManager.Instance?.RemoveOrder(current, idx), 22);
+            var rm = UIFactory.Button(rowGo.transform, "X", () => PlayerCommands.RemoveOrder(current, idx), 22);
             var rmle = rm.GetComponent<LayoutElement>(); if (rmle != null) { rmle.minWidth = 26; rmle.preferredWidth = 26; }
         }
     }

@@ -1258,8 +1258,8 @@ public class StrategicBattlePrompt : MonoBehaviour
     {
         if (!StrategicBattle.Prompting) { Destroy(gameObject); return; }
         if (!TimeControl.IsPaused) TimeControl.Pause();   // the galaxy waits for the answer
-        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) StrategicBattle.Choose(true);
-        else if (Input.GetKeyDown(KeyCode.A) && !UIFactory.IsTypingInField()) StrategicBattle.Choose(false);
+        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) PlayerCommands.BattleChoice(true);
+        else if (Input.GetKeyDown(KeyCode.A) && !UIFactory.IsTypingInField()) PlayerCommands.BattleChoice(false);
     }
 
     void OnGUI()
@@ -1283,8 +1283,8 @@ public class StrategicBattlePrompt : MonoBehaviour
         GUI.Label(new Rect(r.x + 20f, r.y + 52f, W - 40f, 22f), $"<color=#8cc8ff><b>Yours:</b> {mine}</color>", body);
         GUI.Label(new Rect(r.x + 20f, r.y + 76f, W - 40f, 22f), $"<color=#ff8c78><b>Enemy:</b> {enemy}</color>", body);
         GUI.Label(new Rect(r.x + 20f, r.y + 104f, W - 40f, 40f), odds, body);
-        if (GUI.Button(new Rect(r.x + 40f, r.y + 160f, 220f, 44f), "Take command (Enter)", button)) StrategicBattle.Choose(true);
-        if (GUI.Button(new Rect(r.x + W - 260f, r.y + 160f, 220f, 44f), "Auto-resolve (A)", button)) StrategicBattle.Choose(false);
+        if (GUI.Button(new Rect(r.x + 40f, r.y + 160f, 220f, 44f), "Take command (Enter)", button)) PlayerCommands.BattleChoice(true);
+        if (GUI.Button(new Rect(r.x + W - 260f, r.y + 160f, 220f, 44f), "Auto-resolve (A)", button)) PlayerCommands.BattleChoice(false);
         GUI.Label(new Rect(r.x + 20f, r.y + 216f, W - 40f, 44f), $"<size=11><color=#9aa4b4>{rule}. Saving is disabled during a battle.</color></size>", body);
     }
 }

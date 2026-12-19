@@ -154,6 +154,7 @@ public static class FleetStance
     /// separately ten minutes ago".
     public static void SetFleet(int fleet, CombatStance s)
     {
+        CommandBus.NoteDirect("FleetStance.SetFleet");   // co-op: player actions go through PlayerCommands
         if (!Fleets.Valid(fleet)) return;
         Fleets.SetStance(fleet, s);
         foreach (var u in Fleets.Ships(fleet)) u.stance = CombatStance.Inherit;

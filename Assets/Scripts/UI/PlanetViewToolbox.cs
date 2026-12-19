@@ -340,7 +340,7 @@ public partial class PlanetViewWindow
             // needs its own confirmed click (PlanetViewWindow.AskPlace via the one-tile brush's press).
             one[0] = c;
             if (CapitalRange.NonFunctionalAt(body, fillInfo, one)) { dead++; continue; }
-            var job = SurfaceBuildQueue.EnqueueFixed(body, t, c.x, c.y, 0, out string fillWhy);
+            var job = PlayerCommands.EnqueueFixed(body, t, c.x, c.y, 0, out string fillWhy);
             if (job != null) { queued++; RecordUndo(job, false); }
             else if (firstWhy == null) { firstWhy = fillWhy; firstAt = c; }
         }
@@ -518,7 +518,7 @@ public partial class PlanetViewWindow
         {
             var cells = new List<Vector2Int>();   // the job keeps its own copy; one per stamp, not per frame
             StampCellsInto(info, origin, cells);
-            job = SurfaceBuildQueue.Enqueue(body, info.type, cells, out stampWhy);
+            job = PlayerCommands.Enqueue(body, info.type, cells, out stampWhy);
         }
         if (job != null) { SimpleAudio.Instance?.PlayTick(); RecordUndo(job, false); }
         else if (press || !stampStrokeFlashed)
@@ -663,7 +663,7 @@ public partial class PlanetViewWindow
             if (!strokeCells.Add(c)) continue;
             // Standing or already queued: painting over your own road is not an error (matches the preview).
             if (SurfaceBuildManager.At(body, c.x, c.y) != null || SurfaceBuildQueue.JobAt(body, c.x, c.y) != null) continue;
-            var job = SurfaceBuildQueue.EnqueueFixed(body, paintTool.Value, c.x, c.y, 0, out string why);
+            var job = PlayerCommands.EnqueueFixed(body, paintTool.Value, c.x, c.y, 0, out string why);
             if (job == null && firstWhy == null) { firstWhy = why; firstAt = c; }
             if (job != null) RecordUndo(job, false);
         }
@@ -737,7 +737,7 @@ public partial class PlanetViewWindow
                 if (job == null || queue == null || !queue.Contains(job)) continue;
                 refundM += job.metalPaid; refundE += job.energyPaid;
                 if (at.x < 0 && job.cells != null && job.cells.Count > 0) at = job.cells[0];
-                SurfaceBuildQueue.Cancel(body, job);
+                PlayerCommands.CancelJob(body, job);
                 undone++;
             }
             if (undone == 0) { finishedSkipped++; continue; }   // already built: look further back

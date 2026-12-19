@@ -384,6 +384,7 @@ public static class SurfaceBuildQueue
 
     public static void SetPaused(CelestialBody b, SurfaceBuildJob job, bool paused)
     {
+        CommandBus.NoteDirect("SurfaceBuildQueue.SetPaused");   // co-op: player actions go through PlayerCommands
         if (job == null || job.paused == paused) return;
         job.paused = paused;
         SurfaceLabor.Invalidate();
@@ -405,6 +406,7 @@ public static class SurfaceBuildQueue
     /// Move a job up or down the queue. Order is priority: Labor is handed out from the top.
     public static void Reorder(CelestialBody b, SurfaceBuildJob job, int delta)
     {
+        CommandBus.NoteDirect("SurfaceBuildQueue.Reorder");   // co-op: player actions go through PlayerCommands
         var list = For(b);
         if (list == null || job == null) return;
         int i = list.IndexOf(job);

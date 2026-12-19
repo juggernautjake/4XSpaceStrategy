@@ -1700,6 +1700,7 @@ public static class SurfaceBuildManager
 
     public static bool Upgrade(CelestialBody b, PlacedBuilding p)
     {
+        CommandBus.NoteDirect("SurfaceBuildManager.Upgrade");   // co-op: player actions go through PlayerCommands
         if (!CanUpgrade(b, p, out _)) return false;
         var info = p.Info;
         int m = ColonyManager.DiscCost(info.upgradeMetal), e = ColonyManager.DiscCost(info.upgradeEnergy);
@@ -1825,6 +1826,7 @@ public static class SurfaceBuildManager
 
     public static bool UpgradeLevel(CelestialBody b, PlacedBuilding p)
     {
+        CommandBus.NoteDirect("SurfaceBuildManager.UpgradeLevel");   // co-op: player actions go through PlayerCommands
         if (!CanUpgradeLevel(b, p, out _)) return false;
         LevelUpCost(p, out int m, out int e);
         if (!GameMode.DevMode && !PlayerEconomy.SpendAt(m, e, SpeciesCosts.KindForTiles(p.TileCount), b, new Vector2Int(p.x, p.y), null)) return false;

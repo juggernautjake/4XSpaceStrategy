@@ -286,6 +286,7 @@ public class UnitManager : MonoBehaviour
 
     public void SetReinforceSquadron(int g)
     {
+        CommandBus.NoteDirect("UnitManager.SetReinforceSquadron");   // co-op: player actions go through PlayerCommands
         reinforceSquadron = (g >= 1 && g <= ControlGroups.Count) ? g : 0;
         OnBuildChanged?.Invoke();
     }
@@ -456,6 +457,7 @@ public class UnitManager : MonoBehaviour
 
     public bool QueueRefit(Unit u, ShipDesign d)
     {
+        CommandBus.NoteDirect("UnitManager.QueueRefit");   // co-op: player actions go through PlayerCommands
         if (!CanRefit(u, d, out _) || !DesignModelType(d, out var type)) return false;
         RefitPrice(u, d, out int cm, out int ce);
         if (!GameMode.DevMode && !PlayerEconomy.Spend(cm, ce, CostKind.Ship)) return false;
@@ -484,6 +486,7 @@ public class UnitManager : MonoBehaviour
 
     public bool QueueDesign(ShipDesign d, CelestialBody at = null)
     {
+        CommandBus.NoteDirect("UnitManager.QueueDesign");   // co-op: player actions go through PlayerCommands
         if (!CanBuildDesign(d, out _) || !DesignModelType(d, out var type)) return false;
         var s = ShipDesignStats.Of(d);
         int cm = ColonyManager.DiscCost(s.metal), ce = ColonyManager.DiscCost(s.energy);
@@ -517,6 +520,7 @@ public class UnitManager : MonoBehaviour
     /// "wherever the best yard is when it finishes", which is what the empire-wide catalogue does.
     public bool QueueBuild(UnitType type, CelestialBody at)
     {
+        CommandBus.NoteDirect("UnitManager.QueueBuild");   // co-op: player actions go through PlayerCommands
         var info = UnitDatabase.Get(type);
         if (!CanBuildShip(type, out _)) return false;
         int cm = ColonyManager.DiscCost(info.costMetal), ce = ColonyManager.DiscCost(info.costEnergy);
@@ -559,6 +563,7 @@ public class UnitManager : MonoBehaviour
     // line; resuming picks up exactly where it left off (once power is free again).
     public void SetOrderPaused(BuildOrder o, bool paused)
     {
+        CommandBus.NoteDirect("UnitManager.SetOrderPaused");   // co-op: player actions go through PlayerCommands
         if (o == null || o.paused == paused) return;
         o.paused = paused;
         Schedule();
@@ -570,6 +575,7 @@ public class UnitManager : MonoBehaviour
     // stripped for parts, so nothing is lost but the time.
     public void CancelOrder(BuildOrder o)
     {
+        CommandBus.NoteDirect("UnitManager.CancelOrder");   // co-op: player actions go through PlayerCommands
         if (o == null || !buildQueue.Remove(o)) return;
         if (o.metalPaid > 0 || o.energyPaid > 0) PlayerEconomy.Refund(o.metalPaid, o.energyPaid, CostKind.Ship);
         Schedule();
@@ -2058,7 +2064,7 @@ public class UnitManager : MonoBehaviour
         foreach (var o in buildQueue)
             list.Add(new BuildOrderDTO
             {
-                type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
+                id = o.id, type = (int)o.type, elapsed = o.elapsed, duration = o.duration,
                 paused = o.paused, metalPaid = o.metalPaid, energyPaid = o.energyPaid,
                 squadron = o.squadron, yardBodyId = o.yardBodyId, hasYard = o.yardBodyId >= 0, yardSys1 = o.yardSys1,
                 design = o.design ?? "", designWeapons = o.designWeapons ?? "", designLayout = o.designLayout ?? "", power = o.powerOverride, isRefit = o.isRefit, refitUnitId = o.refitUnitId,
@@ -2080,13 +2086,16 @@ public class UnitManager : MonoBehaviour
             foreach (var d in dtos)
                 buildQueue.Add(new BuildOrder
                 {
-                    id = nextOrderId++, type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
+                    id = Mathf.Max(0, d.id), type = (UnitType)d.type, elapsed = d.elapsed, duration = d.duration,
                     paused = d.paused, metalPaid = d.metalPaid, energyPaid = d.energyPaid,
                     squadron = d.squadron, yardBodyId = d.hasYard ? d.yardBodyId : -1, yardSys1 = d.hasYard ? d.yardSys1 : 0,
                     design = d.design ?? "", designWeapons = d.designWeapons ?? "", designLayout = d.designLayout ?? "", powerOverride = d.power, isRefit = d.isRefit, refitUnitId = d.isRefit ? d.refitUnitId : -1,
                     designHealth = d.designHealth, designArmor = d.designArmor, designAttack = d.designAttack,
                     designSpeed = d.designSpeed, designSensor = d.designSensor, designShield = d.designShield
                 });
+        // 2026-12-19 co-op: order ids are saved (BuildOrderDTO.id) so a command naming one survives a load.
+        foreach (var o in buildQueue) nextOrderId = Mathf.Max(nextOrderId, o.id + 1);
+        foreach (var o in buildQueue) if (o.id <= 0) o.id = nextOrderId++;   // an older save's orders
         // 2026-12-09 squadron split: a Fighter + Strike design still on the stocks rolls out as a Bomber (see
         // ImportUnitDTOs). Refits keep the ship's own class.
         foreach (var o in buildQueue)

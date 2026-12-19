@@ -1230,6 +1230,7 @@ public static class TechManager
     // line; resuming picks it up exactly where it left off.
     public static void SetOrderPaused(ResearchOrder o, bool paused)
     {
+        CommandBus.NoteDirect("TechManager.SetOrderPaused");   // co-op: player actions go through PlayerCommands
         if (o == null || o.paused == paused) return;
         o.paused = paused;
         Schedule();
@@ -1272,6 +1273,7 @@ public static class TechManager
     // Drag-to-reorder, so a project you suddenly need can be pulled to the front of the labs.
     public static void MoveOrder(int from, int to)
     {
+        CommandBus.NoteDirect("TechManager.MoveOrder");   // co-op: player actions go through PlayerCommands
         if (from < 0 || from >= queue.Count) return;
         to = Mathf.Clamp(to, 0, queue.Count - 1);
         if (from == to) return;
@@ -1282,7 +1284,7 @@ public static class TechManager
         OnChanged?.Invoke();
     }
 
-    public static void SetPaused(bool p) { Paused = p; Schedule(); OnChanged?.Invoke(); }
+    public static void SetPaused(bool p) { CommandBus.NoteDirect("TechManager.SetPaused"); Paused = p; Schedule(); OnChanged?.Invoke(); }
 
     public static void ClearQueue()
     {
@@ -1437,6 +1439,7 @@ public static class TechManager
     /// its pool) goes into the queue at once.
     public static bool PlanTech(string id, out string message)
     {
+        CommandBus.NoteDirect("TechManager.PlanTech");   // co-op: player actions go through PlayerCommands
         var t = TechDatabase.Get(id);
         if (!CanPlan(t, out string why)) { message = t != null ? $"Can't plan {t.name}: {why}" : "Unknown technology"; return false; }
         PlanPathPreview(t, planScratch);

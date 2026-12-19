@@ -492,7 +492,7 @@ public class SurfaceToolsUI : MonoBehaviour
             else { SimpleAudio.Instance?.PlayTick(); Flash(refused); }
             return;
         }
-        var job = SurfaceBuildQueue.EnqueueFixed(body, t, cell.x, cell.y, rotation, out string why);
+        var job = PlayerCommands.EnqueueFixed(body, t, cell.x, cell.y, rotation, out string why);
         if (job != null)
         {
             SimpleAudio.Instance?.PlayComplete();

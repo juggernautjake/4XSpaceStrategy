@@ -59,6 +59,7 @@ public static class ControlGroups
     /// Replace group N with these units. The classic Ctrl+N.
     public static void Assign(int group, IReadOnlyList<Unit> units)
     {
+        CommandBus.NoteDirect("ControlGroups.Assign");   // co-op: player actions go through PlayerCommands
         if (group < 1 || group > Count) return;
         var touched = new HashSet<int> { group };
         RemoveFromAll(units, touched);
@@ -342,7 +343,7 @@ public class ControlGroupInput : MonoBehaviour
             return;
         }
 
-        CombatOrders.FocusSelection(shooters, target);
+        PlayerCommands.FocusSelection(shooters, target);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push("Concentrating fire",
             $"{shooters.Count} ship(s) on {target.name}.", null, NotifKind.Info);
@@ -383,7 +384,7 @@ public class ControlGroupInput : MonoBehaviour
     {
         var sel = UnitSelection.Selected;
         if (sel.Count == 0 || !CombatOrders.AnyFocused(sel)) return;
-        CombatOrders.ReleaseSelection(sel);
+        PlayerCommands.ReleaseSelection(sel);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push("Engaging at will",
             "Every selected ship picks its own target again.", null, NotifKind.Info);
@@ -394,7 +395,7 @@ public class ControlGroupInput : MonoBehaviour
         var sel = UnitSelection.Selected;
         if (sel.Count == 0) return;
         bool holding = CombatOrders.AnyHolding(sel);
-        CombatOrders.SetHold(sel, !holding);
+        PlayerCommands.SetHold(sel, !holding);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push(holding ? "Released" : "Holding position",
             holding ? $"{sel.Count} ship(s) will take squadron orders again."
@@ -406,7 +407,7 @@ public class ControlGroupInput : MonoBehaviour
     {
         var sel = UnitSelection.Selected;
         if (sel.Count == 0) return;
-        ControlGroups.AddTo(g, sel);
+        PlayerCommands.AddToSquadron(g, sel);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push($"Squadron {g} reinforced",
             $"{sel.Count} ship(s) joined {Squadrons.NameOf(g)}.", null, NotifKind.Info);
@@ -416,7 +417,7 @@ public class ControlGroupInput : MonoBehaviour
     {
         var sel = UnitSelection.Selected;
         if (sel.Count == 0) return;
-        ControlGroups.Detach(sel);
+        PlayerCommands.DetachFromSquadrons(sel);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push("Detached",
             $"{sel.Count} ship(s) now belong to no squadron.", null, NotifKind.Info);
@@ -433,7 +434,7 @@ public class ControlGroupInput : MonoBehaviour
         }
 
         var list = new List<Unit>(sel);
-        int g = ControlGroups.Split(list);
+        int g = PlayerCommands.SplitSquadron(list);
         if (g == 0)
         {
             NotificationManager.Instance?.Push("No free squadron",
@@ -454,7 +455,7 @@ public class ControlGroupInput : MonoBehaviour
             NotificationManager.Instance?.Push($"Group {g} not set", "Select some ships first, then press Ctrl+" + g + ".", null, NotifKind.Info);
             return;
         }
-        ControlGroups.Assign(g, sel);
+        PlayerCommands.AssignSquadron(g, sel);
         SimpleAudio.Instance?.PlayClick();
         NotificationManager.Instance?.Push($"Group {g} assigned",
             $"{sel.Count} ship(s) bound to group {g}. Press {g} to select them and jump the camera to them.", null, NotifKind.Info);

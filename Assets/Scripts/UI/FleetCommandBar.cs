@@ -193,18 +193,18 @@ public class FleetCommandBar : MonoBehaviour
                 : $"Squadron {slot} is empty.\nSelect ships and press Ctrl+{slot} to bind them here.");
         }
 
-        Icon("Act_Form", "Form", 46f, () => ControlGroups.Split(sel), null,
+        Icon("Act_Form", "Form", 46f, () => PlayerCommands.SplitSquadron(sel), null,
              "FORM SQUADRON — break the selected ships out into a squadron of their own, in the first " +
              "free slot.\n\nThis is how you split a few ships out of a bigger group, and it is what " +
              "unlocks formation and protocol for them.\n\n<color=#8FA3B5>Key: Ctrl+M</color>");
 
         if (g >= 1)
         {
-            Icon("Act_Detach", "Detach", 46f, () => ControlGroups.Detach(sel), null,
+            Icon("Act_Detach", "Detach", 46f, () => PlayerCommands.DetachFromSquadrons(sel), null,
                  "DETACH — take the selected ships OUT of their squadron, leaving the rest of it " +
                  "intact.\n\nSelect one ship to break just that ship off.\n\n" +
                  "<color=#8FA3B5>Key: Ctrl+Alt+N</color>");
-            Icon("Act_Disband", "Disband", 46f, () => ControlGroups.Disband(g), null,
+            Icon("Act_Disband", "Disband", 46f, () => PlayerCommands.DisbandSquadron(g), null,
                  $"DISBAND — empty {Squadrons.NameOf(g)} completely.\n\nIts ships stay selected and " +
                  "keep flying; they simply belong to no squadron, and its standing orders — formation, " +
                  "protocol, patrol route, rally point — are forgotten.");
@@ -215,7 +215,7 @@ public class FleetCommandBar : MonoBehaviour
             // turn and looking at what is in it.
             Icon("Act_Rename", "Name", 46f, () => NamePrompt.Instance?.Ask(
                      "Name this squadron", $"Squadron {g}", Squadrons.Of(g).name,
-                     s => Squadrons.Rename(g, s)), null,
+                     s => PlayerCommands.RenameSquadron(g, s)), null,
                  $"NAME — call {Squadrons.NameOf(g)} something you will recognise.\n\n" +
                  "\"Home Guard\" and \"Survey Wing\" are worth more than \"3\" and \"5\" the moment " +
                  "you have more than a couple of squadrons.\n\n" +
@@ -261,7 +261,7 @@ public class FleetCommandBar : MonoBehaviour
             .SetEnabled(false);
 
         Icon("Order_EngageAtWill", "At will", 46f,
-             () => CombatOrders.ReleaseSelection(sel), !anyFocused ? "on" : null,
+             () => PlayerCommands.ReleaseSelection(sel), !anyFocused ? "on" : null,
              "ENGAGE AT WILL — cancel the focus order and let every ship pick its own target again.\n\n" +
              "The automatic choice is the most dangerous thing in reach, weighted so a screen of cheap " +
              "hulls in front of a capital ship does not soak the fire meant for it.\n\n" +
@@ -270,7 +270,7 @@ public class FleetCommandBar : MonoBehaviour
 
         bool holding = CombatOrders.AnyHolding(sel);
         Icon("Order_HoldPosition", "Hold", 46f,
-             () => CombatOrders.SetHold(sel, !holding), holding ? "on" : null,
+             () => PlayerCommands.SetHold(sel, !holding), holding ? "on" : null,
              holding
                  ? "HOLDING POSITION. Click to release.\n\n" +
                    "These ships will not be moved by their squadron's standing orders — no intercept, " +
@@ -285,7 +285,7 @@ public class FleetCommandBar : MonoBehaviour
 
         Icon("Order_Withdraw", "Withdraw", 52f, () =>
         {
-            int n = CombatOrders.Withdraw(sel);
+            int n = PlayerCommands.Withdraw(sel);
             if (n == 0)
                 NotificationManager.Instance?.Push("Nowhere to withdraw to",
                     "These ships have no rally point and their owner holds no world to run to. Set a " +
@@ -333,7 +333,7 @@ public class FleetCommandBar : MonoBehaviour
             // can describe a wedge and the icon diagrams one, but neither says what YOUR eleven ships
             // will look like standing in it.
             bool isPinned = FormationPreview.PinnedKind == kind && FormationPreview.PinnedSquadron == g;
-            Icon(FormIcon(kind), ShortLabel(kind), 46f, () => Squadrons.SetFormation(g, kind),
+            Icon(FormIcon(kind), ShortLabel(kind), 46f, () => PlayerCommands.SetFormation(g, kind),
                  Squadrons.Of(g).formation == kind || isPinned ? "on" : null,
                  FormationTip(kind) +
                  (isPinned
@@ -363,7 +363,7 @@ public class FleetCommandBar : MonoBehaviour
         foreach (SquadronProtocol p in System.Enum.GetValues(typeof(SquadronProtocol)))
         {
             var kind = p;
-            Icon(ProtIcon(kind), ShortLabel(kind), 46f, () => Squadrons.SetProtocol(g, kind),
+            Icon(ProtIcon(kind), ShortLabel(kind), 46f, () => PlayerCommands.SetProtocol(g, kind),
                  Squadrons.Of(g).protocol == kind ? "on" : null, ProtocolTip(kind));
         }
 
@@ -372,7 +372,7 @@ public class FleetCommandBar : MonoBehaviour
         var o = Squadrons.Of(g);
 
         Icon("Order_Patrol", o.Patrolling ? "Stop" : "Patrol", 46f,
-             () => { if (o.Patrolling) Squadrons.ClearPatrol(g); else PatrolTool.Instance?.Arm(g, o.patrolMode); },
+             () => { if (o.Patrolling) PlayerCommands.ClearPatrol(g); else PatrolTool.Instance?.Arm(g, o.patrolMode); },
              o.Patrolling ? "on" : null,
              o.Patrolling
                  ? $"PATROLLING {o.patrol.Count} points. Click to cancel — the squadron holds where it is."
@@ -393,7 +393,7 @@ public class FleetCommandBar : MonoBehaviour
         // the squadron across open space on every lap.
         bool loop = o.patrolMode == PatrolMode.Loop;
         Icon(loop ? "Order_PatrolLoop" : "Order_PatrolShuttle", loop ? "Loop" : "Shuttle", 46f,
-             () => Squadrons.SetPatrolMode(g, loop ? PatrolMode.PingPong : PatrolMode.Loop), null,
+             () => PlayerCommands.SetPatrolMode(g, loop ? PatrolMode.PingPong : PatrolMode.Loop), null,
              loop
                  ? "ROUTE: LOOP — the squadron walks 1, 2, 3 and back to 1, round and round.\n\n" +
                    "Right for a ring: a circuit of your worlds, or a cordon around a system.\n\n" +
@@ -421,7 +421,7 @@ public class FleetCommandBar : MonoBehaviour
              "<color=#8FA3B5>Ships you have told to hold position stay where they are.</color>");
 
         Icon("Order_Rally", o.hasRally ? "Clear" : "Rally", 46f,
-             () => { if (o.hasRally) Squadrons.ClearRally(g); else RallyTool.Instance?.Arm(g); },
+             () => { if (o.hasRally) PlayerCommands.ClearRally(g); else RallyTool.Instance?.Arm(g); },
              o.hasRally ? "on" : null,
              o.hasRally
                  ? "A rally point is set. Click to forget it.\n\nShaken ships run here, and newly built " +
@@ -443,7 +443,7 @@ public class FleetCommandBar : MonoBehaviour
         var um = UnitManager.Instance;
         bool reinforcing = um != null && um.ReinforceSquadron == g;
         Icon("Act_Reinforce", "Reinforce", 52f,
-             () => um?.SetReinforceSquadron(reinforcing ? 0 : g),
+             () => PlayerCommands.SetReinforceSquadron(reinforcing ? 0 : g),
              reinforcing ? "on" : null,
              reinforcing
                  ? $"REINFORCING {Squadrons.NameOf(g)} — every hull you lay down from now joins it the " +
@@ -480,14 +480,14 @@ public class FleetCommandBar : MonoBehaviour
 
             Icon("Act_Rename", "Name", 46f, () => NamePrompt.Instance?.Ask(
                      "Name this fleet", $"Fleet {fleet}", Fleets.RawNameOf(fleet),
-                     s => Fleets.Rename(fleet, s)), null,
+                     s => PlayerCommands.RenameFleet(fleet, s)), null,
                  $"NAME — call {Fleets.NameOf(fleet)} something you will recognise.\n\n" +
                  "A fleet is the tier you plan at: \"First Strike Force\" is worth more on a roster " +
                  "than \"Fleet 2\".");
 
             var fTarget = CombatOrders.FleetTarget(fleet);
             Icon("Order_FocusFire", "All fire", 46f,
-                 () => { if (focus != null) CombatOrders.FocusFleet(fleet, focus); },
+                 () => { if (focus != null) PlayerCommands.FocusFleet(fleet, focus); },
                  fTarget != null ? "on" : null,
                  focus != null
                      ? $"Order the ENTIRE fleet onto <b>{focus.name}</b> — every squadron in it, not " +
@@ -497,7 +497,7 @@ public class FleetCommandBar : MonoBehaviour
 
             Icon("Order_Withdraw", "Fleet out", 52f, () =>
             {
-                int n = CombatOrders.Withdraw(ships);
+                int n = PlayerCommands.Withdraw(ships);
                 if (n == 0)
                     NotificationManager.Instance?.Push("Nowhere to withdraw to",
                         "This fleet has no rally point and you hold no world it can run to.",
@@ -566,7 +566,7 @@ public class FleetCommandBar : MonoBehaviour
 
     static bool AnyOwned(List<Unit> sel)
     {
-        for (int i = 0; i < sel.Count; i++) if (sel[i] != null && sel[i].owner == FactionManager.Player) return true;
+        for (int i = 0; i < sel.Count; i++) if (sel[i] != null && sel[i].owner == LocalPlayer.Faction) return true;
         return false;
     }
 
@@ -576,7 +576,7 @@ public class FleetCommandBar : MonoBehaviour
         CombatStance? first = null;
         for (int i = 0; i < sel.Count; i++)
         {
-            if (sel[i] == null || sel[i].owner != FactionManager.Player) continue;
+            if (sel[i] == null || sel[i].owner != LocalPlayer.Faction) continue;
             var s = FleetStance.Effective(sel[i]);
             if (first == null) first = s;
             else if (first.Value != s) return null;

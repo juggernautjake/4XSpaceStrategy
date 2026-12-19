@@ -175,7 +175,7 @@ public class SendToWindow : MonoBehaviour
     /// Somewhere you have actually been or charted. Owning it counts too — the home world and its moons
     /// are yours from turn one and are obviously known.
     static bool IsKnown(CelestialBody b)
-        => b != null && (b.Visited || b.Surveyed || b.owner == FactionManager.Player);
+        => b != null && (b.Visited || b.Surveyed || b.owner == LocalPlayer.Faction);
 
     void Choose(CelestialBody target)
     {
@@ -255,7 +255,7 @@ public class SendToWindow : MonoBehaviour
     {
         if (pending == null || fleet.Count == 0) { Hide(); return; }
         var umv = UnitManager.Instance;
-        if (umv != null) umv.IssueMoveVia(new List<Unit>(fleet), pending, how);
+        if (umv != null) PlayerCommands.IssueMoveVia(new List<Unit>(fleet), pending, how);
         Hide();
     }
 
@@ -287,7 +287,7 @@ public class SendToWindow : MonoBehaviour
         // the fastest way across every ship can use (FtlTravel), and the move is saved with the game.
         // SendUnits directly left any old order at the front of the queue, and a refused send dropped it.
         var umc = UnitManager.Instance;
-        if (umc != null) umc.IssueMove(new List<Unit>(fleet), pending, false);
+        if (umc != null) PlayerCommands.IssueMove(new List<Unit>(fleet), pending, false);
 
         // Keep watching whatever the player was watching. If the camera is following one of these ships,
         // it follows it to the destination — which is the whole point of asking for a send from a list

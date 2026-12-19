@@ -241,8 +241,8 @@ public class TerraformWindow : MonoBehaviour
             var h = row.AddComponent<HorizontalLayoutGroup>();
             h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
             var cap = j;
-            var pause = UIFactory.Button(row.transform, "Pause", () => mgr.SetPaused(cap, !cap.paused), 22);
-            UIFactory.Button(row.transform, "Abandon (full refund)", () => { mgr.Cancel(cap); lastSig = null; }, 22);
+            var pause = UIFactory.Button(row.transform, "Pause", () => PlayerCommands.TerraformPause(cap, !cap.paused), 22);
+            UIFactory.Button(row.transform, "Abandon (full refund)", () => { PlayerCommands.TerraformCancel(cap); lastSig = null; }, 22);
 
             jobRows.Add(new JobRow { job = j, fill = fill, label = label, pauseLabel = pause.GetComponentInChildren<TMP_Text>() });
         }
@@ -286,7 +286,7 @@ public class TerraformWindow : MonoBehaviour
             var costLine = UIFactory.WrapText(card, "", UITheme.SmallSize, UITheme.SubText);
 
             var t = p.type;
-            var btn = UIFactory.Button(card, "", () => { TerraformManager.Instance?.Begin(body, t); lastSig = null; }, 26);
+            var btn = UIFactory.Button(card, "", () => { PlayerCommands.TerraformBegin(body, t); lastSig = null; }, 26);
 
             // Costs and gating are all live values, so they update in place rather than forcing a rebuild.
             dynamics.Add(new DynRow

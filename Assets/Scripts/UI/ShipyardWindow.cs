@@ -156,7 +156,7 @@ public class ShipyardWindow : MonoBehaviour
     {
         var btn = UIFactory.Button(parent, label, () =>
         {
-            UnitManager.Instance?.SetReinforceSquadron(slot);
+            PlayerCommands.SetReinforceSquadron(slot);
             lastReinforceSig = null;                       // re-tint on the next poll
         }, 20f);
         // Ensure, not AddComponent: UIFactory.Button already puts a LayoutElement on for its height,
@@ -380,7 +380,7 @@ public class ShipyardWindow : MonoBehaviour
         UIFactory.WrapText(card.transform, info.description, UITheme.SmallSize, UITheme.Text);
 
         var t = info.type;
-        var btn = UIFactory.Button(card.transform, "Build", () => { UnitManager.Instance?.QueueBuild(t); MarkDirty(); }, 26);
+        var btn = UIFactory.Button(card.transform, "Build", () => { PlayerCommands.QueueBuild(t); MarkDirty(); }, 26);
 
         cards.Add(new ShipCard
         {
@@ -419,7 +419,7 @@ public class ShipyardWindow : MonoBehaviour
             UITheme.SmallSize, UITheme.SubText);
 
         var dd = d;
-        var btn = UIFactory.Button(card.transform, "Build", () => { UnitManager.Instance?.QueueDesign(dd); MarkDirty(); }, 26);
+        var btn = UIFactory.Button(card.transform, "Build", () => { PlayerCommands.QueueDesign(dd); MarkDirty(); }, 26);
         designCards.Add(new DesignCard { design = d, button = btn, group = group, costLine = cost, buttonLabel = btn.GetComponentInChildren<TMP_Text>() });
     }
 
@@ -511,7 +511,7 @@ public class ShipyardWindow : MonoBehaviour
         UIFactory.Button(top.transform, "Cancel All (full refund)", () =>
         {
             var um2 = UnitManager.Instance; if (um2 == null) return;
-            for (int i = um2.BuildQueue.Count - 1; i >= 0; i--) um2.CancelOrder(um2.BuildQueue[i]);
+            for (int i = um2.BuildQueue.Count - 1; i >= 0; i--) PlayerCommands.CancelShipOrder(um2.BuildQueue[i]);
             MarkDirty();
         }, 24);
 
@@ -531,7 +531,7 @@ public class ShipyardWindow : MonoBehaviour
         // Grip: drag this to reorder. Bound to the ORDER, so it keeps working as the list shuffles.
         QueueDragHandle.Attach(card.transform, rt,
             () => UnitManager.Instance != null ? UnitManager.Instance.IndexOfOrder(order) : -1,
-            (from, to) => { UnitManager.Instance?.MoveOrder(from, to); ResyncRowOrder(); },
+            (from, to) => { PlayerCommands.MoveShipOrder(from, to); ResyncRowOrder(); },
             () => { });
 
         AddIcon(card.transform, order.type, 36);
@@ -555,14 +555,14 @@ public class ShipyardWindow : MonoBehaviour
 
         var pause = UIFactory.Button(card.transform, "||", () =>
         {
-            UnitManager.Instance?.SetOrderPaused(order, !order.paused);
+            PlayerCommands.SetShipOrderPaused(order, !order.paused);
             MarkDirty();
         }, 24);
         var ple = pause.GetComponent<LayoutElement>(); ple.preferredWidth = 34; ple.minWidth = 34; ple.flexibleWidth = 0;
 
         var cancel = UIFactory.Button(card.transform, "X", () =>
         {
-            UnitManager.Instance?.CancelOrder(order);
+            PlayerCommands.CancelShipOrder(order);
             MarkDirty();
         }, 24);
         var cle = cancel.GetComponent<LayoutElement>(); cle.preferredWidth = 28; cle.minWidth = 28; cle.flexibleWidth = 0;

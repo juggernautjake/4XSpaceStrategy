@@ -1,6 +1,7 @@
 # Co-op plan (2026-12-18)
 
-**Status:** plan only. No networking package has been added and no networking code exists.
+**Status:** stage 0 groundwork started 2026-12-19 (see section 6: command bus, stable ids, LocalPlayer). Still no
+networking package and no networking code.
 **Asked by:** Raptok, "Co-op: as soon as possible" (`docs/decisions-2026-12-18b.md` answer 6).
 **Related:** `docs/combat-instance-design.md` (Coop section: every player agrees to join a battle, or the game
 stays paused while anyone is in one), `docs/ground-warfare-design.md` (a second player joins the side they
@@ -124,3 +125,127 @@ stage 0 command boundary, which also tidies the single-player code.
 - **Questions for Jacob and Raptok:** (1) Is a shared empire acceptable as the first co-op mode? (2) How many
   players: 2, or up to 4? (3) Who may pause: anyone, or the host only with a request button? (4) Should a
   player be able to drop in to an existing save, or only start co-op games together?
+
+---
+
+## 6. Stage 0 progress (2026-12-19): command layer, stable ids, local player
+
+No networking was added and gameplay is unchanged: every routed button calls exactly the method it called
+before, with its objects resolved back from ids. Code lives in `Assets/Scripts/Coop/`.
+
+### What exists now
+
+| Piece | File | What it does |
+|---|---|---|
+| **Stable ids** | `EntityIds.cs` | One id per kind of thing a command can name, all surviving save/load: faction `Faction.id`; star system = index in `Galaxy.systems`; body **`BodyKey = (system index + 1) << 16 \| body id`**; unit `Unit.id`; building = (BodyKey, origin x, y); build site = (BodyKey, first cell); squadron 1..9 / fleet 1..6; ship order `BuildOrder.id` (**now saved**: `BuildOrderDTO.id`, older saves renumbered); research = tech id; terraform job = (BodyKey, project type); ship design = name (+ library index hint). Lookups are cached and self-checking, so a dead ship or a reloaded galaxy never returns a stale object. |
+| **Command** | `GameCommand.cs` | `[Serializable]` record: `type`, `player`, `faction`, `seq`, `day`, and an id-only payload (`units[]`, `body`, `a..d`, `flag`, `f`, `s`, `point`, `points[]`, `cells[]`). `CommandType` is serialised by number: **append only**. |
+| **Bus** | `CommandBus.cs` | `Issue(cmd)` → `Validate` (ids resolve, host-only rules, ownership counted) → `Execute` (the old direct call) on the local simulation. Ring-buffer log (256), per-type counters, `OnExecuted` event (the future host broadcast hook). |
+| **UI wrappers** | `PlayerCommands.cs` | Same shape as the old calls (`PlayerCommands.IssueMove(group, body, queue)`), so each UI edit is one token. Return values the UI used (a queued `SurfaceBuildJob`, refusal text, a withdrawal count) come back through `CommandResult.local/message` (local only, never networked). |
+| **Local player** | `LocalPlayer.cs` | `LocalPlayer.Id` (0 = host), `LocalPlayer.Faction` (today = `FactionManager.Player`), `IsHost`, `Owns(...)`. Used for "is this mine / what do I show" checks in the UI files touched (FleetCommandBar, UnitInfoPanel, InspectorUnitTabs, FleetMovementController, SendToWindow, FleetBehaviourPopup). |
+
+**Dev checks** (call from a console or a pipeline eval):
+- `CommandBus.Report()`: commands per type this session, refusals, ships commanded that the issuing faction
+  does not own, and every **bypass** seen.
+- `CommandBus.Replay()`: re-runs **validation only** (never execution) of every logged command against the
+  current state and round-trips each through JSON. "Stale" is normal (the ship has since died); "no route"
+  or a round-trip difference is a command-layer bug.
+- `CommandBus.Loopback = true`: every command goes JSON → object before it runs (the no-network test that a
+  command holds no live reference). Off by default.
+- `CommandBus.StrictOwnership` (off): when on, commands naming ships the faction does not own are refused.
+  Off today so Dev Mode can still command anything; a host turns it on for client commands.
+- **Bypass instrumentation:** `CommandBus.NoteDirect(site)` at the top of player-only simulation entry points
+  counts any call that did not come through the bus (and warns once per site in Dev Mode, with a stack):
+  `TechManager.MoveOrder/PlanTech/SetOrderPaused/SetPaused`, `UnitManager.QueueDesign/QueueBuild/QueueRefit/
+  CancelOrder/SetOrderPaused/SetReinforceSquadron`, `Squadrons.SetFormation/SetProtocol/SetPatrol/SetRally`,
+  `FleetStance.SetFleet`, `BattlePrompt.SetFleet`, `SurfaceBuildManager.Upgrade/UpgradeLevel`,
+  `SurfaceBuildQueue.SetPaused/Reorder`, `TerraformManager.Begin`, `ControlGroups.Assign`. None of these has a
+  simulation caller today, so any hit is a UI path still to route.
+
+### Routed through the bus
+
+- **Ship orders:** move to a body / to a point (with dock), survey / deep survey / **colonise** / **terraform**
+  orders, move via a chosen FTL method, send home, stop all, pause/resume queue, remove a queued order,
+  self-destruct / scrap, refit. (FleetMovementController right-click + context menu, SendToWindow,
+  UnitInfoPanel, InspectorUnitTabs.)
+- **Combat orders:** focus fire (ships / squadron / fleet), release focus, hold position, withdraw
+  (FleetCommandBar, FleetMovementController, ControlGroups hotkeys).
+- **Squadrons and fleets:** formation, protocol, patrol route / clear / loop mode, rally / clear, rename
+  squadron and fleet, **squadron membership** (assign Ctrl+N, add, detach, form/split, disband), fleet and
+  per-ship **stance**, fleet and per-ship **battle-prompt rule**, the global prompt rule (host-only), shipyard
+  reinforce target.
+- **Research:** queue, remove / abandon, reorder, pause all, pause one project, plan, unplan, reorder plan
+  (ResearchWindow, InspectorFacilityTabs).
+- **Shipyards:** build hull type, build design (at a yard or anywhere), cancel (incl. "cancel all"), pause,
+  reorder (ShipyardWindow, InspectorFacilityTabs).
+- **Surface building:** drawn jobs (BuildPlacement, stamps, pylon fill), fixed structures (PlanetViewWindow,
+  PlanetViewToolbox, SurfaceToolsUI's normal path — a one-line edit), instant settle placements (colony
+  landing, founding capitol) in PlanetViewWindow, cancel / hold / reorder a site (incl. Ctrl+Z undo of a
+  stroke), **demolish** (BuildDemolition keeps the painted selection as local UI state; Confirm issues a
+  `SurfaceDemolish{body, cells}` command run by the new `BuildDemolition.Execute`), upgrade type, level up,
+  repair, repair all.
+- **Terraforming:** begin, abandon, pause (TerraformWindow).
+- **Battle prompt:** Take command / Auto-resolve (keys and buttons in StrategicBattle's prompt window).
+- **Clock (host-only):** HUD speed slider, HUD Pause, Space-bar pause.
+- Diplomacy: there is no player diplomacy action in the game yet, so nothing to route.
+
+### Not routed yet (next, in this order)
+
+1. **SurfaceToolsUI** instant settle placement (`SurfaceBuildManager.Place`, line ~477) — left alone because
+   another agent owns that file; `PlayerCommands.Place` is ready.
+2. **ColonyWindow / InspectorBodyTabs** colony construction: `StartShipyardUpgrade`, `StartLabUpgrade`,
+   `StartEstablishCity`, `CancelConstruction`, `ToggleTerraform`.
+3. **Colony landing site choice / homeworld onboarding** flows (ColonyLanding, HomeworldOnboarding UI).
+4. **Escape menu / save-load / start menu pauses** — these are *local* menu pauses; in co-op they must
+   become "request pause" (host decides) rather than commands.
+5. **Battle-instance orders** (`StrategicBattle.Command/Order`, SpaceBattle UI) and **station assault /
+   ground war** actions — build as commands when those systems settle (other agents' areas).
+6. Ship designer (create / edit / delete designs: library edits are shared state), auto-roads toggles,
+   sandbox / Dev Mode tools (dev-only; can stay local or become host-only commands), fleet membership
+   (`Fleets.Assign/Detach/Disband` exist but no UI calls them yet).
+7. Points in commands are **render-space** `Vector3`s today. Before networking, send them relative to their
+   star system (`ShipRoster.SystemAt`) so the floating origin (RenderOrigin) cannot shift them.
+
+### Migration list: remaining `FactionManager.Player` uses (290 in 105 files, after this pass)
+
+Rule: **UI / presentation** ("whose screen is this", fog drawn, selection filters, labels) moves to
+`LocalPlayer.Faction`. **Simulation** ("the human empire's economy and rules") stays on
+`FactionManager.Player` until separate empires (stage 5), then becomes "the faction this command / world /
+ship belongs to".
+
+- **UI (move to LocalPlayer next), UI/ 55 in 22 files:** PlanetViewWindow 12, InspectorBodyTabs 7,
+  InspectorOrbitalSection 4, ShipRosterUI 4, OrbitalPlacementTool 4, ColonyWindow 3, InspectorGalaxyTabs 2,
+  NameplateManager 2, PlanetUI 2, PlanetViewAutoRoads 2, SandboxWindow 2, ShipStatusBillboards 2,
+  ShipStatusIcons 2, SystemSummaryWindow 2, BuildingArtSpecies, CompactBodyPanel, FleetWindow,
+  GenerationMenu, PlanetIncomeBar, ShipDesignerWindow.View3D, ShipyardWindow, SurveyProgressUI,
+  WorldModifierBadges (1 each).
+- **UI, Visual/ 18 in 12 files:** GalaxyLOD 2, ShipMarkers 2, UnitModelRenderer 2, BoxSelectController,
+  FogGhosts, FogTint, FtlVisuals, OrbitalStructureVisuals, ShipThumbnails, UnitTokenRenderer, ZoomField (1 each).
+- **UI, camera:** Managers/CameraController 1 (GameManager's 4 are new-game setup: simulation).
+- **Presentation living in Systems/ (move to LocalPlayer, per player):** fog and knowledge — SystemPresence 6,
+  Visibility 5, Survey 3, SystemFog 1, FogOwnerRings 1; selection — ShipSelect 3; audio/music — MusicDirector 1,
+  SimpleAudio 1. (Fog becomes per-player state in co-op, not just a filter.)
+- **Simulation (stay on FactionManager.Player until stage 5), Systems/ 152 in 49 files:** UnitManager 23,
+  OrbitalStructures 10, ColonyManager 9, DevCheats 8, CoreSystems 7, TechDiscovery 6, Claim 5, Hyperlanes 5,
+  SurfaceBuildManager 5, DebrisManager 4, FacilityPower 4, FtlRules 4, FtlTravel 4, CityStock 3, Population 3,
+  RivalTactics 3, and 1–2 each in AutoRoads, CapitalRange, CombatManager, CometManager, EarthquakeManager,
+  HomeworldOnboarding, Ionization, Migration, PlanetHealth, PlanetProfile, RivalFleets, RouteResearch,
+  ShipRoster, SpeciesEconomy, TerraformManager, WaterSupply, BuildDemolition, CityFreight, CityGrowth,
+  ControlGroups, FleetSupply, Magazines, PlayerEconomy, PopulationAudit, RaceResources, ResearchManager,
+  Satisfaction, StationEffects, SupportBuildings, Tech, TechContent, TradeRoutes, WorldEconomy.
+- **Simulation, other folders:** Ground/ 22 (GroundWar 11, Garrison 3, Conquest 2, GroundWarMenu 2 *(UI)*,
+  Invasion 2, GroundUnitGallery 1 *(UI)*, VehicleCatalog 1), SpaceBattle/StrategicBattle 8, SaveLoad/
+  GameStateSerializer 5, Managers/GameManager 4, Data/CelestialBody 2, Data/SurfaceBuilding 1,
+  Generation/GalaxyGenerator 1.
+
+Regenerate the counts with `grep -rc "FactionManager.Player" --include=*.cs Assets/Scripts | grep -v ":0$"`.
+
+### Next steps
+
+1. Route the "not routed yet" list above; then turn the bypass warnings into an Editor-only error so a new
+   unrouted button fails loudly in testing.
+2. Play a session with `CommandBus.Loopback = true` and check `Report()` / `Replay()` show no bypasses, no
+   "no route" and no round-trip differences.
+3. Move the UI rows of the migration list to `LocalPlayer.Faction` (mechanical, file by file).
+4. `GameEvents.Notify(faction, ...)` wrapper for notifications (section 3 rule 7).
+5. Make command points system-relative (above), then stage 1 (spectator: NGO + Relay/Lobby, save as the join
+   message, `OnExecuted` as the broadcast hook).

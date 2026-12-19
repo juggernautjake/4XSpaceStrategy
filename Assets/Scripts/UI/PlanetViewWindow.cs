@@ -4059,7 +4059,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         h.childControlWidth = true; h.childControlHeight = true;
         h.childForceExpandWidth = true; h.childForceExpandHeight = false;
 
-        var up = UIFactory.Button(row.transform, "Up", () => SurfaceBuildQueue.Reorder(body, job, -1), 20f);
+        var up = UIFactory.Button(row.transform, "Up", () => PlayerCommands.ReorderJob(body, job, -1), 20f);
         UIFactory.Tooltip(up.gameObject, "Move up the queue. Labor is handed out from the top, so the " +
                                          "higher a job sits the more of the workforce it gets.");
         live.Button(up, () =>
@@ -4068,7 +4068,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             return (list != null && list.IndexOf(job) > 0, "Up");
         });
 
-        var down = UIFactory.Button(row.transform, "Down", () => SurfaceBuildQueue.Reorder(body, job, 1), 20f);
+        var down = UIFactory.Button(row.transform, "Down", () => PlayerCommands.ReorderJob(body, job, 1), 20f);
         UIFactory.Tooltip(down.gameObject, "Move down the queue — everything above it takes its Labor first.");
         live.Button(down, () =>
         {
@@ -4079,7 +4079,7 @@ public partial class PlanetViewWindow : MonoBehaviour
 
         // Hold keeps the progress and the ground and gives the workforce back. The caption is live rather
         // than rebuilt, so the button doesn't vanish and reappear under the cursor as it toggles.
-        var hold = UIFactory.Button(row.transform, "", () => SurfaceBuildQueue.SetPaused(body, job, !job.paused), 20f);
+        var hold = UIFactory.Button(row.transform, "", () => PlayerCommands.SetJobPaused(body, job, !job.paused), 20f);
         UIFactory.Tooltip(hold.gameObject,
             "Hold this project. It keeps everything built so far and its ground stays reserved, but it " +
             "hands its workforce back so something else can use it.");
@@ -4093,7 +4093,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         {
             // The row goes, and so do its ghosts on the map — both through QueueSig next frame, which
             // rebuilds just the queue section rather than the whole panel.
-            SurfaceBuildQueue.Cancel(body, job);
+            PlayerCommands.CancelJob(body, job);
         }, 22f);
         UIFactory.Tooltip(cancel.gameObject,
             "Abandon this project. Everything paid for it comes straight back and the ground it was " +
@@ -4510,7 +4510,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             // The Colony Ship Base's one job: become a real capitol.
             if (cap.Info.upgradesTo.HasValue)
             {
-                var up = UIFactory.Button(card, "", () => { SurfaceBuildManager.Upgrade(body, cap); lastSig = null; }, 22);
+                var up = UIFactory.Button(card, "", () => { PlayerCommands.Upgrade(body, cap); lastSig = null; }, 22);
                 live.Button(up, () =>
                 {
                     var info = cap.Info;
@@ -4599,7 +4599,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // damages a patch, not a structure, and putting the colony back together one row at a time
         // through a list of forty entries is busywork rather than a decision. The per-structure Repair
         // is still there for choosing WHICH one when materials are short.
-        var fixAll = UIFactory.Button(sidePanel, "", () => { SurfaceBuildManager.RepairAll(body); lastSig = null; }, 24);
+        var fixAll = UIFactory.Button(sidePanel, "", () => { PlayerCommands.RepairAll(body); lastSig = null; }, 24);
         live.Button(fixAll, () =>
         {
             int hurt = 0, metal = 0, energy = 0;
@@ -4726,7 +4726,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // City Center. Its own row, only on buildings that have one (SurfaceBuildManager.HasUpgrade).
         if (SurfaceBuildManager.HasUpgrade(cap))
         {
-            var typeUp = UIFactory.Button(card, "", () => { SurfaceBuildManager.Upgrade(body, cap); lastSig = null; }, 22);
+            var typeUp = UIFactory.Button(card, "", () => { PlayerCommands.Upgrade(body, cap); lastSig = null; }, 22);
             live.Button(typeUp, () =>
             {
                 if (!SurfaceBuildManager.HasUpgrade(cap)) return (false, "—");
@@ -4743,7 +4743,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
 
-        var up = UIFactory.Button(row.transform, "", () => { SurfaceBuildManager.UpgradeLevel(body, cap); lastSig = null; }, 20);
+        var up = UIFactory.Button(row.transform, "", () => { PlayerCommands.UpgradeLevel(body, cap); lastSig = null; }, 20);
         live.Button(up, () =>
         {
             if (!cap.CanUpgrade) return (false, "Max tech level");
@@ -4756,7 +4756,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // site rather than somewhere else. It reads "Undamaged" on a healthy structure rather than
         // vanishing, so the row does not change shape every time a quake lands and the player learns
         // the button is there before they need it.
-        var fix = UIFactory.Button(row.transform, "", () => { SurfaceBuildManager.Repair(body, cap); lastSig = null; }, 20);
+        var fix = UIFactory.Button(row.transform, "", () => { PlayerCommands.Repair(body, cap); lastSig = null; }, 20);
         live.Button(fix, () =>
         {
             if (cap.health >= 0.999f) return (false, "Undamaged");
@@ -8038,7 +8038,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         // (SurfaceBuildQueue.EnqueueFixed), and a refusal says why at the tile rather than just ticking.
         if (!wasLanding && !wasFounding)
         {
-            var job = SurfaceBuildQueue.EnqueueFixed(body, pendingType.Value, pendingCell.x, pendingCell.y,
+            var job = PlayerCommands.EnqueueFixed(body, pendingType.Value, pendingCell.x, pendingCell.y,
                                                      pendingRotation, out string why);
             if (job != null)
             {
@@ -8059,7 +8059,7 @@ public partial class PlanetViewWindow : MonoBehaviour
         }
 
         if (SurfaceBuildManager.CanPlace(body, pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation, out string refused) &&
-            SurfaceBuildManager.Place(body, pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation))
+            PlayerCommands.Place(body, pendingType.Value, pendingCell.x, pendingCell.y, pendingRotation))
         {
             lastSig = null;   // the built list and the map both changed
             SimpleAudio.Instance?.PlayComplete();
@@ -10224,7 +10224,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             }
             return;
         }
-        var job = SurfaceBuildQueue.EnqueueFixed(body, info.type, c.x, c.y, 0, out string why);
+        var job = PlayerCommands.EnqueueFixed(body, info.type, c.x, c.y, 0, out string why);
         if (job != null) { SimpleAudio.Instance?.PlayTick(); RecordUndo(job, false); }
         else if (press || !fixedStrokeFlashed)
         {
@@ -10369,7 +10369,7 @@ public partial class PlanetViewWindow : MonoBehaviour
             if (!ok) { firstWhy = firstWhy ?? why; continue; }
 
             one[0] = c;
-            var queuedJob = SurfaceBuildQueue.Enqueue(body, type, one, out why);
+            var queuedJob = PlayerCommands.Enqueue(body, type, one, out why);
             if (queuedJob != null) { queued++; accepted.Add(c); RecordUndo(queuedJob, false); }
             else firstWhy = firstWhy ?? why;
         }

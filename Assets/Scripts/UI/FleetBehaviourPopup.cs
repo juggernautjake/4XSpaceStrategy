@@ -67,7 +67,7 @@ public class FleetBehaviourPopup : MonoBehaviour
     public void Open(IReadOnlyList<Unit> selection)
     {
         ships.Clear();
-        if (selection != null) foreach (var u in selection) if (u != null && !u.IsDestroyed && u.owner == FactionManager.Player) ships.Add(u);   // owned ships only
+        if (selection != null) foreach (var u in selection) if (u != null && !u.IsDestroyed && u.owner == LocalPlayer.Faction) ships.Add(u);   // owned ships only
         if (ships.Count == 0) return;
         fleet = WholeFleet(ships);
 
@@ -214,15 +214,15 @@ public class FleetBehaviourPopup : MonoBehaviour
 
     void SetStance(CombatStance s)
     {
-        if (fleet >= 1) FleetStance.SetFleet(fleet, s);
-        else FleetStance.SetShips(ships, s);
+        if (fleet >= 1) PlayerCommands.SetFleetStance(fleet, s);
+        else PlayerCommands.SetShipsStance(ships, s);
         dirty = true;
     }
 
     void SetPrompt(BattlePromptMode m)
     {
-        if (fleet >= 1) BattlePrompt.SetFleet(fleet, m, sizePick);
-        else BattlePrompt.SetShips(ships, m, sizePick);
+        if (fleet >= 1) PlayerCommands.SetFleetPrompt(fleet, m, sizePick);
+        else PlayerCommands.SetShipsPrompt(ships, m, sizePick);
         dirty = true;
     }
 

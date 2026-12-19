@@ -14,6 +14,6 @@ public class TimeController : MonoBehaviour
         bool menuOpen = EscapeMenu.Instance != null && EscapeMenu.Instance.IsOpen;
         // ...and not while typing: a space in a world's name is a letter, not a pause.
         if (!menuOpen && !UIFactory.IsTypingInField() && Input.GetKeyDown(KeyCode.Space))
-            TimeControl.TogglePause();
+            PlayerCommands.TogglePause();
     }
 }
