@@ -668,7 +668,7 @@ public class SpaceFx : MonoBehaviour
             if (p.age - p.delay > p.life) { p.used = false; continue; }
             p.vel *= Mathf.Exp(-0.12f * dt);
             p.pos += p.vel * dt;
-            p.rot = Quaternion.Euler(p.spin * dt) * p.rot;
+            p.rot = Quaternion.Normalize(Quaternion.Euler(p.spin * dt) * p.rot);   // renormalise: accumulated drift made TRS reject it
             if (!draw) continue;
             float t = p.age - p.delay;
             float fade = Mathf.Clamp01((p.life - t) / 3f) * Mathf.Clamp01(t / 0.15f);
