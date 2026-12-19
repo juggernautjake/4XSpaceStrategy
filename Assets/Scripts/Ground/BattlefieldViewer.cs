@@ -35,6 +35,9 @@ public class BattlefieldViewer : MonoBehaviour
     public static bool Active => Instance != null;
     /// The field on show (null when closed). G4 and tests can read its grids.
     public static BattlefieldData Current => Instance != null && Instance.build != null ? Instance.build.data : null;
+    /// Set while something else drives the camera over the field (the vehicle camera, 2026-12-18): the viewer
+    /// keeps drawing the field and Backspace still closes it, but it stops moving the camera.
+    public static object CameraOwner;
 
     BattlefieldBuilder.Result build;
     BattlefieldUnderwater underwater;
@@ -306,6 +309,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (!typing)
         {
             if (Input.GetKeyDown(KeyCode.Backspace)) { Close(); return; }
+            if (CameraOwner != null) return;
             float fast = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? 3f : 1f;
             float pan = dist * 0.9f * fast * dt;
             Vector2 move = Vector2.zero;
@@ -348,7 +352,7 @@ public class BattlefieldViewer : MonoBehaviour
     void LateUpdate()
     {
         if (build == null || cam == null) return;
-        ApplyCamera();
+        if (CameraOwner == null) ApplyCamera();
         build.instancer.Draw(bounds, true);
         build.seabed?.Draw(bounds);
     }
