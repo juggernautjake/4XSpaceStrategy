@@ -117,6 +117,15 @@ public class GcWorld : MonoBehaviour
     public event Action<GcWeaponState> OnPlayerShot;
     public event Action<string> OnMessage;
     public int shotsFired, hitsLanded, explosions;
+    // Accuracy counters (2026-12-18 test-battle work): hitsLanded only ever counted the PLAYER's hits while
+    // shotsFired counted everyone's, so "shots 3634 hits 21" read as a broken AI. These count every shooter.
+    public readonly int[] shotsBy = new int[2], hitsBy = new int[2];
+    public int playerShots, blockedShots;
+    /// Sandbox / deathmatch / waves: the strength and supply bars neither drain nor end the battle.
+    public bool barsOff;
+    /// Seconds a downed soldier bleeds out before dying (can crawl and use the sidearm meanwhile).
+    public float downedSeconds = 25f;
+    bool shotHit, shotBlocked;
 
     // buffers
     readonly Combatant[] nearMiss = new Combatant[16];
@@ -143,6 +152,7 @@ public class GcWorld : MonoBehaviour
         w.objectives = new GcObjectives(w);
         w.callIns = new GcCallIns(w);
         CombatEvents.Hit += w.OnVehicleImpact;
+        VehicleProjectiles.SoldierProbe = w.ProbeSoldiers;
         return w;
     }
 
@@ -150,6 +160,7 @@ public class GcWorld : MonoBehaviour
     {
         if (I == this) I = null;
         CombatEvents.Hit -= OnVehicleImpact;
+        if (VehicleProjectiles.SoldierProbe == (VehicleProjectiles.SoldierProbeFn)ProbeSoldiers) VehicleProjectiles.SoldierProbe = null;
         foreach (var c in all) c.DestroyView();
         fx?.Dispose();
         for (int i = 0; i < proj.Length; i++) proj[i].on = false;
@@ -836,8 +847,19 @@ public class GcWorld : MonoBehaviour
         if (c.life == GcLife.Downed)
         {
             c.downT -= dt;
-            if (c.downT <= 0f) Die(c, c.lastAttacker, c.lastWeapon, false, c.lastHurtFrom);
-            c.trigger = false;
+            if (c.downT <= 0f) { Die(c, c.lastAttacker, c.lastWeapon, false, c.lastHurtFrom); return; }
+            // Downed: crawl, and fight on with the sidearm (design: "can crawl and use a pistol").
+            var side = c.weapons[1];
+            if (side != null && c.current == 1 && side.def.mode != GcFireMode.Melee)
+            {
+                var ds = new GcShot
+                {
+                    c = c, team = c.team, origin = c.Muzzle, dir = c.aimDir, spread = SpreadOf(c, side) * 1.3f,
+                    fxMuzzle = c.Muzzle, player = c.isPlayer,
+                };
+                TickWeapon(side, c.trigger && c.swapT <= 0f, ds, dt, c.trait.reloadMult);
+            }
+            else c.trigger = false;
             return;
         }
         // Shield regenerates after 4 s unhurt; medkit and Sylvan regeneration.
@@ -1000,14 +1022,19 @@ public class GcWorld : MonoBehaviour
     {
         var d0 = w.def;
         shotsFired++;
+        if (s.team >= 0 && s.team < 2) shotsBy[s.team]++;
+        if (s.player) playerShots++;
         if (s.c != null) s.c.lastFire = time;
         float spread = s.spread;
+        shotHit = false; shotBlocked = false;
         for (int p = 0; p < d0.pellets; p++)
         {
             Vector3 dir = Spread(s.dir, spread);
             if (d0.Projectile) SpawnProjectile(d0, s.origin, dir * d0.speed, s.team, s.c, s.lockTarget ?? w.lockTarget, s.selfDrivable);
             else Hitscan(d0, s, dir, p == 0 && (w.shotIndex % Mathf.Max(1, d0.tracerEvery) == 0 || (!s.player && w.shotIndex % 2 == 0)));
         }
+        if (shotHit && s.team >= 0 && s.team < 2) hitsBy[s.team]++;
+        else if (shotBlocked) blockedShots++;
         // Muzzle, brass, sound, light.
         bool energy = d0.damageKind == GcDamage.Energy;
         fx.MuzzleFlash(s.fxMuzzle, s.dir, d0.flash, energy ? d0.tracer : new Color(1f, 0.75f, 0.4f));
@@ -1017,14 +1044,19 @@ public class GcWorld : MonoBehaviour
             fx.Shell(s.c.isPlayer && GcPlayer.I != null && GcPlayer.I.FirstPerson ? s.fxMuzzle - s.dir * 0.4f : s.c.EjectPort, right * UnityEngine.Random.Range(1.6f, 2.6f) + Vector3.up * UnityEngine.Random.Range(1f, 2f));
         }
         GcAudio.Shot(d0, s.origin, s.player);
-        if (s.team == 0 && supply[0] > 0f) supply[0] = Mathf.Max(0f, supply[0] - 0.0025f * d0.pellets * Mathf.Max(0.5f, d0.damage / 25f) * (d0.splashDamage > 0 ? 6f : 1f));
+        if (!barsOff && s.team == 0 && supply[0] > 0f) supply[0] = Mathf.Max(0f, supply[0] - 0.0025f * d0.pellets * Mathf.Max(0.5f, d0.damage / 25f) * (d0.splashDamage > 0 ? 6f : 1f));
         if (s.player) OnPlayerShot?.Invoke(w);
         if (d0.shake > 0f) OnShake?.Invoke(s.origin, d0.shake * 0.15f);
     }
 
     void Hitscan(WeaponDef d0, in GcShot s, Vector3 dir, bool tracer)
     {
-        var tr = Trace(s.origin, dir, d0.range, s.team, s.c, GcMask.All, s.selfDrivable);
+        // A prone or crouched shooter's muzzle can sit at (or just under) the ground on a slope: every round
+        // then "hit" the dirt at 0 m. Start the trace a hand's width above the ground.
+        Vector3 origin = s.origin;
+        float gy = InField(origin) ? GroundY(origin) + 0.22f : origin.y;
+        if (origin.y < gy) origin.y = gy;
+        var tr = Trace(origin, dir, d0.range, s.team, s.c, GcMask.All, s.selfDrivable);
         Vector3 end = tr.point;
         if (tracer) fx.Tracer(s.fxMuzzle, end, d0.tracer, d0.damageKind == GcDamage.Energy ? 0.06f : 0.03f);
         // Near misses: suppression, and the crack overhead.
@@ -1035,6 +1067,13 @@ public class GcWorld : MonoBehaviour
             c.suppression = Mathf.Min(1f, c.suppression + d0.suppression);
             if (c.isPlayer) GcAudio.Whizz(c.Eye);
             c.brain?.UnderFire(s.c, s.origin);
+        }
+        if (tr.actor != null ? tr.actor.team != s.team : tr.drivable != null) shotHit = true;
+        else if (tr.hit && tr.deployable == null)
+        {
+            // Stopped by the ground or a wall: would it have struck an enemy behind it? (cover worked)
+            var behind = Trace(origin, dir, Mathf.Min(d0.range, tr.dist + 60f), s.team, s.c, GcMask.Actors);
+            if (behind.actor != null && behind.actor.team != s.team && behind.dist > tr.dist) shotBlocked = true;
         }
         if (!tr.hit) return;
         float dmg = d0.damage * d0.Falloff(tr.dist);
@@ -1542,23 +1581,30 @@ public class GcWorld : MonoBehaviour
         }
         // Lethal: overkill, headshots and blasts kill outright; otherwise go down and wait for a medic.
         bool outright = hit.headshot || -v.hp > v.maxHp * 0.6f || (hit.kind == GcDamage.Explosive && -v.hp > v.maxHp * 0.25f) || hit.kind == GcDamage.Melee && hit.damage > 500f;
+        // The player always goes down first (revivable) unless a blast takes far more than a whole body's
+        // health: the 2026-12-18 Editor test found lethal hits killed outright (and DownPlayer, whose damage
+        // the armour softened, never downed at all).
+        if (v.isPlayer) outright = hit.kind == GcDamage.Explosive && -v.hp > v.maxHp * 1.2f;
         if (outright || v.vehicle != null) Die(v, hit.source, hit.weapon, hit.headshot, hit.point - hit.dir, hit);
         else Down(v, hit);
         if (confirm) OnPlayerHitConfirm?.Invoke(hit.headshot, true);
     }
 
-    void Down(Combatant v, in CombatHit hit)
+    public void Down(Combatant v, in CombatHit hit)
     {
+        if (v == null || v.life != GcLife.Alive) return;
         v.life = GcLife.Downed;
         v.hp = 0f;
-        v.downT = 25f;
+        v.downT = downedSeconds;
+        // Draw the sidearm (a knife is no use lying down).
+        if (v.weapons[1] != null && v.weapons[1].def.mode != GcFireMode.Melee && v.current != 1) { v.current = 1; v.swapT = 0.6f; v.RefreshWeaponMesh(); }
         v.downHp = 50f;
         v.reviveProgress = 0f;
         v.trigger = false; v.ads = false; v.sprinting = false;
         v.stance = GcStance.Prone;
         AddFeed($"{Name(hit.source)} downed {v.name}", hit.source != null ? teamColor[hit.source.team] : Color.gray);
         GcAudio.Downed(v.Chest, v.isPlayer);
-        if (v.isPlayer) OnMessage?.Invoke("DOWNED — a squadmate can revive you (or hold Space to give up)");
+        if (v.isPlayer) OnMessage?.Invoke($"DOWNED — crawl and use your sidearm; a squadmate can revive you within {downedSeconds:0} s (hold Space to give up)");
     }
 
     public void Die(Combatant v, Combatant killer, WeaponId w, bool head, Vector3 from, CombatHit hit = default)
@@ -1597,6 +1643,7 @@ public class GcWorld : MonoBehaviour
         v.hp = v.maxHp * (medic != null && medic.cls.cls == SoldierClass.Medic ? 0.6f : 0.35f);
         v.stance = GcStance.Crouch; v.wantStance = GcStance.Crouch;
         v.reviveProgress = 0f;
+        if (v.current != 0 && v.weapons[0] != null) { v.current = 0; v.swapT = 0.5f; v.RefreshWeaponMesh(); }
         fx.Heal(v.Chest);
         GcAudio.Medkit(v.pos);
         AddFeed($"{Name(medic)} revived {v.name}", medic != null ? teamColor[medic.team] : Color.white);
@@ -1672,6 +1719,23 @@ public class GcWorld : MonoBehaviour
         dv.TakeDamage(h);
     }
 
+    /// VehicleProjectiles.SoldierProbe: the first soldier (not on `team`) a vehicle round's segment a -> b
+    /// passes through. Vehicle rounds only met hull boxes and the ground before, so machine guns aimed at
+    /// infantry flew through them and struck the dirt behind.
+    bool ProbeSoldiers(Vector3 a, Vector3 b, int team, out Vector3 at)
+    {
+        at = b;
+        if (this == null || d == null) return false;
+        Vector3 seg = b - a;
+        float len = seg.magnitude;
+        if (len < 1e-4f || !InField(a, -20f)) return false;
+        var tr = Trace(a, seg / len, len, team, null, GcMask.Actors);
+        nearMissCount = 0;
+        if (tr.actor == null || (team >= 0 && tr.actor.team == team)) return false;
+        at = tr.point;
+        return true;
+    }
+
     /// CombatEvents.Hit from the vehicles' shells, bullets, beams and blasts: the soldiers and deployables
     /// take their share here (vehicles took theirs through IDrivable.TakeDamage already).
     void OnVehicleImpact(CombatHit h)
@@ -1698,8 +1762,9 @@ public class GcWorld : MonoBehaviour
             }
             else
             {
-                Vector3 flat = c.pos - h.point; flat.y = 0f;
-                if (flat.magnitude > 0.7f || h.point.y < c.pos.y - 0.3f || h.point.y > c.pos.y + 2.2f) continue;
+                // On (or within a hand of) the body capsule: SoldierProbe puts the round on its surface.
+                c.HitShape(out var ca, out var cb, out float cr, out var chead, out float chr);
+                if (SegPointDist(ca, cb, h.point) > cr + 0.2f && Vector3.Distance(chead, h.point) > chr + 0.2f) continue;
                 dmg = h.damage;
             }
             if (dmg <= 0.5f) continue;

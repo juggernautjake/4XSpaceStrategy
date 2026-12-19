@@ -31,11 +31,22 @@ public static class VehicleFx
     static readonly Vector3[] pts = new Vector3[RingPts];
     static LineRenderer marker;
 
-    public static Transform Host { get { Ensure(); return host.transform; } }
+    public static Transform Host { get { Ensure(); return host != null ? host.transform : null; } }
 
-    static void Ensure()
+    /// True once the application (or Play mode) is closing: nothing may create the effects host then.
+    /// 2026-12-18: leaving Play mode logged "Some objects were not cleaned up when closing the scene ...
+    /// VehicleFx" — OnDestroy of the vehicle player / vehicles called Marker(null), whose Ensure() built a
+    /// fresh host while the scene was being torn down.
+    public static bool Quitting { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetQuit() { Quitting = false; host = null; Application.quitting -= OnQuit; Application.quitting += OnQuit; }
+    static void OnQuit() { Quitting = true; }
+
+    static bool Ensure()
     {
-        if (host != null) return;
+        if (host != null) return true;
+        if (Quitting) return false;
         host = new GameObject("VehicleFx");
         host.AddComponent<VehicleFxHost>();
         var add = FxKit.SharedAdditive(FxKit.Dot());
@@ -64,6 +75,7 @@ public static class VehicleFx
         }
         marker = FxKit.MakeLine(host.transform, "Marker", FxKit.BeamTex());
         marker.positionCount = RingPts;
+        return true;
     }
 
     static ParticleSystem.MinMaxCurve Shrink() => new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.25f));
@@ -109,7 +121,7 @@ public static class VehicleFx
     /// spread of `spreadSpeed` m/s), `size` metres, living `life` seconds.
     public static void Emit(FxKind k, Vector3 pos, Vector3 vel, float size, float life, Color col, int count = 1, float jitter = 0f, float spreadSpeed = 0f)
     {
-        Ensure();
+        if (!Ensure()) return;
         var ps = systems[(int)k];
         for (int i = 0; i < count; i++)
         {
@@ -214,7 +226,7 @@ public static class VehicleFx
     /// An expanding flat ring (sonar ping, stomp shockwave) out to `radius` over `time` seconds.
     public static void Ring(Vector3 p, float radius, float time, Color c)
     {
-        Ensure();
+        if (!Ensure()) return;
         int best = 0; float bestLeft = float.MaxValue;
         for (int i = 0; i < RingCount; i++)
         {
@@ -229,8 +241,9 @@ public static class VehicleFx
     /// The artillery landing marker (null hides it).
     public static void Marker(Vector3? at, float radius, Color c)
     {
-        Ensure();
-        if (!at.HasValue) { marker.enabled = false; return; }
+        // Hiding needs no host: never build one just to hide its marker (that was the teardown leak).
+        if (!at.HasValue) { if (host != null && marker != null) marker.enabled = false; return; }
+        if (!Ensure()) return;
         marker.enabled = true;
         Circle(at.Value, radius, true);
         marker.SetPositions(pts);
@@ -267,12 +280,12 @@ public static class VehicleFx
     }
 
     /// A LineRenderer under the effects host (beams).
-    public static LineRenderer NewLine(string name) { Ensure(); return FxKit.MakeLine(host.transform, name, FxKit.BeamTex()); }
+    public static LineRenderer NewLine(string name) { if (!Ensure()) return null; return FxKit.MakeLine(host.transform, name, FxKit.BeamTex()); }
 
     /// Throw every particle and ring away (the range closing).
     public static void Clear()
     {
-        if (host == null) return;
+        if (host == null || systems == null) return;
         foreach (var ps in systems) if (ps != null) ps.Clear(true);
         for (int i = 0; i < RingCount; i++) { ringDur[i] = 0f; rings[i].enabled = false; }
         marker.enabled = false;

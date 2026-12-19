@@ -220,6 +220,8 @@ public sealed class Combatant
     // ---- view --------------------------------------------------------------------------------
 
     static readonly int[] PoseIndex = new int[5];
+    /// How far the carry pose lifts the gun from the walk / stand frame toward the aim frame (0..0.9).
+    public static float CarryRaise = 0.75f;
 
     /// Build the model for the loadout (species, kit, colours, helmet, emblem) under `parent`.
     public void BuildView(Transform parent, Color teamTint)
@@ -258,6 +260,11 @@ public sealed class Combatant
 
         renderers = go.GetComponentsInChildren<Renderer>(true);
         RefreshWeaponMesh();
+        // Put the gun in the hands NOW: the world is paused behind the loadout screen at the start, so
+        // UpdateView (which places it) did not run and the gun sat at the model's feet, in the ground, until
+        // the first unpaused step (2026-12-18: "the player first appears with no gun in hand").
+        go.transform.SetPositionAndRotation(pos, Quaternion.Euler(0f, yaw, 0f));
+        PlaceAttachments();
     }
 
     public void RefreshWeaponMesh()
@@ -357,7 +364,22 @@ public sealed class Combatant
     {
         if (model == null || model.weaponFrames == null) return;
         int p = (int)rig.ShownPose;
-        if (weaponT != null) Place(weaponT, model.weaponFrames[p]);
+        if (weaponT != null)
+        {
+            var m = model.weaponFrames[p];
+            var pose = rig.ShownPose;
+            // Carry the gun at a ready, near-shouldered height instead of low at the hip: the walk and stand
+            // frames are blended most of the way to the aim frame (not while sprinting, prone or swimming).
+            bool carry = life == GcLife.Alive && !sprinting && !swimming && (pose == InfantryPose.Stand || pose == InfantryPose.WalkA || pose == InfantryPose.WalkB);
+            if (carry)
+            {
+                var a = model.weaponFrames[(int)InfantryPose.Aim];
+                weaponT.localPosition = Vector3.Lerp(m.GetColumn(3), a.GetColumn(3), CarryRaise);
+                weaponT.localRotation = Quaternion.Slerp(m.rotation, a.rotation, CarryRaise + 0.1f);
+                weaponT.localScale = m.lossyScale;
+            }
+            else Place(weaponT, m);
+        }
         if (helmetT != null) Place(helmetT, model.headFrames[p]);
         if (emblemT != null) Place(emblemT, model.shoulderFrames[p]);
         if (weaponT != null && swimming) weaponT.localScale = Vector3.zero;   // slung while swimming

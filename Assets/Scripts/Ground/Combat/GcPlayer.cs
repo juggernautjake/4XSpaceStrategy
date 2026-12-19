@@ -186,6 +186,11 @@ public class GcPlayer : MonoBehaviour
         {
             ClearIntents();
             me.wishMove = MoveInput() * 0.5f;
+            // Crawl and fight on with the sidearm (GcWorld drew it when you went down).
+            me.yaw = Mathf.MoveTowardsAngle(me.yaw, camYaw, 400f * dt);
+            me.pitch = camPitch;
+            me.trigger = Input.GetMouseButton(0);
+            if (Input.GetKeyDown(KeyCode.R) && me.Weapon != null && me.Weapon.StartReload(me.trait.reloadMult)) GcAudio.Reload(0);
             if (Input.GetKey(KeyCode.Space)) { giveUpT += dt; if (giveUpT > 2f) { w.Die(me, me.lastAttacker, me.lastWeapon, false, me.lastHurtFrom); giveUpT = 0f; } }
             else giveUpT = 0f;
             return;
@@ -517,6 +522,16 @@ public class GcPlayer : MonoBehaviour
             }
         }
         if (dv == null) { w.Message("Nothing to get into here"); return; }
+        EnterDrivable(dv);
+    }
+
+    /// Board a drivable (a turret is manned, a vehicle's first free seat taken), wherever the soldier is:
+    /// TryEnter checks the reach, tests and the test-battle launcher ("start in a vehicle") call this
+    /// directly. True if aboard.
+    public bool EnterDrivable(IDrivable dv)
+    {
+        if (dv == null || (dv is Object dvo && dvo == null) || me == null || me.life != GcLife.Alive) return false;
+        if (driving != null) LeaveVehicle();
         int seat = 0;
         try
         {
@@ -525,17 +540,21 @@ public class GcPlayer : MonoBehaviour
             {
                 if (dv is VehicleBase vb) seat = Mathf.Max(0, vb.FreeSeat(0));
                 dv.Enter(seat, me.go);
-                if (dv is VehicleBase vb2) { seat = vb2.SeatOf(me.go); if (seat < 0) { w.Message($"{dv.DisplayName}: no free seat"); return; } }
+                if (dv is VehicleBase vb2) { seat = vb2.SeatOf(me.go); if (seat < 0) { w.Message($"{dv.DisplayName}: no free seat"); return false; } }
                 me.vehicle = dv; me.seat = seat;
             }
         }
-        catch (System.Exception e) { Debug.LogException(e); return; }
+        catch (System.Exception e) { Debug.LogException(e); return false; }
         driving = dv;
         me.trigger = false; me.ads = false; cooking = false; armed = null;
         var vc = SafeCam(dv, seat);
         if (vc != null) { vehicleCam = vc; if (vc != cam) { cam.enabled = false; vc.enabled = true; } }
         w.Message($"In {dv.DisplayName} (seat {seat + 1}) — E to get out");
+        return true;
     }
+
+    /// Get out of whatever the soldier is in (tests, the launcher).
+    public void LeaveVehicle() => ExitVehicle();
 
     static Camera SafeCam(IDrivable dv, int seat)
     {

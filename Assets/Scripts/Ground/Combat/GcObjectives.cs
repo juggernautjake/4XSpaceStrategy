@@ -79,7 +79,7 @@ public sealed class GcObjectives
                 w.Message(what);
             }
         }
-        if (w.winner >= 0) return;
+        if (w.winner >= 0 || w.barsOff) return;
         // Bars.
         int diff = Owned(0) - Owned(1);
         if (diff > 0) w.strength[1] = Mathf.Max(0f, w.strength[1] - 0.12f * diff * dt);
@@ -96,7 +96,7 @@ public sealed class GcObjectives
         }
     }
 
-    void End(int winner, string why)
+    public void End(int winner, string why)
     {
         w.winner = winner;
         w.result = (winner == 0 ? "VICTORY — " : "DEFEAT — ") + why;

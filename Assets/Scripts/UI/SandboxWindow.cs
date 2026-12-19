@@ -261,6 +261,8 @@ public class SandboxWindow : MonoBehaviour
         Stepper("Vehicle test range: " + VehicleSandbox.Label(VehicleSandbox.Selected), () => { VehicleSandbox.Cycle(-1); Rebuild(); }, () => { VehicleSandbox.Cycle(1); Rebuild(); });
         Row(("Start vehicle range", () => Status(VehicleSandbox.Start(PlanetUI.Selected, VehicleSandbox.Selected) ? $"Driving the {VehicleSandbox.Label(VehicleSandbox.Selected)}. E exits, R respawns, Backspace closes." : "No battlefield for that vehicle (see console).", VehicleSandbox.Running)),
             ("Stop", () => { VehicleSandbox.Stop(); Status("Vehicle range closed."); }));
+        // Test battles (2026-12-18): pick a theatre, sides, vehicles, mode or a preset (F8 anywhere).
+        Row(("Test battles…", () => { TestBattleLauncher.Toggle(); Status("Test battle launcher (F8)."); }));
 
         Section("DESIGNS");
         Row(("Ship looks: " + (ProceduralShips.Enabled ? "procedural (from designs)" : "existing models"),

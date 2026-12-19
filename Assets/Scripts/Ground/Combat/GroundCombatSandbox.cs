@@ -33,6 +33,13 @@ using UnityEngine;
 //   Equip(slot), ThrowGrenade(kind), UseGadget(i), EnterNearest(), ExitVehicle()
 //   SpawnEnemy(at, cls), DamagePlayer(n), DownPlayer(), RevivePlayer(), KillPlayer()
 //   LoadoutJson(), SaveLoadout(), Pause(bool), SetFirstPerson(bool), OpenLoadout(), Restart(), Stop()
+//
+// 2026-12-18 (test battles): Start takes an optional field opener and battle setup, so the Test Battle
+// launcher (Ground/TestBattles) builds land, coast, sea, underwater and urban fights with squads, vehicles
+// with AI crews on both sides and turrets in one battle. EnterNearest walks to the nearest turret / vehicle
+// before pressing E (it used to ask "can I enter from here?" from across the map, so nothing qualified);
+// DownPlayer deals armour-piercing damage (armour used to soften it below lethal); Status() reports
+// every side's shots, hits and rounds stopped by cover.
 // ============================================================================================
 public static class GroundCombatSandbox
 {
@@ -45,7 +52,12 @@ public static class GroundCombatSandbox
     public static int BattleRadius = 9;
 
     static CelestialBody body;
+    static System.Func<CelestialBody, bool> opener;
+    static System.Action<GcWorld> setup;
+    static System.Action afterStart;
     static GameObject host;
+    /// The battle's own vehicles (spawned by a custom setup): removed with the battle.
+    public static readonly List<VehicleBase> Vehicles = new List<VehicleBase>();
     static float savedFar, savedNear, savedFov;
     static Camera cam;
     static bool savedKeyboard;
@@ -58,12 +70,22 @@ public static class GroundCombatSandbox
     // =========================================================================================
 
     /// Build the battlefield for `body` and start a battle. `showLoadout` opens the loadout screen first.
-    public static string Start(CelestialBody b, bool showLoadout = true)
+    public static string Start(CelestialBody b, bool showLoadout = true) => Start(b, showLoadout, null, null, null);
+
+    /// Start with a custom field opener (null: the capital, radius BattleRadius) and battle setup (null: the
+    /// standard capture-point fight). A custom setup must Spawn the player (isPlayer) and may add squads,
+    /// turrets and vehicles (add them to Vehicles so Stop removes them).
+    public static string Start(CelestialBody b, bool showLoadout, System.Func<CelestialBody, bool> openField, System.Action<GcWorld> battleSetup, System.Action after = null)
     {
         if (b == null) return "No world selected.";
         if (b.surface == null) return $"{b.name} has no surface map.";
         Stop();
-        if (!BattlefieldViewer.OpenAtCapital(b, BattleRadius)) return "Could not build a battlefield here (see console).";
+        opener = openField; setup = battleSetup; afterStart = after;
+        bool opened;
+        try { opened = openField != null ? openField(b) : BattlefieldViewer.OpenAtCapital(b, BattleRadius); }
+        catch (System.Exception e) { Debug.LogException(e); opened = false; }
+        if (!opened || BattlefieldViewer.Current == null) { if (BattlefieldViewer.Active) BattlefieldViewer.Close(); return "Could not build a battlefield here (see console)."; }
+        b = BattlefieldViewer.Current.body ?? b;
         var d = BattlefieldViewer.Current;
         if (d == null) { BattlefieldViewer.Close(); return "Battlefield has no data."; }
         body = b;
@@ -73,7 +95,17 @@ public static class GroundCombatSandbox
         if (cam != null) { savedFar = cam.farClipPlane; savedNear = cam.nearClipPlane; savedFov = cam.fieldOfView; cam.farClipPlane = Mathf.Max(cam.farClipPlane, 4000f); }
 
         World = GcWorld.Create(d, BattlefieldViewer.Instance.transform);
-        SetupBattle(World);
+        try { (battleSetup ?? SetupBattle)(World); }
+        catch (System.Exception e) { Debug.LogException(e); }
+        if (World.player == null)
+        {
+            // A setup that failed (or forgot) still needs a player to hand the camera to.
+            var l0 = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
+            var sq = new GcSquad(World, "Fireteam Talon", 0) { playerSquad = true, order = SquadOrder.Follow };
+            World.squads.Add(sq);
+            World.Spawn(l0, 0, World.spawn[0] != Vector3.zero ? World.spawn[0] : World.Centre, true, sq, "You");
+            sq.templates.Add(l0);
+        }
         Player = GcPlayer.Create(World, World.player, cam);
         Player.SetFirstPerson(false);
         BattlefieldViewer.CameraOwner = Player;
@@ -81,6 +113,7 @@ public static class GroundCombatSandbox
         host = new GameObject("GroundCombatSandbox");
         host.AddComponent<GcSandboxDriver>();
         World.Message($"Battle for {b.name}: take the capture points");
+        if (after != null) { try { after(); } catch (System.Exception e) { Debug.LogException(e); } }
         if (showLoadout) OpenLoadout();
         return $"Ground battle on {b.name}: {World.all.Count} soldiers, {World.objectives.points.Count} capture points, {World.turrets.Count} turrets.";
     }
@@ -96,6 +129,9 @@ public static class GroundCombatSandbox
         if (Player != null) Object.Destroy(Player.gameObject);
         Player = null;
         bool had = World != null;
+        foreach (var v in Vehicles) if (v != null) { v.Retire(); Object.Destroy(v.gameObject); }
+        Vehicles.Clear();
+        if (had) { VehicleProjectiles.Clear(); VehicleFx.Clear(); }
         if (World != null)
         {
             foreach (var t in World.turrets) if (t != null) DrivableRegistry.Unregister(t);
@@ -119,7 +155,7 @@ public static class GroundCombatSandbox
     {
         var b = body;
         var l = Player != null ? Player.PendingLoadout : null;
-        Start(b, false);
+        Start(b, false, opener, setup, afterStart);
         if (l != null && World != null) Respawn(l);
     }
 
@@ -127,21 +163,27 @@ public static class GroundCombatSandbox
     // battle setup
     // =========================================================================================
 
-    static void SetupBattle(GcWorld w)
+    /// The battle axis over dry ground: blue in the south-west, red in the north-east, unless that is sea —
+    /// then the other diagonals. `spread` is the fraction of the field from the centre to each spawn.
+    public static void FindAxis(GcWorld w, out Vector3 bestA, out Vector3 bestB, float spread = 0.36f)
     {
-        var d = w.d;
-        float S = d.sizeMetres;
-        // The battle axis: blue in the south-west, red in the north-east, unless that is sea — then try others.
-        Vector3 bestA = Vector3.zero, bestB = Vector3.zero; float bestScore = -1f;
+        float S = w.d.sizeMetres;
+        bestA = Vector3.zero; bestB = Vector3.zero; float bestScore = float.MinValue;
         for (int k = 0; k < 4; k++)
         {
             float ang = 45f + k * 90f;
             Vector3 dir = Quaternion.Euler(0f, ang, 0f) * Vector3.forward;
             Vector3 c = w.Centre;
-            Vector3 a = w.FindStand(c - dir * S * 0.36f, 60f), bb = w.FindStand(c + dir * S * 0.36f, 60f);
+            Vector3 a = w.FindStand(c - dir * S * spread, 60f), bb = w.FindStand(c + dir * S * spread, 60f);
             float score = Vector3.Distance(a, bb) - (w.WaterDepth(a) > 0.3f ? 999f : 0f) - (w.WaterDepth(bb) > 0.3f ? 999f : 0f);
             if (score > bestScore) { bestScore = score; bestA = a; bestB = bb; }
         }
+    }
+
+    static void SetupBattle(GcWorld w)
+    {
+        var d = w.d;
+        FindAxis(w, out Vector3 bestA, out Vector3 bestB);
         w.spawn[0] = bestA; w.spawn[1] = bestB;
         Vector3 axis = bestB - bestA; axis.y = 0f;
         Vector3 side = Vector3.Cross(Vector3.up, axis.normalized);
@@ -185,10 +227,10 @@ public static class GroundCombatSandbox
         if (garrison.members.Count > 3) art.Man(garrison.members[3]);
 
         me.yaw = facingRed;
-        Debug.Log($"[GroundCombat] battle set up: {w.all.Count} soldiers, {w.objectives.points.Count} points, {w.turrets.Count} turrets; field {S:0} m.");
+        Debug.Log($"[GroundCombat] battle set up: {w.all.Count} soldiers, {w.objectives.points.Count} points, {w.turrets.Count} turrets; field {d.sizeMetres:0} m.");
     }
 
-    static Combatant AddMember(GcWorld w, GcSquad sq, SoldierClass cls, int species, int team, Vector3 at, string name)
+    public static Combatant AddMember(GcWorld w, GcSquad sq, SoldierClass cls, int species, int team, Vector3 at, string name)
     {
         var l = GcClasses.Default(cls, species);
         if (team == 1) { l.primary = new Color(0.55f, 0.18f, 0.14f); l.secondary = new Color(0.25f, 0.22f, 0.2f); l.helmet = 4; l.emblem = 4; }
@@ -198,7 +240,7 @@ public static class GroundCombatSandbox
         return c;
     }
 
-    static GcSquad MakeSquad(GcWorld w, string name, int team, int species, Vector3 at, SoldierClass[] classes, string[] names, ref int n, SquadOrder order)
+    public static GcSquad MakeSquad(GcWorld w, string name, int team, int species, Vector3 at, SoldierClass[] classes, string[] names, ref int n, SquadOrder order)
     {
         var sq = new GcSquad(w, name, team) { order = order, anchor = at, orderPos = at };
         w.squads.Add(sq);
@@ -289,10 +331,14 @@ public static class GroundCombatSandbox
         sb.Append($"\nBlue {w.Alive(0)} alive strength {w.strength[0]:0.0} supply {w.supply[0]:0.0} | Red {w.Alive(1)} alive strength {w.strength[1]:0.0} supply {w.supply[1]:0.0}");
         sb.Append(" | points ");
         foreach (var p in w.objectives.points) sb.Append($"{p.name}:{(p.owner < 0 ? "-" : p.owner == 0 ? "B" : "R")}{p.progress:+0.00;-0.00}{(p.contested ? "!" : "")} ");
-        sb.Append($"\nshots {w.shotsFired} hits {w.hitsLanded} explosions {w.explosions} projectiles {w.ActiveProjectiles} deployables {w.deployables.Count} turrets {w.turrets.Count} drivables {DrivableRegistry.All.Count} callIns {w.callIns.executed} active {w.callIns.ActiveEffects} | kills {me.kills} deaths {me.deaths}");
+        int allHits = w.hitsBy[0] + w.hitsBy[1];
+        sb.Append($"\nshots {w.shotsFired} hits {allHits} ({Pct(allHits, w.shotsFired)}) blue {w.hitsBy[0]}/{w.shotsBy[0]} ({Pct(w.hitsBy[0], w.shotsBy[0])}) red {w.hitsBy[1]}/{w.shotsBy[1]} ({Pct(w.hitsBy[1], w.shotsBy[1])}) blockedByCover {w.blockedShots} | player shots {w.playerShots} hits {w.hitsLanded}");
+        sb.Append($"\nexplosions {w.explosions} projectiles {w.ActiveProjectiles} deployables {w.deployables.Count} turrets {w.turrets.Count} drivables {DrivableRegistry.All.Count} callIns {w.callIns.executed} active {w.callIns.ActiveEffects} | kills {me.kills} deaths {me.deaths}");
         if (w.winner >= 0) sb.Append($"\n{w.result}");
         return sb.ToString();
     }
+
+    public static string Pct(int a, int b) => b > 0 ? $"{100f * a / b:0.#}%" : "-";
 
     /// Aim at a point and pull the trigger once (one shot / burst / pump).
     public static string FireAt(Vector3 target)
@@ -381,18 +427,54 @@ public static class GroundCombatSandbox
         return ok ? $"Used {g}; deployables {World.deployables.Count}" : $"Could not use {g}";
     }
 
-    public static string EnterNearest()
+    /// Walk to the nearest free turret or vehicle and press E. `kind`: null any, "turret", "mg" (an MG nest),
+    /// "vehicle". The old version asked DrivableRegistry.Nearest(pos, 1e6) — but Nearest also asks each
+    /// drivable CanEnter(pos), i.e. "within 4 m of the seat?", from where the player stood: nothing qualified.
+    public static string EnterNearest(string kind = null)
     {
         if (Player == null) return "No battle.";
         var me = World.player;
-        var dv = DrivableRegistry.Nearest(me.pos, 1e6f);
-        if (dv == null) return "No drivable can be entered.";
-        // Walk there for the test.
-        Vector3 seat = dv.SeatAnchor(0) != null ? dv.SeatAnchor(0).position : dv.Root.position;
-        me.pos = World.FindStand(seat, 4f);
-        var mi = typeof(GcPlayer).GetMethod("TryEnter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        mi?.Invoke(Player, null);
-        return Player.driving != null ? $"In {Player.driving.DisplayName}" : "Could not enter";
+        if (me.life != GcLife.Alive) Respawn(null, me.pos);
+        if (Player.driving != null) ExitVehicle();
+        DrivableRegistry.Prune();
+        IDrivable best = null; float bd = float.MaxValue;
+        foreach (var d in DrivableRegistry.All)
+        {
+            if (d == null || d.Root == null) continue;
+            if (d is GcStaticTurret t)
+            {
+                if (kind == "vehicle" || t.destroyed || t.gunner != null) continue;
+                if (kind == "mg" && t.kind != GcTurretKind.MgNest) continue;
+            }
+            else if (kind == "turret" || kind == "mg") continue;
+            if (d is VehicleBase vb && (vb.Dead || vb.FreeSeat(0) < 0)) continue;
+            float dd = (d.Root.position - me.pos).sqrMagnitude;
+            if (dd < bd) { bd = dd; best = d; }
+        }
+        if (best == null) return $"No free {(kind ?? "drivable")} on the field ({DrivableRegistry.All.Count} registered).";
+        // Walk there: beside a vehicle's hull, or behind a turret's seat.
+        Vector3 stand;
+        if (best is VehicleBase v) stand = v.ExitPoint();
+        else if (best is GcStaticTurret tt) stand = tt.SeatAnchor(0).position - tt.transform.forward * 0.4f;
+        else stand = best.SeatAnchor(0) != null ? best.SeatAnchor(0).position : best.Root.position;
+        me.pos = stand; me.vel = Vector3.zero;
+        bool can; try { can = best.CanEnter(me.pos); } catch { can = false; }
+        bool ok = can && Player.EnterDrivable(best);
+        return ok ? $"In {Player.driving.DisplayName}" : $"Could not enter {best.DisplayName} (CanEnter {can})";
+    }
+
+    /// Put a parked vehicle of `kind` on blue's side near the player (tests; added to Vehicles).
+    public static VehicleBase SpawnVehicle(VehicleKind kind, int team = 0, Vector3? near = null, bool ai = false)
+    {
+        if (World == null) return null;
+        var spec = VehicleCatalog.Spec(kind);
+        Vector3 want = near ?? World.player.pos + World.player.Forward * 14f;
+        if (!VehicleSandbox.FindSpot(spec, want, 0f, 200f, out Vector3 at)) at = want;
+        var v = VehicleCatalog.Spawn(kind, VehicleWorld.SpawnHeight(spec, at), World.player.yaw, team, World.Root);
+        v.GraceFor(3f);
+        if (ai) VehicleAI.Attach(v);
+        Vehicles.Add(v);
+        return v;
     }
 
     public static string ExitVehicle()
@@ -429,7 +511,15 @@ public static class GroundCombatSandbox
         return $"hp {me.hp:0} shield {me.shield:0} {me.life}";
     }
 
-    public static string DownPlayer() { if (World == null) return "No battle."; return DamagePlayer(World.player.hp + World.player.shield + 1f); }
+    /// Lethal (armour-piercing) damage: the player must go DOWN, not die.
+    public static string DownPlayer()
+    {
+        if (World == null) return "No battle.";
+        var me = World.player;
+        if (me.life != GcLife.Alive) return $"Player is {me.life}.";
+        World.Damage(me, new CombatHit { damage = me.hp + me.shield + 1f, kind = GcDamage.Bullet, armourPen = 1f, point = me.Chest, dir = me.Forward, team = 1, distance = 20f });
+        return $"hp {me.hp:0} shield {me.shield:0} {me.life} (bleeds out in {me.downT:0} s, sidearm {me.Weapon?.def.name})";
+    }
 
     public static string RevivePlayer()
     {
@@ -522,10 +612,21 @@ public static class GroundCombatSandbox
             if (me.life != GcLife.Alive) Respawn(null, me.pos);
         }
 
-        // Turrets.
-        string entered = EnterNearest();
-        bool inTurret = Player.driving != null;
-        Check("enter turret / vehicle (E)", inTurret, entered);
+        // Downed: crawl and use the sidearm, then bleed out.
+        DownPlayer();
+        bool downedSidearm = me.life == GcLife.Downed && me.current == 1;
+        int sh0 = w.shotsFired;
+        if (me.life == GcLife.Downed) { me.aimDir = me.Forward; for (int i = 0; i < 60 && me.life == GcLife.Downed; i++) { me.trigger = i % 2 == 0; w.Step(0.02f); } me.trigger = false; }
+        Check("downed: sidearm fires", downedSidearm && w.shotsFired > sh0, $"{me.life}, slot {me.current}, shots +{w.shotsFired - sh0}");
+        if (me.life == GcLife.Downed) me.downT = Mathf.Min(me.downT, 0.5f);   // skip most of the bleed-out (a medic might revive)
+        SimulateSeconds(1f);
+        Check("downed: bleeds out", me.life == GcLife.Dead, $"{me.life} ({w.downedSeconds:0} s bleed-out)");
+        Respawn(null, w.spawn[0]);
+
+        // Turrets: an MG nest.
+        string entered = EnterNearest("mg");
+        bool inTurret = Player.driving is GcStaticTurret;
+        Check("enter MG nest (E)", inTurret, entered);
         if (inTurret)
         {
             int shots = w.shotsFired;
@@ -534,6 +635,14 @@ public static class GroundCombatSandbox
             ExitVehicle();
             Check("exit (E)", Player.driving == null && me.vehicle == null);
         }
+        // A vehicle (one is parked beside you if the field has none).
+        bool anyVehicle = false;
+        foreach (var d in DrivableRegistry.All) if (d is VehicleBase vb && !vb.Dead && vb.FreeSeat(0) >= 0) anyVehicle = true;
+        if (!anyVehicle) SpawnVehicle(VehicleKind.Buggy);
+        entered = EnterNearest("vehicle");
+        bool inVehicle = Player.driving is VehicleBase;
+        Check("enter vehicle (E)", inVehicle, entered);
+        if (inVehicle) { ExitVehicle(); Check("exit vehicle (E)", Player.driving == null && me.vehicle == null); }
 
         // Battle runs.
         string s = SimulateSeconds(20f);

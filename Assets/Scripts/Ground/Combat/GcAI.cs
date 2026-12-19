@@ -42,6 +42,9 @@ public sealed class GcSquad
     public readonly List<Vector3> path = new List<Vector3>(64);
     public int pathIdx;
     float repathT, reinforceT, objectiveT;
+    /// Seconds between reinforcements (one dead member back at the spawn each time); waves turn it off.
+    public float ReinforceEvery = 20f;
+    public bool noReinforce;
     public float pinnedT;
     public Vector3 lastThreat;
     public float lastThreatT = -99f;
@@ -130,7 +133,7 @@ public sealed class GcSquad
         }
         // Reinforce the dead.
         reinforceT += dt;
-        if (reinforceT >= 20f && w.winner < 0 && w.strength[team] > GcWorld.BreakPoint)
+        if (reinforceT >= ReinforceEvery && w.winner < 0 && (w.barsOff || w.strength[team] > GcWorld.BreakPoint) && !noReinforce)
         {
             for (int i = 0; i < members.Count; i++)
             {
@@ -178,6 +181,11 @@ public sealed class GcBrain
     float thinkT;
     public Combatant target;
     public GcDeployable targetDeployable;
+    /// An enemy vehicle being engaged (anti-armour soldiers prefer them; 2026-12-18 test battles).
+    public VehicleBase targetVehicle;
+    /// Aim error multiplier per team (the test-battle difficulty: 0.55 veteran .. 1.6 green).
+    public static readonly float[] AimSkill = { 1f, 1f };
+    float engageD;
     Vector3 targetPoint;
     float seenAt = -99f, onTargetT;
     Vector3 errDir;
@@ -202,7 +210,7 @@ public sealed class GcBrain
 
     public void Reset()
     {
-        target = null; targetDeployable = null; hasGoal = false; coverGoal = false; inCover = false; flankT = 0f; burstT = pauseT = 0f;
+        target = null; targetDeployable = null; targetVehicle = null; hasGoal = false; coverGoal = false; inCover = false; flankT = 0f; burstT = pauseT = 0f;
         reviveTarget = null; state = "idle";
     }
 
@@ -267,7 +275,32 @@ public sealed class GcBrain
             if (best != null && best != target) { target = best; seenAt = w.time; onTargetT = 0f; }
         }
         bool visible = best != null;
+        engageD = bestD;
         if (visible) { targetPoint = TargetPoint(best); c.squad?.Threat(best.pos); }
+        // Enemy vehicles: soldiers with a rocket launcher go for them first; anyone shoots at one when no
+        // soldier is in view.
+        targetVehicle = null;
+        int atSlot = AtSlot();
+        if (best == null || atSlot >= 0)
+        {
+            float reach = atSlot >= 0 ? 230f : 120f, vd = reach;
+            VehicleBase vbest = null;
+            var live = VehicleBase.Live;
+            for (int i = 0; i < live.Count; i++)
+            {
+                var v = live[i];
+                if (v == null || v.Dead || v.Team == c.team || v.Team < 0) continue;
+                float dv = Vector3.Distance(v.Centre, c.pos);
+                if (dv >= vd) continue;
+                if (!w.Sees(eye, v.Centre + Vector3.up * 0.4f)) continue;
+                vd = dv; vbest = v;
+            }
+            if (vbest != null && (best == null || vd < Mathf.Max(bestD * 1.6f, 70f)))
+            {
+                targetVehicle = vbest; targetPoint = vbest.Centre; visible = true; engageD = vd;
+                c.squad?.Threat(vbest.transform.position);
+            }
+        }
         // Enemy sentries and shield walls are targets too.
         targetDeployable = null;
         if (!visible)
@@ -282,6 +315,10 @@ public sealed class GcBrain
         // Switch to the sidearm when the main gun is dry; back when it is not.
         if (ws != null && !ws.def.UsesHeat && ws.mag == 0 && ws.reserve == 0 && c.current == 0) { c.current = 1; c.swapT = 0.5f; c.RefreshWeaponMesh(); }
         if (c.current == 1 && c.weapons[0] != null && (c.weapons[0].mag > 0 || c.weapons[0].reserve > 0) && !visible) { c.current = 0; c.swapT = 0.5f; c.RefreshWeaponMesh(); }
+        // Rockets for armour; back to the rifle for infantry.
+        if (targetVehicle != null && atSlot >= 0 && c.current != atSlot) { c.current = atSlot; c.swapT = 0.8f; c.RefreshWeaponMesh(); }
+        else if (targetVehicle == null && targetDeployable == null && best != null && c.current == 1 && c.weapons[1] != null && c.weapons[1].def.id == WeaponId.RocketLauncher
+                 && c.weapons[0] != null && (c.weapons[0].mag > 0 || c.weapons[0].reserve > 0)) { c.current = 0; c.swapT = 0.5f; c.RefreshWeaponMesh(); }
         // Rockets for sentries.
         if (targetDeployable != null && c.weapons[1] != null && c.weapons[1].def.id == WeaponId.RocketLauncher && c.current != 1 && c.weapons[1].mag + c.weapons[1].reserve > 0) { c.current = 1; c.swapT = 0.8f; c.RefreshWeaponMesh(); }
 
@@ -345,17 +382,33 @@ public sealed class GcBrain
         if (c.swimming) c.wantStance = GcStance.Stand;
         c.wantSprint = !visible && distGoal > 18f && reviveTarget == null;
         if (reviveTarget != null && distGoal > 6f) c.wantSprint = true;
-        c.wantAds = visible && bestD > 25f && distGoal < 3f;
+        // Aim down sights to shoot at range (the AI never set `ads`, so every AI round went out with the hip
+        // cone plus full bloom: 4-6 degrees, a few percent hits at 60 m).
+        c.wantAds = visible && engageD > 12f && !c.wantSprint;
 
-        // Aim error: re-rolled each think.
-        float spd = best != null ? new Vector2(best.vel.x, best.vel.z).magnitude : 0f;
-        float errDeg = (1.1f + (visible ? bestD * 0.022f : 2f) + c.suppression * 5f + spd * 0.45f + (distGoal > 2f ? 1.8f : 0f)) * Mathf.Lerp(1f, 0.45f, Mathf.Clamp01(onTargetT / 4f));
+        // Aim error: re-rolled each think. Was 1.1 deg + 2.2 deg per 100 m + 1.8 deg on the move, on top of
+        // the hip cone; now a trained shooter's drift that tightens while it stays on target, scaled by the
+        // side's skill (test-battle difficulty).
+        float spd = best != null ? new Vector2(best.vel.x, best.vel.z).magnitude : targetVehicle != null ? targetVehicle.Speed * 0.3f : 0f;
+        float errDeg = (0.3f + (visible ? engageD * 0.0065f : 1.5f) + c.suppression * 2.4f + spd * 0.16f + (distGoal > 2f ? 0.6f : 0f))
+                       * Mathf.Lerp(1f, 0.5f, Mathf.Clamp01(onTargetT / 3f)) * AimSkill[Mathf.Clamp(c.team, 0, 1)];
         errDir = Random.insideUnitSphere * errDeg;
 
         // Stuck: wiggle.
         if (hasGoal && distGoal > 2f && (c.pos - lastPos).sqrMagnitude < 0.04f) stuckT += 0.2f; else stuckT = 0f;
         lastPos = c.pos;
         if (stuckT > 1.6f) { goal = w.FindStand(c.pos + Random.insideUnitSphere * 8f, 10f); stuckT = 0f; c.wantJump = true; }
+    }
+
+    /// The slot holding a rocket launcher with rounds left, or -1.
+    int AtSlot()
+    {
+        for (int i = 0; i < c.weapons.Length; i++)
+        {
+            var ws = c.weapons[i];
+            if (ws != null && ws.def.id == WeaponId.RocketLauncher && ws.mag + ws.reserve > 0) return i;
+        }
+        return -1;
     }
 
     Vector3 TargetPoint(Combatant t) => t.vehicle != null ? t.pos + Vector3.up * 1.6f : (Random.value < 0.15f ? t.Eye : t.Chest);
@@ -434,10 +487,20 @@ public sealed class GcBrain
         }
 
         // Aim and shoot.
-        bool hasTarget = (target != null && target.life != GcLife.Dead && w.time - seenAt < 0.6f) || (targetDeployable != null && targetDeployable.alive);
+        bool hasVehicle = targetVehicle != null && !targetVehicle.Dead;
+        bool hasTarget = hasVehicle || (target != null && target.life != GcLife.Dead && w.time - seenAt < 0.6f) || (targetDeployable != null && targetDeployable.alive);
+        c.ads = hasTarget && c.wantAds && c.swapT <= 0f && !c.sprinting;
         if (hasTarget)
         {
-            Vector3 tp = targetDeployable != null ? targetDeployable.Centre : TargetPoint2(target);
+            Vector3 tp;
+            if (hasVehicle)
+            {
+                var wsv = c.Weapon;
+                float sp = wsv != null && wsv.def.Projectile && wsv.def.speed > 1f ? wsv.def.speed : 600f;
+                float tt = Mathf.Min(3f, Vector3.Distance(targetVehicle.Centre, c.pos) / sp);
+                tp = targetVehicle.Centre + targetVehicle.Velocity * tt;
+            }
+            else tp = targetDeployable != null ? targetDeployable.Centre : TargetPoint2(target);
             Vector3 muzzle = c.Muzzle;
             Vector3 dir = (tp - muzzle).normalized;
             dir = Quaternion.Euler(errDir.x, errDir.y, 0f) * dir;

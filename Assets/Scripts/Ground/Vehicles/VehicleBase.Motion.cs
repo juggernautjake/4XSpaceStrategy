@@ -52,6 +52,7 @@ public partial class VehicleBase
     public void Step(float dt, in DriveInput c, bool piloted)
     {
         if (Dead || dt <= 0f) return;
+        if (graceLeft > 0f) graceLeft -= dt;
         switch (Spec.mover)
         {
             case VehicleMover.Tracked: case VehicleMover.Wheeled: case VehicleMover.Biped: case VehicleMover.Spider: StepGround(dt, c); break;
@@ -654,7 +655,7 @@ public partial class VehicleBase
         for (int i = 0; i < Live.Count; i++)
         {
             var o = Live[i];
-            if (o == this || o == null || o.Spec == null || o.Spec.mover == VehicleMover.Jet) continue;
+            if (o == this || o == null || o.Spec == null || o.Spec.mover == VehicleMover.Jet || !o.isActiveAndEnabled) continue;
             Vector3 c2 = o.Centre;
             if (Mathf.Abs(c1.y - c2.y) > (Spec.size.y + o.Spec.size.y) * 0.5f) continue;
             Vector3 d = c1 - c2; d.y = 0f;
@@ -665,7 +666,9 @@ public partial class VehicleBase
             float share = o.Dead ? 1f : o.Spec.mass / (o.Spec.mass + Spec.mass);
             p += nrm * (min - dist) * share;
             moved = true;
-            float rel = Vector3.Dot(vel - o.vel, -nrm);
+            // Closing speed in the horizontal only: a boat's wave bob (vel.y) is not a ram.
+            Vector3 dvel = vel - o.vel; dvel.y = 0f;
+            float rel = Vector3.Dot(dvel, -nrm);
             if (rel > 0f)
             {
                 vel += nrm * rel * 0.8f;

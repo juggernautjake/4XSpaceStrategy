@@ -28,6 +28,14 @@ using UnityEngine;
 //                                                            shots, locks, hits and damage per weapon.
 //   VehicleSandbox.Stop()
 // Sandbox window row: "Vehicle test range: < kind >" and "Start / Stop".
+//
+// 2026-12-18 fix ("the player's patrol boat was destroyed within about 1 s of spawning, before FireAll"):
+// Start() calls Stop() and builds the new range in the same frame, but Destroy() only takes the old range's
+// vehicles away at the END of the frame — so every scripted Stop + Start (and SimulateDrive, which steps
+// synchronously right after) met the old range's hulls still in VehicleBase.Live: invisible obstacles in
+// the same water the new boat was rammed into (PushApart's crash damage counted a wave bob as closing
+// speed too). Stop now retires the vehicles at once; the player's vehicle gets 4 s of grace; AI enemies
+// start at least 300 m out and hold fire for 4 s.
 // ============================================================================================
 public static class VehicleSandbox
 {
@@ -108,6 +116,7 @@ public static class VehicleSandbox
     {
         var spec = VehicleCatalog.Spec(kind);
         playerVehicle = VehicleCatalog.Spawn(kind, VehicleWorld.SpawnHeight(spec, startAt), startYaw, 0, root.transform);
+        playerVehicle.GraceFor(4f);
         var pl = VehiclePlayer.Create(root.transform);
         pl.Board(playerVehicle, 0);
         VehicleCamera.SetYawPitch(startYaw, spec.mover == VehicleMover.Jet ? 4f : 12f);
@@ -174,14 +183,18 @@ public static class VehicleSandbox
     static void Add(VehicleKind k, float ahead, float side, bool ai)
     {
         var spec = VehicleCatalog.Spec(k);
+        if (ai) ahead = Mathf.Max(ahead, 300f);   // armed crews start well clear of the player
         Vector3 f = Quaternion.Euler(0f, startYaw, 0f) * Vector3.forward, r = Quaternion.Euler(0f, startYaw, 0f) * Vector3.right;
         Vector3 want = VehicleWorld.ClampToField(startAt + f * ahead + r * side, 60f);
         if (!FindSpot(spec, want, 0f, 260f, out Vector3 at)) { Debug.Log($"[Vehicles] range: no room for a {spec.name}."); return; }
-        if ((at - startAt).magnitude < 40f && !spec.Air) return;
+        float min = ai ? 220f : 40f;
+        if (Flat(at - startAt).magnitude < min && !spec.Air) return;
         var v = VehicleCatalog.Spawn(k, VehicleWorld.SpawnHeight(spec, at), startYaw + 180f, 1, root.transform);
-        if (ai) { VehicleAI.Attach(v); enemies.Add(v); }
+        if (ai) { var crew = VehicleAI.Attach(v); crew.holdFire = 4f; enemies.Add(v); }
         else targets.Add(v);
     }
+
+    static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
 
     /// The nearest point to `near` (spiral search out to maxR) where a kind can sit.
     public static bool FindSpot(VehicleSpec s, Vector3 near, float minR, float maxR, out Vector3 at)
@@ -244,6 +257,7 @@ public static class VehicleSandbox
         if (root != null)
         {
             var r = root; root = null;
+            VehicleBase.RetireAll(r.transform);
             Object.Destroy(r);
             if (BattlefieldViewer.Active) BattlefieldViewer.Close();
         }

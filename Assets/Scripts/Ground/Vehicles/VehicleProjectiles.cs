@@ -52,11 +52,16 @@ public static class VehicleProjectiles
     static readonly int[] batchN = new int[VisCount];
     static readonly RaycastHit[] rayHits = new RaycastHit[8];
 
+    /// Set by the soldier battle (GcWorld, 2026-12-18 test battles): the first soldier not on `team` that the
+    /// segment a -> b passes through, so vehicle guns can hit infantry (soldiers have no colliders).
+    public delegate bool SoldierProbeFn(Vector3 a, Vector3 b, int team, out Vector3 at);
+    public static SoldierProbeFn SoldierProbe;
+
     public static int Active => count;
 
     static void Ensure()
     {
-        if (host != null) return;
+        if (host != null || VehicleFx.Quitting) return;
         host = new GameObject("VehicleProjectiles");
         host.AddComponent<VehicleProjectilesHost>();
         for (int i = 0; i < VisCount; i++) batch[i] = new Matrix4x4[1023];
@@ -247,7 +252,14 @@ public static class VehicleProjectiles
                 Detonate(ref p, at, hitN, hitV);
                 return true;
             }
-            // Other colliders (soldiers, props with colliders): announce the hit there.
+            // Soldiers on the field (the ground battle's bodies).
+            if (SoldierProbe != null && s.kind != WeaponKind.Torpedo && s.kind != WeaponKind.DepthCharge)
+            {
+                bool hitMan = false; Vector3 manAt = p.pos;
+                try { hitMan = SoldierProbe(prev, p.pos, p.team, out manAt); } catch (System.Exception e) { Debug.LogException(e); SoldierProbe = null; }
+                if (hitMan) { Detonate(ref p, manAt, -seg / segLen, null); return true; }
+            }
+            // Other colliders (props with colliders): announce the hit there.
             int n = Physics.RaycastNonAlloc(prev, seg / segLen, rayHits, segLen, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             float best = float.MaxValue; int bi = -1;
             for (int k = 0; k < n; k++)

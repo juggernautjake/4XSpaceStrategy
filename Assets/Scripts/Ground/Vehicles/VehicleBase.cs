@@ -75,6 +75,12 @@ public partial class VehicleBase : MonoBehaviour, IDrivable
     public float DepthBelowSurface { get { float w = VehicleWorld.WaterY(transform.position); return float.IsNaN(w) ? 0f : w - Centre.y; } }
     public float AltitudeAboveSurface => transform.position.y - VehicleWorld.SurfaceY(transform.position.x, transform.position.z);
     public bool Crashing => Dead && falling;
+    /// No damage while in grace: a fresh spawn's few seconds. 2026-12-18: the range's patrol
+    /// boat was lost within a second of spawning (before any shot of its own).
+    /// Counted down by Step (so synchronous simulations age it too).
+    float graceLeft;
+    public bool InGrace => graceLeft > 0f;
+    public void GraceFor(float seconds) { graceLeft = Mathf.Max(graceLeft, seconds); }
 
     // HUD feedback.
     public string Notice { get; private set; } = "";
@@ -169,6 +175,26 @@ public partial class VehicleBase : MonoBehaviour, IDrivable
         bodyPart = Rig.Part(PartRole.Body);
         if (bodyPart != null) bodyRestPos = bodyPart.localPosition;
         if (Spec.mover == VehicleMover.Biped) InitLegs();
+    }
+
+    /// Take this vehicle out of the live lists NOW (its GameObject is about to be destroyed, which only
+    /// happens at the end of the frame). A range or battle restarted in the same frame — every scripted test
+    /// does Stop + Start back to back — otherwise had the old range's hulls still in Live: invisible
+    /// obstacles that the new vehicles rammed (PushApart's crash damage), shot and were shot by.
+    public void Retire()
+    {
+        Live.Remove(this);
+        DrivableRegistry.Unregister(this);
+        if (VehicleCamera.BoundVehicle == this) VehicleCamera.Unbind();
+        enabled = false;
+        var ai = GetComponent<VehicleAI>(); if (ai != null) ai.enabled = false;
+    }
+
+    /// Retire every vehicle under `root` (see Retire).
+    public static void RetireAll(Transform root)
+    {
+        if (root == null) return;
+        foreach (var v in root.GetComponentsInChildren<VehicleBase>(true)) v.Retire();
     }
 
     void OnDestroy()
@@ -289,6 +315,7 @@ public partial class VehicleBase : MonoBehaviour, IDrivable
     public float TakeDamageFrom(in CombatHit h, VehicleBase attacker)
     {
         if (Dead || Spec == null) return 0f;
+        if (InGrace && h.kind != GcDamage.Repair) return 0f;
         if (attacker != null && attacker != this && attacker.Team == Team) return 0f;
         if (attacker == null && h.team == Team) return 0f;   // a same-team round from the soldier side: no friendly fire
         Vector3 c = Centre;
@@ -317,6 +344,7 @@ public partial class VehicleBase : MonoBehaviour, IDrivable
     public void Hurt(float dmg)
     {
         if (Dead) return;
+        if (dmg > 0f && InGrace) return;
         Hp -= dmg;
         if (Hp <= 0f) Kill(null);
     }

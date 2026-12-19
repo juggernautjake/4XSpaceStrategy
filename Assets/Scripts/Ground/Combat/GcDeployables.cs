@@ -472,6 +472,7 @@ public sealed class GcStaticTurret : MonoBehaviour, IDrivable
     bool trigger;
     float empT, aiSearch, aiFireT;
     Combatant aiTarget;
+    VehicleBase aiVehicle;     // 2026-12-18 test battles: AI gunners engage enemy vehicles too (flak: aircraft first)
     Quaternion yawRest = Quaternion.identity, pitchRest = Quaternion.identity;
 
     public int Team => team;
@@ -679,16 +680,36 @@ public sealed class GcStaticTurret : MonoBehaviour, IDrivable
                 if (kind == GcTurretKind.Artillery && !c.Spotted(w.time) && !w.Sees(EyePoint + Vector3.up * 3f, c.Chest)) continue;
                 best = dd; aiTarget = c;
             }
+            aiVehicle = null;
+            float vbest = kind == GcTurretKind.Flak ? range * 1.6f : best;
+            foreach (var v in VehicleBase.Live)
+            {
+                if (v == null || v.Dead || v.Team == team || v.Team < 0) continue;
+                bool air = v.Spec.Air;
+                if (kind == GcTurretKind.Artillery && air) continue;
+                if (kind == GcTurretKind.MgNest && v.Spec.hp > 1000f) continue;   // the MG cannot hurt heavy armour
+                float dd = Vector3.Distance(v.Centre, transform.position) * (kind == GcTurretKind.Flak && air ? 0.5f : 1f);
+                if (kind == GcTurretKind.Artillery && dd < 60f) continue;
+                if (dd >= vbest) continue;
+                float off = Mathf.DeltaAngle(baseYaw, Mathf.Atan2(v.Centre.x - transform.position.x, v.Centre.z - transform.position.z) * Mathf.Rad2Deg);
+                if (arc < 179f && Mathf.Abs(off) > arc) continue;
+                if (kind != GcTurretKind.Artillery && !w.Sees(EyePoint, v.Centre)) continue;
+                vbest = dd; aiVehicle = v;
+            }
+            if (aiVehicle != null) aiTarget = null;
         }
         trigger = false;
-        if (aiTarget == null || aiTarget.life == GcLife.Dead) return;
+        if (aiVehicle != null && aiVehicle.Dead) aiVehicle = null;
+        if (aiVehicle == null && (aiTarget == null || aiTarget.life == GcLife.Dead)) return;
+        Vector3 aimAt = aiVehicle != null ? aiVehicle.Centre + aiVehicle.Velocity * Mathf.Min(2f, Vector3.Distance(aiVehicle.Centre, Muzzle) / Mathf.Max(50f, weapon.def.speed > 0f ? weapon.def.speed : 600f)) : aiTarget.Chest;
+        Vector3 groundAt = aiVehicle != null ? aiVehicle.transform.position : aiTarget.pos;
         Vector3 to;
         if (kind == GcTurretKind.Artillery)
         {
-            Vector3 v = GcWorld.LobVelocity(Muzzle, aiTarget.pos, weapon.def.speed, weapon.def.gravity);
+            Vector3 v = GcWorld.LobVelocity(Muzzle, groundAt, weapon.def.speed, weapon.def.gravity);
             to = v;
         }
-        else to = aiTarget.Chest - Muzzle;
+        else to = aimAt - Muzzle;
         float wantYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
         float wantPitch = Mathf.Atan2(to.y, new Vector2(to.x, to.z).magnitude) * Mathf.Rad2Deg;
         yawDeg = Mathf.MoveTowardsAngle(yawDeg, wantYaw, 60f * dt);

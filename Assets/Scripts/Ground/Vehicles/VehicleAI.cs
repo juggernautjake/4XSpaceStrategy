@@ -18,6 +18,11 @@ using UnityEngine;
 //             unless pinged), match the target's depth.
 //   Specials  flares / smoke when a missile is incoming or the hull is half gone.
 // Stuck (throttle on, no speed for 2.5 s): reverse and turn for 1.5 s.
+//
+// 2026-12-18 (test battles): with no enemy vehicle in view the crew engages enemy SOLDIERS of the ground
+// battle (GcWorld) with its guns, cannons and rockets (not torpedoes, depth charges or lock-on missiles);
+// `holdFire` keeps a fresh spawn's guns quiet for a few seconds; `advanceTo` sends an idle crew toward the
+// enemy's side instead of wandering round its spawn; Tick(dt) lets a synchronous simulation drive it.
 // ============================================================================================
 public class VehicleAI : MonoBehaviour
 {
@@ -26,6 +31,9 @@ public class VehicleAI : MonoBehaviour
     public float preferredRange = 150f;
     public Vector3 home;
     public bool passive;            // drive but never fire (tests)
+    public float holdFire = 3f;     // seconds after spawning before the crew may open fire
+    public Vector3? advanceTo;      // idle: patrol round this point (the enemy's side) instead of home
+    public Combatant TargetSoldier { get; private set; }
 
     Vector3 waypoint;
     bool hasWaypoint, los;
@@ -80,6 +88,16 @@ public class VehicleAI : MonoBehaviour
         return true;
     }
 
+    bool CanHurtSoldiers()
+    {
+        foreach (var s in V.SeatList)
+            foreach (var w in s.weapons)
+                if (SoldierWeapon(w.spec)) return true;
+        return false;
+    }
+
+    static bool SoldierWeapon(WeaponSpec s) => s.lockTime <= 0f && s.kind != WeaponKind.Torpedo && s.kind != WeaponKind.DepthCharge && s.kind != WeaponKind.Shell;
+
     bool CanHurt(VehicleBase o)
     {
         foreach (var s in V.SeatList)
@@ -101,7 +119,27 @@ public class VehicleAI : MonoBehaviour
         }
         Target = best;
         los = Target != null && VehicleWorld.LineOfSight(V.Centre + Vector3.up * 1.5f, Target.Centre + Vector3.up);
-        if (Target == null && (!hasWaypoint || Flat(waypoint - V.transform.position).magnitude < 20f)) PickWaypoint();
+        // No vehicle to fight: enemy soldiers of the ground battle.
+        TargetSoldier = null;
+        var gw = GcWorld.I;
+        if (Target == null && gw != null && CanHurtSoldiers())
+        {
+            float reach = V.Spec.Air ? 520f : 380f, bd = reach * reach;
+            Combatant sbest = null;
+            Vector3 eye = V.Centre + Vector3.up * 1.5f;
+            foreach (var c in gw.all)
+            {
+                if (c.team == V.Team || c.life == GcLife.Dead || c.vehicle != null) continue;
+                float d2 = (c.Chest - V.Centre).sqrMagnitude;
+                if (d2 >= bd) continue;
+                if (VehicleWorld.Underwater(c.Chest) && !VehicleWorld.Underwater(V.Centre)) continue;
+                if (!VehicleWorld.LineOfSight(eye, c.Chest) || !gw.Sees(eye, c.Chest)) continue;
+                bd = d2; sbest = c;
+            }
+            TargetSoldier = sbest;
+            los = sbest != null;
+        }
+        if (Target == null && TargetSoldier == null && (!hasWaypoint || Flat(waypoint - V.transform.position).magnitude < 20f)) PickWaypoint();
     }
 
     static Vector3 Flat(Vector3 v) { v.y = 0f; return v; }
@@ -111,8 +149,8 @@ public class VehicleAI : MonoBehaviour
         var s = V.Spec;
         for (int i = 0; i < 12; i++)
         {
-            Vector2 r = Random.insideUnitCircle * 300f;
-            Vector3 p = VehicleWorld.ClampToField(home + new Vector3(r.x, 0f, r.y), 60f);
+            Vector2 r = Random.insideUnitCircle * (advanceTo.HasValue ? 160f : 300f);
+            Vector3 p = VehicleWorld.ClampToField((advanceTo ?? home) + new Vector3(r.x, 0f, r.y), 60f);
             float depth = VehicleWorld.WaterDepth(p.x, p.z);
             bool ok;
             switch (s.mover)
@@ -126,28 +164,42 @@ public class VehicleAI : MonoBehaviour
             if (!ok) continue;
             waypoint = p; hasWaypoint = true; return;
         }
-        waypoint = home; hasWaypoint = true;
+        waypoint = advanceTo ?? home; hasWaypoint = true;
     }
 
     void Update()
     {
+        Tick(VehicleTime.Dt);
+    }
+
+    // The engaged target as a point (a vehicle or a soldier).
+    bool HasAnyTarget => Target != null || TargetSoldier != null;
+    Vector3 TCentre => Target != null ? Target.Centre : TargetSoldier != null ? TargetSoldier.Chest : V.Centre;
+    Vector3 TVel => Target != null ? Target.Velocity : TargetSoldier != null ? TargetSoldier.vel : Vector3.zero;
+
+    /// One step of the crew (Update calls it each frame; a synchronous simulation calls it directly).
+    public void Tick(float dt)
+    {
         if (V == null || V.Dead) { enabled = false; return; }
-        float dt = VehicleTime.Dt;
         thinkT -= dt; pingT -= dt; losT -= dt;
+        if (holdFire > 0f) holdFire -= dt;
         if (thinkT <= 0f) Think();
         if (Target != null && Target.Dead) { Target = null; thinkT = 0f; }
+        if (TargetSoldier != null && TargetSoldier.life == GcLife.Dead) { TargetSoldier = null; thinkT = 0f; }
 
         var s = V.Spec;
         Vector3 me = V.transform.position;
         Vector3 goal = hasWaypoint ? waypoint : home;
-        float dist = Target != null ? (Target.Centre - V.Centre).magnitude : 0f;
-        bool engage = Target != null;
+        float dist = HasAnyTarget ? (TCentre - V.Centre).magnitude : 0f;
+        bool engage = HasAnyTarget;
         if (engage)
         {
-            Vector3 away = Flat(V.Centre - Target.Centre).normalized;
-            if (s.kind == VehicleKind.Artillery) goal = dist > 2000f ? Target.transform.position : me;
-            else if (dist > preferredRange * 1.2f) goal = Target.transform.position;
-            else if (dist < preferredRange * 0.6f) goal = me + away * 60f;
+            Vector3 tpos = Target != null ? Target.transform.position : TargetSoldier.pos;
+            Vector3 away = Flat(V.Centre - TCentre).normalized;
+            float pref = Target != null ? preferredRange : Mathf.Min(preferredRange, 120f);
+            if (s.kind == VehicleKind.Artillery) goal = dist > 2000f ? tpos : me;
+            else if (dist > pref * 1.2f) goal = tpos;
+            else if (dist < pref * 0.6f) goal = me + away * 60f;
             else goal = me + Vector3.Cross(Vector3.up, away) * 40f;
         }
 
@@ -179,8 +231,8 @@ public class VehicleAI : MonoBehaviour
             Vector3 aim;
             if (engage && seat.weapons.Length > 0)
             {
-                aim = Lead(seat.weapons[0].spec, Target);
-                if (!passive)
+                aim = Lead(seat.weapons[0].spec);
+                if (!passive && holdFire <= 0f)
                 {
                     di.fire1 = WantFire(seat, seat.weapons[0], dist);
                     if (seat.weapons.Length > 1) di.fire2 = WantFire(seat, seat.weapons[1], dist);
@@ -269,14 +321,14 @@ public class VehicleAI : MonoBehaviour
         }
     }
 
-    Vector3 Lead(WeaponSpec w, VehicleBase o)
+    Vector3 Lead(WeaponSpec w)
     {
-        Vector3 c = o.Centre;
+        Vector3 c = TCentre;
         if (w.kind == WeaponKind.Shell || w.kind == WeaponKind.Beam || w.kind == WeaponKind.DepthCharge) return c;
         float spd = Mathf.Max(10f, w.speed);
         float t = (c - V.Centre).magnitude / spd;
         t = Mathf.Min(t, 6f);
-        Vector3 p = c + (o.Velocity - (w.lockTime > 0f ? Vector3.zero : V.Velocity * 0.5f)) * (w.lockTime > 0f ? 0f : t);
+        Vector3 p = c + (TVel - (w.lockTime > 0f ? Vector3.zero : V.Velocity * 0.5f)) * (w.lockTime > 0f ? 0f : t);
         if (w.gravity > 0f && w.lockTime <= 0f) p.y += 0.5f * VehicleWorld.G * w.gravity * t * t;
         return p;
     }
@@ -284,7 +336,16 @@ public class VehicleAI : MonoBehaviour
     bool WantFire(VehicleBase.Seat seat, VehicleBase.Weapon w, float dist)
     {
         var s = w.spec;
-        if (Target == null || !VehicleBase.CanTarget(s, Target)) return false;
+        if (Target == null && TargetSoldier == null) return false;
+        if (Target == null)
+        {
+            // A soldier: direct-fire guns, cannons and rockets only, with a clear line.
+            if (!SoldierWeapon(s) || dist > Mathf.Min(s.range * 0.9f, 450f) || !los) return false;
+            V.Muzzle(seat, w, out Vector3 mp0, out Vector3 md0);
+            float tol0 = w.mount.mount == WeaponMount.Barrel ? 3f : w.mount.mount == WeaponMount.Body ? 10f : 20f;
+            return Vector3.Angle(md0, Lead(s) - mp0) < tol0;
+        }
+        if (!VehicleBase.CanTarget(s, Target)) return false;
         if (s.kind == WeaponKind.Shell)
         {
             if (!V.Deployed || dist >= s.range) return false;
@@ -300,7 +361,7 @@ public class VehicleAI : MonoBehaviour
         if (!los && !underwaterShot && s.lockTime <= 0f) return false;
         if (s.lockTime > 0f) return w.Locked || (s.kind == WeaponKind.Torpedo && w.lockT > s.lockTime * 0.5f);
         V.Muzzle(seat, w, out Vector3 pos, out Vector3 dir);
-        Vector3 want = Lead(s, Target) - pos;
+        Vector3 want = Lead(s) - pos;
         float tol = w.mount.mount == WeaponMount.Barrel ? 3.5f : w.mount.mount == WeaponMount.Body ? 14f : 25f;
         if (s.kind == WeaponKind.Beam) tol = 4f;
         return Vector3.Angle(dir, want) < tol;

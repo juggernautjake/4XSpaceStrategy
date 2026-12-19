@@ -244,6 +244,7 @@ public partial class VehicleBase
             if (best < s.range - 0.5f) VehicleFx.Impact(hp, n, 0.8f);
         }
         if (w.beam == null) w.beam = VehicleFx.NewLine("Beam");
+        if (w.beam == null) return;   // the application is closing
         w.beam.enabled = true;
         w.beam.SetPosition(0, pos);
         w.beam.SetPosition(1, hp);
@@ -348,6 +349,21 @@ public partial class VehicleBase
     // ---- test hooks (VehicleSandbox.FireAll) --------------------------------------------------------
 
     /// Let the turrets slew and the locks build for `seconds` (synchronous, 20 Hz), every seat aiming at `aim`.
+    /// One synchronous step of everything Update and LateUpdate do (test-battle Simulate: the frame does not
+    /// advance, so the components' own Update never runs).
+    public void SimTick(float dt)
+    {
+        if (Spec == null || !enabled) return;
+        if (Dead) { WreckUpdate(dt); return; }
+        Step(dt, ctl, true);
+        TickWeapons(dt);
+        DamageStates(dt);
+        if (specialCd > 0f) specialCd -= dt;
+        if (troopCd > 0f) troopCd -= dt;
+        SlewTurrets(dt);
+        ApplyPose();
+    }
+
     public void SimSettle(float seconds, Vector3 aim)
     {
         const float dt = 0.05f;
