@@ -32,13 +32,13 @@ On `main` now (484980c):
 - Still open from the list below: Q9 belt check.
 - **Surface look pass (2026-12-19, see `docs/surface-view.md`):**
   - **Terrain relief** on the landed globe (`Visual/GlobeRelief.cs`): mountains, hills, coast shelves, flat
-    water at its level, building pads; capped at 0.4 cells under the camera floor. Built on a worker thread.
+    water at its level, building pads; peaks up to 0.65 cells, the camera climbs clear of hills. Built on a
+    worker thread. Second pass: the full per-pixel bump is kept on top (the first pass looked flat).
   - **Ring shadow** on ringed planets (`PlanetSurface.shader`, fed by `RingVisual.ShadowFor`).
   - **Stage 11 vehicles** (`Visual/GlobeTraffic.cs`): cars and trucks with night lights, hover-freight on
     interstates, drones, cargo shuttles landing and lifting at ports, aircraft circling cities, boats off ports.
   - Build tab category strip: even rows, "AGRI".
-  - Open: `SurfaceCamera.PickLocal` should use `GlobeSurface.RayGround` (picking on hillsides) and the camera
-    floor could use `GlobeSurface.GroundRise`; both are camera-file changes. Not yet seen in the Editor.
+  - Picking uses `GlobeSurface.RayGround` (85e8063). Second pass not yet seen in the Editor.
 
 
 Jacob answered the 25 questions on 2026-12-17. The answers are in `docs/sphere-surface-questions.md` (marked

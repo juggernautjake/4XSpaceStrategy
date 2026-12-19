@@ -349,6 +349,20 @@ public class SurfaceCamera : MonoBehaviour
                 float la = Mathf.Log(alt), lt = Mathf.Log(Mathf.Max(targetAlt, 1e-4f));
                 alt = Mathf.Exp(Mathf.Lerp(la, lt, 1f - Mathf.Exp(-EaseRate * dt)));
                 LocalPose(out posL, out rotL);
+                // TERRAIN RELIEF (2026-12-19, GlobeRelief): never inside a hill. If the ground under the camera
+                // (mesh units, GlobeSurface.GroundRise) comes within a quarter cell, climb along the view line.
+                if (Body.surface != null)
+                {
+                    float cellMesh = 0.5f / SphereGrid.CellsPerRadian(Body.surface);
+                    float clear = 0.5f + GlobeSurface.GroundRise(Body, posL) + 0.25f * cellMesh;
+                    float have = posL.magnitude;
+                    if (have < clear)
+                    {
+                        alt += (clear - have) * 2f / Mathf.Max(0.3f, Mathf.Cos(Tilt() * Mathf.Deg2Rad));
+                        targetAlt = Mathf.Max(targetAlt, alt);
+                        LocalPose(out posL, out rotL);
+                    }
+                }
                 ToRelative(t, posL, rotL, out camRel, out camRot);
                 haveLocal = true;
                 break;

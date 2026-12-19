@@ -54,8 +54,9 @@
 //   _Displaced   1 while the globe wears GlobeRelief's displaced mesh (landed). Its vertices are moved
 //                along their own direction, so the cell lookup (from the direction) is unchanged. Then the
 //                mesh normal is the terrain's slope (lighting), the terminator and water still use the
-//                sphere's own normal (from d), the per-cell bump is cut to a third (the geometry already
-//                carries it) and steep slopes show bare rock.
+//                sphere's own normal (from d), the per-pixel bump (cell relief + fine noise: the hill shading
+//                and ground mottling) is added on top at FULL strength, exactly as on the smooth globe, and
+//                steep slopes show bare rock.
 //   _RingN       xyz = the ring plane's normal (world), w = 1 when this world has a ring.
 //   _RingR       x, y = the ring's inner / outer edge (world units from the centre), z = shadow strength.
 //   _RingTex     the ring's density strip (RingVisual: a = optical depth, inner -> outer). A ray from the
@@ -342,8 +343,9 @@ Shader "Planet/Surface"
                     if (nn > 1e-30 && !any(isnan(nO)))
                     {
                         float3 nB = normalize(TransformObjectToWorldNormal(nO * rsqrt(nn)));
-                        // On the relief mesh only a third of the bump is added to the real slope.
-                        n = _Displaced > 0.5 ? normalize(nMesh + (nB - nGeo) * 0.33) : nB;
+                        // On the relief mesh the same bump tilts the real slope (2026-12-19: a third of it read as
+                        // flat, untextured cells; the bump is the hill shading and ground mottling).
+                        n = _Displaced > 0.5 ? normalize(nMesh + (nB - nGeo)) : nB;
                     }
                 }
 
