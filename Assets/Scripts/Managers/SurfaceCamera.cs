@@ -598,9 +598,9 @@ public class SurfaceCamera : MonoBehaviour
     {
         hit = default;
         if (!LocalRay(screen, out var o, out var d)) return false;
-        if (!GlobeSurface.RaySphere(new Ray(o, d), Vector3.zero, 0.5f, out float tt)) return false;
-        hit = o + d * tt;
-        return true;
+        // Against the raised relief when it is shown (falls back to the sphere otherwise), so a hill's cell is
+        // the one under the cursor rather than the one behind it.
+        return GlobeSurface.RayGround(Body, o, d, out hit);
     }
 
     /// The cell of the focused world under a screen point (Input.mousePosition), worked out in the
