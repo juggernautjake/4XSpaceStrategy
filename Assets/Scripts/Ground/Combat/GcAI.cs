@@ -95,6 +95,7 @@ public sealed class GcSquad
     {
         Vector3 from = anchor;
         var l = Leader; if (l != null && !l.isPlayer) from = l.pos;
+        if (pushUnderFire && AliveCount > 0) from = Centroid();   // where the squad IS (the player-led squad's anchor can be stale)
         GcPath.Find(w, from, to, path);
         pathIdx = 0;
     }
@@ -131,7 +132,7 @@ public sealed class GcSquad
                 Vector3 wp = path[pathIdx];
                 anchor = wp;
                 Vector3 d2 = wp - c; d2.y = 0f;
-                if (d2.magnitude < 9f) pathIdx++;
+                if (d2.magnitude < 9f || (pushUnderFire && HalfWithin(wp, 10f))) pathIdx++;
                 if (d2.sqrMagnitude > 0.01f) heading = d2.normalized;
             }
             else anchor = orderPos;
@@ -150,8 +151,7 @@ public sealed class GcSquad
             if ((order == SquadOrder.Advance || order == SquadOrder.Attack) && AliveCount > 0)
             {
                 if ((stuckFor - orderPos).sqrMagnitude > 1f) { stuckFor = orderPos; bestDist = float.MaxValue; noGainT = 0f; stuckRun = 0; }
-                Vector3 dd = orderPos - Centroid(); dd.y = 0f;
-                float dist = dd.magnitude;
+                float dist = PathRemaining(Centroid());   // along the path: the straight line can grow on the right road
                 if (dist < 6f || dist < bestDist - 2f) { bestDist = Mathf.Min(bestDist, dist); noGainT = 0f; if (dist < 6f) stuckRun = 0; }
                 else noGainT += dt;
                 if (noGainT > StuckAfter)
@@ -192,6 +192,31 @@ public sealed class GcSquad
                 break;
             }
         }
+    }
+
+    /// At least half the squad's standing members within `r` (flat) of `p`: one straggler on a crate (or adrift
+    /// in a low-gravity hold) no longer holds the whole squad's anchor back.
+    bool HalfWithin(Vector3 p, float r)
+    {
+        int n = 0, near = 0;
+        foreach (var m in members)
+        {
+            if (m.life != GcLife.Alive) continue;
+            n++;
+            Vector3 d = m.pos - p; d.y = 0f;
+            if (d.sqrMagnitude < r * r) near++;
+        }
+        return n > 0 && near * 2 >= n;
+    }
+
+    /// Metres left along the path from `from` to the order point.
+    float PathRemaining(Vector3 from)
+    {
+        static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
+        if (path.Count == 0 || pathIdx >= path.Count) return Flat(orderPos - from);
+        float s = Flat(path[pathIdx] - from);
+        for (int i = pathIdx; i < path.Count - 1; i++) s += Flat(path[i + 1] - path[i]);
+        return s;
     }
 
     public Vector3 Centroid()
@@ -465,7 +490,8 @@ public sealed class GcBrain
         // Stuck: wiggle.
         if (hasGoal && distGoal > 2f && (c.pos - lastPos).sqrMagnitude < 0.04f) stuckT += 0.2f; else stuckT = 0f;
         lastPos = c.pos;
-        if (stuckT > 1.6f) { goal = w.FindStand(c.pos + Random.insideUnitSphere * 8f, 10f); stuckT = 0f; c.wantJump = true; }
+        // (No hop in low gravity: in the cargo hold a wiggle-jump left a soldier adrift for ~5 s.)
+        if (stuckT > 1.6f) { goal = w.FindStand(c.pos + Random.insideUnitSphere * 8f, 10f); stuckT = 0f; c.wantJump = w.space == null || w.space.GravityScale(c.pos) > 0.9f; }
 
         // Route through doors (rooms only; open ground and FindPath-less spaces head straight for the goal).
         steerTo = goal;

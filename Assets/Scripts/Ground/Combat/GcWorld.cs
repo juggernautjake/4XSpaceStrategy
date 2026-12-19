@@ -794,7 +794,7 @@ public class GcWorld : MonoBehaviour
             int tile = TileOf(ahead);
             float obstacle = block[tile] == 2 ? StructureTop(tile) : GroundY(ahead);
             float rise = obstacle - c.pos.y;
-            if (rise > 0.5f && rise < 2.1f) { v.y = Mathf.Sqrt(2f * Gravity * (rise + 0.5f)); c.vaultT = 0.4f; }
+            if (rise > 0.5f && rise < 2.1f) { v.y = Mathf.Sqrt(2f * Gravity * (space != null ? space.GravityScale(c.pos) : 1f) * (rise + 0.5f)); c.vaultT = 0.4f; }   // [ICombatSpace 2026-12-18] low-g: vault just over, not to the ceiling
         }
         c.wantJump = false;
 

@@ -283,6 +283,13 @@ Changes, all in `StationAssault`:
   - Red waves reinforce the current stage's red-held point and counter-attack only when it has fallen.
   - The reactor has a guard of 4 and one sentry, and a 30 s hold.
   - Defeat comes when tickets are gone and 3 or fewer boarders are standing.
+- Movement passes (third and fourth soaks):
+  - Soldiers inside a station route through doorways instead of steering straight at targets behind a wall.
+  - A squad that hasn't gained 2 m along its path in 15 s re-plans; the second time, it heads straight for the point and rushes.
+  - A squad moves on once half its members reach a waypoint.
+  - No wiggle-jumps in low gravity, and vaults are scaled to local gravity.
+  - Blue reinforcements arrive beside the boarder nearest the current objective.
+  - `Soak` now defaults to 420 s and reports stage durations and where each squad ended.
 
 Test hooks:
 - `Simulate` lists timed events: captures, stage changes and waves.
