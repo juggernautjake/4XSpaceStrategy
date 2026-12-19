@@ -515,7 +515,7 @@ public class GameManager : MonoBehaviour
         if (solarSystemGenerator == null) { Debug.LogError("Assign SolarSystemGenerator in Inspector!"); return; }
         if (generating) return;
         ResetGameState();
-        AIDifficulty.Current = AIDifficultyLevel.Normal;   // 2026-12-18: the wizard sets it; the sandbox skips the wizard
+        AIDifficulty.ResetToNormal();   // 2026-12-18b: the wizard sets the sliders; the sandbox skips the wizard
         UnitManager.Instance?.NewGame(null);
 
         var g = GalaxyGenerator.Begin(solarSystemGenerator);

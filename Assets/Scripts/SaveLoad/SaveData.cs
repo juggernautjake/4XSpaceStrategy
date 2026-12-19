@@ -76,10 +76,21 @@ public class SaveGame
     public int symbolIndex;
     public float liveryPrimaryR = 0.18f, liveryPrimaryG = 0.44f, liveryPrimaryB = 0.88f;
     public float liverySecondaryR = 0.95f, liverySecondaryG = 0.66f, liverySecondaryB = 0.12f;
-    public int difficulty = 1;              // 0 easy, 1 medium, 2 hard
-    /// The RIVALS' difficulty (AIDifficulty.cs, 2026-12-18): -1 Easy, 0 Normal, 1 Hard, 2 Brutal. No initializer
-    /// is needed: an older save has no such field, JsonUtility leaves it 0, and 0 is Normal — the old game.
+    /// LEGACY player difficulty: 0 easy, 1 medium, 2 hard. Still written (from startHabitability: 100 -> 0,
+    /// 85 -> 1, lower -> 2) so an older build reads something sensible; read only when startHabitability is 0.
+    public int difficulty = 1;
+    /// 2026-12-18b: the ONE start's dial — the starting world's habitability for the species, in % (GameConfig).
+    /// No initializer: an older save reads 0 and maps `difficulty` (Easy 100, Medium 85, Hard 70).
+    public float startHabitability;
+    /// LEGACY rival dial (2026-12-18): -1 Easy, 0 Normal, 1 Hard, 2 Brutal. Read only when aiSliders is
+    /// false (an older save), and then mapped onto both sliders and every empire (AIDifficulty.FromLegacy).
     public int aiDifficulty;
+    /// 2026-12-18b rival difficulty (AIDifficulty.cs): the two sliders (-2..2) and the empire count chosen at
+    /// game creation. `aiSliders` is false in an older save.
+    public bool aiSliders;
+    public int aiEconomy;
+    public int aiAggression;
+    public int aiEmpires;
     public string factionName = "Your Empire";
     public int homeIndex = 0;
     public float timeScale = 1f;
@@ -329,6 +340,11 @@ public class FactionAIDTO
     public float hardiness;
     public float expandCooldown;
     public string temperament;
+    /// 2026-12-18b difficulty (AIDifficulty.cs): this empire's economy / aggression levels, -2..2.
+    /// `difficultySet` is false in an older save, which then maps SaveGame.aiDifficulty onto both.
+    public int economyLevel;
+    public int aggressionLevel;
+    public bool difficultySet;
 }
 
 [System.Serializable]

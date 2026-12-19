@@ -13,7 +13,8 @@ using UnityEngine;
 //       seats: Planet Capitol 60, Planetary Administration 40, City Center 30, Colony Ship Base 25,
 //              Spaceport 20, founded Town 15, City 10, grown Town 5. A world with no buildings on its
 //              grid (an undeveloped rival world) counts 25 + 8 per city instead (at most 150).
-//       rival difficulty (AIDifficulty): Easy x0.75, Normal x1, Hard x1.3, Brutal x1.6 — "their
+//       rival difficulty (AIDifficulty.GarrisonMult, the owner's economy/aggression average, 2026-12-18b):
+//       Very Low x0.6, Low x0.75, Normal x1, High x1.3, Very High x1.6 — "their
 //       garrison scales with population and AIDifficulty"; the player's own worlds x1.
 //   militia max  = 0.6 x population x (0.6 + 0.08 x durability)     (Terrans x1.0, Pyrothians x1.4)
 //
@@ -67,13 +68,9 @@ public static class Garrison
     static float DifficultyMult(Faction owner)
     {
         if (owner == null || owner == FactionManager.Player) return 1f;
-        switch (AIDifficulty.Current)
-        {
-            case AIDifficultyLevel.Easy: return 0.75f;
-            case AIDifficultyLevel.Hard: return 1.3f;
-            case AIDifficultyLevel.Brutal: return 1.6f;
-            default: return 1f;
-        }
+        // 2026-12-18b: the owner empire's own levels (the average of economy and aggression); the old
+        // Easy / Hard / Brutal figures are its Low / High / Very High nodes.
+        return AIDifficulty.GarrisonMult(owner);
     }
 
     static float SeatPoints(CelestialBody b)

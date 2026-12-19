@@ -78,7 +78,7 @@ public static class RivalFleets
                 || b.owner == FactionManager.Player || FactionAI.ProfileFor(b.owner) == null) continue;
             // Staggered by world id, so every rival world doesn't develop in the same frame.
             if (!devClock.TryGetValue(b, out float t)) t = Mathf.Abs(b.id * 7919) % (int)DevelopDays;
-            t += dtDays;
+            t += dtDays * AIDifficulty.EconomyMult(b.owner);   // 2026-12-18b this empire's economy level; 1 on Normal
             if (t < DevelopDays) { devClock[b] = t; continue; }
             devClock[b] = 0f;
 
@@ -219,7 +219,7 @@ public static class RivalFleets
         var um = UnitManager.Instance;
         if (um == null || SystemContext.Galaxy == null || dtDays <= 0f) return;
         WarmIndexes();
-        Develop(dtDays * AIDifficulty.EconomyMult);   // 2026-12-18 rival difficulty (AIDifficulty.cs); 1 on Normal
+        Develop(dtDays);   // x each owner's economy level inside (2026-12-18b, AIDifficulty.cs)
 
         foreach (var f in FactionManager.All)
         {
@@ -227,7 +227,7 @@ public static class RivalFleets
             clock.TryGetValue(f.id, out float t);
             // 2026-12-15 race military: a fast-building race's yards turn ships out sooner (RaceMilitary.buildTime).
             var rm = RaceMilitary.Of(f);
-            t += dtDays / Mathf.Max(0.1f, rm.buildTime) * AIDifficulty.EconomyMult;   // 2026-12-18 rival difficulty
+            t += dtDays / Mathf.Max(0.1f, rm.buildTime) * AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level
             if (t < BuildDays) { clock[f.id] = t; continue; }
             clock[f.id] = 0f;
 

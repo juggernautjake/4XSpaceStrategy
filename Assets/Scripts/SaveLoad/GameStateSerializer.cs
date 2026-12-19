@@ -26,8 +26,15 @@ public static class GameStateSerializer
             liverySecondaryG = CivLivery.Secondary.g,
             liverySecondaryB = CivLivery.Secondary.b,
 
-            difficulty = (int)GameConfig.CurrentDifficulty,
-            aiDifficulty = (int)AIDifficulty.Current,   // 2026-12-18 rival difficulty
+            // 2026-12-18b difficulty: the start's habitability dial (+ the legacy int for older builds), the
+            // rivals' two sliders and empire count. Each rival's own levels ride in its FactionAIDTO.
+            startHabitability = GameConfig.StartHabitability,
+            difficulty = GameConfig.LegacyDifficultyIndex,
+            aiDifficulty = Mathf.Clamp(Mathf.RoundToInt(AIDifficulty.Resulting(AIDifficulty.Economy, AIDifficulty.Aggression)), -1, 2),
+            aiSliders = true,
+            aiEconomy = AIDifficulty.Economy,
+            aiAggression = AIDifficulty.Aggression,
+            aiEmpires = AIDifficulty.EmpireCount,
             factionName = FactionManager.Player != null ? FactionManager.Player.name : "Your Empire",
             homeIndex = galaxy != null ? galaxy.homeIndex : 0,
             galaxyName = galaxy != null ? galaxy.name : "",
@@ -111,8 +118,8 @@ public static class GameStateSerializer
                 });
 
         int sysCount = galaxy != null ? galaxy.systems.Count : 0;
-        game.summary = $"{sysCount} systems · {bodyCount} bodies · {GameConfig.CurrentDifficulty}"
-                       + (AIDifficulty.Current != AIDifficultyLevel.Normal ? $" · {AIDifficulty.Current} rivals" : "");
+        game.summary = $"{sysCount} systems · {bodyCount} bodies · start {GameConfig.StartHabitability:0}% · "
+                       + $"{AIDifficulty.EmpireCount} rivals, {AIDifficulty.ResultingName(AIDifficulty.Economy, AIDifficulty.Aggression)}";
         return game;
     }
 
@@ -359,8 +366,19 @@ public static class GameStateSerializer
         // 2026-12-14 Master Outline hull sizes: before anything reads a built ship's layout.
         if (game.formatVersion < 5) UpgradeHullScale(game);
 
-        GameConfig.CurrentDifficulty = (Difficulty)Mathf.Clamp(game.difficulty, 0, 2);
-        AIDifficulty.Current = AIDifficulty.Sanitize(game.aiDifficulty);   // older saves: 0 = Normal
+        // 2026-12-18b difficulty. An older save has neither new field: its Easy / Medium / Hard becomes the
+        // start level it most resembles, and its single rival dial becomes both sliders (and, in
+        // FactionAI.LoadDTOs below, every empire's levels) — the multipliers it was playing with.
+        GameConfig.StartHabitability = game.startHabitability > 0f
+            ? GameConfig.SnapStartHabitability(game.startHabitability)
+            : GameConfig.FromLegacyDifficulty(game.difficulty);
+        if (game.aiSliders)
+            AIDifficulty.Set(game.aiEconomy, game.aiAggression, game.aiEmpires);
+        else
+        {
+            int lv = AIDifficulty.FromLegacy(game.aiDifficulty);
+            AIDifficulty.Set(lv, lv, AIDifficulty.MaxEmpires);
+        }
         if (!string.IsNullOrEmpty(game.factionName) && FactionManager.Player != null)
             FactionManager.Player.name = game.factionName;
 
@@ -512,7 +530,7 @@ public static class GameStateSerializer
         // Rival civilisations' races + personalities. Their owned worlds already came back via each body's
         // ownerId (and the renderer draws their owner rings from body.owner), so this just restores who they
         // are and where their expansion clock stands.
-        FactionAI.LoadDTOs(game.factionAI);
+        FactionAI.LoadDTOs(game.factionAI, game.aiSliders ? 0 : game.aiDifficulty);
 
         // Restore the player economy, ancient schematics, and fleet now the galaxy bodies exist.
         var byId = new Dictionary<int, CelestialBody>();
