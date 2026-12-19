@@ -792,19 +792,19 @@ public class SpaceFx : MonoBehaviour
     void Iris(Vector3 pos, float len, bool arriving)
     {
         Color c = FtlVisuals.WormholeColour;
-        float r = len * 2.2f;
+        float r = len * 0.85f;   // just round the hull (2026-12-18 play-test: 2.2 dwarfed the ship)
         for (int k = 0; k < 8; k++)
         {
-            var b = Spawn(Look.Shard, pos, Vector3.zero, 1.1f, len * 0.7f, len * 0.7f, 14f, c * 2.2f, c * 1.2f, 1f);
+            var b = Spawn(Look.Shard, pos, Vector3.zero, 1.1f, len * 0.32f, len * 0.32f, 14f, c * 2.2f, c * 1.2f, 1f);
             if (b == null) break;
             b.orient = Orient.Orbit; b.orbitBump = true;
             b.orbitAngle = k * 45f; b.orbitSpin = arriving ? -200f : 200f;
             b.orbitR0 = r; b.orbitR1 = r; b.orbitMinPx = 22f;
             b.fadeIn = 0.15f;
         }
-        var rim = Spawn(Look.Ring, pos, Vector3.zero, 1.1f, r * 2.4f, r * 2.4f, 50f, c * 1.8f, c * 0.6f, 1f);
+        var rim = Spawn(Look.Ring, pos, Vector3.zero, 1.1f, r * 2.3f, r * 2.3f, 50f, c * 1.8f, c * 0.6f, 1f);
         if (rim != null) { rim.bump = true; rim.angle = 0f; }
-        var heart = Spawn(Look.Glow, pos, Vector3.zero, 1.1f, r * 1.6f, r * 1.6f, 36f, new Color(0.9f, 0.55f, 1.2f), c * 0.5f, 0.85f);
+        var heart = Spawn(Look.Glow, pos, Vector3.zero, 1.1f, r * 1.3f, r * 1.3f, 36f, new Color(0.9f, 0.55f, 1.2f), c * 0.5f, 0.85f);
         if (heart != null) heart.bump = true;
         var flash = Spawn(Look.Glow, pos, Vector3.zero, 0.25f, len * 0.5f, len * 3f, 30f, c * 3f, c, 1f);
         if (flash != null) { flash.easeOut = true; flash.age = arriving ? -0.45f : -0.5f; }
