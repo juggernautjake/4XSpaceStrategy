@@ -6,6 +6,8 @@ using UnityEngine;
 // certain ship roles")
 //
 // Every rival civilisation keeps a GARRISON of warships at its worlds, built from what it has researched:
+//   (2026-12-19: SIZE, PACE and POSTURE moved to RivalStrategy — a budget from the empire's economy, a
+//    fleet scaled with its economy and aggression, guards, patrols and war-bands. What follows is history.)
 //   size     — 2 + one per world it holds, capped at MaxPerFaction (8);
 //   classes  — Fighter always; Frigate with Destroyer Hulls, Cruiser with Cruiser Hulls, Carrier with
 //              Battleship Hulls, Dreadnought with Dreadnought Hulls (FactionResearch's own tree), the
@@ -27,7 +29,7 @@ public static class RivalFleets
     static readonly Dictionary<int, float> clock = new Dictionary<int, float>();
     static readonly HashSet<int> warned = new HashSet<int>();
 
-    public static void Reset() { clock.Clear(); warned.Clear(); devClock.Clear(); fullAt.Clear(); failedTypes.Clear(); deferred.Clear(); warmBody = null; }
+    public static void Reset() { RivalStrategy.Reset(); clock.Clear(); warned.Clear(); devClock.Clear(); fullAt.Clear(); failedTypes.Clear(); deferred.Clear(); warmBody = null; }
 
     public static int Target(int worlds) => Mathf.Clamp(2 + worlds, 2, MaxPerFaction);
 
@@ -225,47 +227,34 @@ public static class RivalFleets
         WarmIndexes();
         Develop(dtDays);   // x each owner's economy level inside (2026-12-18b, AIDifficulty.cs)
 
-        foreach (var f in FactionManager.All)
-        {
-            if (f == null || f.relation == FactionRelation.Player || FactionAI.ProfileFor(f) == null) continue;
-            clock.TryGetValue(f.id, out float t);
-            // 2026-12-15 race military: a fast-building race's yards turn ships out sooner (RaceMilitary.buildTime).
-            var rm = RaceMilitary.Of(f);
-            t += dtDays / Mathf.Max(0.1f, rm.buildTime) * AIDifficulty.EconomyMult(f);   // 2026-12-18b this empire's economy level
-            if (t < BuildDays) { clock[f.id] = t; continue; }
-            clock[f.id] = 0f;
+        // 2026-12-19 rival audit: what each empire builds, where it sends it and what it colonises is now
+        // RivalStrategy's (a budget from its economy; colony ships, scouts, a war fleet scaled with economy and
+        // aggression, stations). The garrison rule that lived here — 2 + one ship per world, at most 8, one
+        // every 25 days — is why the play-test's rivals fielded 3-6 ships after five years.
+        RivalStrategy.Tick(dtDays);
+    }
 
-            // Its worlds, most populous first.
-            var worlds = new List<CelestialBody>();
-            foreach (var b in SystemContext.AllBodies()) if (b != null && b.owner == f && b.settled) worlds.Add(b);
-            if (worlds.Count == 0) continue;
-            worlds.Sort((a, c) => c.population.CompareTo(a.population));
+    /// The warship class this empire builds next (RivalStrategy), from its hull research, race and role.
+    public static UnitType PickWarship(Faction f) => Pick(f);
 
-            int have = 0;
-            // Warships only: a rival's Wormhole Gate / Fling Beacon (OrbitalStructures) is not garrison.
-            foreach (var u in um.Units) if (u != null && u.owner == f && !u.IsDestroyed && !u.Info.isStation) have++;
-            // The race's doctrine scales the garrison (a shoal keeps more, the Long Watch fewer but heavier).
-            var doc = RaceDoctrine.For(f);
-            int want = Target(worlds.Count);
-            if (doc != null) want = Mathf.Clamp(Mathf.RoundToInt(want * doc.GarrisonMult(f)), 2, Mathf.RoundToInt(MaxPerFaction * 1.5f));
-            // 2026-12-15 race military: the same spending buys more cheap hulls and fewer dear ones (RaceMilitary.cost).
-            want = Mathf.Max(2, Mathf.RoundToInt(want / Mathf.Max(0.1f, rm.cost)));
-            if (have >= want) continue;
+    /// A rival yard launching a ship: its race's standard layout warmed now (not on the first hit), and the
+    /// launch heard if the player is looking at that yard.
+    public static void Launched(Unit rivalShip)
+    {
+        if (rivalShip == null) return;
+        using (PerfSynergy.Measure()) ShipSynergy.Warm(rivalShip);   // 2026-12-14 synergy: once per race and class
+        var rivalAudio = SimpleAudio.Instance;
+        if (rivalAudio != null) rivalAudio.PlayShipLaunched(rivalShip);   // gated on Audibility for rivals
+    }
 
-            var type = Pick(f);
-            var at = worlds[have % worlds.Count];   // spread the garrison across its worlds
-            Unit rivalShip;
-            using (PerfGarrison.Measure()) rivalShip = um.CreateUnit(type, f, at);
-            using (PerfSynergy.Measure()) ShipSynergy.Warm(rivalShip);   // 2026-12-14 synergy: its race's standard layout, built now (once per race and class), not on the first hit
-            // Heard only if you are looking at that yard (SimpleAudio.PlayShipLaunched gates rivals on Audibility).
-            { var rivalAudio = SimpleAudio.Instance; if (rivalAudio != null) rivalAudio.PlayShipLaunched(rivalShip); }
-            // A rival AT WAR with the player arming for the first time is news: its garrisons will fire on
-            // any of your ships — survey ships included — that come within range of its worlds.
-            if (f.relation == FactionRelation.Enemy && have == 0 && warned.Add(f.id))
-                NotificationManager.Instance?.Push($"{f.name} are arming",
-                    $"Warships now guard {f.name} worlds. Keep unarmed ships clear of them, or escort them in.",
-                    null, NotifKind.Danger);
-        }
+    /// A rival AT WAR with the player arming for the first time is news: its garrisons will fire on any of
+    /// your ships — survey ships included — that come within range of its worlds.
+    public static void WarnArming(Faction f)
+    {
+        if (f == null || f.relation != FactionRelation.Enemy || !warned.Add(f.id)) return;
+        NotificationManager.Instance?.Push($"{f.name} are arming",
+            $"Warships now guard {f.name} worlds. Keep unarmed ships clear of them, or escort them in.",
+            null, NotifKind.Danger);
     }
 
     static UnitType Pick(Faction f)
