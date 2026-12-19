@@ -55,6 +55,7 @@ Shader "Battlefield/Sealife"
             float _BattlefieldWaterY;
             float _BattlefieldCamDepth;
             float _BattlefieldAbsorb;
+            float _OceanCausticTime;      // the ocean's caustic clock (BattlefieldOcean, 2026-12-18)
             float4 _BattlefieldSeaColor;
 
             struct Attributes
@@ -148,7 +149,7 @@ Shader "Battlefield/Sealife"
                         float k = max(_BattlefieldAbsorb, 5.0);
                         float att = exp(-max(depth - _BattlefieldCamDepth, 0.0) / k);
                         float3 hue = _BattlefieldSeaColor.rgb / max(max(_BattlefieldSeaColor.r, _BattlefieldSeaColor.g), max(_BattlefieldSeaColor.b, 0.001));
-                        float caus = Caustics(i.positionWS.xz, _Time.y) * exp(-depth / 16.0);
+                        float caus = Caustics(i.positionWS.xz, _OceanCausticTime) * exp(-depth / 16.0);
                         direct *= att * lerp(hue, 1.0, 0.3 + 0.7 * att) * (1.0 + caus * 1.5);
                         ambient *= lerp(0.35, 1.0, att);
                     }
