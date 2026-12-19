@@ -98,11 +98,11 @@ public class GameHUD : MonoBehaviour
         var gap = UIFactory.NewUI(bar.transform, "Spacer");
         var gapLE = gap.AddComponent<LayoutElement>();
         gapLE.minWidth = 10; gapLE.preferredWidth = 10; gapLE.flexibleWidth = 1;
-        BarButton(bar.transform, "Pause", 56, () => TimeControl.TogglePause());
+        BarButton(bar.transform, "Pause", 56, () => PlayerCommands.TogglePause());
         // Inline time slider.
         var slHolder = UIFactory.NewUI(bar.transform, "TimeSlider");
         var le = slHolder.AddComponent<LayoutElement>(); le.preferredWidth = 130; le.minWidth = 90;
-        timeSlider = UIFactory.Slider(slHolder.transform, 0f, TimeControl.Max, 1f, v => { if (!suppress) TimeControl.Set(v); });
+        timeSlider = UIFactory.Slider(slHolder.transform, 0f, TimeControl.Max, 1f, v => { if (!suppress) PlayerCommands.SetSpeed(v); });
         UIFactory.Stretch(timeSlider.GetComponent<RectTransform>(), 0, 0, 6, 6);
         // Wide enough for "0001-01-01  1.0x" — this carries the DATE now, not just the multiplier.
         speedReadout = UIFactory.Text(bar.transform, "0001-01-01  1.0x", UITheme.SmallSize, UITheme.Accent, TextAlignmentOptions.Center);

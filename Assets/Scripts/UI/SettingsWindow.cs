@@ -212,7 +212,7 @@ public class SettingsWindow : MonoBehaviour
         battlePromptB = UIFactory.Button(col, BattlePromptLabel(), () =>
         {
             if (suppress) return;
-            BattlePrompt.CycleGlobal();
+            PlayerCommands.CycleGlobalPrompt();
             SyncBattlePrompt();
         }, 26);
         UIFactory.Label(col, "<size=10><color=#7C8CA0>Whether a battle offers Take command / Auto-resolve: always, only when the " +

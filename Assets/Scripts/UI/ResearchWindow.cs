@@ -1806,10 +1806,10 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         if (IsMysteryNode(id)) return;   // a "?" can be looked at, not bought or planned
         var tq = TechDatabase.Get(id);
         string qmsg = null;
-        if (TechManager.IsQueued(id)) TechManager.RemoveFromQueue(TechManager.QueuePosition(id));
-        else if (tq != null && TechManager.CanQueue(tq, out _)) TechManager.Enqueue(id);
-        else if (TechManager.IsPlanned(id)) TechManager.RemovePlanned(id, out qmsg);
-        else TechManager.PlanTech(id, out qmsg);
+        if (TechManager.IsQueued(id)) PlayerCommands.ResearchRemoveAt(TechManager.QueuePosition(id));
+        else if (tq != null && TechManager.CanQueue(tq, out _)) PlayerCommands.ResearchEnqueue(id);
+        else if (TechManager.IsPlanned(id)) PlayerCommands.ResearchUnplan(id, out qmsg);
+        else PlayerCommands.ResearchPlan(id, out qmsg);
         if (qmsg != null) SetPlanMessage(qmsg);
         lastQueueSig = null;
         nodeRefreshAt = 0f;
@@ -1820,9 +1820,9 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
     {
         if (IsMysteryNode(id)) return;
         string pmsg;
-        if (TechManager.IsPlanned(id)) TechManager.RemovePlanned(id, out pmsg);
+        if (TechManager.IsPlanned(id)) PlayerCommands.ResearchUnplan(id, out pmsg);
         else if (TechManager.IsQueued(id)) pmsg = "Already in the research queue.";
-        else TechManager.PlanTech(id, out pmsg);
+        else PlayerCommands.ResearchPlan(id, out pmsg);
         if (pmsg != null) SetPlanMessage(pmsg);
         nodeRefreshAt = 0f;
     }
@@ -2069,7 +2069,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         // Global pause / clear.
         var row = UIFactory.NewUI(card.transform, "Row"); UIFactory.AddLayout(row, 28);
         var h = row.AddComponent<HorizontalLayoutGroup>(); h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-        var pauseAll = UIFactory.Button(row.transform, "Pause All", () => { TechManager.SetPaused(!TechManager.Paused); }, 26);
+        var pauseAll = UIFactory.Button(row.transform, "Pause All", () => { PlayerCommands.ResearchPauseAll(!TechManager.Paused); }, 26);
         dynamics.Add(new DynamicButton
         {
             button = pauseAll, label = pauseAll.GetComponentInChildren<TMP_Text>(),
@@ -2116,7 +2116,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
 
         QueueDragHandle.Attach(card.transform, rt,
             () => TechManager.QueuePosition(order.id),
-            (from, to) => { TechManager.MoveOrder(from, to); ResyncRowOrder(); },
+            (from, to) => { PlayerCommands.ResearchMove(from, to); ResyncRowOrder(); },
             () => { });
 
         var qicon = UIFactory.Panel(card.transform, "Emblem", Color.white);
@@ -2142,10 +2142,10 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         frt.anchorMin = new Vector2(0, 0); frt.anchorMax = new Vector2(0, 1);
         frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
 
-        var pause = UIFactory.Button(card.transform, "||", () => { TechManager.SetOrderPaused(order, !order.paused); }, 24);
+        var pause = UIFactory.Button(card.transform, "||", () => { PlayerCommands.ResearchPauseOrder(order, !order.paused); }, 24);
         var ple = pause.GetComponent<LayoutElement>(); ple.preferredWidth = 34; ple.minWidth = 34; ple.flexibleWidth = 0;
 
-        var cancel = UIFactory.Button(card.transform, "X", () => { TechManager.RemoveOrder(order); lastQueueSig = null; }, 24);
+        var cancel = UIFactory.Button(card.transform, "X", () => { PlayerCommands.ResearchRemove(order); lastQueueSig = null; }, 24);
         var cle = cancel.GetComponent<LayoutElement>(); cle.preferredWidth = 28; cle.minWidth = 28; cle.flexibleWidth = 0;
 
         rows.Add(new QueueRow
@@ -2324,7 +2324,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
             () => TechManager.PlanPosition(rowId),
             (from, to) =>
             {
-                if (TechManager.MovePlanned(from, to, out string moveMsg)) ResyncPlanRowOrder();
+                if (PlayerCommands.ResearchMovePlanned(from, to, out string moveMsg)) ResyncPlanRowOrder();
                 else if (!string.IsNullOrEmpty(moveMsg)) SetPlanMessage(moveMsg);
             },
             () => { });
@@ -2346,7 +2346,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
 
         var remove = UIFactory.Button(card.transform, "X", () =>
         {
-            if (TechManager.RemovePlanned(rowId, out string removeMsg) && removeMsg != null) SetPlanMessage(removeMsg);
+            if (PlayerCommands.ResearchUnplan(rowId, out string removeMsg) && removeMsg != null) SetPlanMessage(removeMsg);
             nodeRefreshAt = 0f;
         }, 24);
         var rle = remove.GetComponent<LayoutElement>(); rle.preferredWidth = 28; rle.minWidth = 28; rle.flexibleWidth = 0;

@@ -148,7 +148,7 @@ public class FleetMovementController : MonoBehaviour
                 return;
             }
             bool queue = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-            UnitManager.Instance?.IssueMove(fleet, hovered, queue);
+            PlayerCommands.IssueMove(fleet, hovered, queue);
             Disarm();
         }
     }
@@ -309,7 +309,7 @@ public class FleetMovementController : MonoBehaviour
 
         options.Add(new ContextMenu.Option(
             $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: {shooters.Count} ship(s) on {target.name}",
-            () => CombatOrders.FocusSelection(shooters, target)));
+            () => PlayerCommands.FocusSelection(shooters, target)));
 
         // The squadron, when the selection is all of one and there is more of it than is selected.
         int g = SquadronOf(shooters);
@@ -319,7 +319,7 @@ public class FleetMovementController : MonoBehaviour
             if (n > shooters.Count)
                 options.Add(new ContextMenu.Option(
                     $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: all of {Squadrons.NameOf(g)} ({n} ships)",
-                    () => CombatOrders.FocusSquadron(g, target)));
+                    () => PlayerCommands.FocusSquadron(g, target)));
 
             int f = Fleets.FleetOf(g);
             if (f >= 1)
@@ -328,7 +328,7 @@ public class FleetMovementController : MonoBehaviour
                 if (fn > n)
                     options.Add(new ContextMenu.Option(
                         $"{ResourceIcons.Tag(StatIcon.Accuracy)}Concentrate fire: all of {Fleets.NameOf(f)} ({fn} ships)",
-                        () => CombatOrders.FocusFleet(f, target)));
+                        () => PlayerCommands.FocusFleet(f, target)));
             }
         }
 
@@ -342,8 +342,8 @@ public class FleetMovementController : MonoBehaviour
             Vector3 from = mgr.UnitPos(shooters[0]);
             Vector3 d = tp - from;
             Vector3 stop = d.magnitude <= 16f ? from : tp - d.normalized * 16f;
-            mgr.IssueMovePoint(shooters, stop, false);
-            CombatOrders.FocusSelection(shooters, target);
+            PlayerCommands.IssueMovePoint(shooters, stop, false);
+            PlayerCommands.FocusSelection(shooters, target);
         }));
 
         options.Add(new ContextMenu.Option("Cancel", () => { }));
@@ -504,7 +504,7 @@ public class FleetMovementController : MonoBehaviour
         // in its tooltip.
         // ============================================================================================
         var hostile = ClickPriority.UnitUnderCursor();
-        if (hostile != null && hostile.owner != FactionManager.Player && ShowAttackMenu(mp, group, hostile))
+        if (hostile != null && hostile.owner != LocalPlayer.Faction && ShowAttackMenu(mp, group, hostile))
             return;
 
         var body = RaycastBody();
@@ -521,8 +521,8 @@ public class FleetMovementController : MonoBehaviour
             if (reach)
             {
                 Vector3 bodyAt = mgr != null ? mgr.WorldPos(body) : BodyPos(body);
-                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}{AutoSuffix(group, bodyAt)}", () => mgr?.IssueMove(group, body, queue)));
-                if (!queue && mgr != null) AddMethodOptions(options, group, bodyAt, body, false, m => mgr.IssueMoveVia(group, body, m));
+                options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: move to {body.name}{AutoSuffix(group, bodyAt)}", () => PlayerCommands.IssueMove(group, body, queue)));
+                if (!queue && mgr != null) AddMethodOptions(options, group, bodyAt, body, false, m => PlayerCommands.IssueMoveVia(group, body, m));
             }
             else
             {
@@ -541,10 +541,10 @@ public class FleetMovementController : MonoBehaviour
             // still has the final say on feasibility when the ship arrives.
             bool canTerraform = reach && body.type != CelestialBodyType.GasGiant && !body.terraforming &&
                                 Any(group, u => u.Info.canTerraform);
-            if (canSurvey) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Survey)}{verb}: survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Survey, body, queue)));
-            if (canResearch) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(ResourceKind.Research)}{verb}: deep survey {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Research, body, queue)));
-            if (canColonize) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Colonize)}{verb}: colonize {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Colonize, body, queue)));
-            if (canTerraform) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Terraform)}{verb}: terraform {body.name} on arrival", () => mgr?.IssueAction(group, OrderKind.Terraform, body, queue)));
+            if (canSurvey) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Survey)}{verb}: survey {body.name} on arrival", () => PlayerCommands.IssueAction(group, OrderKind.Survey, body, queue)));
+            if (canResearch) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(ResourceKind.Research)}{verb}: deep survey {body.name} on arrival", () => PlayerCommands.IssueAction(group, OrderKind.Research, body, queue)));
+            if (canColonize) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Colonize)}{verb}: colonize {body.name} on arrival", () => PlayerCommands.IssueAction(group, OrderKind.Colonize, body, queue)));
+            if (canTerraform) options.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Terraform)}{verb}: terraform {body.name} on arrival", () => PlayerCommands.IssueAction(group, OrderKind.Terraform, body, queue)));
             GroundWarMenu.AddOptions(options, group, body);   // 2026-12-18 ground warfare G1: raise / embark / Invade
             options.Add(new ContextMenu.Option("Cancel", () => TargetIndicator.Instance?.Hide()));
             ContextMenu.Instance?.Show(mp, options);
@@ -574,8 +574,8 @@ public class FleetMovementController : MonoBehaviour
                 bool jumpNoFtl = false;
                 if (mgr.CanReach(group, edge, out jumpWhy, out jumpNoFtl))
                 {
-                    opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: go to {sysName}{AutoSuffix(group, edge)}", () => mgr.IssueMovePoint(group, edge, queue, false)));
-                    if (!queue) AddMethodOptions(opts, group, edge, null, false, m => mgr.IssueMovePointVia(group, edge, false, m));
+                    opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: go to {sysName}{AutoSuffix(group, edge)}", () => PlayerCommands.IssueMovePoint(group, edge, queue, false)));
+                    if (!queue) AddMethodOptions(opts, group, edge, null, false, m => PlayerCommands.IssueMovePointVia(group, edge, false, m));
                 }
                 else
                 {
@@ -590,9 +590,9 @@ public class FleetMovementController : MonoBehaviour
                 // Inside a planet's orbital field the point IS that planet's orbit, and the menu says so.
                 var orbitOf = ZoomFieldRules.HostAt(pt);
                 string where = orbitOf != null ? $"move into {orbitOf.name}'s orbit" : "move here (deep space)";
-                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}{AutoSuffix(group, pt)}", () => mgr?.IssueMovePoint(group, pt, queue, true)));
+                opts.Add(new ContextMenu.Option($"{ResourceIcons.Tag(StatIcon.Move)}{verb}: {where}{AutoSuffix(group, pt)}", () => PlayerCommands.IssueMovePoint(group, pt, queue, true)));
                 if (!queue && mgr != null && (ptSys == null || ptSys == fleetSys || ZoomFieldRules.HostAt(pt) != null))
-                    AddMethodOptions(opts, group, pt, null, true, m => mgr.IssueMovePointVia(group, pt, true, m));
+                    AddMethodOptions(opts, group, pt, null, true, m => PlayerCommands.IssueMovePointVia(group, pt, true, m));
             }
             else
             {
@@ -748,7 +748,7 @@ public class FleetMovementController : MonoBehaviour
             {
                 if (CameraController.Instance != null) CameraController.Instance.FocusUnit(pu);
             }));
-            if (pu.owner == FactionManager.Player)
+            if (pu.owner == LocalPlayer.Faction)
                 opts.Add(new ContextMenu.Option($"Select {pu.name}", () => UnitSelection.SelectOnly(pu)));
             opts.Add(new ContextMenu.Option(ResourceIcons.Tag(StatIcon.Info) + "Ship info", () =>
             {

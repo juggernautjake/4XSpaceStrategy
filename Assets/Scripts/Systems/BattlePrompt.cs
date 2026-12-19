@@ -192,6 +192,7 @@ public static class BattlePrompt
     /// Set a fleet's rule, clearing its ships' own (see FleetStance.SetFleet for why).
     public static void SetFleet(int fleet, BattlePromptMode mode, int size)
     {
+        CommandBus.NoteDirect("BattlePrompt.SetFleet");   // co-op: player actions go through PlayerCommands
         if (!Fleets.Valid(fleet)) return;
         Fleets.SetPrompt(fleet, mode, size);
         foreach (var u in Fleets.Ships(fleet)) { u.battlePrompt = BattlePromptMode.Inherit; u.battlePromptSize = DefaultSize; }

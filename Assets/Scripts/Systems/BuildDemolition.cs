@@ -274,21 +274,36 @@ public static class BuildDemolition
     {
         if (!CanConfirm(out why)) return false;
 
-        var b = Body;
-        AutoRoads.NotePlayerCleared(b, cells);   // 2026-12-14 auto-roads: a road the player bulldozes is never rebuilt
-        // Construction sites first: cancelled whole, refunding everything paid. Their cells never overlap
-        // a standing building's (a site's ground is reserved), so DemolishCells below cannot see them.
-        int removed = 0;
-        foreach (var job in AffectedJobs())
-        {
-            removed += job.Tiles;
-            SurfaceBuildQueue.Cancel(b, job);
-        }
-        removed += SurfaceBuildManager.DemolishCells(b, new HashSet<Vector2Int>(cells));
+        // 2026-12-19 co-op: the selection is this player's (UI state); tearing down is a command (CommandBus).
+        bool done = PlayerCommands.Demolish(Body, cells, out why);
 
         AwaitingSplitConfirm = false;
         cells.Clear();
         Version++;
+        return done;
+    }
+
+    /// The demolition itself, run by CommandBus (SurfaceDemolish) from the cells alone.
+    public static bool Execute(CelestialBody b, List<Vector2Int> cellList, out string why)
+    {
+        why = null;
+        var set = new HashSet<Vector2Int>(cellList);
+        AutoRoads.NotePlayerCleared(b, set);   // 2026-12-14 auto-roads: a road the player bulldozes is never rebuilt
+        // Construction sites first: cancelled whole, refunding everything paid. Their cells never overlap
+        // a standing building's (a site's ground is reserved), so DemolishCells below cannot see them.
+        int removed = 0;
+        var queue = SurfaceBuildQueue.Peek(b);
+        if (queue != null)
+            foreach (var job in new List<SurfaceBuildJob>(queue))
+            {
+                if (job?.cells == null) continue;
+                bool hit = false;
+                foreach (var c in job.cells) if (set.Contains(c)) { hit = true; break; }
+                if (!hit) continue;
+                removed += job.Tiles;
+                SurfaceBuildQueue.Cancel(b, job);
+            }
+        removed += SurfaceBuildManager.DemolishCells(b, set);
 
         if (removed <= 0) { why = "nothing came down"; return false; }
         return true;

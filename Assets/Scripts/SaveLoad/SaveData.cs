@@ -168,6 +168,8 @@ public class SaveGame
 [System.Serializable]
 public class BuildOrderDTO
 {
+    /// BuildOrder.id (2026-12-19, co-op command ids). 0 in an older save: the loader numbers those afresh.
+    public int id;
     public int type;
     public float elapsed, duration;
     public bool paused;

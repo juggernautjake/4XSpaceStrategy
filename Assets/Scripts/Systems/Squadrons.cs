@@ -130,6 +130,7 @@ public static class Squadrons
 
     public static void SetFormation(int g, FleetFormationKind f)
     {
+        CommandBus.NoteDirect("Squadrons.SetFormation");   // co-op: player actions go through PlayerCommands
         if (!Valid(g)) return;
         orders[g].formation = f;
         OnChanged?.Invoke();
@@ -137,6 +138,7 @@ public static class Squadrons
 
     public static void SetProtocol(int g, SquadronProtocol p)
     {
+        CommandBus.NoteDirect("Squadrons.SetProtocol");   // co-op: player actions go through PlayerCommands
         if (!Valid(g)) return;
         orders[g].protocol = p;
         OnChanged?.Invoke();
@@ -144,6 +146,7 @@ public static class Squadrons
 
     public static void SetRally(int g, Vector3 pos)
     {
+        CommandBus.NoteDirect("Squadrons.SetRally");   // co-op: player actions go through PlayerCommands
         if (!Valid(g)) return;
         orders[g].hasRally = true;
         orders[g].rally = pos;
@@ -175,6 +178,7 @@ public static class Squadrons
 
     public static void SetPatrol(int g, List<Vector3> route, PatrolMode mode)
     {
+        CommandBus.NoteDirect("Squadrons.SetPatrol");   // co-op: player actions go through PlayerCommands
         if (!Valid(g)) return;
         var o = orders[g];
         o.patrol = route != null ? new List<Vector3>(route) : new List<Vector3>();

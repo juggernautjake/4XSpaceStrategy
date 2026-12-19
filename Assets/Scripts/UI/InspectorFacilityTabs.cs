@@ -212,7 +212,7 @@ public partial class InspectorWindow
             bool station = info.isStation;
             var btn = UIFactory.Button(card, "", () =>
             {
-                if (UnitManager.Instance != null && UnitManager.Instance.QueueBuild(t, yardBody) && station)
+                if (UnitManager.Instance != null && PlayerCommands.QueueBuild(t, yardBody) && station)
                     ZoomFieldRenderer.FocusForConstruction(yardBody);   // show where it will live
                 lastSig = null;
             }, 24);
@@ -243,7 +243,7 @@ public partial class InspectorWindow
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 3; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
 
-        var none = UIFactory.Button(row.transform, "Off", () => { um.SetReinforceSquadron(0); lastSig = null; }, 22);
+        var none = UIFactory.Button(row.transform, "Off", () => { PlayerCommands.SetReinforceSquadron(0); lastSig = null; }, 22);
         live.Button(none, () => (um.ReinforceSquadron != 0, "Off"));
         UIFactory.Tooltip(none.gameObject, "New ships stay at the yard that built them.");
 
@@ -251,7 +251,7 @@ public partial class InspectorWindow
         {
             int captured = g;
             var b = UIFactory.Button(row.transform, g.ToString(),
-                                     () => { um.SetReinforceSquadron(captured); lastSig = null; }, 22);
+                                     () => { PlayerCommands.SetReinforceSquadron(captured); lastSig = null; }, 22);
             // Disabled rather than hidden for an empty slot, and the tooltip says why: a row of nine
             // buttons that silently has gaps in it looks broken.
             live.Button(b, () => (!ControlGroups.IsEmpty(captured) && um.ReinforceSquadron != captured,
@@ -312,9 +312,9 @@ public partial class InspectorWindow
             var row = UIFactory.NewUI(card, "Row"); UIFactory.AddLayout(row, 22);
             var h = row.AddComponent<HorizontalLayoutGroup>();
             h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-            var pause = UIFactory.Button(row.transform, "", () => um.SetOrderPaused(cap, !cap.paused), 20);
+            var pause = UIFactory.Button(row.transform, "", () => PlayerCommands.SetShipOrderPaused(cap, !cap.paused), 20);
             live.Button(pause, () => (true, cap.paused ? "Resume" : "Pause"));
-            UIFactory.Button(row.transform, "Cancel (refund)", () => { um.CancelOrder(cap); lastSig = null; }, 20);
+            UIFactory.Button(row.transform, "Cancel (refund)", () => { PlayerCommands.CancelShipOrder(cap); lastSig = null; }, 20);
         }
 
         UIFactory.Button(p, "Open full Shipyard window »", () => ShipyardWindow.Instance?.Toggle(), 26);
@@ -414,8 +414,8 @@ public partial class InspectorWindow
 
                 var btn = UIFactory.Button(card, "", () =>
                 {
-                    if (TechManager.IsQueued(id)) TechManager.RemoveFromQueue(TechManager.QueuePosition(id));
-                    else TechManager.Enqueue(id);
+                    if (TechManager.IsQueued(id)) PlayerCommands.ResearchRemoveAt(TechManager.QueuePosition(id));
+                    else PlayerCommands.ResearchEnqueue(id);
                     lastSig = null;
                 }, 24);
                 live.Button(btn, () =>
@@ -469,9 +469,9 @@ public partial class InspectorWindow
                 var row = UIFactory.NewUI(card, "Row"); UIFactory.AddLayout(row, 22);
                 var h = row.AddComponent<HorizontalLayoutGroup>();
                 h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-                var pause = UIFactory.Button(row.transform, "", () => TechManager.SetOrderPaused(cap, !cap.paused), 20);
+                var pause = UIFactory.Button(row.transform, "", () => PlayerCommands.ResearchPauseOrder(cap, !cap.paused), 20);
                 live.Button(pause, () => (true, cap.paused ? "Resume" : "Pause"));
-                UIFactory.Button(row.transform, "Abandon (refunds RP)", () => { TechManager.RemoveOrder(cap); lastSig = null; }, 20);
+                UIFactory.Button(row.transform, "Abandon (refunds RP)", () => { PlayerCommands.ResearchRemove(cap); lastSig = null; }, 20);
             }
         }
 

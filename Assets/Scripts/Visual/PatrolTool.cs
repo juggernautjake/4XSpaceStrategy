@@ -113,7 +113,7 @@ public class PatrolTool : MonoBehaviour
             return;
         }
 
-        Squadrons.SetPatrol(squadron, points, mode);
+        PlayerCommands.SetPatrol(squadron, points, mode);
         NotificationManager.Instance?.Push($"{Squadrons.NameOf(squadron)} on patrol",
             $"Walking {points.Count} points " +
             (mode == PatrolMode.Loop ? "on a loop" : "up and back down again") +
@@ -214,7 +214,7 @@ public class RallyTool : MonoBehaviour
         var ray = cam.ScreenPointToRay(Input.mousePosition);
         if (plane.Raycast(ray, out float d))
         {
-            Squadrons.SetRally(squadron, ray.GetPoint(d));
+            PlayerCommands.SetRally(squadron, ray.GetPoint(d));
             NotificationManager.Instance?.Push($"{Squadrons.NameOf(squadron)} rally set",
                 "Ships that break off or withdraw will head here.", null, NotifKind.Info);
             SimpleAudio.Instance?.PlayClick();

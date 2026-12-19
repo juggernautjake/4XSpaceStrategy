@@ -637,7 +637,7 @@ public static class BuildPlacement
         // The merge target goes in with the job rather than being attached afterwards: Enqueue validates
         // the SHAPE, and for an extension the shape is the new cells plus the building being extended.
         // Setting it after the fact would mean the validation had already run against the wrong set.
-        var job = SurfaceBuildQueue.Enqueue(b, t, painted, expand, out why);
+        var job = PlayerCommands.Enqueue(b, t, painted, expand, out why);
         if (job == null) return false;
 
         LastJob = job;

@@ -56,7 +56,7 @@ public partial class InspectorWindow
 
         // REFIT (2026-12-09): upgrade this ship to the newest version of its design, or another design of
         // the same hull class, at one of your shipyards. One button per option; each says why it can't.
-        if (u.owner == FactionManager.Player && UnitManager.Instance != null)
+        if (u.owner == LocalPlayer.Faction && UnitManager.Instance != null)
         {
             var options = UnitManager.RefitOptions(u);
             if (options.Count > 0)
@@ -71,7 +71,7 @@ public partial class InspectorWindow
                 foreach (var d in options)
                 {
                     var dd = d;
-                    var b = UIFactory.Button(rc, "", () => UnitManager.Instance?.QueueRefit(u, dd), 24);
+                    var b = UIFactory.Button(rc, "", () => PlayerCommands.QueueRefit(u, dd), 24);
                     live.Button(b, () =>
                     {
                         var um = UnitManager.Instance;
@@ -151,7 +151,7 @@ public partial class InspectorWindow
 
         var surveyBtn = UIFactory.Button(p, "", () =>
         {
-            if (u.location != null) UnitManager.Instance?.IssueAction(new List<Unit> { u }, OrderKind.Survey, u.location, false);
+            if (u.location != null) PlayerCommands.IssueAction(new List<Unit> { u }, OrderKind.Survey, u.location, false);
         }, 26);
         live.Button(surveyBtn, () =>
         {
@@ -161,7 +161,7 @@ public partial class InspectorWindow
 
         var researchBtn = UIFactory.Button(p, "", () =>
         {
-            if (u.location != null) UnitManager.Instance?.IssueAction(new List<Unit> { u }, OrderKind.Research, u.location, false);
+            if (u.location != null) PlayerCommands.IssueAction(new List<Unit> { u }, OrderKind.Research, u.location, false);
         }, 26);
         live.Button(researchBtn, () =>
         {
@@ -175,7 +175,7 @@ public partial class InspectorWindow
 
         var colonizeBtn = UIFactory.Button(p, "", () =>
         {
-            if (u.location != null) UnitManager.Instance?.IssueAction(new List<Unit> { u }, OrderKind.Colonize, u.location, false);
+            if (u.location != null) PlayerCommands.IssueAction(new List<Unit> { u }, OrderKind.Colonize, u.location, false);
         }, 26);
         live.Button(colonizeBtn, () =>
         {
@@ -192,7 +192,7 @@ public partial class InspectorWindow
         {
             var tfBtn = UIFactory.Button(p, "", () =>
             {
-                if (u.location != null) UnitManager.Instance?.IssueAction(new List<Unit> { u }, OrderKind.Terraform, u.location, false);
+                if (u.location != null) PlayerCommands.IssueAction(new List<Unit> { u }, OrderKind.Terraform, u.location, false);
             }, 26);
             live.Button(tfBtn, () =>
             {
@@ -215,7 +215,7 @@ public partial class InspectorWindow
         }, 26);
         var homeBtn = UIFactory.Button(row.transform, ResourceIcons.With(StatIcon.Home, "Return Home"), () =>
         {
-            UnitManager.Instance?.SendUnitsHome(new List<Unit> { u });
+            PlayerCommands.SendUnitsHome(new List<Unit> { u });
         }, 26);
         live.Button(homeBtn, () => (u.location != UnitManager.Instance?.HomePlanet, ResourceIcons.With(StatIcon.Home, "Return Home")));
 
@@ -230,9 +230,9 @@ public partial class InspectorWindow
         var row2 = UIFactory.NewUI(p, "Row2"); UIFactory.AddLayout(row2, 28);
         var h2 = row2.AddComponent<HorizontalLayoutGroup>();
         h2.spacing = 6; h2.childControlWidth = true; h2.childControlHeight = true; h2.childForceExpandWidth = true;
-        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { UnitManager.Instance?.DestroyUnit(u, false); Hide(); }, 26);
+        var sd = UIFactory.Button(row2.transform, ResourceIcons.Tag(StatIcon.SelfDestruct) + "Self-Destruct", () => { PlayerCommands.DestroyUnit(u, false); Hide(); }, 26);
         var sdc = sd.colors; sdc.normalColor = new Color(0.4f, 0.15f, 0.15f); sdc.highlightedColor = sdc.normalColor; sdc.selectedColor = sdc.normalColor; sd.colors = sdc;
-        var scrapBtn = UIFactory.Button(row2.transform, "", () => { UnitManager.Instance?.DestroyUnit(u, true); Hide(); }, 26);
+        var scrapBtn = UIFactory.Button(row2.transform, "", () => { PlayerCommands.DestroyUnit(u, true); Hide(); }, 26);
         live.Button(scrapBtn, () =>
         {
             bool can = UnitManager.Instance != null && UnitManager.Instance.CanScrap(u);
@@ -281,9 +281,9 @@ public partial class InspectorWindow
         var row = UIFactory.NewUI(p, "Row"); UIFactory.AddLayout(row, 28);
         var h = row.AddComponent<HorizontalLayoutGroup>();
         h.spacing = 6; h.childControlWidth = true; h.childControlHeight = true; h.childForceExpandWidth = true;
-        var pauseBtn = UIFactory.Button(row.transform, "", () => UnitManager.Instance?.SetPaused(u, !u.queuePaused), 26);
+        var pauseBtn = UIFactory.Button(row.transform, "", () => PlayerCommands.SetPaused(u, !u.queuePaused), 26);
         live.Button(pauseBtn, () => (true, u.queuePaused ? ResourceIcons.With(StatIcon.Play, "Resume Queue") : ResourceIcons.With(StatIcon.Pause, "Pause Queue")));
-        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Stop) + "Stop All", () => { UnitManager.Instance?.StopAll(u); lastSig = null; }, 26);
+        UIFactory.Button(row.transform, ResourceIcons.Tag(StatIcon.Stop) + "Stop All", () => { PlayerCommands.StopAll(u); lastSig = null; }, 26);
 
         int count = u.orders != null ? u.orders.Count : 0;
         if (count == 0) { Note(p, "No orders queued. The ship is following its class default."); return; }
@@ -299,7 +299,7 @@ public partial class InspectorWindow
                 string tag = idx == 0 ? "<color=#4DFF6E>» now</color>" : $"<color=#9FB4C8>{idx}.</color>";
                 return $"{tag}  {ResourceIcons.OrderTag(o.kind)}{o.Describe()}";
             });
-            UIFactory.Button(card, "Remove", () => { UnitManager.Instance?.RemoveOrder(u, idx); lastSig = null; }, 22);
+            UIFactory.Button(card, "Remove", () => { PlayerCommands.RemoveOrder(u, idx); lastSig = null; }, 22);
         }
     }
 
@@ -418,7 +418,7 @@ public partial class InspectorWindow
             int captured = g;
             UIFactory.Button(row.transform, g.ToString(), () =>
             {
-                ControlGroups.Assign(captured, UnitSelection.Selected);
+                PlayerCommands.AssignSquadron(captured, UnitSelection.Selected);
                 lastSig = null;
             }, 22);
         }
@@ -442,22 +442,22 @@ public partial class InspectorWindow
 
         UIFactory.Button(p, "Return Home", () =>
         {
-            UnitManager.Instance?.SendUnitsHome(new List<Unit>(UnitSelection.Selected));
+            PlayerCommands.SendUnitsHome(new List<Unit>(UnitSelection.Selected));
         }, 28);
 
         UIFactory.Button(p, "Pause All Queues", () =>
         {
-            foreach (var u in UnitSelection.Selected) UnitManager.Instance?.SetPaused(u, true);
+            PlayerCommands.SetPaused(UnitSelection.Selected, true);
         }, 28);
 
         UIFactory.Button(p, "Resume All Queues", () =>
         {
-            foreach (var u in UnitSelection.Selected) UnitManager.Instance?.SetPaused(u, false);
+            PlayerCommands.SetPaused(UnitSelection.Selected, false);
         }, 28);
 
         UIFactory.Button(p, "Stop All", () =>
         {
-            foreach (var u in new List<Unit>(UnitSelection.Selected)) UnitManager.Instance?.StopAll(u);
+            PlayerCommands.StopAll(new List<Unit>(UnitSelection.Selected));
         }, 28);
 
         Header(p, "WHAT EACH SHIP IS DOING");

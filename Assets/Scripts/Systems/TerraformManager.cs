@@ -117,6 +117,7 @@ public class TerraformManager : MonoBehaviour
     // "Script error (TerraformManager): Start() can not take parameters." and the component is broken.
     public bool Begin(CelestialBody b, TerraformProjectType t)
     {
+        CommandBus.NoteDirect("TerraformManager.Begin");   // co-op: player actions go through PlayerCommands
         if (!CanStart(b, t, out _)) return false;
         var p = TerraformProjectDatabase.Get(t);
 
