@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 
@@ -28,7 +29,20 @@ using UnityEngine;
 // back on Stop() (ArenaIsolation), as SpaceBattleSandbox does for the space phases.
 //
 // TEST HOOKS: StationAssault.Start(StationPhase.Interior) / Start("interior"), Status(), Simulate(seconds)
-// (the player fights on an AI brain while it runs), Stop(). Sandbox window row "Station takeover: <phase>".
+// (the player fights on an AI brain while it runs; from the siege it launches the boarding run as soon as the
+// window opens and carries on inside after the breach), Stop(), and Soak(runs, seconds[, phase]): fixed-seed runs
+// reporting the stage each reached and when. Sandbox window row "Station takeover: <phase>".
+//
+// PROGRESSION FIX (2026-12-18). Editor runs stalled at "1 of 2 control nodes, stage 0 -> 0": (1) the garrison's
+// waves (3 every 32 s, endless) appeared at the north spine junction, one corridor from Node B's door and on the
+// boarders' only road to it, so whoever pushed for B met fresh defenders spawning beside them; (2) the ground
+// shooter's squads, under fire, all sat in cover in their own room until no enemy was in sight, which in a
+// corridor never happened; (3) in stage 2 the waves appeared inside the bridge's capture ring. Now: the garrison
+// has a finite reserve (GarrisonReserveStart), musters only in corridors near the bridge door with no boarder
+// within 28 m (in the bridge itself in stage 2, until a boarder gets in), and musters slower for every control
+// node lost; interior squads bound forward under fire (GcSquad.pushUnderFire) and take cover inside the ring of
+// the point they are taking; points of a finished stage are ignored by both sides' objective choice
+// (GcObjectives.Point.bias). Every capture, stage and wave is logged with its time (Events, Simulate, Status).
 // ============================================================================================
 public enum StationPhase { Siege, Boarding, Interior, AsteroidSurface }
 
@@ -66,6 +80,21 @@ public static class StationAssault
     static readonly string[] BlueNames = { "Okafor", "Brandt", "Ilves", "Tamsin", "Kade", "Moreau", "Haldane", "Sato", "Vey", "Corrin", "Duarte", "Nyx" };
     static readonly string[] RedNames = { "Ghor", "Vasht", "Krell", "Ossa", "Tzan", "Mordu", "Rhal", "Skarn", "Uvek", "Daal", "Brek", "Zhen" };
 
+    /// The garrison's reinforcements beyond the starting 20 (waves of 3). Finite: a boarding party that keeps
+    /// killing them wins; one that dawdles meets every one of them.
+    public const int GarrisonReserveStart = 21;
+    public static int GarrisonReserve { get; private set; }
+    /// Interior time (s) each stage was reached: [0] the breach (0), [1] both nodes, [2] reactor secured,
+    /// [3] bridge taken (victory). -1 = not (yet).
+    public static readonly float[] StageAt = { -1f, -1f, -1f, -1f };
+    /// Seconds spent in the space phases (siege, boarding run) before the breach, when driven by Simulate.
+    public static float SpaceSeconds { get; private set; }
+    public struct Event { public float t; public bool space; public string what; public override string ToString() => $"{(space ? "space " : "")}t={t:0.0}s {what}"; }
+    /// Captures, stage changes, waves and the breach, in order (cleared by Start).
+    public static readonly List<Event> Events = new List<Event>();
+    static readonly List<int> lastOwner = new List<int>();
+    const float StageDoneBias = 400f;
+
     // =========================================================================================
     // start / stop
     // =========================================================================================
@@ -74,6 +103,8 @@ public static class StationAssault
     {
         Stop();
         Running = true; Phase = phase; SelectedPhase = phase; Winner = -1; Result = "";
+        Events.Clear(); SpaceSeconds = 0f;
+        for (int i = 0; i < StageAt.Length; i++) StageAt[i] = -1f;
         bool ok;
         switch (phase)
         {
@@ -111,7 +142,7 @@ public static class StationAssault
 
     public static void Restart()
     {
-        if (Phase == StationPhase.Interior && World != null && Interior != null) { int e = entry; Stop(); Running = true; Phase = StationPhase.Interior; if (!StartInterior(e)) Running = false; }
+        if (Phase == StationPhase.Interior && World != null && Interior != null) { int e = entry; Stop(); Events.Clear(); SpaceSeconds = 0f; Running = true; Phase = StationPhase.Interior; if (!StartInterior(e)) Running = false; }
         else Start(SelectedPhase);
     }
 
@@ -252,6 +283,7 @@ public static class StationAssault
         }
         if (order == SquadOrder.Hold) sq.SetOrder(SquadOrder.Hold, at);
         sq.noReinforce = Phase == StationPhase.Interior;   // the interior's waves and tickets do that
+        sq.pushUnderFire = Phase == StationPhase.Interior;   // close quarters: bound forward under fire, cover inside the ring
         return sq;
     }
 
@@ -270,7 +302,7 @@ public static class StationAssault
         // BLUE: your fireteam and a second breach team.
         var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
         int sp = stored.species;
-        var team = new GcSquad(w, "Boarding Party Kestrel", 0) { playerSquad = true, order = SquadOrder.Follow, noReinforce = true };
+        var team = new GcSquad(w, "Boarding Party Kestrel", 0) { playerSquad = true, order = SquadOrder.Follow, noReinforce = true, pushUnderFire = true };
         w.squads.Add(team);
         var me = w.Spawn(Kit(stored.Copy(), 0), 0, entryPos, true, team, "You");
         team.templates.Add(me.loadout);
@@ -307,7 +339,34 @@ public static class StationAssault
 
         me.yaw = YawTo(entryPos, O + L.CellCentre(new Vector2Int(5, 3)));
         Stage = 0; Tickets = 20; redWaveT = 40f; blueWaveT = 25f; ReactorHeld = 0f;
+        GarrisonReserve = GarrisonReserveStart;
+        lastOwner.Clear();
+        for (int i = 0; i < StageAt.Length; i++) StageAt[i] = -1f;
+        StageAt[0] = 0f;
+        AddEvent($"breached at {(entry < 2 ? "the hangar" : entry == 2 ? "the west ring airlock" : "the east ring airlock")} ({L.Describe()})");
         UpdateObjectiveText();
+    }
+
+    static void AddEvent(string what) => Events.Add(new Event { t = World != null ? World.time : 0f, what = what });
+
+    static void SetStage(int s, string why)
+    {
+        AddEvent($"stage {Stage} -> {s}: {why}");
+        Stage = s;
+        if (s >= 0 && s < StageAt.Length && World != null) StageAt[s] = World.time;
+    }
+
+    /// Log every change of hands at a point (and keep the list as long as the point list).
+    static void TrackPoints(GcWorld w)
+    {
+        var pts = w.objectives.points;
+        while (lastOwner.Count < pts.Count) lastOwner.Add(pts[lastOwner.Count].owner);
+        for (int i = 0; i < pts.Count; i++)
+        {
+            if (pts[i].owner == lastOwner[i]) continue;
+            lastOwner[i] = pts[i].owner;
+            AddEvent(pts[i].owner < 0 ? $"{pts[i].name} neutralised" : $"{pts[i].name} captured by {(pts[i].owner == 0 ? "Blue" : "Red")}");
+        }
     }
 
     static void AddSentry(GcWorld w, Vector3 at, float yaw, int variant)
@@ -364,9 +423,11 @@ public static class StationAssault
         {
             var pts = w.objectives.points;
             var L = Interior.L; Vector3 O = Interior.origin;
+            TrackPoints(w);
             if (Stage == 0 && pts[pointA].owner == 0 && pts[pointB].owner == 0)
             {
-                Stage = 1;
+                SetStage(1, "both control nodes held, reactor door unlocked");
+                pts[pointA].bias = pts[pointB].bias = StageDoneBias;   // done: nobody needs to go back for them
                 Interior.Unlock(L.reactorDoor);
                 if (L.reactorHatch >= 0) Interior.Unlock(L.reactorHatch);
                 var p = w.objectives.Add("R", O + L.reactorPoint, 1); p.radius = 9f;
@@ -381,7 +442,8 @@ public static class StationAssault
                 else if (p.owner == 1) ReactorHeld = Mathf.Max(0f, ReactorHeld - dt * 0.5f);
                 if (ReactorHeld >= ReactorHold)
                 {
-                    Stage = 2;
+                    SetStage(2, $"reactor held {ReactorHold:0} s, bridge blast door unlocked");
+                    p.bias = StageDoneBias;
                     Interior.Unlock(L.bridgeDoor);
                     var bpnt = w.objectives.Add("BR", O + L.bridgePoint, 1); bpnt.radius = 9f;
                     pointBridge = pts.Count - 1;
@@ -391,6 +453,7 @@ public static class StationAssault
             }
             else if (Stage == 2 && pts[pointBridge].owner == 0)
             {
+                if (World != null) StageAt[3] = World.time;
                 End(0, "VICTORY — the station is ours: the bridge has fallen.");
             }
             if (Winner < 0 && Tickets <= 0 && CountAlive(w, 0) == 0) End(1, "DEFEAT — the boarding party is spent.");
@@ -402,8 +465,9 @@ public static class StationAssault
             redWaveT -= dt;
             if (redWaveT <= 0f)
             {
-                redWaveT = 32f;
-                if (CountAlive(w, 1) < 16) RedWave(w);
+                redWaveT = RedWaveInterval(w);
+                // Nowhere safe to muster (boarders all over the core): try again shortly.
+                if (CountAlive(w, 1) < 16 && GarrisonReserve > 0 && !RedWave(w)) redWaveT = 8f;
             }
             blueWaveT -= dt;
             if (blueWaveT <= 0f)
@@ -418,14 +482,86 @@ public static class StationAssault
 
     static int waveN;
 
-    static void RedWave(GcWorld w)
+    /// Seconds between garrison waves: 32, plus 10 for each control node the boarders hold (the nodes run the
+    /// station's lifts and security doors).
+    static float RedWaveInterval(GcWorld w)
+    {
+        var pts = w.objectives.points;
+        int held = 0;
+        if (pointA >= 0 && pointA < pts.Count && pts[pointA].owner == 0) held++;
+        if (pointB >= 0 && pointB < pts.Count && pts[pointB].owner == 0) held++;
+        return 32f + 10f * held;
+    }
+
+    /// A garrison wave from the reserve, if there is somewhere to muster it. False = none spawned.
+    static bool RedWave(GcWorld w)
+    {
+        if (GarrisonReserve <= 0 || !RedMuster(w, out Vector3 at, out bool inBridge, out string where)) return false;
+        var L = Interior.L; Vector3 O = Interior.origin;
+        int k = Mathf.Min(3, GarrisonReserve);
+        GarrisonReserve -= k;
+        var classes = new SoldierClass[k];
+        for (int i = 0; i < k; i++) classes[i] = i == 0 ? SoldierClass.Assault : SoldierClass.Rifleman;
+        int n = waveN * 3;
+        var sq = Squad(w, $"Garrison Wave {++waveN}", 1, at, classes, inBridge ? SquadOrder.Hold : SquadOrder.Advance, redSpecies, ref n);
+        if (inBridge) sq.SetOrder(SquadOrder.Hold, O + L.bridgePoint);
+        w.AddFeed("Station garrison reinforcements", w.teamColor[1]);
+        AddEvent($"red wave {waveN} ({k}) at {where}, reserve {GarrisonReserve} left");
+        return true;
+    }
+
+    /// Where a garrison wave may appear: never in sight of the boarders' noses. In stage 2, in the bridge (the
+    /// last redoubt) while no boarder is in it or within 25 m of the spot; otherwise a pressurised corridor
+    /// within 40 m of the bridge door (the station's core) with no boarder within 28 m or in that module, and
+    /// not by a point the boarders hold or stand in — the one nearest the bridge door.
+    static bool RedMuster(GcWorld w, out Vector3 at, out bool inBridge, out string where)
     {
         var L = Interior.L; Vector3 O = Interior.origin;
-        Vector3 at = Stage >= 2 ? O + L.redFallback : O + L.CellCentre(new Vector2Int(5, 6));
-        int n = 0;
-        var sq = Squad(w, $"Garrison Wave {++waveN}", 1, at, new[] { SoldierClass.Assault, SoldierClass.Rifleman, SoldierClass.Rifleman }, Stage >= 2 ? SquadOrder.Hold : SquadOrder.Advance, redSpecies, ref n);
-        if (Stage >= 2) sq.SetOrder(SquadOrder.Hold, O + L.bridgePoint);
-        w.AddFeed("Station garrison reinforcements", w.teamColor[1]);
+        at = Vector3.zero; inBridge = false; where = "";
+        if (Stage >= 2)
+        {
+            Vector3 fb = O + L.redFallback;
+            if (!BlueNear(w, fb, 25f, L.bridge)) { at = fb; inBridge = true; where = "the command bridge"; return true; }
+        }
+        Vector3 bdoor = O + L.doors[L.bridgeDoor].centre;
+        float best = 40.5f;
+        bool found = false;
+        for (int cz = 0; cz < L.GH; cz++)
+            for (int cx = 0; cx < L.GW; cx++)
+            {
+                int r = L.CellRoom(cx, cz);
+                if (r < 0) continue;
+                var room = L.rooms[r];
+                if (room.kind != StationRoomKind.Corridor || room.vacuum) continue;
+                Vector3 p = O + L.CellCentre(new Vector2Int(cx, cz));
+                float d = Flat(p - bdoor);
+                if (d >= best || BlueNear(w, p, 28f, r) || ByBluePoint(w, p)) continue;
+                best = d; at = p; found = true;
+                where = $"{room.name} ({cx},{cz})";
+            }
+        return found;
+    }
+
+    static float Flat(Vector3 v) { v.y = 0f; return v.magnitude; }
+
+    static bool BlueNear(GcWorld w, Vector3 p, float radius, int room)
+    {
+        Vector3 O = Interior.origin;
+        for (int i = 0; i < w.all.Count; i++)
+        {
+            var c = w.all[i];
+            if (c.team != 0 || c.life == GcLife.Dead) continue;
+            if (Flat(c.pos - p) < radius) return true;
+            if (room >= 0 && Interior.L.RoomAt(c.pos - O) == room) return true;
+        }
+        return false;
+    }
+
+    static bool ByBluePoint(GcWorld w, Vector3 p)
+    {
+        foreach (var pt in w.objectives.points)
+            if ((pt.owner == 0 || pt.count[0] > 0) && Flat(pt.pos - p) < pt.radius + 6f) return true;
+        return false;
     }
 
     static void BlueWave(GcWorld w)
@@ -557,7 +693,7 @@ public static class StationAssault
         if (w == null) return $"Station takeover, phase {Phase}: no ground battle.";
         var sb = new StringBuilder(1024);
         sb.AppendLine($"Station takeover, phase {Phase}, t={w.time:0.0}s{(Paused ? " PAUSED" : "")}: {Objective}{(Winner >= 0 ? "" : " — " + Detail)}");
-        if (Interior != null) sb.AppendLine($"Deck: {Interior.L.Describe()}; stage {Stage}; reinforcements {Tickets}; reactor held {ReactorHeld:0.0}/{ReactorHold:0} s");
+        if (Interior != null) sb.AppendLine($"Deck: {Interior.L.Describe()}; stage {Stage}; reinforcements {Tickets}; garrison reserve {GarrisonReserve}, next wave in {redWaveT:0} s; reactor held {ReactorHeld:0.0}/{ReactorHold:0} s");
         if (Surface != null) sb.AppendLine($"Surface: {Surface.data.summary}");
         var me = w.player;
         if (me != null)
@@ -573,25 +709,86 @@ public static class StationAssault
         sb.AppendLine($"Soldier accuracy {hAll}/{sAll} (blue {w.hitsBy[0]}/{w.shotsBy[0]}, red {w.hitsBy[1]}/{w.shotsBy[1]}), blockedByCover {w.blockedShots}");
         if (Interior != null) sb.AppendLine($"Deck traces {Interior.rays}: wall {Interior.hitWall}, door {Interior.hitDoor}, prop {Interior.hitProp}, floor {Interior.hitFloor}, ceiling {Interior.hitCeiling}, leaned over cover {Interior.leanedOver}");
         sb.AppendLine(AuditText(w.shotAudit, null));
-        foreach (var sq in w.squads) if (sq.team == 0 && sq.AliveCount > 0) sb.AppendLine($"  {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}, in {(Interior != null ? Interior.RoomName(sq.Centroid()) : "field")}, {sq.AliveCount} alive");
+        foreach (var sq in w.squads) if (sq.team == 0 && sq.AliveCount > 0) sb.AppendLine($"  {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}{(sq.pushing ? " (pushing)" : "")}, in {(Interior != null ? Interior.RoomName(sq.Centroid()) : "field")}, {sq.AliveCount} alive");
+        if (Interior != null) { int e0 = Mathf.Max(0, Events.Count - 8); sb.Append("Last events:"); for (int i = e0; i < Events.Count; i++) sb.Append("\n  ").Append(Events[i].ToString()); sb.AppendLine(); }
         sb.AppendLine($"Shots (all, incl. turrets/sentries) {w.shotsFired}, player hits {w.hitsLanded}, explosions {w.explosions}, sentries {w.deployables.Count}, turrets {w.turrets.Count}{(Winner >= 0 ? " | " + Result : "")}");
         return sb.ToString();
     }
 
     static int CountAll(GcWorld w, int team) { int n = 0; foreach (var c in w.all) if (c.team == team) n++; return n; }
 
-    /// Step `seconds` synchronously at 50 Hz. Space phases defer to SpaceBattleSandbox.Simulate (a successful
-    /// boarding hands over to the interior); in a ground phase the player fights on an AI brain meanwhile.
+    /// Step `seconds` synchronously at 50 Hz. From the siege or the boarding run: the space fight runs on
+    /// autopilot (SpaceBattleSandbox.Simulate), the boarding run is launched as soon as the window opens, and after
+    /// the breach the rest of the time is spent inside. In a ground phase the player fights on an AI brain
+    /// meanwhile and the fireteam pushes for the objectives. The report ends with the timed events (captures,
+    /// stage changes, waves) of this call.
     public static string Simulate(float seconds)
     {
+        float left = Mathf.Max(0f, seconds);
+        int ev0 = Events.Count;
+        string space = null;
         if ((Phase == StationPhase.Siege || Phase == StationPhase.Boarding) && SpaceBattleSandbox.Running && World == null)
-            return SpaceBattleSandbox.Simulate(seconds);
+        {
+            float before = left;
+            space = SimulateSpace(ref left);
+            if (World == null) return space + EventsText(ev0);
+            space = $"Space phase {before - left:0.0}s, breached; then ";
+        }
         var w = World;
         if (w == null) return "Simulate: no station takeover running.";
         int shots0 = w.shotsFired, stage0 = Stage, blocked0 = w.blockedShots;
         int sb0 = w.shotsBy[0] + w.shotsBy[1], hb0 = w.hitsBy[0] + w.hitsBy[1];
         var audit0 = (int[])w.shotAudit.Clone();
         int dead0b = Dead(w, 0), dead0r = Dead(w, 1), all0b = CountAll(w, 0), all0r = CountAll(w, 1);
+        StepGround(left);
+        int lossB = Dead(w, 0) - dead0b, lossR = Dead(w, 1) - dead0r;
+        int pts0 = 0; foreach (var p in w.objectives.points) if (p.owner == 0) pts0++;
+        var sb = new StringBuilder(1024);
+        if (space != null) sb.Append(space);
+        sb.Append($"Simulated {left:0.0}s in {Phase} (t={w.time:0.0}s): shots {w.shotsFired - shots0} (all), soldier hits {w.hitsBy[0] + w.hitsBy[1] - hb0}/{w.shotsBy[0] + w.shotsBy[1] - sb0}, blockedByCover {w.blockedShots - blocked0}; {AuditText(w.shotAudit, audit0)}; points held by blue {pts0}/{w.objectives.points.Count}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced, {Tickets} tickets left), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced, reserve {GarrisonReserve}); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}");
+        if (Interior != null)
+            foreach (var sq in w.squads)
+                if (sq.AliveCount > 0)
+                    sb.Append($"\n  {(sq.team == 0 ? "blue" : "red")} {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}{(sq.pushing ? " (pushing)" : "")}, in {Interior.RoomName(sq.Centroid())}, {sq.AliveCount} alive");
+        sb.Append(EventsText(ev0));
+        return sb.ToString();
+    }
+
+    static string EventsText(int from)
+    {
+        if (from >= Events.Count) return "\nEvents: none";
+        var sb = new StringBuilder("\nEvents:");
+        for (int i = from; i < Events.Count; i++) sb.Append("\n  ").Append(Events[i].ToString());
+        return sb.ToString();
+    }
+
+    /// The space phases on autopilot, `left` seconds at most, until the breach hands over to the interior.
+    static string SimulateSpace(ref float left)
+    {
+        string last = "Simulate: the space battle is not running.";
+        while (left > 0.001f && SpaceBattleSandbox.Running && World == null)
+        {
+            var sw = SpaceBattleSandbox.World;
+            var m = sw != null ? sw.mode : null;
+            if (Phase == StationPhase.Siege && m != null && m.boardingOpen && !m.boardingRun && m.winner < 0)
+            {
+                SpaceBattleSandbox.LaunchBoarding();
+                Phase = StationPhase.Boarding;
+                Events.Add(new Event { t = SpaceSeconds, space = true, what = "boarding window open: boarding run launched" });
+            }
+            float chunk = Mathf.Min(2f, left);
+            last = SpaceBattleSandbox.Simulate(chunk);
+            left -= chunk; SpaceSeconds += chunk;
+            if (World != null) Events.Add(new Event { t = SpaceSeconds, space = true, what = "boarding craft latched on: into the station" });
+        }
+        return last;
+    }
+
+    /// The ground phase's step loop (Simulate, Soak): the player on an AI brain, the fireteam on Advance.
+    static void StepGround(float seconds)
+    {
+        var w = World;
+        if (w == null) return;
         var me = w.player;
         bool hadBrain = me != null && me.brain != null;
         if (me != null && me.brain == null) me.brain = new GcBrain(w, me);
@@ -603,7 +800,7 @@ public static class StationAssault
         int steps = Mathf.CeilToInt(Mathf.Max(0f, seconds) / dt);
         try
         {
-            for (int i = 0; i < steps; i++)
+            for (int i = 0; i < steps && World == w; i++)
             {
                 w.Step(dt);
                 StepArena(dt);
@@ -615,9 +812,74 @@ public static class StationAssault
             if (me != null && !hadBrain) me.brain = null;
             if (mySquad != null) mySquad.order = oldOrder;
         }
-        int lossB = Dead(w, 0) - dead0b, lossR = Dead(w, 1) - dead0r;
-        int pts0 = 0; foreach (var p in w.objectives.points) if (p.owner == 0) pts0++;
-        return $"Simulated {seconds:0.0}s in {Phase}: shots {w.shotsFired - shots0} (all), soldier hits {w.hitsBy[0] + w.hitsBy[1] - hb0}/{w.shotsBy[0] + w.shotsBy[1] - sb0}, blockedByCover {w.blockedShots - blocked0}; {AuditText(w.shotAudit, audit0)}; points held by blue {pts0}/{w.objectives.points.Count}; blue down {Mathf.Max(0, lossB)} (now {CountAlive(w, 0)} alive, {CountAll(w, 0) - all0b} reinforced), red down {Mathf.Max(0, lossR)} (now {CountAlive(w, 1)} alive, {CountAll(w, 1) - all0r} reinforced); stage {stage0} -> {Stage}; {Objective}{(Winner >= 0 ? "" : " — " + Detail)}";
+    }
+
+    /// Headless soak: `runs` takeovers from `phase` ("interior", "boarding" or "siege"), each with a fixed
+    /// UnityEngine.Random seed and its own deck layout (Seed = layoutSeed + run: mirrored / west or east loop /
+    /// breach side vary), simulated up to `seconds` (or until won or lost). One line per run with the stage reached
+    /// and the time of each stage, then a summary. Deterministic-ish: the same call gives the same runs unless a
+    /// first-ever layout build draws on UnityEngine.Random. Leaves nothing running (Seed is restored).
+    /// Expected after the 2026-12-18 fix: most runs reach the reactor (stage 1) in 1.5–3 min and win in 3–5 min,
+    /// with the odd defeat or stall at the reactor or the bridge door.
+    public static string Soak(int runs = 6, float seconds = 300f, string phase = "interior", int layoutSeed = 1701)
+    {
+        string ps = (phase ?? "interior").Replace(" ", "").Replace("-", "");
+        if (!System.Enum.TryParse(ps, true, out StationPhase ph) || ph == StationPhase.AsteroidSurface) return $"Soak: phase '{phase}' must be interior, boarding or siege.";
+        int savedSeed = Seed;
+        var sb = new StringBuilder(2048);
+        int wins = 0, losses = 0, ok = 0;
+        int[] reached = new int[4];
+        float[] sum = new float[4]; int[] cnt = new int[4];
+        try
+        {
+            for (int r = 0; r < Mathf.Max(1, runs); r++)
+            {
+                Seed = layoutSeed + r;
+                int rs = 9001 + r * 7919;
+                Random.InitState(rs);
+                if (!Start(ph)) { sb.AppendLine($"run {r + 1}: could not start (see console)"); continue; }
+                Random.InitState(rs);
+                ok++;
+                float left = seconds;
+                while (left > 0.001f && Winner < 0 && Running)
+                {
+                    float chunk = Mathf.Min(5f, left);
+                    if (World == null)
+                    {
+                        if (!SpaceBattleSandbox.Running) break;
+                        float c2 = chunk;
+                        SimulateSpace(ref c2);
+                        left -= chunk - c2;
+                        if (World == null && c2 > 0.001f) break;   // the space fight ended without a breach
+                        continue;
+                    }
+                    StepGround(chunk);
+                    left -= chunk;
+                }
+                int top = -1;
+                for (int k = 0; k < 4; k++) if (StageAt[k] >= 0f) { top = k; sum[k] += StageAt[k]; cnt[k]++; }
+                if (top >= 0) reached[top]++;
+                if (Winner == 0) wins++; else if (Winner == 1) losses++;
+                var w = World;
+                string layout = Interior != null ? $"{(Interior.L.mirror ? "mirrored, " : "")}{(Interior.L.westLoop ? "west" : "east")} loop" : "no interior";
+                string Ts(int k) => StageAt[k] >= 0f ? $"{StageAt[k]:0}s" : "-";
+                string outcome = Winner == 0 ? "VICTORY" : Winner == 1 ? "DEFEAT" : w == null ? "no breach" : $"stage {Stage} at time-out";
+                sb.Append($"run {r + 1} (layout seed {Seed}, {layout}, random {rs}): {outcome} | nodes {Ts(1)}, reactor {Ts(2)}, bridge {Ts(3)}");
+                if (w != null)
+                {
+                    int ptsBlue = 0; foreach (var p in w.objectives.points) if (p.owner == 0) ptsBlue++;
+                    sb.Append($" | t={w.time:0}s, points {ptsBlue}/{w.objectives.points.Count}, blue {CountAlive(w, 0)} alive of {CountAll(w, 0)} fielded, {Tickets} tickets; red {CountAlive(w, 1)} alive of {CountAll(w, 1)}, reserve {GarrisonReserve}; reactor held {ReactorHeld:0}s");
+                }
+                if (SpaceSeconds > 0f) sb.Append($" | space {SpaceSeconds:0}s");
+                sb.AppendLine();
+                foreach (var e in Events) if (e.space || e.what.StartsWith("stage") || e.what.Contains("captured") || e.what.Contains("neutralised")) sb.AppendLine("    " + e);
+                Stop();
+            }
+        }
+        finally { Seed = savedSeed; if (Running || World != null) Stop(); }
+        string Avg(int k) => cnt[k] > 0 ? $"{sum[k] / cnt[k]:0}s (n={cnt[k]})" : "-";
+        sb.AppendLine($"SOAK {ok}/{runs} runs, {seconds:0}s each from {ph}: furthest stage — breach only {reached[0]}, nodes taken {reached[1]}, reactor secured {reached[2]}, bridge taken {reached[3]}; victories {wins}, defeats {losses}; mean time to nodes {Avg(1)}, reactor {Avg(2)}, bridge {Avg(3)}");
+        return sb.ToString();
     }
 
     /// The shot audit (GcWorld.shotAudit): where hand-held rounds ended, optionally since a snapshot.

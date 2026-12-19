@@ -30,6 +30,9 @@ public sealed class GcObjectives
         public float progress;         // -1 red .. +1 blue
         public bool contested, depot;
         public readonly int[] count = new int[2];
+        /// Metres added to this point's score in ChooseFor (0 = as before). A staged battle (StationAssault)
+        /// raises it on points whose stage is over, so squads stop doubling back to them.
+        public float bias;
     }
 
     readonly GcWorld w;
@@ -121,6 +124,7 @@ public sealed class GcObjectives
                 bool threatened = team == 0 ? p.progress < 0.9f : p.progress > -0.9f;
                 score = threatened ? d * 0.8f : d + 2000f;
             }
+            score += p.bias;
             score += Random.Range(0f, 60f);   // spread the squads out
             if (score < bestScore) { bestScore = score; best = i; }
         }
