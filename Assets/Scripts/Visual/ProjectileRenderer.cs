@@ -28,6 +28,11 @@ using UnityEngine;
 //                from the mount, and the round goes up as a pop (light rounds) or a FLAK burst with a
 //                hanging puff of smoke (plasma, torpedoes).
 //
+//   2026-12-18 (A5 space battle effects, SpaceFxFamilies has the one family table): a beam laser's muzzle
+//   SHIMMERS with heat while it fires (SpaceFx.HeatShimmer); a guided round's seeker lamp strobes red while
+//   it holds a lock, and a launch with a lock blinks brackets onto the target (SpaceFx.LockOn); a hull whose
+//   screen is mostly Flak Batteries catches rounds in black FLAK bursts (SpaceFx.FlakBurst).
+//
 // Every round is drawn in RaceVfx.WeaponColour — the class colour leaned toward the shooter's race — and
 // leaves from the shooter's real gun hardpoint (CombatManager asks ShipLights.TryMuzzle). Every size has
 // a floor in PIXELS (FxKit.Floor) so a fight stays readable at system zoom.
@@ -237,6 +242,8 @@ public class ProjectileRenderer : MonoBehaviour
             MuzzleFlash(shooter, from, s.colour, aimPoint - from, MuzzleSize(s.style));
             if ((s.style == Style.Missile || s.style == Style.Torpedo) && er != null)
                 er.Smoke(from, s.style == Style.Torpedo ? 0.22f : 0.14f, new Color(0.55f, 0.53f, 0.5f), 0.35f, 0.7f);
+            // The lock (2026-12-18): brackets blink onto the target (one per target per salvo, SpaceFx).
+            if (w.IsGuided && s.hasLock && !w.hangar) SpaceFx.LockOn(target, s.style == Style.Torpedo);
         }
     }
 
@@ -429,6 +436,8 @@ public class ProjectileRenderer : MonoBehaviour
         if (s.hidden || !FxKit.SystemView) return;
 
         MuzzleFlash(s.shooter, s.pos, s.colour, s.end - s.pos, MuzzleSize(s.style));
+        // A held laser heats its muzzle optics: a wavering haze for as long as it fires (2026-12-18).
+        if (s.style == Style.Beam && !w.ionizes && liveBeams < CombatFx.MaxBeams) SpaceFx.HeatShimmer(s.pos, s.end - s.pos, s.colour, s.showFor + 0.2f, w.width);
         // Budget: past CombatFx.MaxBeams the hit still lands, the beam is simply not drawn.
         if (liveBeams < CombatFx.MaxBeams)
         {
@@ -601,6 +610,9 @@ public class ProjectileRenderer : MonoBehaviour
             t.rotation = FxKit.Billboard(0f);
             t.localScale = new Vector3(size, size, 1f);
             Color c = s.colour * (bright * (s.style == Style.Missile ? 1.8f : 1.3f));
+            // The seeker lamp (2026-12-18): a guided round holding its lock strobes red, ~4 a second.
+            if (w.IsGuided && s.hasLock && s.age > w.seekerArmTime && Mathf.Repeat(s.age * 4f + s.phaseOffset, 1f) < 0.3f)
+                c = Color.Lerp(c, new Color(3f, 0.35f, 0.25f), 0.75f);
             c.a = fade * 0.9f;
             FxKit.SetColour(s.halo, c);
         }
@@ -795,13 +807,25 @@ public class ProjectileRenderer : MonoBehaviour
         var er = ExplosionRenderer.Instance;
         if (er == null) return;
         bool heavy = s.weapon != null && (s.weapon.cls == WeaponClass.PlasmaCannon || s.weapon.cls == WeaponClass.Torpedo);
-        if (heavy) er.Flak(s.pos, Color.Lerp(s.colour, new Color(1f, 0.85f, 0.6f), 0.4f));
+        // A screen built mostly of Flak Batteries catches its rounds in black flak bursts (2026-12-18).
+        if (ownerShown && SpaceFxFamilies.FlakShare(owner) >= 0.34f) SpaceFx.FlakBurst(s.pos, heavy ? 0.6f : 0.4f);
+        else if (heavy) er.Flak(s.pos, Color.Lerp(s.colour, new Color(1f, 0.85f, 0.6f), 0.4f));
         else
         {
             er.Burst(s.pos, 0.35f, s.colour);
             // A little flak puff left hanging where the screen caught it.
             if (Random.value < CombatFx.Extras) er.Smoke(s.pos, 0.16f, new Color(0.38f, 0.36f, 0.34f), 0.35f, 0.6f);
         }
+    }
+
+    /// Dev (SpaceFxShowcase): what `owner`'s point defence looks like catching a round at `at` — the tracers,
+    /// then a pop, or a flak burst. Nothing is shot down.
+    public void ShowcaseIntercept(Unit owner, Vector3 at, bool flak)
+    {
+        if (!FxKit.SystemView) return;
+        PdTracers(owner, at);
+        if (flak) SpaceFx.FlakBurst(at, 0.5f);
+        else ExplosionRenderer.Instance?.Burst(at, 0.35f, RaceVfx.WeaponColour(owner, Weaponry.PointDefence.colour));
     }
 
     /// A short burst of rapid tracers from the point-defence mount to the round it caught.

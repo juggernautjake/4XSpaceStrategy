@@ -1288,7 +1288,11 @@ public class UnitManager : MonoBehaviour
         {
             u.parkPosition = FtlTravel.TravelPoint(u, u.TravelProgress);
             u.inSpace = true;
-            if (u.ftlPhase == FtlTravel.PhaseTransit) FtlVisuals.Flash(u.parkPosition, FtlVisuals.WarpColour, u);   // dropped out
+            if (u.ftlPhase == FtlTravel.PhaseTransit)
+            {
+                FtlVisuals.Flash(u.parkPosition, FtlVisuals.WarpColour, u);   // dropped out
+                SpaceFx.Jump((FtlMethod)u.ftlMode, u.parkPosition, u.travelTo - u.travelFrom, true, u);   // 2026-12-18 (A5)
+            }
         }
         FtlTravel.Clear(u);   // a charge, warp or lane trip ends here (Stop All = "drop out of warp")
         Hyperlanes.CancelScan(u);

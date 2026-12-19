@@ -197,6 +197,7 @@ public class CombatManager : MonoBehaviour
         ProjectileRenderer.Instance?.ClearAll();
         ExplosionRenderer.Instance?.ClearAll();
         ShipWrecks.ClearAll();
+        SpaceFx.ClearAll();   // 2026-12-18 (A5): scars, arcs, pods, jump flashes
     }
 
     // ============================================================================================
@@ -864,6 +865,7 @@ public class CombatManager : MonoBehaviour
                 float strength = absorbed / Mathf.Max(1f, target.MaxShield);
                 Vector3 splashAt = rig != null ? rig.ShieldStruck(inbound, strength, collapsed) : at;
                 if (fx != null) fx.ShieldSplash(splashAt, RaceVfx.For(target).shieldColour, Mathf.Clamp01(strength * 4f));
+                SpaceFx.ShieldHit(target, rig, splashAt, w);   // 2026-12-18 (A5): an ion cannon crackles over the shell
                 if (audio != null)
                 {
                     audio.PlayShieldHit(strength, splashAt);
@@ -879,6 +881,9 @@ public class CombatManager : MonoBehaviour
                 Vector3 onHull = rig != null ? rig.HullContact(from) : at;
                 Color shot = RaceVfx.WeaponColour(shooter, w.colour);
                 if (fx != null) fx.Impact(onHull, shot, dealt / Mathf.Max(1f, target.EffectiveHealth), hull, inbound, w);   // 2026-12-14: + w, the hit looks like its weapon family
+                // 2026-12-18 (A5, docs/battle-theatres.md §1): a molten scar that stays and cools, ion arcs, and on a
+                // hurt hull a small fire that burns out (SpaceFx).
+                SpaceFx.HullHit(target, rig, onHull, dealt / Mathf.Max(1f, target.EffectiveHealth), w);
                 // Scaled by what actually got through the armour, not by what was fired — a round that
                 // barely scratches a dreadnought should not land with the same weight as one that hurts it.
                 // Struck metal in the target race's timbre (CombatAudio; SimpleAudio's boom for explosives).
@@ -931,6 +936,9 @@ public class CombatManager : MonoBehaviour
                 if (race.damageStyle == RaceDamage.Shatter)
                     fx.Shards(at, Vector3.up, race.damageColour, broke ? 12 : 22, size * 0.12f, size * 3f);
             }
+            // 2026-12-18 (A5): hull-plate shards on a small ship's pop; a capital ship's reactor flash, shock rings and
+            // lingering reactor glow; escape pods out of any crewed hull (SpaceFx; PodLaunched is the gameplay hook).
+            SpaceFx.ShipDied(victim, at, size, station, UnitModelRenderer.VelocityOf(victim), broke, hullRig);
             SimpleAudio.Instance?.PlayShipDestroyed(size, at);
         }
 

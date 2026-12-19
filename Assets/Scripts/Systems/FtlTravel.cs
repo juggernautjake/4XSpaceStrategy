@@ -449,6 +449,9 @@ public static class FtlTravel
                 Vector3 dest = u.travelTarget != null ? um.WorldPos(u.travelTarget) : u.ftlDest;
                 FtlVisuals.Flash(u.travelFrom, FtlVisuals.JumpColour, u);
                 FtlVisuals.Flash(dest, FtlVisuals.JumpColour, u);
+                // 2026-12-18 (A5): the close-up jump: space pulls in, a flash, out (SpaceFx.Jump, per FTL method).
+                SpaceFx.Jump(FtlMethod.Jump, u.travelFrom, dest - u.travelFrom, false, u);
+                SpaceFx.Jump(FtlMethod.Jump, dest, dest - u.travelFrom, true, u);
                 u.travelFrom = dest;
                 u.travelTo = dest;
                 Clear(u);
@@ -462,10 +465,12 @@ public static class FtlTravel
                     float wv = FtlRules.WarpSpeed(u, weff);
                     Vector3 aim = u.travelTarget != null ? Intercept(um, u.travelTarget, here, wv) : u.ftlDest;
                     FtlVisuals.Flash(here, FtlVisuals.WarpColour, u);
+                    SpaceFx.Jump(FtlMethod.Warp, here, aim - here, false, u);
                     StartLeg(u, here, aim, Vector3.Distance(here, aim) / wv, PhaseTransit);
                     return LegContinue;
                 }
                 FtlVisuals.Flash(here, FtlVisuals.WarpColour, u);
+                SpaceFx.Jump(FtlMethod.Warp, here, here - u.travelFrom, true, u);
                 bool drop = u.ftlDropOut;
                 Clear(u);
                 return drop ? LegPark : LegArrive;
@@ -492,6 +497,7 @@ public static class FtlTravel
             // At the departure gate: into the lane (committed until the far end).
             Vector3 arrive = Hyperlanes.Gate(next, cur);
             FtlVisuals.Flare(here, FtlVisuals.LaneColour, u);
+            SpaceFx.Jump(FtlMethod.Hyperlane, here, arrive - here, false, u);   // 2026-12-18: streaks off down the lane
             StartLeg(u, here, arrive, Vector3.Distance(here, arrive) / lv, PhaseTransit);
             return LegContinue;
         }
@@ -499,6 +505,7 @@ public static class FtlTravel
         u.ftlRoute.RemoveAt(0);
         u.ftlFromSys = Hyperlanes.IndexOf(next);
         FtlVisuals.Flare(here, FtlVisuals.LaneColour, u);   // a tiny flare at the exit gate; the comet fades
+        SpaceFx.Jump(FtlMethod.Hyperlane, here, here - u.travelFrom, true, u);   // 2026-12-18: streaks in off the lane
         if (u.ftlDropOut || u.ftlRoute.Count == 0) { Clear(u); return LegPark; }
         // Through this system's junction to the next departure gate, at lane speed.
         var after = Hyperlanes.SystemAtIndex(u.ftlRoute[0]);
@@ -702,6 +709,8 @@ public static class FtlTravel
             Vector3 exit = FtlStructures.GatePosition(farSys, f, u.ftlDest);
             FtlVisuals.Flash(here, FtlVisuals.WormholeColour, u);
             FtlVisuals.Flash(exit, FtlVisuals.WormholeColour, u);
+            SpaceFx.Jump(FtlMethod.Wormhole, here, exit - here, false, u);   // 2026-12-18: the iris, both ends
+            SpaceFx.Jump(FtlMethod.Wormhole, exit, exit - here, true, u);
             u.travelFrom = exit;
             u.travelTo = exit;
             Clear(u);
@@ -727,10 +736,12 @@ public static class FtlTravel
                 float fv = FlingSpeed(u);
                 Vector3 aim = u.travelTarget != null ? Intercept(um, u.travelTarget, here, fv) : u.ftlDest;
                 FtlVisuals.Flash(here, FtlVisuals.FlingColour, u);
+                SpaceFx.Jump(FtlMethod.Fling, here, aim - here, false, u);
                 StartLeg(u, here, aim, Vector3.Distance(here, aim) / fv, PhaseTransit);
                 return LegContinue;
             }
             FtlVisuals.Flash(here, FtlVisuals.FlingColour, u);
+            SpaceFx.Jump(FtlMethod.Fling, here, here - u.travelFrom, true, u);
             bool drop = u.ftlDropOut;
             Clear(u);
             return drop ? LegPark : LegArrive;

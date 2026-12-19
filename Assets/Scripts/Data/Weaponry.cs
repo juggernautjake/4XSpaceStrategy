@@ -771,7 +771,7 @@ public static class Weaponry
     /// EVERY FIELD HAS TO BE HERE. A field added above and forgotten here is silently zero on every
     /// mount any warship actually carries, while still reading correctly on the shared originals this
     /// file prints — which is the most confusing possible way for a weapon to be broken.
-    static WeaponInfo Clone(WeaponInfo src, float share) => new WeaponInfo(src.cls, src.name)
+    public static WeaponInfo Clone(WeaponInfo src, float share) => new WeaponInfo(src.cls, src.name)
     {
         attackShare = share,
         cooldown = src.cooldown, range = src.range, projectileSpeed = src.projectileSpeed,

@@ -20,6 +20,13 @@ using UnityEngine;
 //
 // Everything per frame goes through one MaterialPropertyBlock, so every bubble in the fleet shares one
 // material and nothing allocates.
+//
+// 2026-12-18 (A5 space battle effects; Jacob: "Think through the space battles..."): a ring buffer of EIGHT
+// hits (was four), each carrying its STRENGTH in the length of its direction vector, so a torpedo's ripple is
+// wider, brighter and faster than a pulse laser's; the shell is a hex grid and the ripple steps out hex by hex
+// (ShieldBubble.shader). Under 25% the screen breaks up — hexes blink out and the shell stutters (_Low). A
+// collapse whites the whole shell out and swells it slightly for a tenth of a second before it stutters away
+// (ExplosionRenderer.ShieldShatter still throws the shards and the light).
 // ============================================================================================
 public class ShieldBubble : MonoBehaviour
 {
@@ -31,6 +38,9 @@ public class ShieldBubble : MonoBehaviour
     static readonly int FlickerId = Shader.PropertyToID("_Flicker");
     static readonly int CellsId = Shader.PropertyToID("_Cells");
     static readonly int HitsId = Shader.PropertyToID("_Hits");
+    static readonly int LowId = Shader.PropertyToID("_Low");
+    static readonly int CollapseId = Shader.PropertyToID("_Collapse");
+    static readonly int TimeId = Shader.PropertyToID("_FxTime");
 
     /// Settings toggle (SettingsWindow). Off hides every bubble; the mechanic is unaffected.
     public static bool Enabled = true;
@@ -40,7 +50,7 @@ public class ShieldBubble : MonoBehaviour
     MaterialPropertyBlock block;
     Color colour;
     float radius;                 // the largest semi-axis, in WORLD units at build time scale
-    readonly Vector4[] hits = new Vector4[4];
+    readonly Vector4[] hits = new Vector4[8];   // xyz = dir x (1 + 3 x strength), w = age (< 0 unused)
     int nextHit;
     float flash;
     float collapseT = -1f;        // seconds into a collapse, or <0
@@ -49,6 +59,7 @@ public class ShieldBubble : MonoBehaviour
     float shownCheck;
     bool shown = true;
     float cells;
+    Vector3 baseScale;
 
     /// Build a bubble round `host`'s hull. `localBounds` is the hull in the host's local space.
     public static ShieldBubble Attach(Transform host, Unit u, Bounds localBounds, Color shieldColour)
@@ -84,7 +95,9 @@ public class ShieldBubble : MonoBehaviour
         b.colour = shieldColour;
         b.radius = Mathf.Max(axes.x, Mathf.Max(axes.y, axes.z)) * 0.5f;
         // Bigger shells get more cells so a cell stays roughly the same size on screen across classes.
-        b.cells = Mathf.Lerp(14f, 30f, Mathf.InverseLerp(0.1f, 0.5f, longest * host.lossyScale.x));
+        // A whole number, so the hex grid wraps round the waist without a seam.
+        b.cells = Mathf.Round(Mathf.Lerp(14f, 30f, Mathf.InverseLerp(0.1f, 0.5f, longest * host.lossyScale.x)));
+        b.baseScale = axes;
         for (int i = 0; i < b.hits.Length; i++) b.hits[i] = new Vector4(0f, 1f, 0f, -1f);
         b.lastShield = u.Shield;
         return b;
@@ -110,7 +123,10 @@ public class ShieldBubble : MonoBehaviour
         Vector3 toShooter = inbound.sqrMagnitude > 1e-8f ? -inbound.normalized : Random.onUnitSphere;
         Vector3 local = LocalDir(toShooter);
 
-        hits[nextHit] = new Vector4(local.x, local.y, local.z, 0f);
+        // Strength rides in the vector's length (the shader normalises it back): a graze is 1, a blow that took
+        // a sixth of the screen or more is 4.
+        float k = 1f + 3f * Mathf.Clamp01(strength * 6f);
+        hits[nextHit] = new Vector4(local.x * k, local.y * k, local.z * k, 0f);
         nextHit = (nextHit + 1) % hits.Length;
         flash = Mathf.Min(2.5f, flash + 0.6f + strength * 6f);
 
@@ -154,12 +170,12 @@ public class ShieldBubble : MonoBehaviour
         int max = unit.MaxShield;
 
         // ---- coming back up: start the sweep the moment the shield leaves zero ----
-        if (lastShield <= 0.01f && s > 0.01f) { regen = 0f; collapseT = -1f; }
+        if (lastShield <= 0.01f && s > 0.01f) { regen = 0f; collapseT = -1f; if (baseScale.sqrMagnitude > 0f) transform.localScale = baseScale; }
         lastShield = s;
         if (regen < 1f) regen = Mathf.Min(1f, regen + dt * 1.1f);
 
         for (int i = 0; i < hits.Length; i++)
-            if (hits[i].w >= 0f) { hits[i].w += dt; if (hits[i].w > 1.4f) hits[i].w = -1f; }
+            if (hits[i].w >= 0f) { hits[i].w += dt; if (hits[i].w > 1.35f) hits[i].w = -1f; }
         flash = Mathf.MoveTowards(flash, 0f, dt * 3.5f);
 
         bool collapsing = collapseT >= 0f && collapseT < 0.4f;
@@ -173,13 +189,23 @@ public class ShieldBubble : MonoBehaviour
         if (mr.enabled != want) mr.enabled = want;
         if (!want) return;
 
-        float flicker = 1f;
+        float flicker = 1f, low = 0f, whiteOut = 0f;
         if (collapsing)
-            // Stutter out: on/off at an uneven rate, dimming as it goes.
-            flicker = (Mathf.Repeat(collapseT * 37f, 1f) > 0.45f ? 1f : 0.15f) * (1f - collapseT / 0.4f);
+        {
+            // The first tenth of a second: the whole shell whites out and swells a little (2026-12-18)...
+            whiteOut = collapseT < 0.1f ? 1f - collapseT / 0.1f : 0f;
+            // ...then it stutters out: on/off at an uneven rate, dimming as it goes.
+            flicker = collapseT < 0.1f ? 1f : (Mathf.Repeat(collapseT * 37f, 1f) > 0.45f ? 1f : 0.15f) * (1f - collapseT / 0.4f);
+        }
         else if (up && unit.ShieldFraction < 0.25f)
-            // A weak screen shimmers unsteadily.
-            flicker = 0.75f + 0.25f * Mathf.PerlinNoise(Time.time * 9f, unit.id * 0.37f);
+        {
+            // A weak screen shimmers unsteadily, and now and then drops out for a frame or two (2026-12-18).
+            low = Mathf.InverseLerp(0.25f, 0.02f, unit.ShieldFraction);
+            float nz = Mathf.PerlinNoise(Time.time * 9f, unit.id * 0.37f);
+            flicker = nz < 0.22f * low ? 0.12f : 0.75f + 0.25f * nz;
+        }
+        float swell = collapsing ? 1f + 0.12f * Mathf.Clamp01(collapseT / 0.1f) * (1f - Mathf.Clamp01((collapseT - 0.1f) / 0.3f)) : 1f;
+        if (baseScale.sqrMagnitude > 0f && transform.localScale != baseScale * swell) transform.localScale = baseScale * swell;
 
         float rest = up ? Mathf.Lerp(0.05f, 0.16f, unit.ShieldFraction) : 0f;
 
@@ -191,6 +217,9 @@ public class ShieldBubble : MonoBehaviour
         block.SetFloat(FlickerId, flicker);
         block.SetFloat(CellsId, cells);
         block.SetVectorArray(HitsId, hits);
+        block.SetFloat(LowId, low);
+        block.SetFloat(CollapseId, whiteOut);
+        block.SetFloat(TimeId, Time.time);
         mr.SetPropertyBlock(block);
     }
 
