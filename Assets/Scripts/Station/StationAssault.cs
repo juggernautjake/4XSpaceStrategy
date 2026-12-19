@@ -629,13 +629,53 @@ public static class StationAssault
     }
 
     /// Where blue comes in: the breach, or the forward-most room we hold.
+    /// Where blue comes in. Forward first: beside the boarder (AI, standing, sealed ground) nearest the current
+    /// stage's objective with no garrison soldier within 20 m — reinforcements join the push instead of walking
+    /// 100 m from a node taken minutes ago (Editor soak: nobody reached the reactor in 50–130 s). Else the
+    /// forward-most point we hold, else the breach.
     static Vector3 DeployPoint(GcWorld w)
     {
+        int obj = StageObjective(w);
+        if (obj >= 0)
+        {
+            Vector3 op = w.objectives.points[obj].pos;
+            Combatant near = null; float nd = float.MaxValue;
+            foreach (var c in w.all)
+            {
+                if (c.team != 0 || c.life != GcLife.Alive || c.isPlayer || Interior.Vacuum(c.pos)) continue;
+                float d = Flat(c.pos - op);
+                if (d >= nd || RedWithin(w, c.pos, 20f)) continue;
+                nd = d; near = c;
+            }
+            if (near != null) { Vector3 back = near.pos - op; back.y = 0f; return w.FindStand(near.pos + (back.sqrMagnitude > 0.01f ? back.normalized * 4f : Vector3.zero), 6f); }
+        }
         Vector3 best = entryPos; int bestI = -1;
         var pts = w.objectives.points;
         for (int i = 0; i < pts.Count; i++)
             if (pts[i].owner == 0 && !pts[i].contested && i > bestI) { bestI = i; best = pts[i].pos + Vector3.back * 3f; }
         return w.FindStand(best, 10f);
+    }
+
+    /// The point blue must take now: the node it is nearer taking (stage 0), the reactor, the bridge; -1 = none.
+    static int StageObjective(GcWorld w)
+    {
+        var pts = w.objectives.points;
+        bool Open(int i) => i >= 0 && i < pts.Count && pts[i].owner != 0;
+        switch (Stage)
+        {
+            case 0:
+                if (Open(pointA) && Open(pointB)) return pts[pointA].progress >= pts[pointB].progress ? pointA : pointB;
+                return Open(pointA) ? pointA : Open(pointB) ? pointB : -1;
+            case 1: return Open(pointReactor) ? pointReactor : -1;
+            case 2: return Open(pointBridge) ? pointBridge : -1;
+        }
+        return -1;
+    }
+
+    static bool RedWithin(GcWorld w, Vector3 p, float r)
+    {
+        foreach (var c in w.all) if (c.team == 1 && c.life != GcLife.Dead && Flat(c.pos - p) < r) return true;
+        return false;
     }
 
     static int CountAlive(GcWorld w, int team)
@@ -872,9 +912,10 @@ public static class StationAssault
     /// breach side vary), simulated up to `seconds` (or until won or lost). One line per run with the stage reached
     /// and the time of each stage, then a summary. Deterministic-ish: the same call gives the same runs unless a
     /// first-ever layout build draws on UnityEngine.Random. Leaves nothing running (Seed is restored).
-    /// Expected after the 2026-12-18 fix: most runs reach the reactor (stage 1) in 1.5–3 min and win in 3–5 min,
-    /// with the odd defeat or stall at the reactor or the bridge door.
-    public static string Soak(int runs = 6, float seconds = 300f, string phase = "interior", int layoutSeed = 1701)
+    /// Expected after the 2026-12-18 fixes: most runs take both nodes in 1.5–3 min and win in 3–6 min, with the
+    /// odd defeat or stall at the reactor or the bridge door. Per run: stage times and per-stage durations, the
+    /// capture / stage events, and where every surviving squad is (rushing / stuck counts).
+    public static string Soak(int runs = 6, float seconds = 420f, string phase = "interior", int layoutSeed = 1701)
     {
         string ps = (phase ?? "interior").Replace(" ", "").Replace("-", "");
         if (!System.Enum.TryParse(ps, true, out StationPhase ph) || ph == StationPhase.AsteroidSurface) return $"Soak: phase '{phase}' must be interior, boarding or siege.";
@@ -917,7 +958,8 @@ public static class StationAssault
                 string layout = Interior != null ? $"{(Interior.L.mirror ? "mirrored, " : "")}{(Interior.L.westLoop ? "west" : "east")} loop" : "no interior";
                 string Ts(int k) => StageAt[k] >= 0f ? $"{StageAt[k]:0}s" : "-";
                 string outcome = Winner == 0 ? "VICTORY" : Winner == 1 ? "DEFEAT" : w == null ? "no breach" : $"stage {Stage} at time-out{(Tickets <= 0 ? " (out of tickets)" : "")}";
-                sb.Append($"run {r + 1} (layout seed {Seed}, {layout}, random {rs}): {outcome} | nodes {Ts(1)}, reactor {Ts(2)}, bridge {Ts(3)}");
+                string Dur(int k) => StageAt[k] >= 0f && StageAt[k - 1] >= 0f ? $"{StageAt[k] - StageAt[k - 1]:0}s" : "-";
+                sb.Append($"run {r + 1} (layout seed {Seed}, {layout}, random {rs}): {outcome} | nodes {Ts(1)}, reactor {Ts(2)}, bridge {Ts(3)} (stage durations: nodes {Dur(1)}, reactor {Dur(2)}, bridge {Dur(3)})");
                 if (w != null)
                 {
                     int ptsBlue = 0; foreach (var p in w.objectives.points) if (p.owner == 0) ptsBlue++;
@@ -926,6 +968,10 @@ public static class StationAssault
                 if (SpaceSeconds > 0f) sb.Append($" | space {SpaceSeconds:0}s");
                 sb.AppendLine();
                 foreach (var e in Events) if (e.space || e.what.StartsWith("stage") || e.what.Contains("captured") || e.what.Contains("neutralised")) sb.AppendLine("    " + e);
+                if (w != null && Interior != null)
+                    foreach (var sq in w.squads)
+                        if (sq.AliveCount > 0 && (sq.team == 0 || sq.order != SquadOrder.Hold))
+                            sb.AppendLine($"    end: {(sq.team == 0 ? "blue" : "red")} {sq.name}: {sq.order} -> {(sq.objective >= 0 && sq.objective < w.objectives.points.Count ? w.objectives.points[sq.objective].name : "-")}, in {Interior.RoomName(sq.Centroid())}, {sq.AliveCount} alive{(sq.stuckEvents > 0 ? $", stuck x{sq.stuckEvents}" : "")}");
                 Stop();
             }
         }
