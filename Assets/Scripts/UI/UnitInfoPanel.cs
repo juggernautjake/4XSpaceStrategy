@@ -425,6 +425,8 @@ public class UnitInfoPanel : MonoBehaviour
             if (Magazines.Resupplying(u)) armsLine += "   <color=#4DFF6E>rearming</color>";
             else if (Magazines.CarriesOrdnance(u) && Magazines.AmmoFraction(u) <= 0.001f)
                 armsLine += "   <color=#FF6A5C>out of ordnance — return to a colony, station or carrier</color>";
+            // 2026-12-18 fleet supply: combat and crew supply, where it stands, and any low-supply penalty.
+            if (FleetSupply.Uses(u)) armsLine += "\n  " + FleetSupply.Report(u);
 
             // ---- what it has been told to do about it ------------------------------------------
             //

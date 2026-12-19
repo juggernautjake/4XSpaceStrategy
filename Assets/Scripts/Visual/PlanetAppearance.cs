@@ -151,7 +151,7 @@ public static class PlanetAppearance
         // 2026-12-18: a smooth sphere (no facets on the limb) and a deck LIT by the star (Planet/Clouds),
         // so the night side is dark and the terminator warms. Sprites/Default stays as the fallback.
         var shell = new GameObject("Clouds");
-        shell.AddComponent<MeshFilter>().sharedMesh = GlobeSurface.SphereMesh(96);
+        shell.AddComponent<MeshFilter>().sharedMesh = GlobeSurface.SphereMesh(GraphicsQuality.CloudSegments);   // 96 at Medium (2026-12-18 clouds dial)
         var mr = shell.AddComponent<MeshRenderer>();
         shell.transform.SetParent(go.transform, false);
         shell.transform.localScale = Vector3.one * 1.018f;   // hugs the surface, under the air
@@ -192,18 +192,21 @@ public static class PlanetAppearance
     /// stormy mid-latitudes; and a domain warp curls the cloud into swirls and streaks.
     static Texture2D CloudTexture(CelestialBody body)
     {
-        var tex = NewCloudTexture();
-        tex.SetPixels32(CloudPixels(CloudKey.Of(body)));
+        var key = CloudKey.Of(body);
+        var tex = NewCloudTexture(key.Width);
+        tex.SetPixels32(CloudPixels(key));
         tex.Apply(true);
         return tex;
     }
 
     public const int CloudW = 384, CloudH = 192;
 
-    /// An empty cloud map texture with the cloud deck's sampling settings.
-    public static Texture2D NewCloudTexture()
+    /// An empty cloud map texture with the cloud deck's sampling settings. `width` from the clouds dial
+    /// (GraphicsQuality.CloudMapWidth via CloudKey.Width; CloudW at Medium); the height is half of it.
+    public static Texture2D NewCloudTexture(int width = CloudW)
     {
-        var tex = new Texture2D(CloudW, CloudH, TextureFormat.RGBA32, true)
+        if (width <= 0) width = CloudW;
+        var tex = new Texture2D(width, width / 2, TextureFormat.RGBA32, true)
         {
             name = "Clouds",
             wrapMode = TextureWrapMode.Repeat,
@@ -218,7 +221,7 @@ public static class PlanetAppearance
     /// PerlinNoise is native and marked thread-safe, so CloudLod runs it on a worker thread.
     public static Color32[] CloudPixels(CloudKey key)
     {
-        const int w = CloudW, h = CloudH;
+        int w = key.Width, h = w / 2;   // 384 x 192 at Medium (2026-12-18 clouds dial)
         float seed = (key.terrainSeed % 10007) * 0.0137f + 13f;
         float coverage = Mathf.Clamp01(key.atmosphere) * 0.5f + 0.15f;   // 0.15..0.65
         // A greenhouse world is overcast pole to pole — the surface is never seen through it. Banding in

@@ -76,6 +76,48 @@ Turn the perf overlay on (`PerfProbe.Enabled`), or record with the Unity Profile
 
 ---
 
+## 3b. Load-time check, second pass (2026-12-18, Raptok: "lazy planet visuals: do it, as long as it looks good")
+
+Read from the code; not measured.
+
+**Already lazy (changes 1–3 above):** a revealed world outside the focused system keeps its silhouette until
+it is 0.5 px on screen; cloud maps build on a worker when a world nears 0.8 px; lens and mark maps on first use.
+So at load the only faces built are the focused system's worlds (planets, moons and belt asteroids) and any
+world already on screen.
+
+**What still runs at load for every body in the galaxy** (all cheap per body):
+- the silhouette: one material instance and a `FogRim` rim shell (`CreatePrimitive` sphere + rim material);
+- the orbit ring LineRenderer and click collider; ring/belt dust (`RingVisual`: a 160-segment mesh and a
+  1-pixel-high profile texture per ring);
+- per system: `SystemGridVisual` and `DetectionRingVisual` objects (their meshes build lazily when shown).
+On a 30-system galaxy with ~15 bodies each, that is ~450 silhouettes at roughly 0.05–0.15 ms each:
+about 25–70 ms in all. Deferring these would change what a far system looks like (the rim and orbit line are
+what make it readable), so they stay.
+
+**Changed in this pass:**
+- **The sky is not rebuilt when it is already right.** `SpaceBackground.RebuildIfStale` (called by
+  `GameStateSerializer.Apply`) skips the nebula, galaxy band and star textures when the seed and the
+  background-quality key match the sky already built: reloading a save, or loading a second save of the same
+  game in one session. Saves the whole `Load.Apply.Background` section in that case (~0.05–0.1 s after change
+  5; ~0.3 s before it). Identical output: the same seed and quality produce the same sky.
+- **Cloud maps on Low are a quarter of the work** (the clouds dial, `docs/lod-and-graphics.md` §7b): 192 × 96
+  instead of 384 × 192, so each focused-system cloudy world costs ~0.5 M Perlin lookups instead of ~2 M when
+  its map is built.
+
+**Left alone, and why:**
+- **Ship models for every ship** (`UnitModelRenderer.Rebuild` instantiates a model for each ship at load,
+  including rival garrisons in systems far from the camera). A generated hull is cached per design
+  (`ShipModelCache`), so the cost is one generation per distinct design plus one instantiate per ship. Making
+  these lazy would touch hardpoints, running lights and the combat effects that hang off the model, so a ship
+  could appear without its lights or muzzle points for a frame. Worth measuring first: `Load.Apply.Restore`
+  contains `ImportUnitDTOs`; if it is large on a late-game save, build models lazily per system.
+- **Belt asteroids in the focused system** still get their face at load (a 2562-vertex mesh each, 3–7 per belt).
+  They could use the 0.5 px rule like everything else, but the camera is not yet framing the focused system
+  when the visuals are built, so the test would misjudge them and they would pop in during the first frames.
+
+**Measure in the Editor:** load the same save twice in one session. The second `Load.Apply.Background`
+should be near 0 ms. On Low, `Face.Apply.Clouds` and the worker's map build are about a quarter of Medium's.
+
 ## 4. Further opportunities (not done)
 
 | Idea | Where | Why not now |
@@ -84,10 +126,8 @@ Turn the perf overlay on (`PerfProbe.Enabled`), or record with the Unity Profile
 | **Defer faces in `RefreshFog` (Dev Mode toggle)** the same way as at load. | `SystemVisualizer.RefreshFog` | A Dev-only path. It is still synchronous for every revealed world. |
 | **Generation: parallelise despeckle and the other neighbour passes.** | `DespeckleStepped`, `ApplyWaterAndShores`, `ForestFoothills` | These read neighbours, so they need a double buffer to stay identical, and the flood fill is inherently serial. Measure first. |
 | **Generation: build the other systems' worlds concurrently** (several BuildStepped at once, one per worker). | `GameManager.GenerateGalaxyBody` | `SolarSystemGenerator` keeps per-system state on the component, and UnityEngine.Random order would change. That means a larger rewrite and different galaxies. |
-| **Cache the sky by seed.** Skip `SpaceBackground.Rebuild` when the seed and the quality key match the sky already built (loading the same game twice, or load after load in one session). | `SpaceBackground.Rebuild` | Small after change 5. |
 | **Cube-sphere load:** `Load.Apply.Surfaces` is already parallel. The serial tail per world (despeckle, shores, splits) is what remains; see the generation row above. | `PlanetTerrainGenerator.BuildParallel` | |
 | **IMGUI `OnGUI` on always-on objects:** CameraController and FreeFlyCamera both have `OnGUI`. FreeFlyCamera returns at once when inactive, but any active `OnGUI` makes Unity run the IMGUI event loop every frame. Moving the fly-mode HUD into a small component that is enabled only in fly mode would help once CameraController's is gone too. | `FreeFlyCamera.OnGUI`, `CameraController.OnGUI` | CameraController is being changed by another session (picking). |
 | **Nameplates and labels:** NameplateManager and ObjectLabelManager call `GetComponent<ConcealBinding>()` per body per frame. Switch them to `ConcealBinding.IsConcealed`. | `UI/NameplateManager.cs`, `UI/ObjectLabelManager.cs` | They are part of the selection visuals another session is changing. |
 | **Asteroid belts:** each belt asteroid's face (2562-vertex mesh + textures) is now deferred. A belt could also share one LOD0 rock mesh per variant until close. | `AsteroidMesh.For` | A look change; needs Jacob's eye. |
-| **Cloud map size by quality:** 384 × 192 at every preset. Low could use 256 × 128, and Ultra 512 × 256. | `PlanetAppearance.CloudW/H`, `GraphicsQuality` | A look change on Low and Ultra. |
 | **OrbitController** writes the orbit ring's transform every frame even when the parent does not move (a star pivot never does). | `OrbitController.UpdatePosition` | Small. The ring follows moving parents (moons), so it needs care. |

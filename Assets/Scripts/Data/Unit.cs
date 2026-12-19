@@ -69,6 +69,10 @@ public class Unit
     // through `Health`, never directly.
     public float hp = -1f;
 
+    // 2026-12-18 FLEET SUPPLY (FleetSupply.cs): the share of crew supply (food, fuel) and combat supply
+    // (ammunition, repair materials) USED. 0 = full, so new ships and older saves start full. Saved (UnitDTO).
+    public float crewSupplyUsed, combatSupplyUsed;
+
     /// Current hit points, filling in from the hull's maximum the first time anyone asks.
     public float Health
     {
@@ -254,7 +258,7 @@ public class Unit
     public int BaseHealth => FromDesign && designHealth > 0 ? designHealth : Info.health;
     public int EffectiveResearch => Mathf.RoundToInt(Info.research * (Info.canResearch ? RankMultiplier : 1f));
     // x the fleet's command factor (FleetLogistics): support ships past capacity fight worse, a titan's aura better.
-    public int EffectiveAttack => Mathf.RoundToInt(BaseAttack * (BaseAttack > 0 ? RankMultiplier : 1f) * FleetLogistics.AttackFactor(this));
+    public int EffectiveAttack => Mathf.RoundToInt(BaseAttack * (BaseAttack > 0 ? RankMultiplier : 1f) * FleetLogistics.AttackFactor(this) * FleetSupply.MoraleMult(this));   // 2026-12-18: low crew supply hurts morale
     public int EffectiveHealth => Mathf.RoundToInt(BaseHealth * (1f + (int)Rank * 0.1f) * RaceMilitary.Of(owner).hull);   // 2026-12-15 race military: hull
     public int Armor => Mathf.RoundToInt((FromDesign ? designArmor : Info.armor) * RaceMilitary.Of(owner).armour) + (int)Rank;   // 2026-12-15 race military: armour
     // An Ionized ship (Ion Cannon, 2026-12-09) is slower while it lasts: Ionization.SlowSpeed (runtime only).
@@ -262,7 +266,7 @@ public class Unit
     public int Speed => Ionization.SlowSpeed(this, Mathf.Max(1, Mathf.RoundToInt((FromDesign && designSpeed > 0 ? Mathf.Max(1, Mathf.RoundToInt(designSpeed * ShipPerformance.SpeedMult(this))) : Info.speed) * RaceMilitary.Of(owner).speed)));   // 2026-12-15 race military: speed
     /// Speed for TRAVEL TIMES: Speed x the owner's propulsion research (TechHooks.SublightMult, tech-tree-v2 §2.9).
     /// A float, so a +5% research step on a speed-5 hull isn't rounded away; Speed stays the displayed rating.
-    public float TravelSpeed => Mathf.Max(1, Speed) * TechHooks.SublightMult(owner);
+    public float TravelSpeed => Mathf.Max(1, Speed) * TechHooks.SublightMult(owner) * FleetSupply.SpeedMult(this);   // 2026-12-18: low crew supply slows a ship
     /// Sensor reach: a design's sensors, else 0 (the fleet-wide default applies — see PlayerSensorsSee).
     public int SensorRange => designSensor;
 

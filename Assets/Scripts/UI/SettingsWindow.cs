@@ -124,6 +124,8 @@ public class SettingsWindow : MonoBehaviour
         damageT = UIFactory.Toggle(col, "Battle damage smoke & fire", ShipLights.DamageEffects, on => { if (!suppress) ShipFxPrefs.SetDamage(on); });
         // Combat effects High / Medium / Low (CombatFx: beams, debris, wrecks, fires, voices).
         combatFxB = UIFactory.Button(col, CombatFx.Label, () => { if (suppress) return; CombatFx.Cycle(); SyncCombatFx(); }, 26);
+        UIFactory.Tooltip(combatFxB.gameObject, "Beams, wrecks, flying debris, fires, turret animation and combat voices. " +
+            "Auto follows Graphics > Quality (Low preset = Low, Medium and up = High). Click to cycle Auto / High / Medium / Low.");
         // Surface traffic High / Medium / Low / Off (Visual/SurfaceTraffic.cs: craft on the Planet View).
         Button trafficB = null;
         trafficB = UIFactory.Button(col, SurfaceTrafficSettings.Label, () =>
@@ -280,12 +282,18 @@ public class SettingsWindow : MonoBehaviour
             d => d.atmosphereQuality, (d, v) => { d.atmosphereQuality = Mathf.RoundToInt(v); return d; },
             v => GraphicsQuality.AtmosphereName(Mathf.RoundToInt(v)),
             "Glow: a flat glow ring. Limb: the lit atmosphere shell. Full: shell plus inner haze and a sunset band at the terminator.");
+        // 2026-12-18: planet cloud layers (CloudLod / PlanetAppearance.AddClouds). Applies live.
+        DialSlider(box, "Clouds", 1, 4, true,
+            d => d.clouds, (d, v) => { d.clouds = Mathf.RoundToInt(v); return d; },
+            v => GraphicsQuality.CloudName(Mathf.RoundToInt(v)),
+            "Planet cloud layers. Off: none on the map. Light: a smaller cloud map and a coarser shell. Standard: the usual look. Full: a sharper cloud map and a smoother shell.");
         DialSlider(box, "Background detail", 0.25f, 2.5f, false,
             d => d.backgroundDetail, (d, v) => { d.backgroundDetail = v; return d; }, v => "x" + v.ToString("F2"),
             "How many background stars, nebula clouds and distant galaxies, and the nebula's resolution.");
         DialSlider(box, "Particles", 0.1f, 2f, false,
             d => d.particles, (d, v) => { d.particles = v; return d; }, v => "x" + v.ToString("F2"),
-            "Sparks, debris and smoke in explosions and impacts.");
+            "Sparks, debris and smoke in explosions, impacts and hull damage, building smoke and sparks on the Planet View, " +
+            "and (with Combat effects on Auto) the beam, wreck and debris budgets.");
         DialSlider(box, "Belt and ring debris", 0.1f, 3f, false,
             d => d.beltDensity, (d, v) => { d.beltDensity = v; return d; }, v => "x" + v.ToString("F2"),
             "How many rocks a planetary ring or asteroid belt draws near the camera.");
@@ -374,6 +382,7 @@ public class SettingsWindow : MonoBehaviour
             }
         if (presetNote != null)
             presetNote.text = "<size=10><color=#7C8CA0>" + PresetBlurb(cur) + "</color></size>";
+        SyncCombatFx();   // 2026-12-18: "Combat effects: Auto (Low)" follows the preset
         if (!sliders) return;
         bool was = suppress;
         suppress = true;
@@ -384,9 +393,9 @@ public class SettingsWindow : MonoBehaviour
 
     static string PresetBlurb(GraphicsQuality.Preset p) => p switch
     {
-        GraphicsQuality.Preset.Low => "Low: for laptops and integrated graphics. Fewer stars and particles, simple shaders, glow-ring atmospheres, 85% render scale.",
+        GraphicsQuality.Preset.Low => "Low: for laptops and integrated graphics. Fewer stars and particles, light clouds, simple shaders, glow-ring atmospheres, 85% render scale.",
         GraphicsQuality.Preset.Medium => "Medium: the game's standard look.",
-        GraphicsQuality.Preset.High => "High: detail kept further out, full atmospheres and star surfaces, richer sky, 2x anti-aliasing.",
+        GraphicsQuality.Preset.High => "High: detail kept further out, full atmospheres, clouds and star surfaces, richer sky and particles, 2x anti-aliasing.",
         GraphicsQuality.Preset.Ultra => "Ultra: everything at its best, 4x anti-aliasing. For a strong graphics card.",
         _ => "Custom: set by the advanced settings below.",
     };

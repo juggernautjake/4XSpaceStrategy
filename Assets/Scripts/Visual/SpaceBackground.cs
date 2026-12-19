@@ -113,6 +113,23 @@ public class SpaceBackground : MonoBehaviour
 
     public void SetSeed(int seed) { Seed = seed; }
 
+    // 2026-12-18 load time: the sky last built, so loading a save whose sky is already up (a reload, or a
+    // load after a load in one session) skips the nebula / band / star textures — identical output.
+    int builtSeed;
+    bool builtOnce;
+
+    /// Rebuild only when the seed or the background quality differs from the sky already built.
+    /// True if it rebuilt.
+    public bool RebuildIfStale()
+    {
+        if (cam == null) cam = Camera.main != null ? Camera.main : FindFirstObjectByType<Camera>();
+        if (builtOnce && builtSeed == Seed && builtQualityKey == QualityKey() && cam != null
+            && transform.parent == cam.transform && transform.childCount > 0)
+            return false;
+        Rebuild();
+        return true;
+    }
+
     public void Regenerate()
     {
         Seed = (Seed * 1103515245 + 12345) & 0x7fffffff;
@@ -149,6 +166,7 @@ public class SpaceBackground : MonoBehaviour
         twinkles.Clear();
         starfieldMats.Clear();
         builtQualityKey = QualityKey();
+        builtSeed = Seed; builtOnce = true;
         rebuildAt = -1f;
         float detail = GraphicsQuality.D.backgroundDetail;
         int complexity = GraphicsQuality.D.shaderComplexity;

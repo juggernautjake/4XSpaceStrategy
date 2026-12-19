@@ -38,6 +38,7 @@ The presets themselves haven't been re-tuned to these targets yet. That needs a 
 | `renderScale` *(new)* | URP render scale | `GraphicsRuntime` → URP asset | 0.85 | 1 | 1 | 1 |
 | `shadowDistance` *(new)* | URP shadow distance | `GraphicsRuntime` → URP asset | 25 | 50 | 80 | 120 |
 | `bloomOff` *(new)* | Bloom off (false = on) | `PostFxController.ApplyQuality` | on | on | on | on |
+| `clouds` *(2026-12-18)* | Planet cloud layers: 1 Off, 2 Light (192×96 map, 48-segment shell), 3 Standard (384×192, 96), 4 Full (512×256, 128) | `CloudLod`, `PlanetAppearance.AddClouds` | Light | Standard | Full | Full |
 
 The four renderer dials were added on 2026-12-17. A Custom set saved before then has zeros in them, and `FillMissing` gives it Medium's values. Every original member and meaning is unchanged.
 
@@ -138,7 +139,36 @@ Changed:
 - **Cloud shell:** done 2026-12-18 (`CloudLod`, see `docs/performance-2026-12-18.md`). The shell is hidden below about 3 px, and its map is built lazily on a worker thread. Cloud shadows at `atmosphereQuality` 2 are still not built.
 - **BodyFog's FogRim shell** has no far stand-in. It is one sphere per unidentified world, which is cheap, but it could get the same glow treatment.
 - **ZoomFieldRenderer** still uses its own NearRatio/FarRatio. Its fade is a look, not a detail budget, so it was left alone.
-- **Particles:** ExplosionRenderer's spark and chunk counts follow the dial, and since 2026-12-18 so does the hull damage smoke, venting and sparks (`ShipCombatFx`: the interval is divided by the dial, floored at 0.4, so Medium is unchanged). GenesisFx dust (the cinematic's look) and the combat-effects setting (`CombatFx`, its own High/Medium/Low) still do not. The combat setting could be folded into the presets later.
+- **Particles:** ExplosionRenderer's spark and chunk counts follow the dial, and since 2026-12-18 so does the hull damage smoke, venting and sparks (`ShipCombatFx`: the interval is divided by the dial, floored at 0.4, so Medium is unchanged). GenesisFx dust (the cinematic's look) still does not.
+
+## 7b. Clouds and particles follow the preset (2026-12-18)
+
+Raptok: "Graphics settings (clouds/particles follow quality): implement" (`docs/decisions-2026-12-18b.md`, Ideas list).
+
+- **Clouds dial** (`clouds`, Settings → Graphics → Advanced → **Clouds**: Off / Light / Standard / Full). Medium is
+  Standard, which is exactly the old 384 × 192 map on a 96-segment shell. Low is Light: a quarter of the texels
+  (a quarter of the ~2 M Perlin lookups per world) and a 48-segment shell. High and Ultra are Full. Off hides
+  every cloud shell on the map (previews in the Inspector and menus keep theirs).
+  **Live:** on `GraphicsQuality.Changed` each `CloudLod` swaps its shell mesh at once and builds the new map on the
+  worker thread while the old map stays on screen, so a change never blinks the clouds. A Custom set saved
+  before the dial existed reads 0 and gets Medium's value (`FillMissing`). The map size is part of `CloudKey`,
+  so a kept map is never reused at the wrong size.
+- **Combat effects follow the preset.** The "Combat effects" button (`CombatFx`) has a new default, **Auto**, which
+  follows the particles dial: below 0.7 → Low (the Low preset), below 1.0 → Medium, 1.0 and up → High (Medium,
+  High and Ultra, so a Medium player sees what the old default, High, drew). Every budget behind it follows:
+  beams drawn at once, race extras, turret animation, fires, flying debris, breaking hulls, combat voices and
+  audio loops, SpaceFx quads/scars/arcs/pods, and ConstructionFx sites/particles. A level picked by hand before
+  is kept; the button now cycles Auto → High → Medium → Low → Auto, and reads e.g. "Combat effects: Auto (Low)".
+- **Planet View building effects** (`UI/SurfaceFx`): smoke, steam, sparks, twinkles and water flow emit at the
+  particles dial's rate (interval ÷ max(0.4, dial)) and the live-particle cap is 260 × the dial (at least 60).
+- **Already following the dials before this:** ExplosionRenderer, SpaceFx counts and rates, ShipCombatFx hull
+  damage, DebrisRenderer (belt density and LOD distance, rebuilt on change), BeltSpeckle, ProjectileRenderer.
+- **Low now stacks two cuts on hull damage smoke** (Combat effects Low's breach rate 0.4 × particles 0.4), so a
+  burning hull on Low puffs about a sixth as often as on Medium. If damage reads too faintly on Low, raise
+  `CombatFx.BreachRate`'s Low value.
+- **Check in Unity:** switch Low → Medium → High with a cloudy world on screen: the shell must not blink and
+  the cloud detail should change within a second. Settings → Ships should read "Combat effects: Auto (Low)" on
+  Low and "Auto (High)" on Medium. A battle on Low should draw visibly fewer beams, sparks and debris.
 - **MenuBackdrop** (title screen) and the deep-view spiral (`GalaxySpiralVisual`) are untouched.
 - **Ultra** does not supersample (render scale stays 1). The Advanced slider allows up to 1.5.
 

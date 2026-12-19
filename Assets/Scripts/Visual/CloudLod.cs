@@ -8,17 +8,21 @@ public struct CloudKey : System.IEquatable<CloudKey>
     public float terrainSeed;
     public float atmosphere;
     public bool greenhouse;
+    /// 2026-12-18: map width in texels from the clouds dial (GraphicsQuality.CloudMapWidth); 0 = the standard.
+    public int width;
+    public int Width => width > 0 ? width : PlanetAppearance.CloudW;
 
     public static CloudKey Of(CelestialBody b) => new CloudKey
     {
         terrainSeed = b.terrainSeed,
         atmosphere = b.atmosphereThickness,
         greenhouse = AtmosphereRules.IsRunawayGreenhouse(b),
+        width = GraphicsQuality.CloudMapWidth,
     };
 
-    public bool Equals(CloudKey o) => terrainSeed == o.terrainSeed && atmosphere == o.atmosphere && greenhouse == o.greenhouse;
+    public bool Equals(CloudKey o) => terrainSeed == o.terrainSeed && atmosphere == o.atmosphere && greenhouse == o.greenhouse && Width == o.Width;
     public override bool Equals(object o) => o is CloudKey k && Equals(k);
-    public override int GetHashCode() => terrainSeed.GetHashCode() ^ (atmosphere.GetHashCode() * 31) ^ (greenhouse ? 1 : 0);
+    public override int GetHashCode() => terrainSeed.GetHashCode() ^ (atmosphere.GetHashCode() * 31) ^ (greenhouse ? 1 : 0) ^ (Width << 8);
 }
 
 // ============================================================================================
@@ -37,6 +41,11 @@ public struct CloudKey : System.IEquatable<CloudKey>
 //   - The shell is drawn only while the world is at least ~3 px across (biased screen fraction OnAt /
 //     OffAt, with hysteresis) — the far range where it was a wasted transparent sphere
 //     (docs/lod-and-graphics.md "What remains").
+//
+// GRAPHICS QUALITY (2026-12-18): the clouds dial (GraphicsQuality.D.clouds) sets the map size and shell
+// segments — Light 192 x 96 / 48, Standard 384 x 192 / 96 (Medium; unchanged), Full 512 x 256 / 128 — and Off
+// hides every map shell. Live: on GraphicsQuality.Changed the shell mesh is swapped and a new map is built
+// on the worker while the old one stays on screen, so a settings change never blinks the clouds.
 // Hands off when someone else hides the shell (BodyFog's silhouette), and never touches Renderer.enabled
 // (ConcealBinding's). Previews (not the body's map visual) never get one: AddClouds builds their map
 // synchronously, exactly as before.
@@ -82,11 +91,12 @@ public class CloudLod : MonoBehaviour, LodBand.IClient
         float size = LodBand.Size(planet.transform.position, planet.transform.lossyScale.x * 0.5f);
         bool landed = SurfaceCamera.Active && SurfaceCamera.Body == body;
         if (l.tex != null && l.texKey.Equals(key)) mat.mainTexture = l.tex;   // same world, same map
+        else if (!GraphicsQuality.CloudsOn) { }                              // clouds off: built when turned on
         else if (size >= OnAt || landed) l.BuildNow();                       // already drawn: no pop
         else if (size >= PrefetchAt || InFocusedSystem(body)) l.Request();   // about to be: start the worker now
 
         // Shown in the same frame when it is wanted, so a re-apply never blinks the clouds off for a frame.
-        if (l.Ready && (l.sw.Update(size, OnAt, OffAt) || landed)) { shell.SetActive(true); l.iHidShell = false; }
+        if (l.Ready && GraphicsQuality.CloudsOn && (l.sw.Update(size, OnAt, OffAt) || landed)) { shell.SetActive(true); l.iHidShell = false; }
     }
 
     /// The system the camera is about to show (a load frames it straight after building the visuals).
@@ -96,8 +106,21 @@ public class CloudLod : MonoBehaviour, LodBand.IClient
         return b != null && b.system != null && gm != null && b.system == gm.FocusedSystem;
     }
 
-    void OnEnable() => LodBand.Register(this);
-    void OnDisable() => LodBand.Unregister(this);
+    void OnEnable() { LodBand.Register(this); GraphicsQuality.Changed += OnQuality; }
+    void OnDisable() { LodBand.Unregister(this); GraphicsQuality.Changed -= OnQuality; }
+
+    /// The clouds dial moved (2026-12-18): new shell mesh now; a new map on the worker when the world is
+    /// near being seen (LodTick), the old map staying on screen until it lands.
+    void OnQuality()
+    {
+        if (shell == null || body == null) return;
+        if (shell.TryGetComponent<MeshFilter>(out var mf)) mf.sharedMesh = GlobeSurface.SphereMesh(GraphicsQuality.CloudSegments);
+        var k = CloudKey.Of(body);
+        if (k.Equals(key)) return;
+        key = k;
+        float size = LodBand.Size(transform.position, transform.lossyScale.x * 0.5f);
+        if (GraphicsQuality.CloudsOn && (size >= PrefetchAt || InFocusedSystem(body))) Request();
+    }
     void OnDestroy()
     {
         if (tex != null) Destroy(tex);
@@ -116,10 +139,11 @@ public class CloudLod : MonoBehaviour, LodBand.IClient
 
         float size = LodBand.Size(transform.position, transform.lossyScale.x * 0.5f);
         bool landed = SurfaceCamera.Active && SurfaceCamera.Body == body;
-        bool want = sw.Update(size, OnAt, OffAt) || landed;
+        bool want = (sw.Update(size, OnAt, OffAt) || landed) && GraphicsQuality.CloudsOn;
 
-        if (size >= PrefetchAt || landed) Request();
-        bool ready = Collect();
+        if (GraphicsQuality.CloudsOn && (size >= PrefetchAt || landed)) Request();
+        // Ready, or still showing the previous map while a new one (another clouds size) is built.
+        bool ready = Collect() || Stale;
 
         // Concealed (planet renderer off): shown as far as the LOD goes, and ConcealBinding keeps the
         // renderer off — the same rule AtmosphereLod follows.
@@ -128,6 +152,8 @@ public class CloudLod : MonoBehaviour, LodBand.IClient
     }
 
     bool Ready => tex != null && texKey.Equals(key) && mat.mainTexture == tex;
+    /// An older map (another clouds dial size) still bound while the new one is built.
+    bool Stale => tex != null && mat.mainTexture == tex && job != null;
 
     void Request()
     {
@@ -163,7 +189,15 @@ public class CloudLod : MonoBehaviour, LodBand.IClient
 
     void Upload(Color32[] px, CloudKey k)
     {
-        if (tex == null) tex = PlanetAppearance.NewCloudTexture();
+        if (tex != null && (tex.width != k.Width || px.Length != tex.width * tex.height))
+        {
+            // The clouds dial changed the map size: a new texture; the old one goes once it is unbound.
+            var old = tex;
+            tex = null;
+            if (mat != null && mat.mainTexture == old) mat.mainTexture = null;
+            Destroy(old);
+        }
+        if (tex == null) tex = PlanetAppearance.NewCloudTexture(k.Width);
         tex.SetPixels32(px);
         tex.Apply(true);
         texKey = k;

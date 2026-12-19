@@ -112,6 +112,60 @@ with green supply bars under them; as many ships as possible with per-player LOD
 vehicles (including mechs and spider-legged tanks) built in designers; boarding later; reinforcements join
 with a notice; reserves if unit caps are needed; direct control or RTS-style command.
 
+## Fleet supply (built 2026-12-18)
+
+Raptok: "fleets cannot stay out forever; they return to resupply", split into **combat supply** (ammunition and
+repair materials; ammo uses the most) and **crew supply** (food, fuel and other crew needs)
+(`docs/decisions-2026-12-18b.md` answer 4). Built in `Systems/FleetSupply.cs`. Compiles offline with 0 errors;
+not yet run in Unity.
+
+**Who carries it:** armed, mobile ships (attack > 0, not stations). Survey, colony and cargo ships do not.
+Each ship stores two numbers, the share of each supply used (`Unit.crewSupplyUsed`, `Unit.combatSupplyUsed`;
+0 = full). A fleet's, squadron's or battle side's supply is the hull-weighted mean of its ships.
+
+**Where a ship is** (re-checked twice a second):
+
+| State | Where | Effect |
+|---|---|---|
+| Supplied | Stopped at one of its owner's settled worlds, or within 26 of a friendly station, or within 14 of a stocked supply carrier (the same places `Magazines` rearms) | Crew +25% a day, combat +10% a day |
+| Friendly | In a star system its owner holds, or near a friendly station or carrier while moving | Nothing drains, nothing refills |
+| Away | Anywhere else | Crew −1/240 a day stopped, −1/80 a day moving (3×) |
+
+**Combat supply drains with use** (anywhere, even when supplied, where the refill outpaces it):
+- each ordnance trigger pull: 25% of combat supply per full magazine fired (about four magazines away from home);
+- each energy shot: 1.5% per full capacitor fired;
+- field repairs (`ShipRepair` source "in the field"): 50% per full hull mended.
+
+Away from supply, a ship now refills its **magazines from its own holds** (stopped, out of combat), at 30% of
+the in-supply rate, while combat supply is above 0. In supply, magazines rearm as before.
+
+A **supply carrier** pays a quarter of what it hands out from its own stock and stops handing out below 15%.
+It refills at a world or station.
+
+**Low supply** (below 25%, scaling to the full effect at 0):
+- combat supply: main-gun cooldowns ×1 → ×1.6 (point defence is untouched), no field repairs, no rearming
+  from the holds at 0;
+- crew supply: travel speed ×1 → ×0.6, morale (attack) ×1 → ×0.8.
+
+**UI:** the Order of Battle (`FleetRosterPanel`) draws two short upright bars on every fleet, squadron and ship
+row (combat green, crew tan, red below 25%), a **LOW SUPPLY** tag on fleets and squadrons, and the numbers in
+the tooltips. The Fleet window (`FleetWindow`) draws the same two bars and tag on each place heading. When a
+player's ship drops below 25% one notice names it (one notice per tick, however many ships).
+
+**AI:** a rival warship below 20% on either supply breaks off for its faction's nearest settled world and goes
+back out when both are at least 80% and its hull is at least 85% (`RivalTactics`, the existing withdraw flag).
+
+**Save/load:** `UnitDTO.crewUsed` / `combatUsed`. Older saves read 0 = full.
+
+**Battle HUD hook:** `FleetSupply.SideFraction(ships)` is one side's supply, 0–1 (the hull-weighted mean of each
+ship's lower supply), or −1 when no ship on that side carries supply. This is the green bar under each side's
+blue/red health bar (decisions item 7). No strategic battle HUD exists yet: combat still runs in the 4X world,
+and the space battle sandbox (`SpaceBattle/SbHud`) runs its own ships, not `Unit`s. The battle instance should
+read `SideFraction` for each side, and a side at 0 counts as out of supply. `Fleets.ConditionOf(ships)` is the
+matching hull fraction for the main bar.
+
+**Tuning:** every number is a constant at the top of `FleetSupply` (and `Magazines.FieldRearmMult`).
+
 ## Questions for Jacob and Raptok
 
 1. Should **Take command / Auto-resolve** be asked every time, or should a setting choose a default
