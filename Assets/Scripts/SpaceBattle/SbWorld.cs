@@ -63,6 +63,11 @@ public sealed class SbWorld
 
     public event System.Action<SbShip, SbShip> Killed;      // victim, killer
 
+    // 2026-12-18 strategic battles (StrategicBattle): run after every step (supply, flight from the edge,
+    // reserves, the end), and asked before a craft rearms its torpedoes between runs (null = free, the sandbox).
+    public System.Action<SbWorld, float> PostStep;
+    public System.Func<SbShip, SbGun, bool> Rearm;
+
     public SbWorld(Transform root, Vector3 origin)
     {
         this.root = root; this.origin = origin;
@@ -80,7 +85,7 @@ public sealed class SbWorld
         {
             id = nextId++, team = team, hull = hull, spec = spec,
             pos = origin + localPos, rot = rot,
-            hp = spec.hp, shield = spec.shield, maxShield = spec.shield, flares = spec.flares,
+            hp = spec.hp, maxHp = spec.hp, shield = spec.shield, maxShield = spec.shield, flares = spec.flares,
             name = nameOverride ?? spec.Name(team),
         };
         s.speed = spec.maxSpeed * 0.6f; s.vel = s.Fwd * s.speed; s.throttle = 0.6f;
@@ -146,6 +151,7 @@ public sealed class SbWorld
         StepRounds(dt);
         if (rocks != null) rocks.Step(dt);
         mode?.Step(this, dt);
+        PostStep?.Invoke(this, dt);
         for (int i = ships.Count - 1; i >= 0; i--)
         {
             var s = ships[i];
@@ -239,7 +245,7 @@ public sealed class SbWorld
         SbShip homing = null; int hs = -1;
         if (sp.Guided && s.locked && s.lockTarget != null) { homing = s.lockTarget; hs = s.targetSub; }
         SpawnRound(sp, s, muzzle, dir * sp.speed + (sp.Homing ? s.vel * 0.6f : Vector3.zero), homing, hs);
-        g.cooldown = sp.interval;
+        g.cooldown = sp.interval * s.fireK;
         g.fired++;
         if (g.ammo > 0) g.ammo--;
         if (sp.Guided) { s.lockT = 0f; s.locked = false; }
@@ -355,7 +361,7 @@ public sealed class SbWorld
             int m = g.next++ % g.mounts.Length;
             Vector3 from = s.World(g.mounts[m]);
             SpawnRound(sp, s, from, dir * sp.speed, null, -1);
-            g.cooldown = sp.interval * Random.Range(0.85f, 1.15f);
+            g.cooldown = sp.interval * s.fireK * Random.Range(0.85f, 1.15f);
             g.fired++;
             fx.Muzzle(from, dir, sp.colour, sp.size * 1.4f);
             if (s.isPlayer && sp.kind == SbWeaponKind.Battery) SbAudio.Shot(sp.kind);
@@ -573,7 +579,7 @@ public sealed class SbWorld
     public void Hit(SbShip o, Vector3 at, SbWeaponSpec sp, SbShip src, float k, Vector3 dir)
     {
         if (!o.alive || o.dying) return;
-        float dmg = sp.damage * k;
+        float dmg = sp.damage * k * (src != null ? src.dmgK : 1f);
         o.lastHurt = time;
         if (src != null) { o.lastAttacker = src; src.hits++; hits[src.team]++; }
         o.brain?.Hurt(src);
@@ -585,7 +591,8 @@ public sealed class SbWorld
             var s = o.subs[sub];
             float sd = dmg * sp.subMult;
             s.hp -= sd; dealt += sd;
-            o.hp -= dmg * sp.hullMult * 0.35f; dealt += dmg * sp.hullMult * 0.35f;
+            float hd0 = dmg * sp.hullMult * 0.35f * o.armourK;
+            o.hp -= hd0; dealt += hd0;
             fx.Impact(at, -dir, new Color(2.2f, 1.2f, 0.5f), sp.size * 2f);
             if (s.hp <= 0f) SubDestroyed(o, sub, src);
         }
@@ -597,14 +604,14 @@ public sealed class SbWorld
             {
                 float over = (sd - o.shield) / Mathf.Max(0.01f, sp.shieldMult);
                 dealt += o.shield; o.shield = 0f;
-                o.hp -= over * sp.hullMult; dealt += over * sp.hullMult;
+                o.hp -= over * sp.hullMult * o.armourK; dealt += over * sp.hullMult * o.armourK;
                 fx.ShieldBreak(o.pos, o.Capital ? o.boundR * 0.6f : o.spec.radius * 1.4f, o.team);
             }
             fx.ShieldHit(o, at, Mathf.Clamp01(sd / Mathf.Max(30f, o.maxShield * 0.08f)));
         }
         else
         {
-            float hd = dmg * sp.hullMult;
+            float hd = dmg * sp.hullMult * o.armourK;
             o.hp -= hd; dealt += hd;
             fx.Impact(at, -dir, new Color(2.2f, 1.3f, 0.6f), sp.size * (o.Capital ? 2.2f : 1.2f));
             if (o.Capital) fx.Scar(o, at, Mathf.Clamp01(hd / 300f));
@@ -613,7 +620,7 @@ public sealed class SbWorld
         if (src != null) { src.dealt += dealt; damage[src.team] += dealt; }
         if (o.isPlayer) SbAudio.Hurt(o.shield > 0.5f);
         if (src != null && src.isPlayer) SbAudio.HitMarker();
-        if (o.immortal && o.hp < o.spec.hp * 0.25f) o.hp = o.spec.hp * 0.25f;
+        if (o.immortal && o.hp < o.MaxHp * 0.25f) o.hp = o.MaxHp * 0.25f;
         if (o.hp <= 0f) Kill(o, src);
     }
 

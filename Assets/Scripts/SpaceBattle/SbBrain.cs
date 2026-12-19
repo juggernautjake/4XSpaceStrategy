@@ -29,6 +29,10 @@ using UnityEngine;
 //   BOARDING CRAFT          flies to its breach point, dodging.
 // Orders (SbOrder) from the player: AttackMyTarget, CoverMe, Regroup, Subsystems, Free.
 // ============================================================================================
+/// 2026-12-18 strategic battles: an RTS order from the command view (StrategicBattle / SbCommand). It wins
+/// over the brain's own choices; None = the brain fights as it likes (its SbOrder still applies).
+public enum SbCmd { None, Move, Attack, Hold, Retreat }
+
 public sealed class SbBrain
 {
     public enum Role { Fighter, Bomber, Gunboat, Capital, Station, Freighter, Boarding }
@@ -43,6 +47,12 @@ public sealed class SbBrain
     public bool hasWaypoint;
     public SbShip leader;               // wingmen fly with this ship (the player)
     SbShip threat; float threatT;
+
+    // ---- RTS orders (2026-12-18 strategic battles) ----
+    public SbCmd cmd = SbCmd.None;
+    public Vector3 cmdPoint;            // Move: where to; Hold: the spot it keeps
+    public SbShip cmdTarget;            // Attack: whom
+    public const float HoldLeash = 900f;   // a craft on Hold fights only this far from its spot
 
     public SbBrain(SbShip ship, Role r)
     {
@@ -86,6 +96,7 @@ public sealed class SbBrain
 
     void Think(SbWorld w)
     {
+        if (cmd != SbCmd.None && ThinkCommand(w)) { if (cmd != SbCmd.Retreat) Avoid(w); return; }
         switch (role)
         {
             case Role.Bomber: ThinkBomber(w); break;
@@ -95,8 +106,100 @@ public sealed class SbBrain
             case Role.Boarding: ThinkBoarding(w); break;
             default: ThinkFighter(w, role == Role.Gunboat); break;
         }
+        // A craft holding a spot does not chase past its leash.
+        if (cmd == SbCmd.Hold)
+        {
+            Vector3 back = cmdPoint - s.pos;
+            if (back.magnitude > (s.Small ? HoldLeash : 300f)) { goalDir = back.normalized; state = "returning to hold"; if (s.Capital) throttle = 0.6f; }
+        }
         // Rocks and hulls ahead win over everything.
         Avoid(w);
+    }
+
+    /// An RTS order. True = handled (skip the role's own thinking this tick).
+    bool ThinkCommand(SbWorld w)
+    {
+        switch (cmd)
+        {
+            case SbCmd.Retreat:
+            {
+                // Straight out of the arena, by the nearest edge (the side's own if it is at the centre).
+                Vector3 off = s.pos - w.origin; off.y *= 0.3f;
+                Vector3 outDir = off.sqrMagnitude > 400f * 400f ? off.normalized : (s.team == 0 ? Vector3.back : Vector3.forward);
+                goalDir = outDir; throttle = 1f; boost = s.boostFuel > 0.2f; fire = false; fire2 = false;
+                state = "retreating";
+                return true;
+            }
+            case SbCmd.Move:
+            {
+                Vector3 to = cmdPoint - s.pos;
+                float d = to.magnitude;
+                float arrive = s.Small ? 140f : Mathf.Max(200f, s.boundR * 0.6f);
+                if (d < arrive) { cmd = SbCmd.Hold; state = "holding"; return false; }
+                goalDir = to / d; throttle = s.Small ? 0.85f : 1f; boost = s.Small && d > 2000f && s.boostFuel > 0.5f;
+                // Small craft shoot what crosses the nose on the way; capital turrets aim themselves.
+                fire = false; fire2 = false;
+                if (s.Small && s.target != null && s.target.alive && !s.target.dying)
+                {
+                    Vector3 tt = s.target.pos - s.pos;
+                    fire = Vector3.Angle(s.Fwd, tt) < 4f && tt.magnitude < 1200f && s.heat < 0.85f;
+                }
+                state = "moving";
+                if (s.Capital) Launch(w);
+                return true;
+            }
+            case SbCmd.Attack:
+                if (cmdTarget == null || !cmdTarget.alive || cmdTarget.dying || cmdTarget.jumped) { cmd = SbCmd.None; cmdTarget = null; return false; }
+                s.target = cmdTarget;
+                if (s.Capital && cmdTarget.Small)
+                {
+                    // A capital cannot dogfight: close on it and let the turrets work.
+                    Vector3 tt = cmdTarget.pos - s.pos;
+                    goalDir = tt.magnitude > 1200f ? tt.normalized : s.Fwd; throttle = tt.magnitude > 1200f ? 1f : 0.3f;
+                    state = "attacking " + cmdTarget.name;
+                    return true;
+                }
+                return false;   // the role's own attack logic, on this target
+            case SbCmd.Hold:
+                if (s.Capital)
+                {
+                    Vector3 back = cmdPoint - s.pos;
+                    goalDir = back.magnitude > 250f ? back.normalized : s.Fwd;
+                    throttle = back.magnitude > 250f ? 0.5f : 0f;
+                    state = "holding";
+                    // The lance still fires across the bow.
+                    var t = s.target;
+                    if (t == null || !t.alive || t.dying) { s.target = NearestEnemy(w, false, true, 5000f); t = s.target; }
+                    fire2 = s.spec.spinal > 0f && t != null && s.lanceCool <= 0f && Vector3.Angle(s.Fwd, t.pos - s.pos) < 9f;
+                    return true;
+                }
+                // Small craft: fight only what comes inside the leash (the Think tail pulls them back).
+                if (s.target != null && (s.target.pos - cmdPoint).sqrMagnitude > HoldLeash * HoldLeash * 1.6f) s.target = null;
+                if (s.target == null) s.target = NearestEnemyNear(w, cmdPoint, HoldLeash * 1.2f);
+                if (s.target == null)
+                {
+                    state = "holding";
+                    Vector3 back = cmdPoint - s.pos;
+                    goalDir = back.magnitude > 200f ? back.normalized : Quaternion.AngleAxis(35f, Vector3.up) * s.Fwd;
+                    throttle = 0.5f; boost = false; fire = false; fire2 = false;
+                    return true;
+                }
+                return false;
+        }
+        return false;
+    }
+
+    SbShip NearestEnemyNear(SbWorld w, Vector3 at, float r)
+    {
+        SbShip best = null; float bd = r * r;
+        for (int i = 0; i < w.ships.Count; i++)
+        {
+            var o = w.ships[i];
+            if (!o.alive || o.dying || o.team == s.team || o.jumped) continue;
+            float d = (o.pos - at).sqrMagnitude;
+            if (d < bd) { bd = d; best = o; }
+        }
+        return best;
     }
 
     SbShip NearestEnemy(SbWorld w, bool smallOnly, bool capitalOnly, float maxD = 1e9f)
@@ -288,7 +391,7 @@ public sealed class SbBrain
         {
             egressT = 5f;
             breakDir = ((s.pos - t.pos).normalized + t.Up * 0.4f + Random.insideUnitSphere * 0.4f).normalized;
-            if (torp != null && torp.ammo == 0) torp.ammo = 4;   // a rearm between runs (sandbox)
+            if (torp != null && torp.ammo == 0 && (w.Rearm == null || w.Rearm(s, torp))) torp.ammo = 4;   // a rearm between runs (sandbox; a strategic battle pays for it in supply)
         }
     }
 
@@ -425,7 +528,7 @@ public sealed class SbBrain
         // Off the edge of the arena: come back.
         Vector3 off = s.pos - w.origin;
         Vector3 dir = goalDir;
-        if (off.magnitude > w.arenaR * 0.95f) dir = (-off.normalized + dir * 0.3f).normalized;
+        if (off.magnitude > w.arenaR * 0.95f && cmd != SbCmd.Retreat) dir = (-off.normalized + dir * 0.3f).normalized;
         if (dir.sqrMagnitude < 1e-4f) dir = s.Fwd;
         SbMath.SteerToward(s, dir, ref c, s.Small ? 3.2f : 2.5f, s.Small);
         c.throttle = throttle;

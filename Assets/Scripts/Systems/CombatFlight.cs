@@ -206,6 +206,16 @@ public class CombatFlight : MonoBehaviour
 
     void Awake() { Instance = this; }
 
+    /// 2026-12-18 strategic battles: forget one ship's pilot (it was moved off the field by a battle instance,
+    /// so the pilot's remembered position must not pull it back).
+    public static void Forget(Unit u)
+    {
+        if (u == null || !pilots.TryGetValue(u, out var p)) return;
+        if (p.active) Release(p, 0f);
+        pilots.Remove(u);
+        all.Remove(p);
+    }
+
     /// Forget every pilot (a galaxy was replaced: CombatManager.ResetAll).
     public static void Reset()
     {

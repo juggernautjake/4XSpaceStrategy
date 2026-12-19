@@ -237,6 +237,17 @@ public static class Magazines
         have = l.rounds[k]; full = l.capacity[k];
     }
 
+    /// 2026-12-18 strategic battles: a battle instance fired `spentShare` (0..1) of what this hull carried into
+    /// it; take that share off every ordnance mount (StrategicBattle's write-back).
+    public static void SpendOrdnanceShare(Unit u, float spentShare)
+    {
+        var l = LoadFor(u);
+        if (l == null || spentShare <= 0f) return;
+        float keep = Mathf.Clamp01(1f - spentShare);
+        for (int k = 0; k < l.loadout.Length; k++)
+            if (l.capacity[k] > 0.001f) l.rounds[k] = Mathf.Max(0f, l.rounds[k] * keep);
+    }
+
     /// The weakest ordnance mount across a group, or -1 if nothing in it carries any.
     ///
     /// WEAKEST here, where a single hull reports its FULLEST — and the two are opposites on purpose.

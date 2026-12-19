@@ -302,6 +302,12 @@ public class CombatManager : MonoBehaviour
 
             if (m.target == null) continue;
 
+            // 2026-12-18 strategic battles: a ship about to open fire on a hostile — if it is a player fleet meeting
+            // an enemy one, the game may pause here and ask "Take command / Auto-resolve?" (StrategicBattle,
+            // BattlePrompt). After the hold-fire checks, so a fleet lying in ambush is not given away. Nothing
+            // more fires this frame.
+            if (StrategicBattle.OnEngage(u, m.target)) break;
+
             Vector3 from = PosOf(u), to = PosOf(m.target);
             Vector3 targetVel = UnitModelRenderer.VelocityOf(m.target);
 
@@ -907,6 +913,10 @@ public class CombatManager : MonoBehaviour
     /// A dumb-fire round reached where it was aimed and the target had moved. Nothing happens — this
     /// exists so the renderer has somewhere to say so, and so a future accuracy statistic has a hook.
     public void ReportMiss(Unit shooter) { CombatTally.Add(shooter, CombatTally.Misses, 1f); }
+
+    /// 2026-12-18 strategic battles: a ship lost in a battle instance dies exactly as one shot down on the map
+    /// (debris, notices, experience, removal). StrategicBattle writes results back through this.
+    public void DestroyFromBattle(Unit victim, Unit killer) { if (victim != null) { victim.hp = 0f; Destroy(victim, killer); } }
 
     /// A ship dies: it explodes, it is heard, it is removed, and whoever killed it is credited.
     void Destroy(Unit victim, Unit killer)

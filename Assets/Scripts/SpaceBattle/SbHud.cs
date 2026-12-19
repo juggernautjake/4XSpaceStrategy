@@ -106,6 +106,10 @@ public class SbHud : MonoBehaviour
         helpText = p != null && p.Capital
             ? "<b>Capital</b>  W/S throttle · A/D turn · R/F pitch · mouse look (batteries aim where you look) · LMB fire broadside · hold RMB charge lance · Tab target · T nearest · 1-4 orders · C change craft · H help · Backspace leave"
             : "<b>Flight</b>  mouse steer · A/D roll · W/S throttle · Shift boost · Ctrl drift · LMB guns · RMB seeker (lock first) · F flares · Tab / T / Y target · G cycle subsystem · V cockpit · 1-4 wing orders · C change craft · B board (siege) · H help · Backspace leave";
+        if (SpaceBattleSandbox.Strategic)
+            helpText = (p != null && p.Capital ? "<b>Capital</b>  W/S throttle · A/D turn · R/F pitch · mouse look · LMB broadside · hold RMB lance · Tab target"
+                                              : "<b>Flight</b>  mouse steer · A/D roll · W/S throttle · Shift boost · Ctrl drift · LMB guns · RMB seeker · F flares · Tab / T / Y target · V cockpit")
+                     + " · <b>X back to command view</b> · Esc pause · H help";
     }
 
     void OnGUI()
@@ -142,6 +146,8 @@ public class SbHud : MonoBehaviour
             GUI.color = o;
         }
 
+        // A strategic battle's command view has no pilot: its own HUD (SbStrategicHud) draws everything else.
+        if (SpaceBattleSandbox.Strategic && (p == null || !p.alive || !p.isPlayer)) return;
         if (p == null || !p.alive)
         {
             GUI.Label(new Rect(0f, H * 0.5f, W, 40f), p != null && p.dying ? "ABANDON SHIP" : "Shot down — R to respawn, C to change craft", big);
