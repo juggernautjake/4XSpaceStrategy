@@ -900,7 +900,22 @@ The planet surface is drawn and played ON the 3D globe; the 2D `PlanetViewWindow
   selection → Demolish via `BuildDemolition`. "Classic panel" / legacy switch open the old window.
 - **Lens** — `Systems/SurfaceLens.cs`: Terrain & height, Resources, Power, City limits → a per-cell colour array.
 - **Buildings** — `Visual/SurfaceBuildings3D.cs`: instanced placeholder blocks per footprint cell, colour by
-  category, queued jobs grow with progress. `Shape()` is where real models plug in.
+  category, queued jobs grow with progress. `Shape()` is where real models plug in. `CellMatrix(body, x, y, rotDeg,
+  heightScale, out local)` is the one globe-local placement matrix of a footprint cell's model (relief, rotation,
+  GlobeHeight), shared with the placement ghost.
+- **Placement ghost** (2026-12-19) — `Visual/SurfaceBuildGhost.cs`: while a building is held, `SurfaceToolsUI.HeldPreview`
+  / `MarkSession` call `SurfaceBuildGhost.Show(body, type, cells, rotation, ok)` every frame; LateUpdate draws the real
+  full-LOD model per cell (same role/variant/turn as `RebuildModels`) with `Resources/Shaders/BuildingGhost.shader`
+  (depth pre-pass + tinted glass, green/red), matrices via `RenderOrigin.ToRender`, main camera only, ≤ 2 cold model
+  builds a frame. `SurfaceBuildGhost.Enabled` switch.
+- **Building thumbnails** (2026-12-19) — `Visual/BuildThumbs.cs`: `BuildThumbs.Get(type, level[, species, tint, out
+  ready])` → cached 96² Texture2D (null while queued); `Bind(rawImage, type, level, fallback)` / `Icon(parent, type,
+  level, size)` attach `BuildThumbView`. `BuildThumbRunner` (DontDestroyOnLoad): one model build per step, ≤ 2 renders
+  and 4 ms a frame, stage at y = −40,000 on layer 30 seen only by its own disabled ortho camera, shader GLOBE mode for
+  a fixed studio sun (no scene light / RenderSettings touched except fog, off for the Render call and restored).
+  Used by the Build cards (`SurfaceToolsUI.CardPicture`, footprint squares until ready) and the selected building
+  (World tab). The 2D tray keeps `BuildingArt` pixel art. Dev: `BuildThumbs.Sheet()` (Sandbox button) → contact-sheet
+  PNG + .txt index in Screenshots/.
 - **Minerals icon** — `ResourceIcons.MetalRows` is now a crystal cluster.
 
 ### RingVisual.cs + DebrisRenderer.cs + Systems/RockField.cs  *(rings and belt debris, 2026-12-17)*

@@ -412,13 +412,19 @@ public class SurfaceToolsUI : MonoBehaviour
         if (Drawn(info))
         {
             MarkSession(globe);
-            bool ok = BuildPlacement.CanPaint(cell, out why) || BuildPlacement.HasCell(cell);
+            bool inSession = BuildPlacement.HasCell(cell);
+            bool ok = BuildPlacement.CanPaint(cell, out why) || inSession;
             globe.Mark(cell.x, cell.y, ok ? new Color32(120, 255, 150, 150) : new Color32(255, 90, 80, 160));
+            // The ghost of the tile under the cursor (the painted ones are ghosted by MarkSession).
+            if (!inSession) SurfaceBuildGhost.ShowCell(body, held.Value, cell, ok);
             return ok;
         }
         bool can = SurfaceBuildManager.CanPlace(body, held.Value, cell.x, cell.y, rotation, out why);
         var col = can ? new Color32(110, 255, 140, 170) : new Color32(255, 85, 75, 170);
-        foreach (var c in SurfaceBuildingDatabase.Footprint(held.Value, cell.x, cell.y, rotation)) globe.Mark(c.x, c.y, col);
+        var fp = SurfaceBuildingDatabase.Footprint(held.Value, cell.x, cell.y, rotation);
+        foreach (var c in fp) globe.Mark(c.x, c.y, col);
+        // 2026-12-19: a translucent ghost of the real model on those cells, turned by R (SurfaceBuildGhost).
+        SurfaceBuildGhost.Show(body, held.Value, fp, rotation, can);
         return can;
     }
 
@@ -432,6 +438,8 @@ public class SurfaceToolsUI : MonoBehaviour
         }
         if (guidance != null) foreach (var c in guidance) globe.Mark(c.x, c.y, new Color32(140, 255, 170, 55));
         foreach (var c in BuildPlacement.Cells) globe.Mark(c.x, c.y, new Color32(90, 190, 255, 200));
+        if (held.HasValue && BuildPlacement.Cells.Count > 0)
+            SurfaceBuildGhost.Show(body, held.Value, BuildPlacement.Cells, 0, true);   // the painted tiles, as they'll stand
     }
 
     void HeldClicks(Vector2Int cell)
@@ -884,12 +892,12 @@ public class SurfaceToolsUI : MonoBehaviour
     static void StatLine(Transform parent, string word, string body)
         => UIFactory.WrapText(parent, $"<color=#9FB4C8><size=10>{word}</size></color>  {body}", 12, UITheme.Text);
 
-    /// The picture slot: a coloured square until building art exists — framed in the category's colour,
-    /// filled with the building's own, and its footprint drawn on it. (BuildingArt.CardArt is the 2D
-    /// tray's pixel art, if a pass wants to drop that in here instead.)
+    /// The picture slot: framed in the category's colour, filled with a dim wash of the building's own.
+    /// In it, the building's 3D THUMBNAIL (BuildThumbs, 2026-12-19: its real model, level 1, in the
+    /// player's colours) once rendered; until then (a few frames) its footprint drawn as coloured squares.
     static void CardPicture(Transform parent, SurfaceBuildingInfo info)
     {
-        const float S = 42f;
+        const float S = 48f;
         var frame = UIFactory.Panel(parent, "Picture", SurfaceBuildingCategoryStyle.Of(info.category));
         frame.raycastTarget = false;
         var le = frame.gameObject.AddComponent<LayoutElement>();
@@ -898,6 +906,15 @@ public class SurfaceToolsUI : MonoBehaviour
         var fill = UIFactory.Panel(frame.transform, "Fill", Dim(info.color, 0.42f));
         fill.raycastTarget = false;
         UIFactory.Stretch(fill.rectTransform, 2, 2, 2, 2);
+
+        // The footprint squares sit in their own holder, so the thumbnail can hide them when it's ready.
+        var shape = UIFactory.NewUI(fill.transform, "Footprint");
+        UIFactory.Stretch(shape.GetComponent<RectTransform>(), 0, 0, 0, 0);
+        var thumbGo = UIFactory.NewUI(fill.transform, "Thumb");
+        UIFactory.Stretch(thumbGo.GetComponent<RectTransform>(), -1, -1, -1, -1);
+        var thumb = thumbGo.AddComponent<RawImage>();
+        thumb.raycastTarget = false;
+        BuildThumbs.Bind(thumb, info.type, 1, shape);
 
         var cells = SurfaceBuildingDatabase.CellsOf(info.type, 0);
         if (cells == null || cells.Length == 0) return;
@@ -908,7 +925,7 @@ public class SurfaceToolsUI : MonoBehaviour
         var lit = Color.Lerp(info.color, Color.white, 0.25f);
         foreach (var c in cells)
         {
-            var q = UIFactory.Panel(fill.transform, "c", lit);
+            var q = UIFactory.Panel(shape.transform, "c", lit);
             q.raycastTarget = false;
             var r = q.rectTransform;
             r.anchorMin = r.anchorMax = new Vector2(0.5f, 0.5f);
@@ -976,7 +993,14 @@ public class SurfaceToolsUI : MonoBehaviour
         if (selected != null && SurfaceBuildManager.On(body) != null && SurfaceBuildManager.On(body).Contains(selected))
         {
             var info = selected.Info;
-            UIFactory.Label(content, $"<b>{info.name}</b>", 19, UITheme.Accent, 26);
+            // The building's 3D thumbnail at its own level (BuildThumbs), beside its name.
+            var head = UIFactory.NewUI(content, "SelectedHead");
+            var hh = head.AddComponent<HorizontalLayoutGroup>();
+            hh.spacing = 8; hh.childAlignment = TextAnchor.MiddleLeft;
+            hh.childControlWidth = true; hh.childControlHeight = true;
+            hh.childForceExpandWidth = false; hh.childForceExpandHeight = false;
+            BuildThumbs.Icon(head.transform, selected.Type, Mathf.Clamp(selected.level, 1, 3), 56f);
+            UIFactory.Label(head.transform, $"<b>{info.name}</b>", 19, UITheme.Accent, 26);   // flexible width
             UIFactory.WrapText(content,
                 $"Level {selected.level} · {selected.TileCount} tile{(selected.TileCount == 1 ? "" : "s")} · health {selected.CurrentHealth}/{selected.MaxHealth}\n" +
                 $"Output {Mathf.RoundToInt(selected.OutputMult * 100f)}%\n{info.description}", 14, UITheme.Text);

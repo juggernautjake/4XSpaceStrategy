@@ -230,19 +230,33 @@ public class SurfaceBuildings3D : MonoBehaviour
 
     void AddModel(WorldSet ws, Mesh mesh, SurfaceBuildingType t, int level, int variant, BuildingModels.Role role, int ruin, PlanetSurface s, Vector2Int c, float rotDeg, float heightScale)
     {
-        if (mesh == null || c.y < 0 || c.y >= s.height) return;
-        int x = SphereGrid.WrapX(s, c.x);
-        if (!SphereGrid.Valid(s, x, c.y)) return;
-        CellExtents(s, x, c.y, out Vector3 up, out Vector3 north, out float we, out float hn);
-        float k = 0.5f / BuildingModels.CellMetres;   // globe-local units per metre (local radius 0.5)
-        float hs = Mathf.Min(we, hn) * k * GlobeHeight * heightScale;
-        // Standing on the terrain relief while it is shown (GlobeRelief flattens the cell to exactly this).
-        float rise = GlobeSurface.CellRise(building, x, c.y);
-        var m = Matrix4x4.TRS(up * (0.5f + rise), Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
-              * Matrix4x4.Rotate(Quaternion.Euler(0f, rotDeg, 0f));
+        if (mesh == null || !CellMatrix(building, c.x, c.y, rotDeg, heightScale, out Matrix4x4 m)) return;
         if (!ws.models.TryGetValue(mesh, out var l))
             ws.models[mesh] = l = new ModelBatch { type = t, level = level, variant = variant, role = role, ruin = ruin, far = mesh };
         l.local.Add(m);
+    }
+
+    /// GLOBE-LOCAL matrix of one footprint cell's model (BuildingModels units: metres, a cell = CellMetres):
+    /// standing on the cell's patch of the sphere and on the terrain relief while it is shown (GlobeRelief
+    /// flattens the cell to exactly this), aligned to the cell's north, turned by `rotDeg` about its up,
+    /// heights exaggerated by GlobeHeight * heightScale. Multiply by the globe's localToWorldMatrix (through
+    /// RenderOrigin.ToRender for the main camera) to draw. False for a cell off the grid (polar cap, out of
+    /// range). Shared by the placed buildings and the placement ghost (SurfaceBuildGhost), so a ghost stands
+    /// exactly where the building will.
+    public static bool CellMatrix(CelestialBody b, int cx, int cy, float rotDeg, float heightScale, out Matrix4x4 local)
+    {
+        local = Matrix4x4.identity;
+        var s = b != null ? b.surface : null;
+        if (s == null || cy < 0 || cy >= s.height) return false;
+        int x = SphereGrid.WrapX(s, cx);
+        if (!SphereGrid.Valid(s, x, cy)) return false;
+        CellExtents(s, x, cy, out Vector3 up, out Vector3 north, out float we, out float hn);
+        float k = 0.5f / BuildingModels.CellMetres;   // globe-local units per metre (local radius 0.5)
+        float hs = Mathf.Min(we, hn) * k * GlobeHeight * heightScale;
+        float rise = GlobeSurface.CellRise(b, x, cy);
+        local = Matrix4x4.TRS(up * (0.5f + rise), Quaternion.LookRotation(north, up), new Vector3(we * k, hs, hn * k))
+              * Matrix4x4.Rotate(Quaternion.Euler(0f, rotDeg, 0f));
+        return true;
     }
 
     /// The cell's up and north, and its extents (radians on the unit sphere) east and north.

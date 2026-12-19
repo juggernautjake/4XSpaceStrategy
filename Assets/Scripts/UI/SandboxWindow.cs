@@ -298,7 +298,8 @@ public class SandboxWindow : MonoBehaviour
                 () => { ProceduralShips.SetEnabled(!ProceduralShips.Enabled); Rebuild(); }));
         Row(("Save designs as hull defaults", () => { bool ok = ShipDesignLibrary.SaveDefaultsFile(out string where); Status(ok ? $"Saved to {where}" : "Could not save.", ok); }),
             ("Open designer", () => ShipDesignerWindow.Instance?.Open()));
-        Row(("Ship thumbnails (every hull × civ)", () => ShipThumbnailGallery.Toggle(transform.parent)));
+        Row(("Ship thumbnails (every hull × civ)", () => ShipThumbnailGallery.Toggle(transform.parent)),
+            ("Building thumbnails sheet (PNG)", () => Status(BuildThumbs.Sheet())));
 
         Section("TEST");
         Row(("Reveal hidden techs", () =>
