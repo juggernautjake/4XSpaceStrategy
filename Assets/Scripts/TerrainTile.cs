@@ -30,12 +30,33 @@ public class TerrainTile
     public float oreRichness = 0f;         // 0..1, how concentrated the deposit is
     public float shade = 0.5f;             // per-tile brightness jitter for pixel detail
 
-    /// SPLIT CELL (2026-12-17, SphereGrid): which corner of this cell is cut off as a second triangle,
-    /// and the terrain in that triangle. DERIVED from the neighbours by SphereGrid.ComputeSplits whenever
-    /// the grid is built or changes; never saved. Gameplay reads `type`; the globe and the highlights
-    /// draw both halves.
-    public CellSplit split = CellSplit.None;
-    public TerrainType splitType;
+    /// CUT CORNERS (2026-12-18, SphereGrid "CUT CORNERS"): bit c set = corner c (SphereGrid.CornerSW,
+    /// SE, NW, NE) shows the neighbouring biome beyond the line through its two edge midpoints, so biome
+    /// edges read as one smooth line. DERIVED from the neighbours by SphereGrid.ComputeSplits whenever the
+    /// grid is built or changes; never saved. Gameplay reads `type`; the globe and the battlefields draw
+    /// the cuts (SphereGrid.TypeAtPoint).
+    public byte cuts;
+    TerrainType cutSW, cutSE, cutNW, cutNE;
+
+    /// The terrain in corner c's cut (the cell's own type when that corner is not cut).
+    public TerrainType CutType(int c) => (cuts & (1 << c)) == 0 ? type
+        : c == 0 ? cutSW : c == 1 ? cutSE : c == 2 ? cutNW : cutNE;
+
+    public void ClearCuts() => cuts = 0;
+
+    public void SetCut(int c, TerrainType t)
+    {
+        cuts |= (byte)(1 << c);
+        if (c == 0) cutSW = t; else if (c == 1) cutSE = t; else if (c == 2) cutNW = t; else cutNE = t;
+    }
+
+    /// Same cuts as another tile (the determinism check compares builds).
+    public bool SameCuts(TerrainTile o)
+    {
+        if (o == null || cuts != o.cuts) return false;
+        for (int c = 0; c < 4; c++) if (CutType(c) != o.CutType(c)) return false;
+        return true;
+    }
 
     public bool HasOre => ore != OreType.None;
 

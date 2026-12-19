@@ -16,10 +16,13 @@
 //
 //   _BaseMap      one texel per cell: the cell's finished colour (biome + elevation shade), the same
 //                 texture the old globe used, so TerraformRepaint's per-cell fades keep working.
-//   _SplitTex     one texel per cell: RGB = the cut corner's colour (GlobeSurface computes it from the
-//                 cell across the cut, through SphereGrid.Step, so it is right across cube seams),
-//                 A = split code (SphereGrid CellSplit) x 50 / 255.
-//   _Splits       1 = draw split corners; 0 while a TerrainMorph owns _BaseMap (its colours are not
+//   _SplitTex     CUT CORNERS (2026-12-18, SphereGrid "CUT CORNERS"): 2 x 2 texels per cell, one per
+//                 corner (texel 2 * cell + (east, north)). RGB = the colour the cut shows (GlobeSurface
+//                 takes it from the cells across the corner's edges via SphereGrid.CornerCells, so it is
+//                 right across cube seams), A = 1 when that corner is cut. A cut corner shows its colour
+//                 beyond the line through the corner's two edge midpoints (|f - 0.5|.x + .y > 0.5):
+//                 marching squares on the dual grid, so biome edges read as one continuous line.
+//   _Splits       1 = draw cut corners; 0 while a TerrainMorph owns _BaseMap (its colours are not
 //                 the grid's).
 //   _OverlayTex   one texel per cell: the active LENS tint (rgb) and strength (a). Lit like terrain.
 //   _MarkTex      one texel per cell: placement footprint / selection marks (rgb, a). Drawn
@@ -52,13 +55,13 @@ Shader "Planet/Surface"
     {
         [MainTexture] _BaseMap ("Cell Colours", 2D) = "white" {}
         [MainColor] _BaseColor ("Tint", Color) = (1, 1, 1, 1)
-        _SplitTex ("Split Codes", 2D) = "black" {}
+        _SplitTex ("Cut Corners (2 x 2 per cell)", 2D) = "black" {}
         _OverlayTex ("Lens", 2D) = "black" {}
         _MarkTex ("Marks", 2D) = "black" {}
         _Hover ("Hover Cell", Vector) = (0, 0, 0, 1)
         _GridSize ("Grid (W, H, cap rows)", Vector) = (64, 32, 2, 0)
         _GridLayout ("Grid Layout (0 lat/long, 1 cube)", Float) = 0
-        _Splits ("Draw Split Corners", Float) = 1
+        _Splits ("Draw Cut Corners", Float) = 1
         _GridAlpha ("Grid Alpha", Range(0, 1)) = 0
         _GridColor ("Grid Colour", Color) = (0.05, 0.08, 0.1, 1)
         _SunPos ("Sun Position (w = 1 to use)", Vector) = (0, 0, 0, 0)
@@ -192,14 +195,15 @@ Shader "Planet/Surface"
                 N = float3(0, -1, 0); U = float3(0, 0, 1); V = float3(1, 0, 0); return 5;
             }
 
-            bool InHalf(int code, float2 f)
+            // The cut-corner texel for in-cell point f: the cell's corner (quadrant) f lies in, from the
+            // 2 x 2-per-cell _SplitTex (same wrap and clamp as CellTex).
+            half4 CornerTex(float2 cell, float2 f)
             {
-                // 1 NE, 2 NW, 3 SE, 4 SW (x east, y north), as SphereGrid.InSplitHalf.
-                if (code == 1) return f.x + f.y > 1;
-                if (code == 2) return f.y > f.x;
-                if (code == 3) return f.y < f.x;
-                if (code == 4) return f.x + f.y < 1;
-                return false;
+                float2 size = _GridSize.xy;
+                if (_GridLayout < 0.5) cell.x = fmod(cell.x + size.x, size.x);
+                cell = clamp(cell, float2(0, 0), size - 1);
+                float2 texel = cell * 2 + step(0.5, f);
+                return SAMPLE_TEXTURE2D_LOD(_SplitTex, sampler_SplitTex, (texel + 0.5) / (size * 2), 0);
             }
 
             half4 frag(Varyings i) : SV_Target
@@ -251,12 +255,12 @@ Shader "Planet/Surface"
                 float2 cell = floor(g);
                 float2 f = g - cell;
 
-                // ---- terrain colour: crisp cells with sloped corners ----
+                // ---- terrain colour: crisp cells, corners cut along the biome edge (SphereGrid) ----
                 half4 col = CellTex(TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap), cell);
-                half4 sp = CellTex(TEXTURE2D_ARGS(_SplitTex, sampler_SplitTex), cell);
-                int code = _Splits > 0.5 ? (int)round(sp.a * 255.0 / 50.0) : 0;
-                bool half2 = code > 0 && InHalf(code, f);
-                if (half2) col = half4(sp.rgb, col.a);
+                half4 sp = CornerTex(cell, f);
+                bool cutCorner = _Splits > 0.5 && sp.a > 0.5;
+                float cutD = abs(f.x - 0.5) + abs(f.y - 0.5) - 0.5;      // > 0 beyond the cut line
+                if (cutCorner && cutD > 0) col = half4(sp.rgb, col.a);
 
                 // Far away: blend to a filtered sample, its coordinates nudged by noise so region edges
                 // read as natural shapes (coasts, forest margins) instead of cell staircases.
@@ -418,11 +422,10 @@ Shader "Planet/Surface"
                 {
                     float2 edge = min(f, 1 - f) / max(fw, 1e-5);     // px to the nearest cell edge
                     float ln = 1 - saturate(min(edge.x, edge.y) - 0.35);
-                    // The diagonal of a split cell, fainter.
-                    if (code > 0)
+                    // A cut corner's line, fainter.
+                    if (cutCorner)
                     {
-                        float diag = (code == 1 || code == 4) ? abs(f.x + f.y - 1) : abs(f.y - f.x);
-                        float dpx = diag / max(length(fw) * 0.7071, 1e-5);
+                        float dpx = abs(cutD) / max(length(fw) * 0.7071, 1e-5);
                         ln = max(ln, (1 - saturate(dpx - 0.35)) * 0.45);
                     }
                     // Lines darken the ground rather than paint a colour, so they fade with the night side.

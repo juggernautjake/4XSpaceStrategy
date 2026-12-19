@@ -407,25 +407,52 @@ public static class SphereGrid
     }
 
     // ============================================================================================
-    // SPLIT CELLS: sloped corners (spec §5, "angled / sloped grid cells")
+    // CUT CORNERS: smooth biome edges (spec §5, "angled / sloped grid cells"; rule redone 2026-12-18,
+    // Raptok: "wedge tiles ... should smooth biome transitions so a coastline or biome edge reads as one
+    // continuous line, not saw teeth").
     //
-    // A tile can be cut corner to corner into two triangles, each with its own terrain. Where a
-    // coastline or a forest edge steps diagonally across the grid, the step's inner corners are cut,
-    // so from orbit the edge reads as a slope instead of a staircase.
+    // THE OLD RULE cut a cell corner to corner (a half-cell triangle) wherever two neighbours meeting at
+    // a corner were the same other type. It fired on BOTH sides of a boundary: on a diagonal coast the
+    // land cells lost their outer corners to sea AND the sea cells gained their inner corners as land,
+    // so the two diagonals sat one cell apart and the edge became a row of alternating teeth.
     //
-    // The rule, per cell C of type A, looking at its four edge neighbours: if the two neighbours
-    // meeting at one corner (say north and east) are both the same other type B, and the two
-    // neighbours on the far side (south and west) are not B, then C's north-east triangle becomes B.
-    // That is exactly a staircase's inner corner. Ambiguous cells (two corners qualify) stay whole.
-    // "North" and "east" are the cell's own frame (on a cube, its face's).
+    // THE RULE NOW is marching squares on the dual grid. Every grid corner point is shared by four cells
+    // (three at a cube vertex). Cell C of type A, at one of its corners, looks at the two cells it shares
+    // that corner's edges with (along x and along y) and the cell diagonally across:
+    //   - both edge cells are the same other type X  ->  C's corner is cut to X;
+    //   - except a SADDLE (the diagonal cell is A too, a checkerboard): only one pair may join across the
+    //     corner. The pair whose type `Connects` (water first, then the lower TerrainType) stays whole and
+    //     joins; the other pair's corners are cut.
+    // The cut is the corner beyond the line through the midpoints of the corner's two edges: in-cell
+    // (fx, fy) is cut when |fx - 0.5| + |fy - 0.5| > 0.5. A cell can have up to four cut corners, each
+    // with its own type. The cell's centre (and a diamond around it) is always its own type.
     //
-    // DERIVED, NOT SAVED. Splits follow from the grid, so they are recomputed whenever the grid is
-    // built or changes (generation, load, terraform step) and old saves get them for free.
-    // GAMEPLAY reads the cell's main `type` (decision 4): the split is what the globe draws and
-    // what highlights outline. Both halves are stored on the tile (TerrainTile.split / splitType).
+    // What that gives (docs/surface-view.md "Cut corners"):
+    //   - a straight edge stays straight (no cuts at all);
+    //   - a 45-degree staircase becomes one straight diagonal through the midpoints of its steps, cut
+    //     on one side only (the minority corner of each dual square), so no teeth;
+    //   - a convex corner is chamfered and a concave corner filled, by the same rule from either side;
+    //   - shallower slopes alternate straight runs and short diagonals, joined end to end;
+    //   - a lone cell becomes a diamond, a one-cell bump a little roof. Every cut region touches the
+    //     region of its own type across an edge (SelfTest checks this: "teeth" must be 0).
+    // "x" and "y" are the cell's own frame (on a cube, its face's); the cells round a corner are found
+    // with Step, so a corner on a seam or a cube vertex is decided the same from every cell sharing it.
+    //
+    // DERIVED, NOT SAVED. Recomputed whenever the grid is built or changes (generation, load, terraform
+    // step), so old saves get it for free. GAMEPLAY reads the cell's `type` (decision 4): the cut corners
+    // are what the globe draws and what ground battlefields lay out (TypeAtPoint).
     // ============================================================================================
 
-    /// Recompute every tile's split. O(W x H), allocation-free.
+    /// Corner index in a cell's own frame: bit 0 = east, bit 1 = north.
+    public const int CornerSW = 0, CornerSE = 1, CornerNW = 2, CornerNE = 3;
+
+    /// The corner (quadrant) in-cell point (fx, fy) (0..1, x east, y north) lies in.
+    public static int CornerOf(float fx, float fy) => (fx >= 0.5f ? 1 : 0) | (fy >= 0.5f ? 2 : 0);
+
+    /// Is in-cell point (fx, fy) beyond its corner's cut line (outside the cell's centre diamond)?
+    public static bool InCut(float fx, float fy) => Mathf.Abs(fx - 0.5f) + Mathf.Abs(fy - 0.5f) > 0.5f;
+
+    /// Recompute every tile's cut corners. O(W x H), allocation-free.
     public static void ComputeSplits(PlanetSurface s)
     {
         if (s == null || s.tiles == null) return;
@@ -434,69 +461,318 @@ public static class SphereGrid
                 ComputeSplit(s, x, y);
     }
 
-    /// Recompute the split of one cell (and call it for its neighbours when the cell's type changed).
+    /// Recompute the cut corners of one cell.
     public static void ComputeSplit(PlanetSurface s, int x, int y)
     {
         var t = s.tiles[x, y];
         if (t == null) return;
-        t.split = CellSplit.None;
-        t.splitType = t.type;
-
-        // The lat/long poles are one point; a split cell there would be a sliver, so caps stay whole.
+        t.ClearCuts();
+        // The lat/long poles are one point; a cut there would be a sliver, so cap rows stay whole.
         if (!IsCube(s) && (y == 0 || y == s.height - 1)) return;
-
-        TerrainType a = t.type;
-        TerrainType e = TypeAt(s, x, y, 0), n = TypeAt(s, x, y, 1);
-        TerrainType w = TypeAt(s, x, y, 2), so = TypeAt(s, x, y, 3);
-
-        CellSplit found = CellSplit.None;
-        TerrainType other = a;
-        int hits = 0;
-        // North-east corner: N and E agree on B, S and W are not B.
-        if (n == e && n != a && so != n && w != n) { found = CellSplit.NE; other = n; hits++; }
-        if (n == w && n != a && so != n && e != n) { found = CellSplit.NW; other = n; hits++; }
-        if (so == e && so != a && n != so && w != so) { found = CellSplit.SE; other = so; hits++; }
-        if (so == w && so != a && n != so && e != so) { found = CellSplit.SW; other = so; hits++; }
-        if (hits != 1) return;
-
-        t.split = found;
-        t.splitType = other;
+        for (int c = 0; c < 4; c++)
+            if (CornerCut(s, x, y, c, out TerrainType other)) t.SetCut(c, other);
     }
 
-    /// After cell (x, y) changed type, refresh it and its four neighbours.
+    /// After cell (x, y) changed type, refresh it and the 8 cells round it (a corner depends on the
+    /// diagonal cell too).
     public static void RefreshAround(PlanetSurface s, int x, int y)
     {
         if (!Valid(s, x, y)) { if (IsCube(s)) return; x = WrapX(s, x); if (!Valid(s, x, y)) return; }
-        ComputeSplit(s, x, y);
-        for (int k = 0; k < 4; k++)
-            if (Step(s, x, y, k, out int nx, out int ny)) ComputeSplit(s, nx, ny);
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                if (Offset(s, x, y, dx, dy, out int nx, out int ny) && Valid(s, nx, ny)) ComputeSplit(s, nx, ny);
     }
 
-    static TerrainType TypeAt(PlanetSurface s, int x, int y, int k)
+    /// The cells round corner c of (x, y): `side` shares the corner's x edge (east or west), `upDown` its
+    /// y edge, `diag` is across the corner. hasDiag is false where only three cells meet (a cube vertex).
+    /// False if an edge cell is off the map (past a lat/long pole).
+    public static bool CornerCells(int w, int h, int x, int y, int c,
+        out Vector2Int side, out Vector2Int upDown, out Vector2Int diag, out bool hasDiag)
     {
-        if (!Step(s, x, y, k, out int nx, out int ny)) return (TerrainType)(-1);
-        var t = s.tiles[nx, ny];
-        return t != null ? t.type : (TerrainType)(-1);
-    }
-
-    /// Is in-cell point (fx, fy) (0..1, x east, y north) inside the cut-off corner triangle?
-    public static bool InSplitHalf(CellSplit split, float fx, float fy)
-    {
-        switch (split)
+        side = upDown = diag = default;
+        hasDiag = false;
+        int sx = (c & 1) != 0 ? 1 : -1, sy = (c & 2) != 0 ? 1 : -1;
+        // Fast path: the corner is inside a face (cube) or away from the poles (lat/long), so the three
+        // cells are plain offsets. Most cells take it; Step is only needed on seams.
+        bool cube = IsCube(w, h);
+        int fi = x, fj = y, fn = w;
+        if (cube) { fn = w / 3; FaceOf(w, x, y, out fi, out fj); }
+        if (cube ? fi + sx >= 0 && fi + sx < fn && fj + sy >= 0 && fj + sy < fn : y + sy >= 0 && y + sy < h)
         {
-            case CellSplit.NE: return fx + fy > 1f;
-            case CellSplit.SW: return fx + fy < 1f;
-            case CellSplit.NW: return fy > fx;
-            case CellSplit.SE: return fy < fx;
-            default: return false;
+            int ox = cube ? x + sx : ((x + sx) % w + w) % w;
+            side = new Vector2Int(ox, y);
+            upDown = new Vector2Int(x, y + sy);
+            diag = new Vector2Int(ox, y + sy);
+            hasDiag = true;
+            return true;
         }
+        int kx = sx > 0 ? 0 : 2, ky = sy > 0 ? 1 : 3;
+        if (!Step(w, h, x, y, kx, out int ax, out int ay, out int ta)) return false;
+        if (!Step(w, h, x, y, ky, out int bx, out int by, out int tb)) return false;
+        side = new Vector2Int(ax, ay);
+        upDown = new Vector2Int(bx, by);
+        // The diagonal both ways round (each step turned with its seam); they must agree, and must be a
+        // fourth cell. At a cube vertex they land on the other edge cell, so there is no diagonal.
+        if (Step(w, h, ax, ay, (ky + ta) & 3, out int d1x, out int d1y, out _) &&
+            Step(w, h, bx, by, (kx + tb) & 3, out int d2x, out int d2y, out _) &&
+            d1x == d2x && d1y == d2y &&
+            !(d1x == x && d1y == y) && !(d1x == ax && d1y == ay) && !(d1x == bx && d1y == by))
+        {
+            diag = new Vector2Int(d1x, d1y);
+            hasDiag = true;
+        }
+        return true;
     }
 
-    /// The terrain under in-cell point (fx, fy): the split half's type inside the cut corner, the
-    /// cell's own type elsewhere.
-    public static TerrainType TypeAtPoint(TerrainTile t, float fx, float fy)
-        => t != null && t.split != CellSplit.None && InSplitHalf(t.split, fx, fy) ? t.splitType : t.type;
-}
+    /// Is corner c of (x, y) cut, and to what? The rule in the section comment.
+    static bool CornerCut(PlanetSurface s, int x, int y, int c, out TerrainType other)
+    {
+        other = default;
+        var t = s.tiles[x, y];
+        if (!CornerCells(s.width, s.height, x, y, c, out var a, out var b, out var d, out bool hasDiag)) return false;
+        var ta = s.tiles[a.x, a.y];
+        var tb = s.tiles[b.x, b.y];
+        if (ta == null || tb == null) return false;
+        other = ta.type;
+        if (tb.type != other || other == t.type) return false;
+        if (hasDiag)
+        {
+            var td = s.tiles[d.x, d.y];
+            if (td != null && td.type == t.type && Connects(t.type, other)) return false;   // saddle, ours joins
+        }
+        return true;
+    }
 
-/// Which corner of a cell is cut off as its second half. None = a whole cell.
-public enum CellSplit : byte { None = 0, NE = 1, NW = 2, SE = 3, SW = 4 }
+    /// Saddle tie-break, a strict order: does type a join across a checkerboard corner rather than b?
+    /// Water first (straits and rivers stay open), then the lower TerrainType.
+    public static bool Connects(TerrainType a, TerrainType b)
+    {
+        bool wa = PlanetTerrainGenerator.IsWater(a), wb = PlanetTerrainGenerator.IsWater(b);
+        if (wa != wb) return wa;
+        return (int)a < (int)b;
+    }
+
+    /// The terrain under in-cell point (fx, fy) (0..1, x east, y north, the cell's own frame): a cut
+    /// corner's type beyond its cut line, the cell's own type elsewhere.
+    public static TerrainType TypeAtPoint(TerrainTile t, float fx, float fy)
+    {
+        if (t == null) return TerrainType.Barren;
+        if (t.cuts == 0) return t.type;
+        int c = CornerOf(fx, fy);
+        return (t.cuts & (1 << c)) != 0 && InCut(fx, fy) ? t.CutType(c) : t.type;
+    }
+
+    // ---- self-check -----------------------------------------------------------------------------
+
+    /// Deterministic check of the cut-corner rule on synthetic boundaries (no Editor, no scene). Bakes
+    /// straight, 45-degree, 2:1, corner, seam-crossing and random 3-type boundaries on a cube grid (and
+    /// random on lat/long), then counts:
+    ///   teeth      cut regions that do not touch their own type across a cell edge (must be 0);
+    ///   straight   cuts inside a face along a straight edge (must be 0);
+    ///   line       samples off the ideal 45-degree line through the steps' midpoints (must be 0).
+    /// The old corner-to-corner rule is re-run on the 45-degree case for comparison (it had teeth).
+    /// Returns a report whose first line starts "PASS" or "FAIL".
+    public static string SelfTest()
+    {
+        var sb = new System.Text.StringBuilder();
+        bool ok = true;
+        const int N = 24, S = 8;
+        int W = 3 * N, H = 2 * N;
+        TerrainType land = TerrainType.Plains, sea = TerrainType.Ocean, wood = TerrainType.Forest;
+
+        PlanetSurface Make(int w, int h, System.Func<int, int, TerrainType> f)
+        {
+            var s = new PlanetSurface(w, h);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) s.tiles[x, y] = new TerrainTile(f(x, y));
+            ComputeSplits(s);
+            return s;
+        }
+        int Cuts(PlanetSurface s) { int n = 0; foreach (var t in s.tiles) if (t.cuts != 0) n++; return n; }
+        System.Func<int, int, float, float, TerrainType> New(PlanetSurface s) => (x, y, fx, fy) => TypeAtPoint(s.tiles[x, y], fx, fy);
+        void Line(string name, int teeth, string extra, bool pass)
+        {
+            ok &= pass;
+            sb.Append(pass ? "  ok   " : "  FAIL ").Append(name).Append(": teeth ").Append(teeth).Append(extra).Append('\n');
+        }
+
+        // 1. Straight edge across face 0: no cuts inside the face.
+        {
+            var s = Make(W, H, (x, y) => FaceOf(W, x, y, out _, out int j) == 0 && j >= N / 2 ? sea : land);
+            int inner = 0;
+            for (int y = 2; y < N - 2; y++) for (int x = 2; x < N - 2; x++) if (s.tiles[x, y].cuts != 0) inner++;
+            int teeth = CountTeeth(s, New(s), S);
+            Line("straight", teeth, $", cuts inside the face {inner}", teeth == 0 && inner == 0);
+        }
+        // 2. 45-degree staircase on face 0: one straight line through the steps' midpoints.
+        {
+            var s = Make(W, H, (x, y) => FaceOf(W, x, y, out int i, out int j) == 0 && i + j >= N ? sea : land);
+            int off = 0;
+            for (int j = 2; j < N - 2; j++)
+                for (int i = 2; i < N - 2; i++)
+                    for (int q = 0; q < S * S; q++)
+                    {
+                        float fx = (q % S + 0.5f) / S, fy = (q / S + 0.5f) / S;
+                        float sum = i + fx + j + fy - (N + 0.5f);
+                        if (Mathf.Abs(sum) < 0.07f) continue;
+                        if ((TypeAtPoint(s.tiles[i, j], fx, fy) == sea) != (sum > 0f)) off++;
+                    }
+            int teeth = CountTeeth(s, New(s), S);
+            Line("diagonal 45", teeth, $", samples off the line {off}, cut cells {Cuts(s)}", teeth == 0 && off == 0);
+
+            // The old rule on the same grid, for the record.
+            var old = LegacySplits(s);
+            int oldTeeth = CountTeeth(s, (x, y, fx, fy) => LegacyTypeAt(s, old, x, y, fx, fy), S);
+            sb.Append("       (old corner-to-corner rule on this grid: teeth ").Append(oldTeeth).Append(")\n");
+        }
+        // 3. 2:1 slope.
+        {
+            var s = Make(W, H, (x, y) => FaceOf(W, x, y, out int i, out int j) == 0 && i + 2 * j >= 30 ? sea : land);
+            int teeth = CountTeeth(s, New(s), S);
+            Line("slope 2:1", teeth, "", teeth == 0);
+        }
+        // 4. Convex and concave corners: a sea block with a land notch, a one-cell bump and a lone cell.
+        {
+            var s = Make(W, H, (x, y) =>
+            {
+                if (FaceOf(W, x, y, out int i, out int j) != 0) return land;
+                if (i == 3 && j == 3) return sea;                                     // lone cell
+                if (i == 12 && j == 18) return sea;                                   // one-cell bump
+                bool block = i >= 6 && i <= 17 && j >= 6 && j <= 17;
+                bool notch = i >= 10 && i <= 13 && j >= 14;
+                return block && !notch ? sea : land;
+            });
+            int teeth = CountTeeth(s, New(s), S);
+            Line("corners", teeth, $", cut cells {Cuts(s)}", teeth == 0);
+        }
+        // 5. A tilted great circle: crosses seams and cube vertices at many angles.
+        {
+            var nrm = new Vector3(0.3f, 0.8f, 0.52f).normalized;
+            var s = Make(W, H, (x, y) => Vector3.Dot(CellDir(W, H, x, y), nrm) > 0.1f ? sea : land);
+            int teeth = CountTeeth(s, New(s), S);
+            Line("great circle (seams)", teeth, $", cut cells {Cuts(s)}", teeth == 0);
+        }
+        // 6. Random three types, cube and lat/long: every saddle and three-way corner there is.
+        {
+            var rng = new System.Random(1234);
+            var types = new[] { land, sea, wood };
+            var s = Make(W, H, (x, y) => types[rng.Next(3)]);
+            int teeth = CountTeeth(s, New(s), S);
+            Line("random 3 types (cube)", teeth, $", cut cells {Cuts(s)}", teeth == 0);
+            var r2 = new System.Random(99);
+            var l = Make(64, 32, (x, y) => types[r2.Next(3)]);
+            int t2 = CountTeeth(l, New(l), S);
+            Line("random 3 types (lat/long)", t2, $", cut cells {Cuts(l)}", t2 == 0);
+        }
+        // Cost on a big cube world (N = 64, 24,576 cells).
+        {
+            var rng = new System.Random(7);
+            var s = new PlanetSurface(192, 128);
+            for (int y = 0; y < 128; y++) for (int x = 0; x < 192; x++) s.tiles[x, y] = new TerrainTile(rng.Next(4) == 0 ? sea : land);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            ComputeSplits(s);   // warm (JIT)
+            sw.Restart();
+            ComputeSplits(s);
+            double now = sw.Elapsed.TotalMilliseconds;
+            sw.Restart();
+            LegacySplits(s);
+            double was = sw.Elapsed.TotalMilliseconds;
+            sb.Append("       ComputeSplits on 192 x 128: ").Append(now.ToString("0.0")).Append(" ms (old rule ")
+              .Append(was.ToString("0.0")).Append(" ms)\n");
+        }
+        return (ok ? "PASS" : "FAIL") + " SphereGrid cut corners\n" + sb;
+    }
+
+    /// Teeth: regions of a cell drawn in a type other than the cell's own that touch no region of that
+    /// type along any of the cell's edges (touching at a corner point only is a tooth). Each cell is sampled S x S; foreign samples are grouped
+    /// (4-connected) and each group looks just across the cell edges it reaches, through PointDir and
+    /// GridPos, so across a seam the neighbour is read in its own frame.
+    static int CountTeeth(PlanetSurface s, System.Func<int, int, float, float, TerrainType> typeAt, int S)
+    {
+        int w = s.width, h = s.height, teeth = 0;
+        bool cube = IsCube(s);
+        var ty = new TerrainType[S * S];
+        var group = new int[S * S];
+        var stack = new Stack<int>();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var own = s.tiles[x, y].type;
+                bool any = false;
+                for (int q = 0; q < S * S; q++)
+                {
+                    ty[q] = typeAt(x, y, (q % S + 0.5f) / S, (q / S + 0.5f) / S);
+                    group[q] = 0;
+                    any |= ty[q] != own;
+                }
+                if (!any) continue;
+                for (int q0 = 0; q0 < S * S; q0++)
+                {
+                    if (ty[q0] == own || group[q0] != 0) continue;
+                    var X = ty[q0];
+                    bool joined = false;
+                    group[q0] = 1;
+                    stack.Push(q0);
+                    while (stack.Count > 0)
+                    {
+                        int q = stack.Pop();
+                        int i = q % S, j = q / S;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            int ni = i + Dir4[k].x, nj = j + Dir4[k].y;
+                            if (ni >= 0 && nj >= 0 && ni < S && nj < S)
+                            {
+                                int nq = nj * S + ni;
+                                if (group[nq] == 0 && ty[nq] == X) { group[nq] = 1; stack.Push(nq); }
+                                continue;
+                            }
+                            // Just across the cell edge. Not from a corner sample: two regions that meet
+                            // only at a cell corner (the old rule's teeth) do not join.
+                            if (joined || ((i == 0 || i == S - 1) && (j == 0 || j == S - 1))) continue;
+                            float gx = x + (ni + 0.5f) / S, gy = y + (nj + 0.5f) / S;
+                            if (!cube && (gy < 0f || gy > h)) continue;
+                            var g = GridPos(w, h, PointDir(w, h, gx, gy, x, y));
+                            int cx = Mathf.FloorToInt(g.x), cy = Mathf.Clamp(Mathf.FloorToInt(g.y), 0, h - 1);
+                            cx = cube ? Mathf.Clamp(cx, 0, w - 1) : ((cx % w) + w) % w;
+                            if (cx == x && cy == y) continue;
+                            float fx = Mathf.Clamp01(g.x - Mathf.Floor(g.x)), fy = Mathf.Clamp01(g.y - Mathf.Floor(g.y));
+                            if (typeAt(cx, cy, fx, fy) == X) joined = true;
+                        }
+                    }
+                    if (!joined) teeth++;
+                }
+            }
+        return teeth;
+    }
+
+    // The pre-2026-12-18 rule (corner-to-corner halves), kept only so SelfTest can show what it did.
+    // Per cell: 0 none, else the corner (CornerSW..NE) + 1; the half takes the cut-across neighbour's type.
+    static int[] LegacySplits(PlanetSurface s)
+    {
+        int w = s.width, h = s.height;
+        var r = new int[w * h];
+        TerrainType At(int x, int y, int k) => Step(s, x, y, k, out int nx, out int ny) ? s.tiles[nx, ny].type : (TerrainType)(-1);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                TerrainType a = s.tiles[x, y].type, e = At(x, y, 0), n = At(x, y, 1), wv = At(x, y, 2), so = At(x, y, 3);
+                int found = 0, hits = 0;
+                if (n == e && n != a && so != n && wv != n) { found = CornerNE + 1; hits++; }
+                if (n == wv && n != a && so != n && e != n) { found = CornerNW + 1; hits++; }
+                if (so == e && so != a && n != so && wv != so) { found = CornerSE + 1; hits++; }
+                if (so == wv && so != a && n != so && e != so) { found = CornerSW + 1; hits++; }
+                if (hits == 1) r[y * w + x] = found;
+            }
+        return r;
+    }
+
+    static TerrainType LegacyTypeAt(PlanetSurface s, int[] split, int x, int y, float fx, float fy)
+    {
+        var t = s.tiles[x, y];
+        int c = split[y * s.width + x] - 1;
+        if (c < 0) return t.type;
+        bool east = (c & 1) != 0, north = (c & 2) != 0;
+        float u = east ? fx : 1f - fx, v = north ? fy : 1f - fy;
+        if (u + v <= 1f) return t.type;
+        return Step(s, x, y, north ? 1 : 3, out int nx, out int ny) ? s.tiles[nx, ny].type : t.type;
+    }
+}
