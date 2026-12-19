@@ -231,6 +231,9 @@ public class SandboxWindow : MonoBehaviour
         // view it on the globe or the battlefield), or open the gallery of every type x level far below.
         Row(("Stamp showcase town at selected world", () => WithWorld(b => Status(BuildingShowcase.StampTown(b)))),
             ("Building gallery (every type × level)", () => Status(BuildingShowcase.Gallery())));
+        // Vegetation (2026-12-18): every tree, plant, grass, rock, sea-life species and ground surface, far below.
+        Row(("Vegetation gallery (every species)", () => Status(VegetationGallery.Toggle())),
+            ("Wind: calm / normal / gale", () => { BattlefieldVegetation.WindSetting = BattlefieldVegetation.WindSetting < 0.5f ? 1f : BattlefieldVegetation.WindSetting < 1.5f ? 2.5f : 0.25f; Status($"Wind x{BattlefieldVegetation.WindSetting:F2}"); }));
         // Underwater battlefield A3 (2026-12-18): the deepest, most open sea near the selected world's capital
         // (or the oceanic world), a demo seabed colony if none is built there, camera 25 m under.
         Row(("Sea battlefield + dive", () =>
