@@ -968,6 +968,12 @@ public static class StationAssault
                 if (SpaceSeconds > 0f) sb.Append($" | space {SpaceSeconds:0}s");
                 sb.AppendLine();
                 foreach (var e in Events) if (e.space || e.what.StartsWith("stage") || e.what.Contains("captured") || e.what.Contains("neutralised")) sb.AppendLine("    " + e);
+                if (Interior != null)
+                {
+                    var L = Interior.L;
+                    string D(int i) => i >= 0 && i < L.doors.Count ? $"{L.doors[i].name} {(L.doors[i].locked ? "LOCKED" : L.doors[i].open > 0.5f ? "unlocked, open" : "unlocked, shut")}" : "";
+                    sb.AppendLine($"    end doors: {D(L.reactorDoor)}; {(L.reactorHatch >= 0 ? D(L.reactorHatch) + "; " : "")}{D(L.bridgeDoor)}");
+                }
                 if (w != null && Interior != null)
                     foreach (var sq in w.squads)
                         if (sq.AliveCount > 0 && (sq.team == 0 || sq.order != SquadOrder.Hold))

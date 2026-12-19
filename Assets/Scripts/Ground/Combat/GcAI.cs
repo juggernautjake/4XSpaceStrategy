@@ -498,12 +498,23 @@ public sealed class GcBrain
         if (hasGoal && w.space != null)
         {
             hop.Clear();
-            if (w.space.FindPath(c.pos, goal, hop))
-                for (int i = 0; i < hop.Count; i++)
+            // FindPath from where we stand gives [near side of the first door, far side, ...] (or just the goal
+            // when it is in this room). Head for the near side until we are at it or past it (nearer the far side
+            // than the near side is), then for the far side; past the door, the next think starts from the new
+            // room. (942ee4b used "first hop more than 2 m away": 2 m beyond the near side it was "more than 2 m
+            // away" again, so soldiers turned back and oscillated a metre short of every door — the soak's endless
+            // stuck re-plans.) The far side is never skipped while we are still on this side of the wall.
+            if (w.space.FindPath(c.pos, goal, hop) && hop.Count > 0)
+            {
+                steerTo = hop[0];
+                if (hop.Count > 1)
                 {
-                    Vector3 h = hop[i] - c.pos; h.y = 0f;
-                    if (i == hop.Count - 1 || h.sqrMagnitude > 2f * 2f) { steerTo = hop[i]; break; }
+                    Vector3 h = hop[0] - c.pos; h.y = 0f;
+                    Vector3 toFar = hop[1] - c.pos; toFar.y = 0f;
+                    Vector3 seg = hop[1] - hop[0]; seg.y = 0f;
+                    if (h.sqrMagnitude < 1.5f * 1.5f || toFar.magnitude < seg.magnitude - 0.5f) steerTo = hop[1];
                 }
+            }
         }
     }
 
