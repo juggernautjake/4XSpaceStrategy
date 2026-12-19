@@ -216,7 +216,10 @@ public class BattlefieldViewer : MonoBehaviour
         var v = Instance; var d = v.build.data;
         if (!d.hasSea) { Debug.LogWarning("[Battlefield] no sea on this field."); return false; }
         depthMetres = Mathf.Max(0.5f, depthMetres);
-        if (d.WaterDepthAt(v.focus.x, v.focus.y) < depthMetres + 6f)
+        // Look for water a little deeper than the dive (seabed 8-25 m below the camera), so the floor, plants
+        // and structures are in view; 2026-12-18 play-test: diving 25 m over 187 m of sea showed only fog.
+        float here = d.WaterDepthAt(v.focus.x, v.focus.y);
+        if (here < depthMetres + 6f || here > depthMetres + 30f)
         {
             float t = BattlefieldScale.TileMetres, half = d.sizeMetres * 0.5f;
             float bestNear = float.MaxValue, deepest = 0f;
@@ -227,7 +230,7 @@ public class BattlefieldViewer : MonoBehaviour
                     float x = vx * t, z = vz * t;
                     float w = d.WaterDepthAt(x, z);
                     if (w > deepest) { deepest = w; deep = new Vector2(x, z); }
-                    if (w < depthMetres + 10f) continue;
+                    if (w < depthMetres + 8f || w > depthMetres + 25f) continue;
                     float dd = (x - half) * (x - half) + (z - half) * (z - half);
                     if (dd < bestNear) { bestNear = dd; near = new Vector2(x, z); }
                 }

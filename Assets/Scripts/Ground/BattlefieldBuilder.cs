@@ -388,7 +388,7 @@ public static class BattlefieldBuilder
         Debug.Log($"[Battlefield] {body.name} at ({cx},{cy}) r={radius}: {d.regionCells.Count} region cells ({d.cells.Count} read), " +
                   $"{d.tilesX}x{d.tilesX} tiles, {d.structureCount} structure parts on {d.structureCells} cells, {d.propCount} props, " +
                   $"{res.instancer.Count} instances in {res.instancer.Batches} batches" +
-                  (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + ". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
+                  (d.hasSea ? $", sea to {d.maxSeaDepth:F0} m ({d.seabedParts} seabed parts, {res.seabed.SwayCount} plants, {res.seabed.vents.Count} vents)" : "") + $". Built in {tMesh:F0} ms ({d.timing}). Ground: {d.summary}");
         return res;
     }
 
