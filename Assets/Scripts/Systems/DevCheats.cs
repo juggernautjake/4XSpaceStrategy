@@ -120,8 +120,8 @@ public class DevCheats : MonoBehaviour
             preGrantQueue = TechManager.ExportQueue();
             preGrantPaused = TechManager.Paused;
 
-            var all = new List<string>();
-            foreach (var t in TechDatabase.All) all.Add(t.id);
+            // Your own species' tree only (2026-12-18: only your own species' tech, Dev Mode too).
+            var all = TechDatabase.AllIdsFor(SpeciesManager.CurrentIndex);
             // Import, not Research: Research re-checks empire level, schematics, ore discovery and cost,
             // so most of the tree would silently refuse. Import is also the silent path — the normal
             // unlock fires a notification and a sound each, and sixty of those is not a grant, it is an

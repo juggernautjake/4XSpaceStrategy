@@ -314,6 +314,10 @@ public static class SurfaceBuildManager
         // A type the player's race never builds (2026-12-10, SpeciesEconomy profile).
         string notOurs = SpeciesEconomy.Unavailable(t);
         if (notOurs != null) { why = notOurs; return false; }
+        // PRE-SPACE AGE plants (2026-12-18: Combustion Plant, Steam Turbine) — not for a space-age empire, Dev Mode
+        // included, so the tray shows the ladder a space-age empire really builds. Standing ones keep working.
+        if (!SurfaceBuildingDatabase.EraAllows(info))
+        { why = "a Pre-Space Age plant — your civilisation has moved past it; build sun, wind, water, heat or reactor power instead"; return false; }
         // RETIRED classes are never built new (the Storage Depot; the Sylvans' old placeable Mother Tree,
         // 2026-12-10 — their capitol is the Mother Tree now). Standing ones keep working.
         if (info.retired)
@@ -386,6 +390,8 @@ public static class SurfaceBuildManager
         if (uinfo != null && uinfo.requiredSpecies >= 0 && uinfo.requiredSpecies != SpeciesManager.CurrentIndex) return false;
         // ...and a type the player's race never builds (SpeciesEconomy profile, e.g. no Sylvan Combustion Plant).
         if (!SpeciesEconomy.Available(t)) return false;
+        // ...and a Pre-Space Age plant for a space-age empire (2026-12-18), Dev Mode included.
+        if (!SurfaceBuildingDatabase.EraAllows(uinfo)) return false;
         if (GameMode.DevMode || b == null) return true;
         if (t == SurfaceBuildingType.Habitat) return !HasCapitol(b);
         if (t == SurfaceBuildingType.MagmaForge) return GeothermalMap.Active(b);
@@ -1418,13 +1424,21 @@ public static class SurfaceBuildManager
 
         Vector2Int at = SeatCell(b, seat);
 
-        var plant = TryFoundPlant(b, SurfaceBuildingType.SteamTurbine, at)
+        // 2026-12-18: the Steam Turbine and Combustion Plant are Pre-Space Age now (SurfaceBuildingInfo.preSpaceAgeOnly):
+        // a space-age founding gets a Hydro Plant on water ground, else a Fission Reactor (any ground; the starting
+        // Fission Reactors tech). A Pre-Space Age founder keeps the old pair.
+        PlacedBuilding plant;
+        if (SurfaceBuildingDatabase.EraAllows(SurfaceBuildingType.SteamTurbine, b.owner))
+            plant = TryFoundPlant(b, SurfaceBuildingType.SteamTurbine, at)
                  ?? (SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)   // not for a race that won't burn (Sylvans)
                      ? TryFoundPlant(b, SurfaceBuildingType.CombustionPlant, at) : null);
+        else
+            plant = TryFoundPlant(b, SurfaceBuildingType.HydroPlant, at)
+                 ?? TryFoundPlant(b, SurfaceBuildingType.FissionReactor, at);
 
         if (plant == null)
         {
-            Debug.Log($"FoundStartingCity: {b.name} has no hydro or mineral ground within {FoundingPlantRadius} " +
+            Debug.Log($"FoundStartingCity: {b.name} has no ground for a founding plant within {FoundingPlantRadius} " +
                       $"tiles of its capitol — it starts on the capitol's own reactor alone.");
             return;
         }

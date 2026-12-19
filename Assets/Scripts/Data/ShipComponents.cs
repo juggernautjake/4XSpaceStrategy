@@ -117,6 +117,8 @@ public static class ShipComponents
     /// Dev Mode, so blocks can name future techs safely. Dev Mode also lifts the species lock for the player.
     /// 2026-12-10 (designer "Design as"): Dev Mode lifts EVERY gate for the player, the not-yet-in-the-tree one
     /// included, so every block of every race can be placed and built while testing.
+    /// 2026-12-18 (decisions-2026-12-18b answer 2): EXCEPT the species lock — only your own species' parts, in Dev
+    /// Mode and Sandbox too. To test another race's blocks, switch species (Sandbox window "Species" row).
     /// Main thread (reads TechManager / FactionResearch).
     public static bool UnlockedFor(ComponentDef c, Faction owner)
     {
@@ -124,7 +126,7 @@ public static class ShipComponents
         bool player = IsPlayer(owner);
         bool dev = player && GameMode.DevMode;
         if (!dev && !TechExists(c.tech)) return false;
-        if (c.species >= 0 && !dev && c.species != SpeciesIndexOf(owner)) return false;
+        if (c.species >= 0 && c.species != SpeciesIndexOf(owner)) return false;
         if (string.IsNullOrEmpty(c.tech) || dev) return true;
         return OwnerHas(owner, c.tech);
     }
@@ -158,13 +160,13 @@ public static class ShipComponents
         return -1;
     }
 
-    /// "contains Pyrothian blocks" when `d` holds another race's exclusive blocks and Dev Mode is off; null otherwise.
+    /// "contains Pyrothian blocks" when `d` holds another race's exclusive blocks; null otherwise. Since 2026-12-18
+    /// (only your own species' parts, Dev Mode and Sandbox too) Dev Mode no longer excuses it: switch species instead.
     public static string ForeignBlocksProblem(ShipDesign d, Faction owner)
     {
-        if (GameMode.DevMode && IsPlayer(owner)) return null;
         int sp = ForeignSpecies(d, owner);
         if (sp < 0) return null;
-        return $"contains {RaceAdjective(sp)} blocks (Dev Mode only)";
+        return $"contains {RaceAdjective(sp)} blocks (another species' parts)";
     }
 
     static readonly string[] RaceAdjectives = { "Terran", "Aquarii", "Pyrothian", "Cryithn", "Sylvan" };

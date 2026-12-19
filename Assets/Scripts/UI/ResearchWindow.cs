@@ -42,6 +42,10 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
 
     static readonly Color NodeGrey = new Color(0.19f, 0.20f, 0.23f, 1f);
     static readonly Color NodeGreyText = new Color(0.66f, 0.68f, 0.72f, 1f);
+    /// MILESTONE techs (Tech.milestone, 2026-12-18: the FTL II-V breakthroughs): a gold double halo, a gold
+    /// "MILESTONE" tag over the node and a gold-tinted name.
+    static readonly Color MilestoneGold = new Color(1f, 0.82f, 0.30f, 1f);
+    const string MilestoneHex = "FFD24A";
     static readonly Color LineIdle = new Color(0.55f, 0.58f, 0.64f, 0.22f);
 
     ScrollRect treeScroll;
@@ -1016,6 +1020,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         n.spinner.enabled = false;
         n.select = Img(h, "Selected", TechIcons.Ring, new Color(1f, 1f, 1f, 0.85f), RingSize + 12f);
         n.select.enabled = false;
+        if (t.milestone && !n.mystery) BuildMilestoneMark(h);
 
         var sp = TechIcons.Get(n.mystery ? n.iconTech : t);
         n.iconReady = sp != null;
@@ -1076,6 +1081,21 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
 
     static readonly Color IconWaiting = new Color(0.10f, 0.12f, 0.17f, 1f);
 
+    /// The milestone mark (2026-12-18): two gold rings behind the node and a "MILESTONE" tag above it. Behind
+    /// the state shape (first siblings), so selection, progress and the icon draw over it; no raycasts.
+    static void BuildMilestoneMark(RectTransform h)
+    {
+        var outer = Img(h, "MilestoneHalo", TechIcons.Ring, Fade(MilestoneGold, 0.55f), RingSize + 26f);
+        var inner = Img(h, "MilestoneRing", TechIcons.HexRing, Fade(MilestoneGold, 0.85f), RingSize + 16f);
+        inner.transform.SetAsFirstSibling();
+        outer.transform.SetAsFirstSibling();
+        var tag = UIFactory.Text(h, "<b>MILESTONE</b>", 9, MilestoneGold, TextAlignmentOptions.Center);
+        tag.raycastTarget = false;
+        tag.textWrappingMode = TextWrappingModes.NoWrap;
+        tag.rectTransform.sizeDelta = new Vector2(LabelW, 12f);
+        tag.rectTransform.anchoredPosition = new Vector2(0f, RingSize * 0.5f + 16f);
+    }
+
     void BuildStartCircle(RectTransform layer)
     {
         var g = RadialSectors.Create(layer, "StartingTech");
@@ -1099,6 +1119,7 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         bool done = TechManager.IsResearched(t.id);
         sb.Append("<b>").Append(t.name).Append("</b>  ").Append(GameHUD.PoolTag(t.Pool))
           .Append(" <color=#9FB4C8>Tier ").Append(t.tier).Append(" · ").Append(BranchName(t.branch)).Append("</color>");
+        if (t.milestone) sb.Append("\n<color=#").Append(MilestoneHex).Append("><b>MILESTONE</b> — a breakthrough, not a small step</color>");
         if (!string.IsNullOrEmpty(t.desc)) sb.Append('\n').Append(t.desc);
 
         var order = done ? null : TechManager.Find(t.id);
@@ -1276,6 +1297,8 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
             default: shapeCol = Fade(pc, 0.85f); nameCol = Color.white; break;
         }
         n.shape.color = shapeCol;
+        // A milestone's name leans gold once it is in reach (2026-12-18).
+        if (n.tech.milestone && st != NodeState.Locked) nameCol = Color.Lerp(nameCol, MilestoneGold, 0.6f);
         n.nameText.color = nameCol;
         n.nameText.fontStyle = st == NodeState.Done ? FontStyles.Bold : FontStyles.Normal;
 
@@ -1857,6 +1880,9 @@ public partial class ResearchWindow : MonoBehaviour   // + ResearchWindowSecrets
         UIFactory.WrapText(card.transform,
             $"{GameHUD.PoolTag(t.Pool)} {t.Pool} <color=#9FB4C8>· {BranchName(t.branch)} · Tier {t.tier} · {t.cost} RP ·</color> " +
             $"<color=#8FD0FF>{t.CapacityCost} capacity</color>", UITheme.SmallSize, UITheme.Text);
+        if (t.milestone)
+            UIFactory.WrapText(card.transform, $"<color=#{MilestoneHex}><b>MILESTONE</b> — a breakthrough: researching it is announced to the whole empire.</color>",
+                UITheme.SmallSize, UITheme.Text);
 
         if (!string.IsNullOrEmpty(t.desc)) UIFactory.WrapText(card.transform, t.desc, UITheme.SmallSize, UITheme.Text);
         string eff = EffectSummary(t);

@@ -213,8 +213,11 @@ public static class TechContent
             all.Add(t);
             prev = t.id;
         }
+        // MERGED 2026-12-18 into Phased Sensor Arrays (decisions-2026-12-18b "Tech consolidation"): one discovery —
+        // phased arrays — now unlocks the ship's Phased Sensor Array AND the surface Deep Space Array. Id kept for saves.
         all.Add(N("PH_DEEPARRAY", "Deep Space Array", TechBranch.Sensors, 3, 360, new[] { "PH_SENS3" },
-            "A planet-sized ear listening across light-years. Limited: one per empire.", "Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
+            "A planet-sized ear listening across light-years. Limited: one per empire.", "Merged into Phased Sensor Arrays.")
+            .Deprecate("PH_SENS_ARRAY"));
         // FTL METHODS (2026-12-10, Systems/FtlRules.cs / FtlTravel.cs). The method picked at game setup is
         // granted (EmpireStart); the rest are mid- to late-game research. Without one, ships still cross
         // between the stars at sublight — slowly. Each keeps its old +15% travel range (in-system reach;
@@ -247,18 +250,21 @@ public static class TechContent
         // "Warp"/"Jump" in the names pick the icons. 2026-12-10 (tech tree v2 §2.6): the "(FTL II)" suffixes are
         // gone from the names; the tier is Tech.level (the icon's level badge). FTL III and FTL V also carry the
         // range of the merged Jump Drives (+60%) and Wormhole Cartography (+80%): a tier, so every method gets it.
-        all.Add(N("PH_FTLD2", "FTL Field Efficiency", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
-            "Fusion-fed drive fields that waste less of themselves.",
-            "FTL II: drive tiles count x1.25, jumps reach further, charges 10% shorter, lanes and warp 20% faster.").AtLevel(2));
-        all.Add(N("PH_FTLD3", "Warp Miniaturisation", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
+        // 2026-12-18 (decisions-2026-12-18b answer 1): the tiers KEEP their big steps but are MILESTONES now — named
+        // "Breakthrough in FTL Tech: <method> <tier>", drawn with a gold halo (ResearchWindow) and announced as a
+        // breakthrough (TechManager.MarkResearched). The small 5-10% research buffs (§2.9) stay as they are.
+        all.Add(N("PH_FTLD2", "Breakthrough in FTL Tech: Field Efficiency II", TechBranch.Propulsion, 2, 220, new[] { "PH_PWR_FUSION" },
+            "Fusion-fed drive fields that waste less of themselves: the first great leap past the drive you started with.",
+            "MILESTONE (FTL II), for every FTL method: drive tiles count x1.25, jumps reach further, charges 10% shorter, lanes and warp 20% faster.").AtLevel(2).Milestone());
+        all.Add(N("PH_FTLD3", "Breakthrough in FTL Tech: Warp Miniaturisation III", TechBranch.Propulsion, 2, 300, new[] { "PH_FTLD2", "PH_THR_ION" },
             "Smaller coils, the same field: small hulls get full use of a drive.",
-            "FTL III: drive tiles count x1.5, longer jumps, charges 20% shorter, lanes and warp 40% faster.").Range(0.60f).AtLevel(3));
-        all.Add(N("PH_FTLD4", "Integrated Warp Fields", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
+            "MILESTONE (FTL III), for every FTL method: drive tiles count x1.5, longer jumps, charges 20% shorter, lanes and warp 40% faster; +60% range.").Range(0.60f).AtLevel(3).Milestone());
+        all.Add(N("PH_FTLD4", "Breakthrough in FTL Tech: Integrated Warp Fields IV", TechBranch.Propulsion, 3, 420, new[] { "PH_FTLD3", "PH_PWR_AM" },
             "The field is woven into the hull itself, so no part of the ship lags behind the jump.",
-            "FTL IV: longer jumps, charges 35% shorter, lanes and warp 70% faster.").AtLevel(4));
-        all.Add(N("PH_FTLD5", "Deep Jump Coils", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4" },
+            "MILESTONE (FTL IV), for every FTL method: longer jumps, charges 35% shorter, lanes and warp 70% faster.").AtLevel(4).Milestone());
+        all.Add(N("PH_FTLD5", "Breakthrough in FTL Tech: Deep Jump Coils V", TechBranch.Propulsion, 3, 520, new[] { "PH_FTLD4" },
             "Antimatter-fed coils that throw the field across light-years.",
-            "FTL V: drive tiles count x1.75, the longest jumps, charges halved, lanes and warp twice as fast.").Range(0.80f).AtLevel(5));
+            "MILESTONE (FTL V), for every FTL method: drive tiles count x1.75, the longest jumps, charges halved, lanes and warp twice as fast; +80% range.").Range(0.80f).AtLevel(5).Milestone());
         all.Add(N("PH_LASER", "Lasers", TechBranch.Weapons, 1, 60, null,
             "Coherent light: very accurate, never perfect. Energy starting weapon.", "Designer: Laser.").InPool(ResearchPool.Physics));
         all.Add(N("PH_LASER2", "Focused Lasers", TechBranch.Weapons, 2, 150, new[] { "PH_LASER" },
@@ -291,8 +297,11 @@ public static class TechContent
         all.Add(N("PH_THR_GRAV", "Gravitic Drive", TechBranch.Propulsion, 3, 480, new[] { "PH_THR_AM" },
             "Fall in any direction you like: the drive bends the ship's own gravity instead of throwing mass.", "Designer: Gravitic Drive.").Move(sublight: 0.10f, warp: 0.05f));
 
+        // 2026-12-18 (decisions-2026-12-18b "Tech consolidation"): ONE discovery per reactor type. Fission Reactors
+        // now also unlocks the surface Fission Reactor plant (it was gated on Applied Materials, F1), as Fusion
+        // Reactors already unlocked the surface Fusion plant. Still a starting tech: every space-age empire has it.
         all.Add(N("PH_PWR_FISSION", "Fission Reactors", TechBranch.Power, 1, 30, null,
-            "Cheap, reliable, modest output: the reactor every early hull and colony is built around.", "Designer: Fission Reactor.").Start());
+            "Cheap, reliable, modest output: the reactor every early hull and colony is built around.", "Designer: Fission Reactor. Unlocks the surface Fission Reactor plant.").Start());
         // Fusion Power (F2) MERGED here 2026-12-10, bringing its -5% build cost (the surface Fusion Reactor plant is gated on this id now).
         all.Add(N("PH_PWR_FUSION", "Fusion Reactors", TechBranch.Power, 2, 150, new[] { "PH_PWR_FISSION" },
             "More power per tonne: hydrogen fused in a magnetic bottle, for ships and colonies alike.", "Designer: Fusion Reactor. Unlocks the surface Fusion Reactor plant.").CostCut(0.05f).Move(charge: 0.05f));
@@ -395,12 +404,17 @@ public static class TechContent
         all.Add(N("PH_PD2", "Phased Point Defense", TechBranch.Defense, 3, 260, new[] { "PH_PD", "PH_LASER2" },
             "Point defense that fires light instead of shells: nothing fast enough to dodge it, nothing to run out of.",
             "Designer: Phased Laser PD (burns down missiles and strike craft).").InPool(ResearchPool.Physics));
-        all.Add(N("PH_PWR_CONTAIN", "Containment Fields", TechBranch.Power, 2, 200, new[] { "PH_PWR_FUSION" },
+        // 2026-12-18: the same bottle holds on the ground — surface Fusion Reactors +10% too (one discovery, both places).
+        var contain = N("PH_PWR_CONTAIN", "Containment Fields", TechBranch.Power, 2, 200, new[] { "PH_PWR_FUSION" },
             "A second magnetic bottle around the first: reactors run hotter, closer to the edge, and safely.",
-            "Every ship reactor +10% output.").Move(charge: 0.05f));
-        all.Add(N("PH_SENS_ARRAY", "Phased Sensor Arrays", TechBranch.Sensors, 3, 300, new[] { "PH_SENS3" },
-            "Flat phased panels that steer their gaze electronically: thousands of small dishes acting as one.",
-            "Designer: Phased Sensor Array (the longest sight of any sensor)."));
+            "Every ship reactor +10% output; surface Fusion Reactors +10% output.").Move(charge: 0.05f);
+        contain.buildingBoost = (SurfaceBuildingType.FusionReactor, 1.10f);
+        all.Add(contain);
+        // Deep Space Array (PH_DEEPARRAY) MERGED here 2026-12-18: one discovery, the ship array and the limited
+        // surface array. Cost 300 -> 360 (the dearer of the two).
+        all.Add(N("PH_SENS_ARRAY", "Phased Sensor Arrays", TechBranch.Sensors, 3, 360, new[] { "PH_SENS3" },
+            "Flat phased panels that steer their gaze electronically: thousands of small dishes acting as one — on a hull, or a planet-sized ear listening across light-years.",
+            "Designer: Phased Sensor Array (the longest sight of any sensor). Unlocks the Deep Space Array (limited): +50% sensor range empire-wide."));
         // Society had only seven tier-1 techs: two more, off the start.
         var census = N("SO_CENSUS", "Colonial Census", TechBranch.Expansion, 1, 60, null,
             "Count the people, then plan for them: births, migrations and housing projected years ahead.",

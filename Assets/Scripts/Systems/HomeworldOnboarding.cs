@@ -337,17 +337,21 @@ public static class HomeworldOnboarding
     // no word about it, so instead the step asks for the first plant this world CAN take, in the order a
     // new colony would want them: a steam turbine (an aquatic species may moor one at sea), a seafloor or
     // land geothermal plant, then wind, sun and a dam. Only a world that can site none of them skips it.
+    // 2026-12-18: the Combustion Plant and Steam Turbine are Pre-Space Age only (SurfaceBuildingInfo.preSpaceAgeOnly),
+    // so a space-age player is asked for the first of these instead; the Fission Reactor (a starting tech, any
+    // ground) is the last resort.
     static readonly SurfaceBuildingType[] PowerFallbacks =
     {
         SurfaceBuildingType.SteamTurbine, SurfaceBuildingType.GeothermalPlant, SurfaceBuildingType.WindFarm,
-        SurfaceBuildingType.SolarArray, SurfaceBuildingType.HydroPlant,
+        SurfaceBuildingType.SolarArray, SurfaceBuildingType.HydroPlant, SurfaceBuildingType.FissionReactor,
     };
 
     /// The plant the power step asks for on this world: the Combustion Plant wherever one can stand.
     static SurfaceBuildingType PowerStepType(CelestialBody b)
     {
         // A race that never builds one (SpeciesEconomy: the Sylvans) goes straight to the fallbacks.
-        bool combustionOk = SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant);
+        bool combustionOk = SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)
+                            && SurfaceBuildingDatabase.EraAllows(SurfaceBuildingType.CombustionPlant);
         if (b == null && combustionOk) return SurfaceBuildingType.CombustionPlant;
         if (b != null && combustionOk && Possible(b, SurfaceBuildingType.CombustionPlant)) return SurfaceBuildingType.CombustionPlant;
         if (b == null) return SurfaceBuildingType.WindFarm;
@@ -424,8 +428,8 @@ public static class HomeworldOnboarding
                 if (plant == SurfaceBuildingType.CombustionPlant) return "Place a Combustion Plant (Electrical tab).";
                 string pn = SurfaceBuildingDatabase.Get(plant).name;
                 return $"Place a {pn} (Electrical tab)" +
-                       (SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant)
-                           ? " — there is no mineral ground here to fuel a Combustion Plant" : " — your people grow their power from sun, wind and water") +
+                       (!SpeciesEconomy.Available(SurfaceBuildingType.CombustionPlant) ? " — your people grow their power from sun, wind and water"
+                           : SurfaceBuildingDatabase.EraAllows(SurfaceBuildingType.CombustionPlant) ? " — there is no mineral ground here to fuel a Combustion Plant" : "") +
                        (World != null && SurfaceBuildManager.WaterAllowed(World, SurfaceBuildingDatabase.Get(plant))
                            ? $"; the {SurfaceBuildManager.BuilderName(World)} can build it on water." : ".");
             }

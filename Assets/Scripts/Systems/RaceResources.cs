@@ -542,7 +542,7 @@ public static class RaceResources
     }
 
     static bool ReadsIndex(SurfaceBuildingInfo info, SurfaceIndexKind k, int species, SpeciesEconomyProfile prof)
-        => info != null && !info.retired && info.index == k
+        => info != null && !info.retired && !info.preSpaceAgeOnly && info.index == k   // 2026-12-18: not the Pre-Space Age plants
            && (info.requiredSpecies < 0 || info.requiredSpecies == species)
            && !prof.unavailable.ContainsKey(info.type) && Produces(info);
 

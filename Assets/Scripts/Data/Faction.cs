@@ -4,12 +4,22 @@ using UnityEngine;
 // Who owns a body/system. Relation is relative to the player.
 public enum FactionRelation { Player, Ally, Enemy, Neutral }
 
+/// A civilisation's technological era (2026-12-18, decisions-2026-12-18b "Power"). Every empire in the game
+/// today is SpaceAge (the default). PreSpaceAge is for AI civilisations that have not reached space yet (may be
+/// added later): they alone build the most primitive plants (SurfaceBuildingInfo.preSpaceAgeOnly — Combustion
+/// Plant, Steam Turbine). Append only.
+public enum CivEra { SpaceAge, PreSpaceAge }
+
 public class Faction
 {
     public int id;
     public string name;
     public Color color;
     public FactionRelation relation;
+    /// Its era (CivEra). Not saved: the roster is fixed and every member is space-age; a future pre-space
+    /// civilisation sets this where it is created (and saves it then).
+    public CivEra era = CivEra.SpaceAge;
+    public bool PreSpaceAge => era == CivEra.PreSpaceAge;
 
     public Faction(int id, string name, Color color, FactionRelation relation)
     { this.id = id; this.name = name; this.color = color; this.relation = relation; }

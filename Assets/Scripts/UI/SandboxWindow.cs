@@ -102,7 +102,19 @@ public class SandboxWindow : MonoBehaviour
         var d = DesignBalance.Current;
         statusText = UIFactory.WrapText(list, "", UITheme.SmallSize, UITheme.Good);
         if (SandboxMode.On)
-            UIFactory.WrapText(list, "<b>Sandbox Mode</b>: every technology is researched and every hull unlocked.", UITheme.SmallSize, UITheme.Accent);
+            UIFactory.WrapText(list, "<b>Sandbox Mode</b>: every technology of your species is researched and every hull unlocked.", UITheme.SmallSize, UITheme.Accent);
+
+        // SPECIES (2026-12-18, decisions-2026-12-18b answer 2): only your own species' tech, buildings and ship
+        // parts are available, so testing another race means BEING it. SandboxMode.SwitchSpecies swaps them all.
+        var species = SpeciesDatabase.All;
+        if (species.Count > 0)
+        {
+            int cur = SpeciesManager.CurrentIndex;
+            var curSp = SpeciesManager.Current;
+            Stepper($"Species: {(curSp != null ? curSp.name : "?")}",
+                () => SwitchSpecies((cur + species.Count - 1) % species.Count),
+                () => SwitchSpecies((cur + 1) % species.Count));
+        }
 
         // First, because they are what a Sandbox start needs (2026-12-18).
         Section("WORLDS (selected world's system, else the one in view)");
@@ -286,6 +298,14 @@ public class SandboxWindow : MonoBehaviour
                 Status("Every hidden technology revealed.");
             }),
             ("Fog tint in Dev Mode: " + (FogTint.ForceInDev ? "on" : "off"), () => { FogTint.ForceInDev = !FogTint.ForceInDev; Rebuild(); }));
+        // 2026-12-18: the duplicate-unlock self-check (TechAudit) — full report in the console.
+        Row(("Tech audit (console)", () =>
+            {
+                TechAudit.Report();
+                int d = TechAudit.DuplicateUnlocks().Count;
+                Status(d == 0 ? "Tech audit: no building or part is unlocked by two techs (report in the console)."
+                              : $"Tech audit: {d} item(s) unlocked by two techs — see the console.", d == 0);
+            }));
         UIFactory.WrapText(list, "<b>Rival research (AI)</b>", UITheme.SmallSize, UITheme.Accent);
         aiText = UIFactory.WrapText(list, AiReadout(), UITheme.SmallSize, UITheme.Text);
         ShipVoiceRows();
@@ -459,6 +479,13 @@ public class SandboxWindow : MonoBehaviour
     }
 
     // ---- layout helpers ----
+    void SwitchSpecies(int index)
+    {
+        string msg = SandboxMode.SwitchSpecies(index);
+        Rebuild();
+        Status(msg);
+    }
+
     void Section(string title) => UIFactory.WrapText(list, $"\n<b>{title}</b>", UITheme.BodySize, UITheme.Accent);
 
     void Int(string label, int value, int min, int max, System.Action<int> set)
