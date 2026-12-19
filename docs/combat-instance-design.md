@@ -255,6 +255,19 @@ star sits just below the horizon ahead-left, where the command camera (now pitch
 the hulls from there; a fuller, brighter starfield; with no planets in the system the moon is still shown
 low on the horizon; the clear colour is a faint blue-black.
 
+**Backdrop drawn as a skybox (2026-12-19).** The sky was still black in the second play-test. It used to sit at
+its true distances (stars on a 30 km sphere, the sun's glow at 29 km, the gas giant ~31 km out) and be sorted
+with the fight. Now `SbSky` scales every piece about the camera into a shell at `SbSky.SkyK` (0.05) of its
+true distance. Scaling about the eye keeps the same direction, angular size and parallax. The pieces draw
+first: Background queue, their own material instances, no depth written. The worlds use the new
+`FX/SkyBody` shader (`Resources/Shaders/SkyBody.shader`), lit by hand from the sun direction, with Cull
+Back and ZWrite Off. So the sky no longer depends on the far plane, on transparent sorting against the
+fight, or on scene lights. Ships, rocks and effects always land on top. The sky is placed in LateUpdate
+and again in `beginCameraRendering` for the arena camera. `RenderOrigin` now stays off while
+`SpaceBattleSandbox.OwnsCamera` (any arena). This applies to the sandbox and the asteroid surface too.
+`StrategicBattle.SkyStatus()` (= `SpaceBattleSandbox.SkyStatus()`) lists each sky renderer: active,
+enabled, layer, shader and queue, distance, in-frustum and drawn-last-frame.
+
 **Supply.** Each craft brings min(crew, combat) supply (the green bar's rule). Ordnance costs 25% per full
 magazine fired (a torpedo rearm between runs is paid the same way, and refused at 0); energy fire costs 0.17%
 per second of continuous fire (about ten minutes from full); below 25% the guns slow (×1 → ×1.6, as on the map).
@@ -281,6 +294,7 @@ themselves and cannot be ordered.
 - `StrategicBattle.Order("hold" | "engage" | "retreat" | "attack" | "move x z" | "fly" | "command")`: on all your ships.
 - `StrategicBattle.Reinforce(true, 3)`: 3 hostile (false: friendly) ships arrive and join.
 - `StrategicBattle.Predict()`, `StrategicBattle.End()`.
+- `StrategicBattle.SkyStatus()`: the backdrop's renderers and the camera, one line each.
 - Sandbox window (TEST section, under the space battle rows): "Strategic battle: spawn hostiles + take
   command", "Via prompt", "End".
 - `StrategicBattle.Enabled = false` turns the prompt off (every fight auto-resolves).

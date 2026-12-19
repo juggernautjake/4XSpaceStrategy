@@ -461,6 +461,15 @@ public static class SpaceBattleSandbox
     // test hooks
     // =========================================================================================
 
+    /// The arena sky's renderers, one line each (SbSky.Probe): for "the backdrop is black" reports.
+    public static string SkyStatus()
+    {
+        if (sky == null) return "Space battle sky: none (no arena running).";
+        var s = sky.Probe(cam != null ? cam : Camera.main);
+        Debug.Log("[SpaceBattle] " + s);
+        return s;
+    }
+
     public static string Status()
     {
         var w = World;
