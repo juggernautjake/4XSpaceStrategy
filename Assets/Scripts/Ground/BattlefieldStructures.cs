@@ -402,8 +402,9 @@ public static class BattlefieldStructures
             return g;
         }
 
-        public void Mark(Vector2 m, float w, float dpt, float yawDeg)
+        public void Mark(Vector2 m, float w, float dpt, float yawDeg, float top = 0f)
         {
+            if (d.structureTop == null) d.structureTop = new float[d.tilesX * d.tilesX];
             float t = BattlefieldScale.TileMetres;
             float rad = 0.5f * Mathf.Sqrt(w * w + dpt * dpt);
             int x0 = Mathf.Max(0, Mathf.FloorToInt((m.x - rad) / t)), x1 = Mathf.Min(d.tilesX - 1, Mathf.FloorToInt((m.x + rad) / t));
@@ -415,7 +416,10 @@ public static class BattlefieldStructures
                 {
                     Vector2 p = new Vector2((tx + 0.5f) * t, (tz + 0.5f) * t) - m;
                     if (Mathf.Abs(Vector2.Dot(p, ax)) <= w * 0.5f && Mathf.Abs(Vector2.Dot(p, az)) <= dpt * 0.5f)
+                    {
                         d.tileFlags[tz * d.tilesX + tx] |= (byte)BattlefieldData.TileFlag.Structure;
+                        if (top > d.structureTop[tz * d.tilesX + tx]) d.structureTop[tz * d.tilesX + tx] = top;
+                    }
                 }
         }
 
@@ -437,12 +441,12 @@ public static class BattlefieldStructures
                     float s = R(1.2f, 3f);
                     inst.Box(d.World(m.x + off.x, d.HeightAt(m.x + off.x, m.y + off.z) - 0.4f, m.y + off.z), new Vector3(s, s * 0.6f, s * 1.3f), R(0f, 360f), Rubble, R(-25f, 25f), R(-25f, 25f));
                 }
-                if (solid) Mark(m, w, dpt, yw);
+                if (solid) Mark(m, w, dpt, yw, g + stump);
                 count++;
                 return g + stump;
             }
             inst.Box(d.World(m.x, g - 0.6f, m.y), new Vector3(w, h + 0.6f, dpt), yw, col);
-            if (solid) Mark(m, w, dpt, yw);
+            if (solid) Mark(m, w, dpt, yw, g + h);
             count++;
             return g + h;
         }
@@ -452,7 +456,7 @@ public static class BattlefieldStructures
             var m = M(fx, fy);
             float g = GroundMin(m, dia, dia, 0f);
             inst.Cylinder(d.World(m.x, g - 0.5f, m.y), dia, h + 0.5f, col, emissive);
-            if (solid) Mark(m, dia * 0.8f, dia * 0.8f, 0f);
+            if (solid) Mark(m, dia * 0.8f, dia * 0.8f, 0f, g + h);
             count++;
             return g + h;
         }

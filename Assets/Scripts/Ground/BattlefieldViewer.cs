@@ -112,6 +112,7 @@ public class BattlefieldViewer : MonoBehaviour
         if (Instance == null) return;
         var v = Instance;
         Instance = null;
+        CameraOwner = null;
         v.build?.Dispose();
         v.build = null;
         BattlefieldAtmosphere.Restore(v.savedAtmo);
@@ -388,7 +389,7 @@ public class BattlefieldViewer : MonoBehaviour
 
     void OnGUI()
     {
-        if (build == null) return;
+        if (build == null || GroundCombatSandbox.Active) return;   // G6: the ground battle has its own HUD
         if (hud == null) hud = new GUIStyle(GUI.skin.label) { fontSize = 13, richText = true };
         var d = build.data;
         // Below the game's top bar (it was drawn over the menu buttons).

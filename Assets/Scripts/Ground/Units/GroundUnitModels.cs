@@ -175,8 +175,14 @@ public static class GroundUnitModels
             height = (r.plan == BodyPlan.Avian ? 2.4f : r.plan == BodyPlan.Fallback ? 1.5f : 1.9f) * (r.kit == InfantryKit.Powered ? 1.22f : 1f),
             stride = r.plan == BodyPlan.Avian ? 1.9f : r.plan == BodyPlan.Insectoid ? 1.2f : 1.5f,
         };
+        m.weaponFrames = new Matrix4x4[BodyPlans.Poses.Length];
+        m.headFrames = new Matrix4x4[BodyPlans.Poses.Length];
+        m.shoulderFrames = new Matrix4x4[BodyPlans.Poses.Length];
         foreach (var pose in BodyPlans.Poses)
+        {
             m.poses[(int)pose] = InfantryModels.Build(r.plan, r.species, r.kit, r.weapon, pose, false);
+            InfantryModels.LastFrames(out m.weaponFrames[(int)pose], out m.headFrames[(int)pose], out m.shoulderFrames[(int)pose]);
+        }
         m.lod1 = InfantryModels.Build(r.plan, r.species, r.kit, r.weapon, InfantryPose.Stand, true);
         m.parts.Add(new UnitPart { name = "body", role = PartRole.Body, mesh = m.poses[(int)InfantryPose.Stand] });
         return m;

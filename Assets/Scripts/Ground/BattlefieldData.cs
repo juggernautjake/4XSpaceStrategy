@@ -76,6 +76,10 @@ public sealed class BattlefieldData
     public TerrainType[] tileType;   // per tile (after edge blending)
     public int[] tileCell;           // per tile: atlas key (y * gridW + x) of the cell it was read from
     public byte[] tileFlags;         // per tile, TileFlag
+    /// Per tile: the roof height (metres above sea level) of the tallest solid structure on it, 0 where
+    /// none or unknown (G6 direct control: walls block movement and bullets up to here). Set by
+    /// BattlefieldStructures' Mark.
+    public float[] structureTop;
 
     public float buildMs;
     public string timing = "";

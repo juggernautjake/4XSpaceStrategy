@@ -1,0 +1,568 @@
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+
+// ============================================================================================
+// GROUND COMBAT SANDBOX — play a ground battle in direct control (2026-12-18, G6)
+//
+// Jacob: "Please work on the models for the ground units. Like, work on the weapons and controls and all
+// of that. Should feel like helldivers or halo or call of duty or battle field or battlefront." and "we
+// need different kinds of units that are good at different kinds of things and have different weapons.
+// we need to be able to customize our character and have a loadout ... We need turrets and different
+// types of guns and grenades and medkits and ordinance".
+//
+// GroundCombatSandbox.Start(body) builds the selected world's battlefield (BattlefieldViewer at its
+// capital, radius 9 = 19 x 19 cells), hands the camera to the player soldier (BattlefieldViewer.
+// CameraOwner = the GcPlayer; the vehicle camera takes it while you drive), and sets up a fight:
+//   capture points A (near blue), B (centre), C (red's depot) and, on big enough fields, D off-axis;
+//   BLUE: your fireteam (you + medic, assault, heavy, engineer) following you, two more squads advancing;
+//   RED: three squads advancing / holding, a garrison holding the depot with a manned MG nest and a
+//   manned artillery emplacement behind it, an AA gun; a spare MG nest by the blue spawn for you to try.
+// The loadout screen opens first (pick class, edit loadout, Deploy). Esc pauses (Esc in the pause menu
+// or "Leave the battle" ends it). Stop() removes everything and gives the camera, cursor, hotkeys and the
+// galaxy view back. The galaxy keeps running at its speed (vehicles and physics need a time scale).
+//
+// TEST HOOKS (static, usable from an Editor eval or the console):
+//   Status()                    one-paragraph state of the battle
+//   SelfTest()                  runs a scripted check of weapons, grenades, classes, loadouts, call-ins,
+//                               turrets, revive, and returns a report (fails are marked FAIL)
+//   FireAt(Vector3) / FireAt(i) aim the player's current weapon at a point / combatant i and fire once
+//   CallIn(kind[, at])          place a call-in beacon (free) at a point (default 25 m ahead)
+//   SimulateSeconds(n)          step the battle n seconds (50 Hz) without rendering
+//   SetClass(cls) / Respawn(l)  redeploy the player as a class / with a loadout
+//   Equip(slot), ThrowGrenade(kind), UseGadget(i), EnterNearest(), ExitVehicle()
+//   SpawnEnemy(at, cls), DamagePlayer(n), DownPlayer(), RevivePlayer(), KillPlayer()
+//   LoadoutJson(), SaveLoadout(), Pause(bool), SetFirstPerson(bool), OpenLoadout(), Restart(), Stop()
+// ============================================================================================
+public static class GroundCombatSandbox
+{
+    public static GcWorld World { get; private set; }
+    public static GcPlayer Player { get; private set; }
+    public static GcHud Hud { get; private set; }
+    public static bool Active => World != null;
+    public static bool SwallowsEscape => Active;
+    public static float RespawnDelay = 5f;
+    public static int BattleRadius = 9;
+
+    static CelestialBody body;
+    static GameObject host;
+    static float savedFar, savedNear, savedFov;
+    static Camera cam;
+    static bool savedKeyboard;
+
+    static readonly string[] BlueNames = { "Vance", "Okafor", "Lindqvist", "Tamura", "Reyes", "Brandt", "Achebe", "Novak", "Sato", "Quill", "Harrow", "Imre", "Duarte", "Kestrel", "Moreau" };
+    static readonly string[] RedNames = { "Krell", "Vosk", "Iramo", "Tesk", "Ghal", "Murrow", "Zane", "Oskar", "Thane", "Rusk", "Kade", "Valen", "Strom", "Hekla", "Brask", "Orin", "Corvo", "Jex", "Lazar", "Pike" };
+
+    // =========================================================================================
+    // start / stop
+    // =========================================================================================
+
+    /// Build the battlefield for `body` and start a battle. `showLoadout` opens the loadout screen first.
+    public static string Start(CelestialBody b, bool showLoadout = true)
+    {
+        if (b == null) return "No world selected.";
+        if (b.surface == null) return $"{b.name} has no surface map.";
+        Stop();
+        if (!BattlefieldViewer.OpenAtCapital(b, BattleRadius)) return "Could not build a battlefield here (see console).";
+        var d = BattlefieldViewer.Current;
+        if (d == null) { BattlefieldViewer.Close(); return "Battlefield has no data."; }
+        body = b;
+        savedKeyboard = UIFactory.KeyboardCaptured;
+        UIFactory.KeyboardCaptured = true;
+        cam = Camera.main;
+        if (cam != null) { savedFar = cam.farClipPlane; savedNear = cam.nearClipPlane; savedFov = cam.fieldOfView; cam.farClipPlane = Mathf.Max(cam.farClipPlane, 4000f); }
+
+        World = GcWorld.Create(d, BattlefieldViewer.Instance.transform);
+        SetupBattle(World);
+        Player = GcPlayer.Create(World, World.player, cam);
+        Player.SetFirstPerson(false);
+        BattlefieldViewer.CameraOwner = Player;
+        Hud = GcHud.Create(World, Player);
+        host = new GameObject("GroundCombatSandbox");
+        host.AddComponent<GcSandboxDriver>();
+        World.Message($"Battle for {b.name}: take the capture points");
+        if (showLoadout) OpenLoadout();
+        return $"Ground battle on {b.name}: {World.all.Count} soldiers, {World.objectives.points.Count} capture points, {World.turrets.Count} turrets.";
+    }
+
+    /// End the battle and give everything back.
+    public static void Stop()
+    {
+        GcLoadoutScreen.Close();
+        if (host != null) Object.Destroy(host);
+        host = null;
+        if (Hud != null) Object.Destroy(Hud.gameObject);
+        Hud = null;
+        if (Player != null) Object.Destroy(Player.gameObject);
+        Player = null;
+        bool had = World != null;
+        if (World != null)
+        {
+            foreach (var t in World.turrets) if (t != null) DrivableRegistry.Unregister(t);
+            foreach (var dp in World.deployables) dp.Dispose();
+            Object.DestroyImmediate(World.gameObject);
+        }
+        World = null;
+        if (had)
+        {
+            UIFactory.KeyboardCaptured = savedKeyboard;
+            if (cam != null) { cam.farClipPlane = savedFar; cam.nearClipPlane = savedNear; cam.fieldOfView = savedFov; cam.enabled = true; }
+            VehicleCamera.Unbind();
+            BattlefieldViewer.CameraOwner = null;
+            if (BattlefieldViewer.Active) BattlefieldViewer.Close();
+            Cursor.lockState = CursorLockMode.None; Cursor.visible = true;
+            GcModels.ClearCache();
+        }
+    }
+
+    public static void Restart()
+    {
+        var b = body;
+        var l = Player != null ? Player.PendingLoadout : null;
+        Start(b, false);
+        if (l != null && World != null) Respawn(l);
+    }
+
+    // =========================================================================================
+    // battle setup
+    // =========================================================================================
+
+    static void SetupBattle(GcWorld w)
+    {
+        var d = w.d;
+        float S = d.sizeMetres;
+        // The battle axis: blue in the south-west, red in the north-east, unless that is sea — then try others.
+        Vector3 bestA = Vector3.zero, bestB = Vector3.zero; float bestScore = -1f;
+        for (int k = 0; k < 4; k++)
+        {
+            float ang = 45f + k * 90f;
+            Vector3 dir = Quaternion.Euler(0f, ang, 0f) * Vector3.forward;
+            Vector3 c = w.Centre;
+            Vector3 a = w.FindStand(c - dir * S * 0.36f, 60f), bb = w.FindStand(c + dir * S * 0.36f, 60f);
+            float score = Vector3.Distance(a, bb) - (w.WaterDepth(a) > 0.3f ? 999f : 0f) - (w.WaterDepth(bb) > 0.3f ? 999f : 0f);
+            if (score > bestScore) { bestScore = score; bestA = a; bestB = bb; }
+        }
+        w.spawn[0] = bestA; w.spawn[1] = bestB;
+        Vector3 axis = bestB - bestA; axis.y = 0f;
+        Vector3 side = Vector3.Cross(Vector3.up, axis.normalized);
+        w.objectives.Add("A", w.FindStand(Vector3.Lerp(bestA, bestB, 0.27f), 40f), -1);
+        w.objectives.Add("B", w.FindStand(Vector3.Lerp(bestA, bestB, 0.5f), 40f), -1);
+        w.objectives.Add("C", w.FindStand(Vector3.Lerp(bestA, bestB, 0.76f), 40f), 1, true);
+        if (axis.magnitude > 300f) w.objectives.Add("D", w.FindStand(Vector3.Lerp(bestA, bestB, 0.55f) + side * axis.magnitude * 0.28f, 50f), -1);
+        float facingRed = Mathf.Atan2(axis.x, axis.z) * Mathf.Rad2Deg, facingBlue = facingRed + 180f;
+
+        // BLUE.
+        var stored = GcLoadoutStore.For(GcLoadoutStore.LastClass, 0);
+        int species = stored.species;
+        var team = new GcSquad(w, "Fireteam Talon", 0) { playerSquad = true, order = SquadOrder.Follow };
+        w.squads.Add(team);
+        var me = w.Spawn(stored, 0, bestA, true, team, "You");
+        team.templates.Add(stored);
+        int bn = 0;
+        foreach (var cls in new[] { SoldierClass.Medic, SoldierClass.Assault, SoldierClass.Heavy, SoldierClass.Engineer })
+            AddMember(w, team, cls, species, 0, bestA - side * 4f + side * (bn % 4) * 2.5f, BlueNames[bn++ % BlueNames.Length]);
+        team.anchor = bestA;
+        MakeSquad(w, "Spear", 0, species, bestA + side * 25f, new[] { SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Recon }, BlueNames, ref bn, SquadOrder.Advance);
+        MakeSquad(w, "Lance", 0, species, bestA - side * 25f, new[] { SoldierClass.Rifleman, SoldierClass.Heavy, SoldierClass.Engineer, SoldierClass.Assault, SoldierClass.Rifleman }, BlueNames, ref bn, SquadOrder.Advance);
+
+        // RED (a different species where the database has one).
+        int redSp = SpeciesDatabase.All.Count > 2 ? 2 : 0;
+        int rn = 0;
+        MakeSquad(w, "Red Claw", 1, redSp, bestB + side * 25f, new[] { SoldierClass.Rifleman, SoldierClass.Assault, SoldierClass.Assault, SoldierClass.Medic, SoldierClass.Heavy }, RedNames, ref rn, SquadOrder.Advance);
+        MakeSquad(w, "Red Fang", 1, redSp, bestB - side * 25f, new[] { SoldierClass.Rifleman, SoldierClass.Rifleman, SoldierClass.Recon, SoldierClass.Engineer, SoldierClass.Medic }, RedNames, ref rn, SquadOrder.Advance);
+        MakeSquad(w, "Red Talon", 1, redSp, bestB, new[] { SoldierClass.Assault, SoldierClass.Heavy, SoldierClass.Rifleman, SoldierClass.Rifleman }, RedNames, ref rn, SquadOrder.Advance);
+        var depot = w.objectives.points[2].pos;
+        var garrison = MakeSquad(w, "Depot Guard", 1, redSp, depot, new[] { SoldierClass.Heavy, SoldierClass.Pilot, SoldierClass.Rifleman, SoldierClass.Pilot }, RedNames, ref rn, SquadOrder.Hold);
+        garrison.SetOrder(SquadOrder.Hold, depot);
+
+        // Turrets.
+        var mg = GcStaticTurret.Create(w, GcTurretKind.MgNest, depot - axis.normalized * 12f + side * 6f, facingBlue);
+        var art = GcStaticTurret.Create(w, GcTurretKind.Artillery, Vector3.Lerp(depot, bestB, 0.6f) + side * 10f, facingBlue);
+        GcStaticTurret.Create(w, GcTurretKind.Flak, bestB - side * 14f, facingBlue);
+        GcStaticTurret.Create(w, GcTurretKind.MgNest, bestA + axis.normalized * 14f + side * 8f, facingRed);
+        GcStaticTurret.Create(w, GcTurretKind.Flak, bestA - side * 16f, facingRed);
+        if (garrison.members.Count > 1) mg.Man(garrison.members[1]);
+        if (garrison.members.Count > 3) art.Man(garrison.members[3]);
+
+        me.yaw = facingRed;
+        Debug.Log($"[GroundCombat] battle set up: {w.all.Count} soldiers, {w.objectives.points.Count} points, {w.turrets.Count} turrets; field {S:0} m.");
+    }
+
+    static Combatant AddMember(GcWorld w, GcSquad sq, SoldierClass cls, int species, int team, Vector3 at, string name)
+    {
+        var l = GcClasses.Default(cls, species);
+        if (team == 1) { l.primary = new Color(0.55f, 0.18f, 0.14f); l.secondary = new Color(0.25f, 0.22f, 0.2f); l.helmet = 4; l.emblem = 4; }
+        else { l.helmet = Random.Range(0, GcClasses.Helmets.Length); }
+        var c = w.Spawn(l, team, at, false, sq, name);
+        sq.templates.Add(l);
+        return c;
+    }
+
+    static GcSquad MakeSquad(GcWorld w, string name, int team, int species, Vector3 at, SoldierClass[] classes, string[] names, ref int n, SquadOrder order)
+    {
+        var sq = new GcSquad(w, name, team) { order = order, anchor = at, orderPos = at };
+        w.squads.Add(sq);
+        for (int i = 0; i < classes.Length; i++)
+            AddMember(w, sq, classes[i], species, team, at + new Vector3((i % 3 - 1) * 3f, 0f, (i / 3) * 3f), names[n++ % names.Length]);
+        return sq;
+    }
+
+    // =========================================================================================
+    // player flow
+    // =========================================================================================
+
+    public static void Pause(bool on)
+    {
+        if (World == null) return;
+        World.paused = on;
+        World.fx.SetPaused(on);
+        if (!on) GcLoadoutScreen.Close();
+    }
+
+    public static void OpenLoadout()
+    {
+        if (World == null) return;
+        Pause(true);
+        var start = Player != null ? Player.PendingLoadout : null;
+        GcLoadoutScreen.Show(start, l =>
+        {
+            if (Player != null) Player.PendingLoadout = l;
+            bool alive = World.player.life != GcLife.Dead;
+            bool fresh = World.time < 1f;
+            if (fresh || !alive || World.player.deathT >= RespawnDelay) Respawn(l, fresh ? World.player.pos : (Vector3?)null);
+            else World.Message($"{l.cls} loadout ready: it applies when you next deploy");
+            Pause(false);
+        }, () => Pause(true));
+    }
+
+    /// Redeploy the player with a loadout (at `at`, else the forward-most blue point, else the spawn).
+    public static string Respawn(GcLoadout l, Vector3? at = null)
+    {
+        if (World == null) return "No battle.";
+        var w = World;
+        var me = w.player;
+        if (Player != null && Player.driving != null) ExitVehicle();
+        if (l != null && Player != null) Player.PendingLoadout = l.Copy();
+        Vector3 where = at ?? DeployPoint(w);
+        w.Respawn(me, where, l ?? Player?.PendingLoadout);
+        int i = me.squad != null ? me.squad.members.IndexOf(me) : -1;
+        if (i >= 0 && i < me.squad.templates.Count) me.squad.templates[i] = me.loadout;
+        Player?.OnRespawned();
+        return $"Deployed as {me.cls.name} at {w.Local(where)}";
+    }
+
+    static Vector3 DeployPoint(GcWorld w)
+    {
+        Vector3 best = w.spawn[0]; float bd = float.MaxValue;
+        foreach (var p in w.objectives.points)
+        {
+            if (p.owner != 0 || p.contested) continue;
+            float d = Vector3.Distance(p.pos, w.spawn[1]);
+            if (d < bd) { bd = d; best = p.pos - (w.spawn[1] - w.spawn[0]).normalized * 15f; }
+        }
+        return best;
+    }
+
+    public static string SetClass(SoldierClass cls)
+    {
+        var l = GcLoadoutStore.For(cls, World != null ? World.player.loadout.species : 0);
+        return Respawn(l, World != null ? World.player.pos : (Vector3?)null);
+    }
+
+    public static void SetFirstPerson(bool fp) { if (Player != null) Player.SetFirstPerson(fp); }
+
+    // =========================================================================================
+    // test hooks
+    // =========================================================================================
+
+    public static string Status()
+    {
+        if (World == null) return "Ground combat: not running.";
+        var w = World;
+        var me = w.player;
+        var sb = new StringBuilder(512);
+        sb.Append($"t={w.time:0.0}s paused={w.paused} | You: {me.cls.name} {me.life} hp {me.hp:0}/{me.maxHp:0} shield {me.shield:0} at {w.Local(me.pos)} stance {me.stance}");
+        var ws = me.Weapon;
+        if (ws != null) sb.Append($" | {ws.def.name} {ws.mag}/{ws.reserve} heat {ws.heat:0.00}{(ws.reloading ? " reloading" : "")}");
+        sb.Append($" | grenades {me.grenades} medkits {me.medkits} gadgets {me.gadgetCharges[0]}/{me.gadgetCharges[1]}");
+        if (Player != null && Player.driving != null) sb.Append($" | in {Player.driving.DisplayName}");
+        sb.Append($"\nBlue {w.Alive(0)} alive strength {w.strength[0]:0.0} supply {w.supply[0]:0.0} | Red {w.Alive(1)} alive strength {w.strength[1]:0.0} supply {w.supply[1]:0.0}");
+        sb.Append(" | points ");
+        foreach (var p in w.objectives.points) sb.Append($"{p.name}:{(p.owner < 0 ? "-" : p.owner == 0 ? "B" : "R")}{p.progress:+0.00;-0.00}{(p.contested ? "!" : "")} ");
+        sb.Append($"\nshots {w.shotsFired} hits {w.hitsLanded} explosions {w.explosions} projectiles {w.ActiveProjectiles} deployables {w.deployables.Count} turrets {w.turrets.Count} drivables {DrivableRegistry.All.Count} callIns {w.callIns.executed} active {w.callIns.ActiveEffects} | kills {me.kills} deaths {me.deaths}");
+        if (w.winner >= 0) sb.Append($"\n{w.result}");
+        return sb.ToString();
+    }
+
+    /// Aim at a point and pull the trigger once (one shot / burst / pump).
+    public static string FireAt(Vector3 target)
+    {
+        if (World == null) return "No battle.";
+        var w = World; var me = w.player;
+        if (me.life != GcLife.Alive) return "Player is not alive.";
+        int before = w.shotsFired, hits = w.hitsLanded;
+        Vector3 to = target - me.Eye;
+        me.yaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+        if (Player != null) { Player.camYaw = me.yaw; Player.camPitch = Mathf.Asin(Mathf.Clamp(to.normalized.y, -1f, 1f)) * Mathf.Rad2Deg; }
+        me.swapT = 0f; me.sprinting = false; me.wantSprint = false;
+        var ws = me.Weapon;
+        if (ws != null) { ws.nextShot = 0f; ws.reloading = false; if (!ws.def.UsesHeat && ws.mag == 0) ws.mag = Mathf.Max(1, ws.def.mag); }
+        for (int i = 0; i < 4; i++)
+        {
+            me.aimDir = (target - me.Muzzle).normalized;
+            me.trigger = i == 0 || (ws != null && ws.def.mode == GcFireMode.Beam && i < 3);
+            w.Step(0.02f);
+        }
+        me.trigger = false;
+        // Let travel-time projectiles land.
+        for (int i = 0; i < 150 && w.ActiveProjectiles > 0; i++) w.Step(0.02f);
+        return $"fired {w.shotsFired - before} ({ws?.def.name}), hits {w.hitsLanded - hits}; {Status()}";
+    }
+
+    public static string FireAt(int combatantIndex)
+    {
+        if (World == null) return "No battle.";
+        if (combatantIndex < 0 || combatantIndex >= World.all.Count) return "No such combatant.";
+        var t = World.all[combatantIndex];
+        string r = FireAt(t.Chest);
+        return $"target {t.name} ({t.team}) hp {t.hp:0} {t.life}; " + r;
+    }
+
+    /// Nearest living enemy to the player (for tests).
+    public static Combatant NearestEnemy()
+    {
+        if (World == null) return null;
+        Combatant best = null; float bd = float.MaxValue;
+        foreach (var c in World.all)
+        {
+            if (c.team == World.player.team || c.life == GcLife.Dead) continue;
+            float d = Vector3.Distance(c.pos, World.player.pos);
+            if (d < bd) { bd = d; best = c; }
+        }
+        return best;
+    }
+
+    public static string CallIn(CallInKind kind, Vector3? at = null)
+    {
+        if (World == null) return "No battle.";
+        var me = World.player;
+        Vector3 p = at ?? World.OnGround(me.pos + me.Forward * 25f);
+        World.callIns.PlaceBeacon(kind, p, me.pos, me.team, me, true);
+        return $"{GcCallIns.Def(kind).name} beacon at {World.Local(p)}; fires in {GcCallIns.Def(kind).delay:0.#}s";
+    }
+
+    public static string SimulateSeconds(float seconds)
+    {
+        if (World == null) return "No battle.";
+        int n = Mathf.Clamp(Mathf.CeilToInt(seconds / 0.02f), 1, 30000);
+        for (int i = 0; i < n; i++) World.Step(0.02f);
+        return Status();
+    }
+
+    public static string Equip(int slot) { if (Player == null) return "No battle."; Player.Equip(Mathf.Clamp(slot, 0, 1)); return World.player.Weapon.def.name; }
+
+    public static string ThrowGrenade(WeaponId kind = WeaponId.FragGrenade, Vector3? at = null)
+    {
+        if (World == null) return "No battle.";
+        var me = World.player;
+        var g = GcWeapons.Get(kind);
+        Vector3 target = at ?? me.pos + me.Forward * 15f;
+        me.grenades = Mathf.Max(me.grenades, 1);
+        bool ok = World.Throw(me, g, GcWorld.LobVelocity(me.Eye, target, g.speed, g.gravity), 0f);
+        return ok ? $"{g.name} thrown at {World.Local(target)}" : "Could not throw";
+    }
+
+    public static string UseGadget(int i)
+    {
+        if (Player == null) return "No battle.";
+        var me = World.player;
+        var g = me.Gadget(i);
+        bool ok = Player.UseGadget(i);
+        return ok ? $"Used {g}; deployables {World.deployables.Count}" : $"Could not use {g}";
+    }
+
+    public static string EnterNearest()
+    {
+        if (Player == null) return "No battle.";
+        var me = World.player;
+        var dv = DrivableRegistry.Nearest(me.pos, 1e6f);
+        if (dv == null) return "No drivable can be entered.";
+        // Walk there for the test.
+        Vector3 seat = dv.SeatAnchor(0) != null ? dv.SeatAnchor(0).position : dv.Root.position;
+        me.pos = World.FindStand(seat, 4f);
+        var mi = typeof(GcPlayer).GetMethod("TryEnter", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        mi?.Invoke(Player, null);
+        return Player.driving != null ? $"In {Player.driving.DisplayName}" : "Could not enter";
+    }
+
+    public static string ExitVehicle()
+    {
+        if (Player == null || Player.driving == null) return "Not in a vehicle.";
+        var mi = typeof(GcPlayer).GetMethod("ExitVehicle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        mi?.Invoke(Player, null);
+        return "Out";
+    }
+
+    /// Drive the current vehicle / turret for `seconds` with the given input (tests).
+    public static string Drive(DriveInput input, float seconds = 1f)
+    {
+        if (Player == null || Player.driving == null) return "Not in a vehicle.";
+        int n = Mathf.CeilToInt(seconds / 0.02f);
+        for (int i = 0; i < n; i++) { Player.driving.Drive(input, 0.02f); World.Step(0.02f); }
+        return Status();
+    }
+
+    public static Combatant SpawnEnemy(Vector3? at = null, SoldierClass cls = SoldierClass.Rifleman)
+    {
+        if (World == null) return null;
+        var me = World.player;
+        var sq = World.squads.Find(s => s.team == 1);
+        var l = GcClasses.Default(cls, 0);
+        return World.Spawn(l, 1, at ?? me.pos + me.Forward * 30f, false, sq, RedNames[World.all.Count % RedNames.Length]);
+    }
+
+    public static string DamagePlayer(float dmg)
+    {
+        if (World == null) return "No battle.";
+        var me = World.player;
+        World.Damage(me, new CombatHit { damage = dmg, kind = GcDamage.Bullet, point = me.Chest, dir = me.Forward, team = 1, distance = 20f });
+        return $"hp {me.hp:0} shield {me.shield:0} {me.life}";
+    }
+
+    public static string DownPlayer() { if (World == null) return "No battle."; return DamagePlayer(World.player.hp + World.player.shield + 1f); }
+
+    public static string RevivePlayer()
+    {
+        if (World == null) return "No battle.";
+        var me = World.player;
+        if (me.life != GcLife.Downed) return $"Player is {me.life}.";
+        Combatant medic = null;
+        foreach (var c in me.squad.members) if (c != me && c.life == GcLife.Alive) { medic = c; break; }
+        return World.Revive(medic ?? me, me) ? $"Revived: hp {me.hp:0}" : "Revive failed";
+    }
+
+    public static string KillPlayer() { if (World == null) return "No battle."; var me = World.player; World.Die(me, null, WeaponId.Explosion, false, me.pos); return $"{me.life}"; }
+
+    public static string LoadoutJson() => World != null ? GcLoadoutStore.Json(World.player.loadout) : "No battle.";
+    public static string SaveLoadout() { if (World == null) return "No battle."; GcLoadoutStore.Put(World.player.loadout); return GcLoadoutStore.Path; }
+
+    /// A scripted run through the systems; returns a line per check.
+    public static string SelfTest()
+    {
+        if (World == null) return "Start a battle first (GroundCombatSandbox.Start(body, false)).";
+        var w = World;
+        var me = w.player;
+        var sb = new StringBuilder();
+        void Check(string what, bool ok, string info = "") => sb.Append(ok ? "ok   " : "FAIL ").Append(what).Append(info.Length > 0 ? " — " + info : "").Append('\n');
+        Pause(false);
+
+        // Classes and loadouts.
+        foreach (var cls in GcClasses.AllClasses)
+        {
+            string r = SetClass(cls);
+            Check($"class {cls}", me.cls.cls == cls && me.life == GcLife.Alive && me.Weapon != null, $"{me.Weapon?.def.name}, hp {me.maxHp:0}, gadgets {me.loadout.gadget1}/{me.loadout.gadget2}");
+        }
+        string json = LoadoutJson();
+        var back = GcLoadoutStore.FromJson(json);
+        Check("loadout JSON round trip", back != null && back.cls == me.loadout.cls && back.primaryWeapon == me.loadout.primaryWeapon, $"{json.Length} chars");
+
+        // Every hand weapon: spawn a target 25 m ahead and shoot it.
+        SetClass(SoldierClass.Rifleman);
+        foreach (var id in new[] { WeaponId.AssaultRifle, WeaponId.BattleRifle, WeaponId.Smg, WeaponId.Shotgun, WeaponId.Dmr, WeaponId.Sniper, WeaponId.Lmg, WeaponId.RocketLauncher, WeaponId.GrenadeLauncher, WeaponId.PlasmaRifle, WeaponId.BeamLance, WeaponId.Sidearm, WeaponId.MachinePistol, WeaponId.Knife })
+        {
+            me.weapons[0] = new GcWeaponState(GcWeapons.Get(id));
+            me.current = 0; me.RefreshWeaponMesh();
+            var t = SpawnEnemy(me.pos + me.Forward * (id == WeaponId.Knife ? 1.4f : id == WeaponId.Shotgun ? 8f : 22f));
+            t.brain = null;
+            float hp0 = t.hp + t.shield;
+            int hits = w.hitsLanded;
+            if (id == WeaponId.Knife) { me.yaw = Mathf.Atan2(t.pos.x - me.pos.x, t.pos.z - me.pos.z) * Mathf.Rad2Deg; w.Melee(me); w.Step(0.02f); }
+            else FireAt(t.Chest);
+            Check($"weapon {GcWeapons.Get(id).name}", t.hp + t.shield < hp0 || t.life != GcLife.Alive || w.hitsLanded > hits, $"target {hp0:0} -> {t.hp + t.shield:0} {t.life}");
+            w.Die(t, null, WeaponId.Explosion, false, t.pos);
+        }
+
+        // Grenades.
+        foreach (var g in GcClasses.Grenades)
+        {
+            int ex = w.explosions, z = w.zones.Count;
+            var t = SpawnEnemy(me.pos + me.Forward * 12f);
+            t.brain = null;
+            float hp0 = t.hp + t.shield;
+            ThrowGrenade(g, t.pos);
+            for (int i = 0; i < 250; i++) w.Step(0.02f);
+            bool ok = w.explosions > ex || w.zones.Count > z || t.empT > 0f || t.hp + t.shield < hp0;
+            Check($"grenade {GcWeapons.Get(g).name}", ok, $"explosions +{w.explosions - ex}, zones {w.zones.Count}");
+            if (t.life != GcLife.Dead) w.Die(t, null, WeaponId.Explosion, false, t.pos);
+        }
+
+        // Gadgets.
+        SetClass(SoldierClass.Engineer);
+        int dep = w.deployables.Count;
+        UseGadget(0); UseGadget(1);
+        Check("engineer gadgets", w.deployables.Count > dep, $"{me.loadout.gadget1}/{me.loadout.gadget2}, deployables {dep} -> {w.deployables.Count}");
+        SetClass(SoldierClass.Medic);
+        DamagePlayer(60f);
+        float h0 = me.hp;
+        w.UseMedkit(me);
+        SimulateSeconds(3f);
+        Check("medkit heals", me.hp > h0, $"{h0:0} -> {me.hp:0}");
+        DownPlayer();
+        Check("downed state", me.life == GcLife.Downed, $"{me.life}");
+        RevivePlayer();
+        Check("revive", me.life == GcLife.Alive, $"{me.life} hp {me.hp:0}");
+
+        // Call-ins.
+        foreach (var k in GcCallIns.AllKinds)
+        {
+            int ex = w.explosions, n = w.callIns.executed;
+            CallIn(k, w.OnGround(me.pos + me.Forward * 60f));
+            SimulateSeconds(GcCallIns.Def(k).delay + 4f);
+            Check($"call-in {GcCallIns.Def(k).name}", w.callIns.executed > n, $"explosions +{w.explosions - ex}");
+            if (me.life != GcLife.Alive) Respawn(null, me.pos);
+        }
+
+        // Turrets.
+        string entered = EnterNearest();
+        bool inTurret = Player.driving != null;
+        Check("enter turret / vehicle (E)", inTurret, entered);
+        if (inTurret)
+        {
+            int shots = w.shotsFired;
+            Drive(new DriveInput { fire1 = true }, 1f);
+            Check("fire from turret", w.shotsFired > shots, $"shots +{w.shotsFired - shots}");
+            ExitVehicle();
+            Check("exit (E)", Player.driving == null && me.vehicle == null);
+        }
+
+        // Battle runs.
+        string s = SimulateSeconds(20f);
+        Check("20 s of battle", true, s.Replace('\n', ' '));
+        Pause(false);
+        return sb.ToString();
+    }
+}
+
+/// Per-frame glue: Esc pause, redeploy keys, stop when the battlefield goes away.
+[DefaultExecutionOrder(10030)]
+public class GcSandboxDriver : MonoBehaviour
+{
+    void Update()
+    {
+        var w = GroundCombatSandbox.World;
+        if (w == null || !BattlefieldViewer.Active) { GroundCombatSandbox.Stop(); return; }
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (GcLoadoutScreen.Open) { GcLoadoutScreen.Close(); if (w.player.life == GcLife.Alive && w.time > 0.5f) GroundCombatSandbox.Pause(true); }
+            else GroundCombatSandbox.Pause(!w.paused);
+        }
+        var me = w.player;
+        if (me.life == GcLife.Dead && !w.paused && !GcLoadoutScreen.Open)
+        {
+            if (Input.GetKeyDown(KeyCode.L)) GroundCombatSandbox.OpenLoadout();
+            else if (me.deathT >= GroundCombatSandbox.RespawnDelay && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+                GroundCombatSandbox.Respawn(GroundCombatSandbox.Player?.PendingLoadout);
+        }
+        else if (w.paused && Input.GetKeyDown(KeyCode.L) && !GcLoadoutScreen.Open) GroundCombatSandbox.OpenLoadout();
+    }
+}

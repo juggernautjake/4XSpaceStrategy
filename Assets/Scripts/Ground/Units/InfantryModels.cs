@@ -65,6 +65,12 @@ public static class InfantryModels
         public bool Prone => pose == InfantryPose.Prone;
     }
 
+    // G6 direct control (2026-12-18): where the last Build put the weapon, head and left shoulder, so a
+    // separately modelled weapon (Ground/Combat/WeaponModels) and helmet / emblem overlays can be hung there.
+    static Matrix4x4 lastWeapon = Matrix4x4.identity, lastHead = Matrix4x4.identity, lastShoulder = Matrix4x4.identity;
+    public static void LastFrames(out Matrix4x4 weapon, out Matrix4x4 head, out Matrix4x4 shoulderL)
+    { weapon = lastWeapon; head = lastHead; shoulderL = lastShoulder; }
+
     static Quaternion R(float forwardDeg) => Quaternion.Euler(-forwardDeg, 0f, 0f);
 
     static Dims DimsFor(BodyPlan p)
@@ -405,6 +411,8 @@ public static class InfantryModels
         Vector3 headC = neckTop + neckRot * Vector3.up * d.headR * 0.85f;
         // Lying flat, the head tips back to look forward (body-up is world forward there).
         Head(c, headC, c.Prone ? Quaternion.Euler(-65f, 0f, 0f) : neckRot);
+        lastHead = b.Frame * Matrix4x4.TRS(headC, c.Prone ? Quaternion.Euler(-65f, 0f, 0f) : neckRot, Vector3.one);
+        lastShoulder = b.Frame * Matrix4x4.TRS(sL, torsoRot, Vector3.one);
 
         // Weapon and arms.
         WeaponAndArms(c, pelvis, torsoRot, sL, sR, chestTop, headC);
@@ -601,9 +609,13 @@ public static class InfantryModels
             }
         }
 
-        b.Push(pos, rot);
-        DrawWeapon(b, c.weapon);
-        b.Pop();
+        lastWeapon = b.Frame * Matrix4x4.TRS(pos, rot, Vector3.one);
+        if (c.weapon != InfantryWeapon.None)
+        {
+            b.Push(pos, rot);
+            DrawWeapon(b, c.weapon);
+            b.Pop();
+        }
 
         Grips(c.weapon, out var gR, out var gF);
         Vector3 hR = pos + rot * gR, hF = pos + rot * gF;

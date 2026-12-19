@@ -21,7 +21,7 @@ using UnityEngine;
 //   1-4          swap seats            E   get out (and back in: E near a vehicle)
 //   Alt / Esc    free the mouse (to click the UI); click the view to take it back
 // On foot (the test range's stand-in pilot, when there is no soldier): WASD walk, mouse look, E boards the
-// nearest vehicle.
+// nearest vehicle. While a G6 ground battle runs (GcPlayer.I set) the soldier boards and drives instead.
 //
 // HUD (OnGUI, strings rebuilt 10 times a second): the camera crosshair and the gun's own reticle (where
 // the barrel really points: they meet when the turret has caught up), lock boxes, red markers on
@@ -127,6 +127,7 @@ public class VehiclePlayer : MonoBehaviour
     void Update()
     {
         if (!InputEnabled) return;
+        if (GcPlayer.I != null) return;   // G6 (2026-12-18): in a ground battle the real soldier drives; this pilot is the fallback
         bool typing = UIFactory.IsTypingInField();
         if (typing) return;
         if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.LeftAlt)) { cursorFree = true; ReleaseCursor(); }
@@ -264,6 +265,7 @@ public class VehiclePlayer : MonoBehaviour
 
     void OnGUI()
     {
+        if (GcPlayer.I != null && Vehicle == null) return;   // G6: the soldier's HUD is up
         if (style == null)
         {
             style = new GUIStyle(GUI.skin.label) { fontSize = 14, richText = true };

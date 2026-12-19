@@ -249,8 +249,13 @@ public static class UIFactory
     // still `currentSelectedGameObject` in some states, and a shortcut that stayed dead afterwards
     // would be a worse bug than the one this fixes, because it would look like the key was broken.
     // ============================================================================================
+    /// G6 direct control (2026-12-18): while a ground battle owns the keyboard, every hotkey that checks
+    /// IsTypingInField stands down (Space no longer unpauses the galaxy, and so on).
+    public static bool KeyboardCaptured;
+
     public static bool IsTypingInField()
     {
+        if (KeyboardCaptured) return true;
         var es = EventSystem.current;
         if (es == null || es.currentSelectedGameObject == null) return false;
         var input = es.currentSelectedGameObject.GetComponent<TMP_InputField>();
