@@ -56,6 +56,7 @@ public class GameHUD : MonoBehaviour
         detailedBtn = BarButton(bar.transform, "Map", 52, OpenDetailed);
         followBtn = BarButton(bar.transform, "Follow", 66, ToggleFollow);
         BarButton(bar.transform, "Fleet", 56, () => FleetWindow.Instance?.Toggle());
+        BarButton(bar.transform, "Diplomacy", 86, () => DiplomacyWindow.Instance?.Toggle());   // 2026-12-20
         BarButton(bar.transform, "Build", 56, () => ShipyardWindow.Instance?.Toggle());
         // The grid ship designer (2026-12-08 outline §8). The Sandbox opens from inside it in Dev Mode,
         // so this is the bar's one new button.

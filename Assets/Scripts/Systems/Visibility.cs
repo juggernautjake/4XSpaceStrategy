@@ -590,7 +590,8 @@ public static class VisibilityService
 
     /// Is this system fogged out for the player right now? Never in Dev Mode, never the home system.
     public static bool Unexplored(StarSystemData sys)
-        => sys != null && !GameMode.DevMode && !SystemPresence.Known(sys);
+        => sys != null && !GameMode.DevMode && !SystemPresence.Known(sys)
+           && !DiplomacyManager.AllyRevealsSystem(sys);   // 2026-12-20: a sensor-sharing ally's territory is not fogged
 
     /// Is this body fogged out — i.e. in an unexplored system?
     public static bool Unexplored(CelestialBody b) => b != null && Unexplored(SystemOfBody(b));
@@ -637,7 +638,12 @@ public static class VisibilityService
         if (um == null) return false;
         foreach (var p in um.Units)
         {
-            if (p == null || p.owner != FactionManager.Player || p.IsDestroyed) continue;
+            if (p == null || p.IsDestroyed) continue;
+            // The player's own ships, and — while a sensor-sharing / alliance deal holds — a sharing
+            // ally's ships too, so "you see what they can see" (DiplomacyManager, 2026-12-20). The
+            // AnyVisionShared gate keeps this at one bool check in the common case of no such deal.
+            bool mine = p.owner == FactionManager.Player;
+            if (!mine && !(DiplomacyManager.AnyVisionShared && DiplomacyManager.IsVisionPartner(p.owner))) continue;
             var info = p.Info;
             // x the Sensors techs and the Deep Space Array (2026-12-08 outline §6: sensors push back the fog).
             float range = Mathf.Max(SquadronAI.SensorRange, Mathf.Max(info != null ? info.visionRange : 0, p.SensorRange)) * FogTint.SensorRangeMult;

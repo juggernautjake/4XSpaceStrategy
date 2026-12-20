@@ -25,6 +25,7 @@ public static class CoreSystems
         RivalFleets.Reset();
         RivalTactics.Reset();         // race doctrines' posts and war-bands (2026-12-14); runtime only
         TradeRoutes.Reset();
+        DiplomacyManager.Reset();     // 2026-12-20: active diplomatic deals (also reverts alliance relations)
         Migration.Reset();
         Workforce.Reset();
         FogOwnerRings.Reset();
@@ -52,6 +53,7 @@ public static class CoreSystems
             factionResearch = FactionResearch.Export(),
             resurveyed = AnomalyResurvey.Export(),
             tradeRoutes = TradeRoutes.Export(),
+            treaties = DiplomacyManager.Export(),   // 2026-12-20 diplomacy
             orbital = OrbitalStructures.Export(),
             lanesFound = Hyperlanes.ExportFound(),
             laneScans = Hyperlanes.ExportScans(),
@@ -125,6 +127,7 @@ public static class CoreSystems
         FactionResearch.Import(d.factionResearch);
         AnomalyResurvey.Import(d.resurveyed);
         TradeRoutes.Import(d.tradeRoutes);
+        DiplomacyManager.Import(d.treaties);   // 2026-12-20 diplomacy (deals reference factions by id; re-applies alliances)
         // No GrantFlownHulls here: a core-systems save already carries its researched hulls, and granting
         // from flown ships on every load leaked hull techs from captured or Dev-Mode ships into the campaign.
     }
@@ -178,6 +181,8 @@ public class CoreSystemsDTO
     public List<FactionResearchDTO> factionResearch = new List<FactionResearchDTO>();
     public List<string> resurveyed = new List<string>();
     public List<TradeRouteDTO> tradeRoutes = new List<TradeRouteDTO>();
+    /// 2026-12-20: active diplomatic deals (DiplomacyManager). Empty in older saves.
+    public List<DiplomaticDealDTO> treaties = new List<DiplomaticDealDTO>();
     /// 2026-12-10: placed orbital structures and construction sites (OrbitalStructures). Empty in older saves.
     public OrbitalStructuresDTO orbital = new OrbitalStructuresDTO();
     /// 2026-12-10 FTL: the player's charted hyperlanes (Hyperlanes.Key) and lane scans under way. Empty in older saves.
@@ -294,6 +299,7 @@ public class CoreSystemsTicker : MonoBehaviour
         using (PRivalFleets.Measure()) RivalFleets.Tick(dt);
         using (PRivalRaids.Measure()) RivalTactics.TickDays(dt);
         using (PTrade.Measure()) TradeRoutes.Tick(dt);
+        DiplomacyManager.Tick(dt);   // 2026-12-20: pay deal flows, bank research-pact points, expire terms
         using (PLanes.Measure()) Hyperlanes.Tick(dt);
         using (PResurvey.Measure()) AnomalyResurvey.Tick(dt);
         using (PRepair.Measure()) ShipRepair.Tick(dt);

@@ -95,6 +95,7 @@ public static class GameBootstrap
         Safe("UnitInfoPanel", () => UnitInfoPanel.Create(canvas.transform));
         Safe("SendToWindow", () => SendToWindow.Create(canvas.transform));      // pick a destination from a list of known places
         Safe("FleetWindow", () => FleetWindow.Create(canvas.transform));
+        Safe("DiplomacyWindow", () => DiplomacyWindow.Create(canvas.transform));   // 2026-12-20: deals + ongoing-agreements list
         Safe("ShipyardWindow", () => ShipyardWindow.Create(canvas.transform));
         Safe("TerraformWindow", () => TerraformWindow.Create(canvas.transform));
         Safe("InspectorWindow", () => InspectorWindow.Create(canvas.transform));   // the tabbed panel for whatever you click on
