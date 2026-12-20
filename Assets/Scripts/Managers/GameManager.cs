@@ -157,6 +157,7 @@ public class GameManager : MonoBehaviour
         AncientLore.Reset();
         AncientClues.Reset();
         GameCalendar.Reset();   // a new game starts on Year 0001, Month 01, Day 01
+        VictoryConfig.NewGame();   // 2026-12-20: clear "already won" flags; the wizard owns the chosen set
         // ...and whatever opening the last galaxy was in the middle of. The generator sets a fresh cradle.
         HomeworldOnboarding.Reset();
         HomeworldOnboarding.ForgetWorlds();
@@ -490,6 +491,7 @@ public class GameManager : MonoBehaviour
         AncientClues.Reset();
         // AncientClues.Reset above re-scatters the ten Vael fragments (SeedGalaxy, in Generate).
         GameCalendar.Reset();   // a new game starts on Year 0001, Month 01, Day 01
+        VictoryConfig.NewGame();   // 2026-12-20: clear "already won" flags (sandbox overrides to none below)
 
         // Every derived-per-world cache is keyed on a CelestialBody REFERENCE, so a galaxy that is being
         // replaced would otherwise keep every one of its worlds alive in a static dictionary for the rest
@@ -519,6 +521,7 @@ public class GameManager : MonoBehaviour
         if (solarSystemGenerator == null) { Debug.LogError("Assign SolarSystemGenerator in Inspector!"); return; }
         if (generating) return;
         ResetGameState();
+        VictoryConfig.DisableAll();      // 2026-12-20: sandbox is endless — no victory conditions
         AIDifficulty.ResetToNormal();   // 2026-12-18b: the wizard sets the sliders; the sandbox skips the wizard
         UnitManager.Instance?.NewGame(null);
 

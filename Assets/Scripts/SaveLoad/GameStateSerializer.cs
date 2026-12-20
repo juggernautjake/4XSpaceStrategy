@@ -35,6 +35,8 @@ public static class GameStateSerializer
             aiEconomy = AIDifficulty.Economy,
             aiAggression = AIDifficulty.Aggression,
             aiEmpires = AIDifficulty.EmpireCount,
+            victoryEnabled = VictoryConfig.ExportEnabled(),       // 2026-12-20 win conditions
+            victoryAnnounced = VictoryConfig.ExportAnnounced(),
             factionName = FactionManager.Player != null ? FactionManager.Player.name : "Your Empire",
             homeIndex = galaxy != null ? galaxy.homeIndex : 0,
             galaxyName = galaxy != null ? galaxy.name : "",
@@ -381,6 +383,11 @@ public static class GameStateSerializer
         }
         if (!string.IsNullOrEmpty(game.factionName) && FactionManager.Player != null)
             FactionManager.Player.name = game.factionName;
+
+        // 2026-12-20 win conditions: restore the chosen set and which have already popped, so a reload
+        // of an already-won game stays quiet. A pre-victory save has null arrays -> defaults kept.
+        VictoryConfig.ImportEnabled(game.victoryEnabled);
+        VictoryConfig.ImportAnnounced(game.victoryAnnounced);
 
         var galaxy = new Galaxy { homeIndex = game.homeIndex };
         // Saves written before the galaxy was named carry neither field. Re-roll rather than leave the

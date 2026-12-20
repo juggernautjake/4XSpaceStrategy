@@ -184,6 +184,21 @@ public class GenerationMenu : MonoBehaviour
             "mass of its own star: brighter suns and multiple-star systems build larger systems.</color></size>",
             UITheme.SmallSize, UITheme.Text);
 
+        // VICTORY (2026-12-20): pick any combination of win conditions. Hover each for what it means.
+        // None ticked == an endless game with no victory screen (VictoryConfig.AnyEnabled).
+        Heading(left, "VICTORY");
+        UIFactory.WrapText(left,
+            "<size=11><color=#9FB4C8>How the game can be won. Tick any combination; with none ticked the " +
+            "game is endless.</color></size>",
+            UITheme.SmallSize, UITheme.Text);
+        foreach (VictoryCondition vc in System.Enum.GetValues(typeof(VictoryCondition)))
+        {
+            var cond = vc;   // capture per-iteration for the closure
+            var tg = UIFactory.Toggle(left, Victory.Name(cond), VictoryConfig.IsEnabled(cond),
+                on => { VictoryConfig.SetEnabled(cond, on); UpdateSummary(); });
+            UIFactory.Tooltip(tg.gameObject, $"<b>{Victory.Name(cond)}</b>\n{Victory.Blurb(cond)}");
+        }
+
         // ---- MIDDLE: what you look like, and what you start with ----------------------------------
         // Colours and mark (NewGameIdentityBlock: crest, Primary / Secondary swatches with a slide-out
         // palette, mark grid), then the two starting choices side by side.

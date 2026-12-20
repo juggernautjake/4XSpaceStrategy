@@ -104,6 +104,7 @@ public class EscapeMenu : MonoBehaviour
         if (PlanetViewWindow.SwallowsEscape) return;   // Esc restoring a maximised map pane
         if (ShipDesignerWindow.SwallowsEscape) return; // Esc leaving the designer's View 3D
         if (ShipDesignerWindow.BrowserSwallowsEscape) return; // 2026-12-14: Esc clearing the designer's parts search
+        if (VictoryPopup.SwallowsEscape) return;   // 2026-12-20: Esc = "keep playing" on the victory popup
         if (LoadingFiesta.Active) return;   // the fiesta owns every key until it ends
         if (GroundCombatSandbox.SwallowsEscape) return;   // 2026-12-18: Esc pauses the ground battle instead
         if (SpaceBattleSandbox.OwnsCamera) return;        // 2026-12-18: ...and the space battle / station takeover

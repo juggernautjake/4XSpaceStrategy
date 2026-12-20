@@ -92,6 +92,13 @@ public class SaveGame
     public int aiAggression;
     public int aiEmpires;
     public string factionName = "Your Empire";
+
+    // ---- Victory / win conditions (2026-12-20) ---------------------------------------------------
+    // Which conditions were chosen, and which have already popped. Absent in an older save -> null ->
+    // VictoryConfig keeps its defaults with nothing announced, which is right for a game saved before
+    // win conditions existed. Indexed by (int)VictoryCondition, append-only (see VictoryTypes).
+    public bool[] victoryEnabled;
+    public bool[] victoryAnnounced;
     public int homeIndex = 0;
     public float timeScale = 1f;
 
