@@ -276,12 +276,35 @@ Shader "Planet/Surface"
                 float2 cell = floor(g);
                 float2 f = g - cell;
 
-                // ---- terrain colour: crisp cells, corners cut along the biome edge (SphereGrid) ----
+                // ---- terrain colour: crisp cells; a cut corner fades in as a smooth, ROUNDED biome edge
+                // (2026-12-20, Jacob: "remove half grid wedges ... smooth/round out the exposed cube
+                // corners (textures/looks)"). The cut DATA is unchanged — ground battlefields still read
+                // SphereGrid's cut corners (TypeAtPoint) — only the DRAW changed. Instead of a hard
+                // diagonal that read as a sharp triangular wedge, the cut corner's colour blends across a
+                // soft band straddling the cut line, and the pointed tip at the cell corner is rounded off
+                // (a circular arc), so a coast or biome edge reads as one smooth, continuous line with no
+                // saw teeth and no wedge point.
                 half4 col = CellTex(TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap), cell);
                 half4 sp = CornerTex(cell, f);
                 bool cutCorner = _Splits > 0.5 && sp.a > 0.5;
-                float cutD = abs(f.x - 0.5) + abs(f.y - 0.5) - 0.5;      // > 0 beyond the cut line
-                if (cutCorner && cutD > 0) col = half4(sp.rgb, col.a);
+                float2 cq = abs(f - 0.5);                                // 0 at centre .. 0.5 at a corner
+                float cutD = cq.x + cq.y - 0.5;                          // L1 signed dist to the cut line
+                // Round the wedge's point: near the cell corner, pull the boundary back to a circular arc
+                // (Euclidean distance) so the sharp tip becomes a smooth curve; away from the tip it stays
+                // the straight marching-squares diagonal, keeping biome edges continuous across cells.
+                const float cutRound = 0.16;                            // arc radius at the corner, cells
+                float cutArc = length(cq - (0.5 - cutRound)) - cutRound;
+                float cutSD = (cq.x > 0.5 - cutRound && cq.y > 0.5 - cutRound) ? cutArc : cutD;
+                if (cutCorner)
+                {
+                    // Band: a fixed fraction of a cell (the soft, rounded look) widened to at least ~1px,
+                    // so the edge also anti-aliases when zoomed right in. length(fw)*0.7071 ~ one pixel
+                    // measured along the diagonal cut line, expressed in cell units.
+                    float cutPx = max(length(fw) * 0.7071, 1e-5);
+                    float cutBand = max(0.17, cutPx * 1.5);
+                    float cutT = smoothstep(-cutBand, cutBand, cutSD);
+                    col.rgb = lerp(col.rgb, sp.rgb, cutT);
+                }
 
                 // Far away: blend to a filtered sample, its coordinates nudged by noise so region edges
                 // read as natural shapes (coasts, forest margins) instead of cell staircases.
@@ -480,12 +503,9 @@ Shader "Planet/Surface"
                 {
                     float2 edge = min(f, 1 - f) / max(fw, 1e-5);     // px to the nearest cell edge
                     float ln = 1 - saturate(min(edge.x, edge.y) - 0.35);
-                    // A cut corner's line, fainter.
-                    if (cutCorner)
-                    {
-                        float dpx = abs(cutD) / max(length(fw) * 0.7071, 1e-5);
-                        ln = max(ln, (1 - saturate(dpx - 0.35)) * 0.45);
-                    }
+                    // (2026-12-20) The diagonal cut line is no longer drawn: the grid reads as clean square
+                    // cells, and the biome edge itself is the smooth rounded colour blend above, so there
+                    // are no wedge lines inside a cell.
                     // Lines darken the ground rather than paint a colour, so they fade with the night side.
                     lit = lerp(lit, lit * 0.35 + _GridColor.rgb * saturate(_Ambient + sun), ln * lineFade * 0.55);
                 }
