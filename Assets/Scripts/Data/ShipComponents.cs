@@ -48,6 +48,7 @@ public class ComponentDef
     public float cargo;          // cargo holds: a designed Cargo Ship's supply run scales with them (ShipBays.CargoFactor)
     /// 2026-12-18 ground warfare G1: Troop Bay slots per tile (Invasion.Capacity). Cargo / Construction hulls only.
     public float troops;
+    public float supplyStore;    // 2026-12-23: extra operational endurance away from resupply (Fleet Supply Module)
     public bool flagshipOnly;    // fleet-command components
     /// 2026-12-09: how many Control Rooms one tile counts as (Control Room, Command Bridge: 1). Each gives
     /// DesignBalance.controlPerRoom control points; > 0 = it satisfies the "needs a Control Room" rule.
@@ -522,14 +523,20 @@ public static class ShipComponents
 
         // ---- Fleet command (flagships only) ----
         // The Command Bridge is a Control Room too (control capacity and the "needs a Control Room" rule).
-        var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "Leads a fleet: +support capacity. Also serves as the ship's Control Room.");
+        var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "A Fleet Command component: raises the fleet's command capacity. Also serves as the ship's Control Room. Each extra Command component on a design costs more than the last.");
         cmd.command = 2f; cmd.flagshipOnly = true; cmd.control = 1f;
-        var cmd2 = C("command_net", "Fleet Coordination Net", ComponentKind.Command, "EN_FLEET2", 40, 30, 2f, "+accuracy for the whole fleet.");
+        var cmd2 = C("command_net", "Fleet Coordination Net", ComponentKind.Command, "EN_FLEET2", 40, 30, 2f, "+accuracy for the whole fleet, and a little command capacity.");
         cmd2.command = 1f; cmd2.flagshipOnly = true; cmd2.tracking = 0.05f;
-        var nexus = C("command_nexus", "Command Nexus", ComponentKind.Command, "EN_FLEET3", 60, 45, 3f, "The fleet's nerve centre: much more support capacity. Also serves as the ship's Control Room.");
+        var nexus = C("command_nexus", "Command Nexus", ComponentKind.Command, "EN_FLEET3", 60, 45, 3f, "The fleet's nerve centre: much more command capacity. Also serves as the ship's Control Room.");
         nexus.command = 3f; nexus.flagshipOnly = true; nexus.control = 1f; nexus.mark = 4;
         var cic = C("command_tr_cic", "Combat Information Centre", ComponentKind.Command, "TR_COMMAND", 45, 30, 2f, "Terran integrated command: leads the fleet, sharpens its aim and runs twice a Control Room's systems.");
         cic.command = 2f; cic.control = 2f; cic.tracking = 0.05f; cic.flagshipOnly = true; cic.mark = 3; cic.species = 0;
+
+        // ---- Fleet supply (2026-12-23, Phase 4): longer missions without resupply (unlocked at Destroyer) ----
+        // Not flagship-only — any warship can carry stores. Each module roughly doubles how long the ship lasts
+        // away from a world, station or supply carrier (FleetSupply.Endurance).
+        var fsup = C("fleet_supply", "Fleet Supply Module", ComponentKind.Special, "EN_HULL3", 20, 14, 0.2f, "Extra stores and tankage: the ship operates far longer away from resupply, so the fleet can run deeper missions.");
+        fsup.supplyStore = 1f;
 
         // Marks of the blocks that predate tech tree v2 (§2.8 table); anything not named stays mark 1.
         Mark(2, "railgun", "spinal_rail", "ion", "spinal_lance", "torpedo", "arm_reactive", "arm_ablative", "arm_spaced",

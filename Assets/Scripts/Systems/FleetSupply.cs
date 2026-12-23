@@ -71,6 +71,14 @@ public static class FleetSupply
     // ============================================================================================
 
     /// Does this ship carry fleet supply at all? (armed and mobile)
+    /// Operational endurance multiplier from Fleet Supply Modules (2026-12-23): each module roughly doubles
+    /// how long the ship lasts away from resupply, so the crew-supply drain is divided by this.
+    public static float Endurance(Unit u)
+    {
+        var st = u != null ? u.BuiltStats : null;
+        return st != null && st.supplyStore > 0f ? 1f + st.supplyStore : 1f;
+    }
+
     public static bool Uses(Unit u)
         => u != null && !u.IsDestroyed && u.Info != null && !u.Info.isStation && u.BaseAttack > 0;
 
@@ -243,7 +251,7 @@ public static class FleetSupply
                 }
                 case State.Away:
                 {
-                    float rate = CrewDrainPerDay * (u.status == UnitStatus.Traveling ? MovingDrainMult : 1f);
+                    float rate = CrewDrainPerDay * (u.status == UnitStatus.Traveling ? MovingDrainMult : 1f) / Endurance(u);
                     u.crewSupplyUsed = Mathf.Min(1f, u.crewSupplyUsed + rate * dtDays);
                     break;
                 }

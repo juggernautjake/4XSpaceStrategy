@@ -1853,11 +1853,19 @@ public partial class ShipDesignerWindow : MonoBehaviour   // + ShipDesignerWindo
         mb.Append($"{L("FTL")}{FtlRules.DesignLine(working, s)}\n");   // 2026-12-10: jumps between stars under current research?
 
         lg.Append($"{L(ResourceIcons.Tag(StatIcon.Supply), "Supply Upkeep")}{s.supply:0.##}/day\n");
-        string support = h == null ? "—"
-                       : h.flagship ? $"leads {ShipDesignLibrary.SupportCapacity(working)} ships"
-                       : ShipDesignLibrary.CanSupport(h) ? "can serve as support"
-                       : $"not yet{(string.IsNullOrEmpty(h.supportTech) ? "" : $" (needs {TechDatabase.Get(h.supportTech)?.name})")}";
-        lg.Append($"{L("Support Command")}{support}\n");
+        // 2026-12-23: fleet command is size-based. A ship OCCUPIES command by its size; a flagship holds the
+        // role and buffs the fleet; Command components ADD capacity (ShipDesignStats.command).
+        string support;
+        if (h == null) support = "—";
+        else
+        {
+            var sp = new System.Text.StringBuilder();
+            if (h.flagship) sp.Append("<color=#4DFF6E>flagship (+5% fleet buff)</color> · ");
+            sp.Append($"occupies {FleetLogistics.SizeCost(h)} command");
+            if (s.command > 0.01f) sp.Append($" · <color=#4DFF6E>+{s.command:0.#} fleet capacity</color>");
+            support = sp.ToString();
+        }
+        lg.Append($"{L("Fleet Command")}{support}\n");
         lg.Append($"{L(ResourceIcons.Tag(StatIcon.Sensors), "Sensors")}{s.sensor:0}\n");
         if (s.roleBonuses.Count > 0) lg.Append("<b>Role bonuses</b>\n").Append(string.Join("\n", s.roleBonuses)).Append('\n');
         var extras = new System.Text.StringBuilder();

@@ -1357,6 +1357,7 @@ public partial class ShipDesignStats
     public float labor, survey, anomaly, mining, hangar, command, stealth;
     public float cargo;          // Cargo Bays (ShipBays.CargoFactor)
     public float troops;         // Troop Bay slots (2026-12-18 ground warfare G1, Invasion.Capacity)
+    public float supplyStore;    // Fleet Supply Modules: operational endurance away from resupply (2026-12-23)
     public float ftlDrive;       // FTL Drive rating, every drive (2026-12-10, FtlRules)
     /// Per method (FtlRules.DesignRating): Hyper Drive, Jump Drive, Warp Coil tiles, and legacy universal drives
     /// (counted for every method); warpCore = tiles in the largest connected Warp Coil system.
@@ -1421,12 +1422,25 @@ public partial class ShipDesignStats
         // here is facing: a drive or point-defence system with no tile on the outer edge pushes / screens
         // nothing (it still costs, draws power and burns supply — it is installed, just useless).
         var systems = d.Systems();
+        int commandParts = 0;   // 2026-12-23: each extra Fleet Command component costs more than the last
         foreach (var sys in systems)
         {
             bool facing = d.SystemExposed(sys);
             var sc = ShipComponents.Get(sys[0].id);
             if (sc != null && sc.ftlDrive > 0f && sc.ftlMethod == FtlMethod.Warp) s.warpCore = Mathf.Max(s.warpCore, sys.Count);
             s.controlUsed += ShipDesign.ControlCost(sc);   // per SYSTEM, not per tile (0 for reactors, armour, control)
+            // 2026-12-23 (Phase 4): stacking Fleet Command components on one design escalates its price — the
+            // 2nd adds +75% of its cost, the 3rd +150%, and so on, so command capacity is a real investment.
+            if (sc != null && sc.kind == ComponentKind.Command && sc.command > 0f)
+            {
+                commandParts++;
+                if (commandParts >= 2)
+                {
+                    float k = (commandParts - 1) * 0.75f;
+                    s.metal += Mathf.RoundToInt(sc.metal * sys.Count * k);
+                    s.energy += Mathf.RoundToInt(sc.energy * sys.Count * k);
+                }
+            }
             if (sc != null && sc.kind == ComponentKind.PointDefense)
                 s.pdSystems.Add(new PdSystemStats
                 {
@@ -1464,6 +1478,7 @@ public partial class ShipDesignStats
                 s.labor += c.labor; s.survey += c.survey; s.anomaly += c.anomaly; s.mining += c.mining;
                 s.hangar += c.hangar; s.command += c.command; s.stealth += c.stealth; s.cargo += c.cargo;
                 s.troops += c.troops;   // 2026-12-18 ground warfare G1
+                s.supplyStore += c.supplyStore;   // 2026-12-23 Fleet Supply Modules
                 s.ftlDrive += c.ftlDrive;
                 if (c.ftlDrive > 0f)
                 {
