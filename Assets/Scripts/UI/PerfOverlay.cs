@@ -242,7 +242,7 @@ public class PerfOverlay : MonoBehaviour
         sb.Append("[Perf] ").Append(logElapsed.ToString("0")).Append("s: ")
           .Append((logFrames / Mathf.Max(0.0001f, logElapsed)).ToString("0.0")).Append(" fps, avg ")
           .Append(avgMs.ToString("0.0")).Append(" ms, worst ").Append((logWorstDt * 1000f).ToString("0.0"))
-          .Append(" ms, speed x").Append(Time.timeScale.ToString("0.##")).Append(" | top ms/frame: ");
+          .Append(" ms, speed x").Append(TimeControl.Current.ToString("0.##")).Append(" | top ms/frame: ");
         if (logRows.Count == 0) sb.Append("(none measured)");
         for (int i = 0; i < logRows.Count && i < TopLogged; i++)
         {

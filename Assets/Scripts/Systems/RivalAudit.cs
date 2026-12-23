@@ -98,7 +98,7 @@ public static class RivalAudit
         if (startNextM == null) startNextM = typeof(UnitManager).GetMethod("StartNext", Flags);
         if (travelM == null || startNextM == null) Debug.LogWarning("RivalAudit.Simulate: UnitManager travel methods not found; ships will not move.");
 
-        float wasScale = Time.timeScale;
+        float wasScale = TimeControl.Current;   // display units: round-trips through TimeControl.Set below
         TimeControl.Pause();   // nothing else advances while the clocks are driven by hand
         var sw = System.Diagnostics.Stopwatch.StartNew();
         const float Step = 1f;

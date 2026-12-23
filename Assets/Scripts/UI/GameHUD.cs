@@ -10,8 +10,8 @@ public class GameHUD : MonoBehaviour
     TMP_Text statusText;
     TMP_Text speedReadout;
     Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn, sandboxBtn, researchBtn;
-    Slider timeSlider;
-    bool suppress;
+    readonly Button[] speedButtons = new Button[TimeControl.Steps.Length];
+    Button pauseBtn;
     // 2026-12-14 (race identity): a 2 px stripe along the bottom of the bar and the status strip's outline in
     // the player's race colour (RacePalette.ui), and the race's name written in it. Re-tinted on
     // SpeciesManager.OnSpeciesChanged (ApplyRaceAccent); nothing per frame.
@@ -100,12 +100,16 @@ public class GameHUD : MonoBehaviour
         var gap = UIFactory.NewUI(bar.transform, "Spacer");
         var gapLE = gap.AddComponent<LayoutElement>();
         gapLE.minWidth = 10; gapLE.preferredWidth = 10; gapLE.flexibleWidth = 1;
-        BarButton(bar.transform, "Pause", 56, () => PlayerCommands.TogglePause());
-        // Inline time slider.
-        var slHolder = UIFactory.NewUI(bar.transform, "TimeSlider");
-        var le = slHolder.AddComponent<LayoutElement>(); le.preferredWidth = 130; le.minWidth = 90;
-        timeSlider = UIFactory.Slider(slHolder.transform, 0f, TimeControl.Max, 1f, v => { if (!suppress) PlayerCommands.SetSpeed(v); });
-        UIFactory.Stretch(timeSlider.GetComponent<RectTransform>(), 0, 0, 6, 6);
+        pauseBtn = BarButton(bar.transform, "Pause", 56, () => PlayerCommands.TogglePause());
+        // Discrete speed buttons (2026-12-23): 0.25x .. 8x, the active one highlighted. At 1x one in-game
+        // day lasts TimeControl.RealSecondsPerDayAt1x real seconds (see TimeControl). No continuous slider.
+        for (int i = 0; i < TimeControl.Steps.Length; i++)
+        {
+            float s = TimeControl.Steps[i];
+            var b = BarButton(bar.transform, SpeedTag(s), 34, () => PlayerCommands.SetSpeed(s));
+            UIFactory.Tooltip(b.gameObject, $"{SpeedTag(s)} speed — one in-game day every {(TimeControl.RealSecondsPerDayAt1x / s):0.##} real seconds.");
+            speedButtons[i] = b;
+        }
         // Wide enough for "0001-01-01  1.0x" — this carries the DATE now, not just the multiplier.
         speedReadout = UIFactory.Text(bar.transform, "0001-01-01  1.0x", UITheme.SmallSize, UITheme.Accent, TextAlignmentOptions.Center);
         var sle = speedReadout.gameObject.AddComponent<LayoutElement>(); sle.preferredWidth = 122; sle.minWidth = 122;
@@ -373,7 +377,31 @@ public class GameHUD : MonoBehaviour
     void UpdateSpeed()
     {
         if (speedReadout != null) speedReadout.text = SpeedLabel();
-        if (timeSlider != null) { suppress = true; timeSlider.value = Time.timeScale; suppress = false; }
+        RefreshSpeedButtons();
+    }
+
+    static string SpeedTag(float s) => $"{s.ToString("0.##")}x";
+
+    // Light up the active speed; grey the rest. When paused, none is active and Pause reads "Resume".
+    void RefreshSpeedButtons()
+    {
+        bool paused = TimeControl.IsPaused;
+        float cur = TimeControl.Current;
+        for (int i = 0; i < speedButtons.Length; i++)
+        {
+            var b = speedButtons[i];
+            if (b == null) continue;
+            bool active = !paused && Mathf.Abs(TimeControl.Steps[i] - cur) < 0.001f;
+            var c = b.colors;
+            c.normalColor = active ? UITheme.ButtonActive : UITheme.ButtonBg;
+            c.selectedColor = c.normalColor;
+            b.colors = c;
+        }
+        if (pauseBtn != null)
+        {
+            var lbl = pauseBtn.GetComponentInChildren<TMP_Text>();
+            if (lbl != null) lbl.text = paused ? "Resume" : "Pause";
+        }
     }
 
     /// The speed control's caption: the DATE, with the multiplier after it.
@@ -395,7 +423,7 @@ public class GameHUD : MonoBehaviour
         // Any decorative glyph outside the font's range would do the same, so the rule here is ASCII
         // unless a glyph has been confirmed present in the SDF asset. A word also parallels the other
         // branch, which already spells out a value ("1x", "2x") rather than drawing an icon.
-        return TimeControl.IsPaused ? $"{date}  PAUSED" : $"{date}  {Time.timeScale:0.#}x";
+        return TimeControl.IsPaused ? $"{date}  PAUSED" : $"{date}  {TimeControl.Current:0.##}x";
     }
 
     // The date changes on its own, without anything raising an event the HUD subscribes to — so unlike
