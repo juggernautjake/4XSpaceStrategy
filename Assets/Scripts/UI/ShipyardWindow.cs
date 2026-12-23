@@ -305,13 +305,16 @@ public class ShipyardWindow : MonoBehaviour
         // 2026-12-09: roles (Carrier) and the catalogue classes behind techs (Fighter, Transport) are gated too.
         foreach (var rb in DesignBalance.Current.roles) dsb.Append(ShipDesignLibrary.RoleUnlocked(rb) ? '1' : '0');
         foreach (var ui in UnitDatabase.All) if (ui != null) dsb.Append(TechContent.CatalogueHidden(ui.type) ? '0' : '1');
-        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{ShipModelGen.Generated}|{dsb}";
+        string sig = $"{Colony.PlayerMaxShipyardLevel()}|{EmpireTech.Level}|{um.TotalBuildPower}|{GameMode.DevMode}|{ShipModelGen.Generated}|P{FleetPresets.Version}|{dsb}";
         if (sig == lastCatalogueSig && catalogue.childCount > 0) return;
         lastCatalogueSig = sig;
 
         cards.Clear();
         designCards.Clear();
         for (int i = catalogue.childCount - 1; i >= 0; i--) Destroy(catalogue.GetChild(i).gameObject);
+
+        // FLEET PRESETS (2026-12-23, Phase 5a): saved compositions, build a whole fleet in one click.
+        BuildPresetsSection();
 
         // YOUR DESIGNS first: what the designer made, for every hull you have researched.
         bool designHeader = false;
@@ -344,6 +347,60 @@ public class ShipyardWindow : MonoBehaviour
                 BuildCard(info);
             }
         }
+    }
+
+    // FLEET PRESETS section (2026-12-23, Phase 5a). Lists the saved compositions, each with a one-click Build
+    // and a delete, then a button to snapshot the current build queue into a new preset. Lives at the top of
+    // the catalogue; rebuilt with it (FleetPresets.Version is in the catalogue signature).
+    void BuildPresetsSection()
+    {
+        var h = UIFactory.WrapText(catalogue,
+            "<b>Fleet presets</b>  <size=11><color=#9FB4C8>(saved compositions — queue a whole fleet in one click)</color></size>",
+            UITheme.HeaderSize, UITheme.Accent);
+        UIFactory.Ensure<LayoutElement>(h.gameObject).minHeight = 24;
+
+        foreach (var preset in FleetPresets.All)
+        {
+            var p = preset;   // capture per row
+            var card = UIFactory.Panel(catalogue, "PresetRow", UITheme.RowBg);
+            UIFactory.Ensure<LayoutElement>(card.gameObject).minHeight = 40;
+            var row = card.gameObject.AddComponent<HorizontalLayoutGroup>();
+            row.padding = new RectOffset(6, 6, 3, 3); row.spacing = 4;
+            row.childControlWidth = true; row.childControlHeight = true;
+            row.childForceExpandWidth = false; row.childAlignment = TextAnchor.MiddleLeft;
+
+            var info = UIFactory.Text(card.transform,
+                $"<b>{p.name}</b>  <size=11><color=#9FB4C8>{FleetPresets.ShipCount(p)} ships · {FleetPresets.Summary(p)}</color></size>",
+                UITheme.SmallSize, UITheme.Text, TextAlignmentOptions.Left);
+            info.textWrappingMode = TextWrappingModes.Normal;
+            UIFactory.Ensure<LayoutElement>(info.gameObject).flexibleWidth = 1;
+
+            var build = UIFactory.Button(card.transform, "Build", () =>
+            {
+                int n = FleetPresets.QueueAll(p, null, out string skipped);
+                MarkDirty();
+                string msg = n > 0 ? $"Queued {n} ship{(n == 1 ? "" : "s")} from \"{p.name}\"." : $"Nothing from \"{p.name}\" could be built right now.";
+                if (!string.IsNullOrEmpty(skipped)) msg += $" Skipped {skipped} (design removed, or its class not researched yet).";
+                NotificationManager.Instance?.Push("Fleet preset", msg, null, n > 0 ? NotifKind.Info : NotifKind.Danger);
+            }, 26);
+            UIFactory.Ensure<LayoutElement>(build.gameObject).preferredWidth = 52;
+            UIFactory.Tooltip(build.gameObject, "Queue this whole composition at the best shipyard.");
+
+            var del = UIFactory.Button(card.transform, "×", () => { FleetPresets.Remove(p); MarkDirty(); }, 26);
+            UIFactory.Ensure<LayoutElement>(del.gameObject).preferredWidth = 26;
+            UIFactory.Tooltip(del.gameObject, "Delete this preset.");
+        }
+
+        var save = UIFactory.Button(catalogue, "＋  Save current queue as preset", () =>
+        {
+            var p = FleetPresets.SaveFromQueue();
+            MarkDirty();
+            if (p != null)
+                NotificationManager.Instance?.Push("Fleet preset saved", $"\"{p.name}\" — {FleetPresets.ShipCount(p)} ships. Build it again any time from the Shipyard.", null, NotifKind.Info);
+            else
+                NotificationManager.Instance?.Push("Nothing to save", "Queue some ships first, then save the queue as a reusable fleet preset.", null, NotifKind.Danger);
+        }, 24);
+        UIFactory.Ensure<LayoutElement>(save.gameObject).minHeight = 24;
     }
 
     void BuildCard(UnitInfo info)
