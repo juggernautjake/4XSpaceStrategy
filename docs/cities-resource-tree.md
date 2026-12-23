@@ -13,6 +13,28 @@ Do **not** re-introduce per-building upgrade tracks.
 
 ---
 
+## Build status (updated 2026-12-23)
+
+On branch `sphere-surface-2026-12-17`, fast-forwarded to `origin/main` (what Raptok pulls) at `3ca4ee2`.
+Every commit recompiles clean (0 errors) and the HUD passes a Play-mode smoke test.
+
+- **Phase 1 — Resource tree data + UI:** ✅ built (`EconomyTree.cs`, `ResourceTreeWindow.cs`). In checkpoint `7fa93b2`.
+- **Phase 2 — Click-to-navigate:** ✅ built (tree rows jump the camera). In `7fa93b2`.
+- **Phase 3a/b — Speed buttons + day length:** ✅ built & Play-verified (`c0de7df`). Discrete `0.25×–8×`;
+  1× = 2 real seconds/day. Done elegantly: `SecondsPerDay` left at 1, the display-speed→`timeScale` mapping
+  changed in `TimeControl` (1× → `timeScale` 0.5) so the whole sim slows uniformly — zero economy rebalancing.
+- **Phase 3c — Top-bar reduction + "More" menu:** ✅ built (`3ca4ee2`). Bar = Menu · Research · Resources ·
+  Designs · Fleet · Diplomacy · More · (Dev tools) · Pause · speeds · date. Secondary windows + camera jumps
+  under one "More" dropdown; nothing orphaned.
+- **Phase 4 — Fleet command from ship size + flagship + components:** ✅ built (`880d2e0`). Size-cost capacity,
+  +5% flagship role with instant handoff, per-additional Command-component cost escalation, new Fleet Supply
+  Module (Destroyer tech) for endurance. Designer shows each ship's command cost / buff / +capacity.
+- **Phase 5 — Designs expansion (ground units + fleet presets):** ⏳ not started (largest build).
+- **Phase 6 — Remove building-upgrade paths:** ⛔ **BLOCKED on a design decision — see note below.**
+- **Phase 7 — Art pass:** ⏳ not started.
+
+---
+
 ## Jacob's decisions on the open items (2026-12-23)
 
 1. **Fleet command capacity curve — Escalating by class.** Baseline ~10. Per-ship capacity cost rises sharply
@@ -147,6 +169,18 @@ Grounding so the build reuses, not rebuilds. Paths under `Assets/Scripts/`.
   3. Keep the `level` field at a fixed 1 for save-compat for one version, then remove once saves migrate; update
      `SurfaceBuildings3D`, `BattlefieldStructures`, `PlanetViewWindow`, and the cache `Signature`s.
   - Power comes from **research buffs + better designs** only.
+
+> **⛔ BLOCKED — needs Jacob's decision (found 2026-12-23).** The shipyard tier is **not** cosmetic: a world's
+> `CelestialBody.shipyardLevel` (1–5) is load-bearing. `UnitType.minShipyardLevel` **gates which ship classes
+> can be built** — Carriers and Titans need a level-3 yard, cruisers/destroyers a level-2 — and `shipyardLevel`
+> also drives `FacilityPower` (build-power draw) and the "has a yard → can build here" check
+> (`CoreSystems`). Removing the shipyard upgrade track therefore isn't a mechanical deletion; it requires
+> **moving ship-class gating onto research** (e.g. the `EN_HULL*` hull techs / Empire Tech Level, which already
+> gate *designed* hulls). That's a balance/design call. **Question for Jacob:** when shipyards no longer have
+> tiers, what unlocks the ability to build bigger hull classes — purely the hull research techs, Empire Tech
+> Level, or does every built shipyard build anything? The surface-structure Lv1–3 `LevelMult` track (output
+> boost) can be neutralized safely on its own; the shipyard-tier half is what's blocked. Until decided, the
+> old track is left intact so ship progression keeps working for Raptok.
 
 ### Phase 7 — Art pass on the new UI
 - Match the newer clean style across the tree, top bar, and speed buttons; no large black blocks.
