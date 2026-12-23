@@ -9,7 +9,7 @@ public class GameHUD : MonoBehaviour
 {
     TMP_Text statusText;
     TMP_Text speedReadout;
-    Button orbitBtn, terrainBtn, detailedBtn, followBtn, devBtn, objectsBtn, sandboxBtn, researchBtn;
+    Button devBtn, objectsBtn, sandboxBtn, researchBtn, moreBtn;
     readonly Button[] speedButtons = new Button[TimeControl.Steps.Length];
     Button pauseBtn;
     // 2026-12-14 (race identity): a 2 px stripe along the bottom of the bar and the status strip's outline in
@@ -39,55 +39,30 @@ public class GameHUD : MonoBehaviour
         h.childForceExpandWidth = false; h.childForceExpandHeight = true;
         h.childAlignment = TextAnchor.MiddleLeft;
 
+        // ---- STREAMLINED TOP BAR (2026-12-23, Cities & Resource-Hierarchy spec, Phase 3) ----
+        // Only the controls that are NOT reachable by clicking a world object or by wheel-zoom stay on the
+        // bar: Menu, Research, the Resource Chain (Resources), Designs, Fleet, Diplomacy, and — in Dev Mode —
+        // the dev tools and the Dev toggle. Everything that is reachable in the world (orbit, terrain, the
+        // detailed map, the surface, the inspector, the shipyard, terraform, follow, and the camera / globe /
+        // galaxy jumps) has left the bar. The remaining secondary windows (species, notices, codex, tiles,
+        // zone of control, and the navigation jumps) are gathered under one "More" menu so nothing is orphaned.
         BarButton(bar.transform, "Menu", 66, () => EscapeMenu.Instance?.Toggle());
-        BarButton(bar.transform, "Species", 72, () => SpeciesWindow.Instance?.Toggle());
-        // "Research" (was "Ore Codex"): the window is the tech tree first now — three pools, the core-
-        // systems tree — with the ore codex below it. Same width, so the bar's budget is unchanged.
-        // Hidden in Sandbox Mode (2026-12-18): everything is researched there, so there is no tree to use.
+        // "Research" opens the tech tree (three pools) with the ore codex below it. Hidden in Sandbox Mode
+        // (everything is already researched there).
         researchBtn = BarButton(bar.transform, "Research", 84, () => ResearchWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Resources", 92, () => ResourceTreeWindow.Instance?.Toggle());   // empire→system→planet→city tree
-        BarButton(bar.transform, "Tiles", 54, () => TileCatalogWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Codex", 58, () => AncientClueWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Notices", 70, () => NotificationManager.Instance?.ToggleHistory());
-        BarButton(bar.transform, "Zone", 56, () => SystemContext.Zone?.Toggle());
-        orbitBtn = BarButton(bar.transform, "Orbit", 58, () => OrbitControlPanel.Instance?.Toggle());
-        // Terrain is a TAB of the Planet View now, not its own window — it edits that map, so it lives
-        // on it. This opens the world and lands you on that tab.
-        terrainBtn = BarButton(bar.transform, "Terrain", 68, OpenTerrainTab);
-        detailedBtn = BarButton(bar.transform, "Map", 52, OpenDetailed);
-        followBtn = BarButton(bar.transform, "Follow", 66, ToggleFollow);
+        // The Resource Chain: empire → system → planet → city hierarchy tree (ResourceTreeWindow).
+        BarButton(bar.transform, "Resources", 92, () => ResourceTreeWindow.Instance?.Toggle());
+        // The grid ship / unit designer and fleet presets (2026-12-08 outline §8).
+        BarButton(bar.transform, "Designs", 66, () => ShipDesignerWindow.Instance?.Toggle());
         BarButton(bar.transform, "Fleet", 56, () => FleetWindow.Instance?.Toggle());
         BarButton(bar.transform, "Diplomacy", 86, () => DiplomacyWindow.Instance?.Toggle());   // 2026-12-20
-        BarButton(bar.transform, "Build", 56, () => ShipyardWindow.Instance?.Toggle());
-        // The grid ship designer (2026-12-08 outline §8). The Sandbox opens from inside it in Dev Mode,
-        // so this is the bar's one new button.
-        BarButton(bar.transform, "Design", 62, () => ShipDesignerWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Terraform", 84, () => TerraformWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Inspect", 68, () => InspectorWindow.Instance?.Toggle());
-        BarButton(bar.transform, "Surface", 72, () => PlanetViewWindow.Instance?.Toggle());
-        // Pull all the way back to the whole generated map in one click (Home also does it).
-        BarButton(bar.transform, "⌂ Home", 70, () => CameraController.Instance?.ViewWholeGalaxy());
-        // 2026-12-14: fly anywhere, at any angle (G does the same; Home or this bar's Home lands it).
-        BarButton(bar.transform, "Fly", 44, FreeFlyCamera.ToggleFromButton);
-        // Camera controls — pan/zoom/spin plus the three named zoom levels. Not Dev-gated: it moves the
-        // camera and nothing else, and it is where the rotate control is actually written down.
-        BarButton(bar.transform, "View", 56, () => ViewEditorWindow.Instance?.Toggle());
-        // Free-look 3D globe of the selected body — spin it to any angle, including the poles and the far
-        // side, which the fixed-pitch world camera can never reach.
-        BarButton(bar.transform, "Globe", 60, () => PlanetGlobeWindow.Instance?.Toggle());
-        // Every object in the galaxy, with a hide switch and a bin. Dev Mode only — it deletes things.
-        //
-        // SHOWN rather than greyed, unlike the other Dev-gated buttons, because the bar is nearly full at
-        // the 1920 reference width: the fixed-width children plus the time controls and a minimum status
-        // readout leave only ~100px of slack, and a permanently visible button spends a third of it to
-        // display something that cannot be clicked. Dev Mode gets the width; normal play keeps the bar
-        // exactly as it was.
+        moreBtn = BarButton(bar.transform, "More \u25BE", 64, OpenMoreMenu);
+
+        // Objects: every object in the galaxy, with a hide switch and a bin. Dev Mode only — it deletes
+        // things. Shown rather than greyed (toggled in UpdateContext) so a dead button doesn't eat bar width.
         objectsBtn = BarButton(bar.transform, "Objects", 72, () => ObjectVisibilityWindow.Instance?.Toggle());
         objectsBtn.gameObject.SetActive(false);
-        // SANDBOX (2026-12-14, Jacob: "make sure the sandbox is available in dev mode and easy to find for Raptok
-        // while he is building and testing"). It was only on the main menu, behind Ctrl+Shift+B, and inside the
-        // ship designer's dev row. Now an orange button sits right next to the Dev toggle whenever Dev Mode is
-        // on (it appears and disappears like Objects, for the same bar-width reason).
+        // SANDBOX (Dev Mode only, easy to find for Raptok): resources, techs, spawning, balance, AI readout.
         sandboxBtn = BarButton(bar.transform, "Sandbox", 72, () => SandboxWindow.Instance?.Toggle());
         UIFactory.Tooltip(sandboxBtn.gameObject, "Dev Mode sandbox tools: resources, techs, spawning, balance numbers, AI readout (also Ctrl+Shift+B).");
         // Orange on the button's own image (the colour block only tints it, which darkened it to brown).
@@ -235,16 +210,44 @@ public class GameHUD : MonoBehaviour
         UpdateContext();
     }
 
+    // The "More" dropdown (2026-12-23, Phase 3): the secondary windows and the camera jumps that no longer
+    // need a permanent button. Selection-dependent entries grey out when nothing is selected, so nothing the
+    // old bar reached is lost. Built fresh each open so labels and enablement reflect the current state.
+    void OpenMoreMenu()
+    {
+        var sel = PlanetUI.Selected;
+        bool has = sel != null;
+        bool dev = GameMode.DevMode;
+        bool following = CameraController.Instance != null && CameraController.Instance.IsFollowing;
+        var opts = new System.Collections.Generic.List<ContextMenu.Option>
+        {
+            new ContextMenu.Option("Species", () => SpeciesWindow.Instance?.Toggle()),
+            new ContextMenu.Option("Notices", () => NotificationManager.Instance?.ToggleHistory()),
+            new ContextMenu.Option("Ancient codex", () => AncientClueWindow.Instance?.Toggle()),
+            new ContextMenu.Option("Tile catalogue", () => TileCatalogWindow.Instance?.Toggle()),
+            new ContextMenu.Option("Zone of control", () => SystemContext.Zone?.Toggle()),
+            new ContextMenu.Option("Inspect selection", () => InspectorWindow.Instance?.Toggle(), has),
+            new ContextMenu.Option("Surface / map", OpenDetailed, has),
+            new ContextMenu.Option("Terrain editor", OpenTerrainTab, has && dev),
+            new ContextMenu.Option("Orbit panel", () => OrbitControlPanel.Instance?.Toggle(), has && dev),
+            new ContextMenu.Option("Shipyard", () => ShipyardWindow.Instance?.Toggle()),
+            new ContextMenu.Option("Terraform", () => TerraformWindow.Instance?.Toggle(), has),
+            new ContextMenu.Option(following ? "Unfollow selection" : "Follow selection", ToggleFollow, has),
+            new ContextMenu.Option("3D globe of selection", () => PlanetGlobeWindow.Instance?.Toggle(), has),
+            new ContextMenu.Option("Camera & zoom levels", () => ViewEditorWindow.Instance?.Toggle()),
+            new ContextMenu.Option("Free fly", () => FreeFlyCamera.ToggleFromButton()),
+            new ContextMenu.Option("Whole galaxy", () => CameraController.Instance?.ViewWholeGalaxy()),
+        };
+        Vector2 pos = moreBtn != null ? (Vector2)moreBtn.transform.position : new Vector2(Screen.width * 0.5f, Screen.height - 44f);
+        ContextMenu.Instance?.Show(pos, opts);
+    }
+
     void HandleSelected(CelestialBody b) => UpdateContext();
 
     void UpdateContext()
     {
-        bool has = PlanetUI.Selected != null;
         bool dev = GameMode.DevMode;
-        // Orbit / terrain editors are Dev-Mode sandbox tools.
-        if (orbitBtn != null) orbitBtn.interactable = has && dev;
-        if (terrainBtn != null) terrainBtn.interactable = has && dev;
-        // Needs no selection — it lists the whole galaxy — but it does need Dev Mode, because it deletes.
+        // Objects needs no selection — it lists the whole galaxy — but it does need Dev Mode, because it deletes.
         // Appears and disappears rather than greying; see the note where it is built.
         if (objectsBtn != null && objectsBtn.gameObject.activeSelf != dev) objectsBtn.gameObject.SetActive(dev);
         if (researchBtn != null && researchBtn.gameObject.activeSelf == SandboxMode.On) researchBtn.gameObject.SetActive(!SandboxMode.On);
@@ -261,13 +264,6 @@ public class GameHUD : MonoBehaviour
             var c = devBtn.colors;
             c.normalColor = dev ? new Color(0.5f, 0.25f, 0.1f) : UITheme.ButtonBg;
             devBtn.colors = c;
-        }
-        if (detailedBtn != null) detailedBtn.interactable = has;
-        if (followBtn != null)
-        {
-            followBtn.interactable = has;
-            var lbl = followBtn.GetComponentInChildren<TMP_Text>();
-            if (lbl != null) lbl.text = (CameraController.Instance != null && CameraController.Instance.IsFollowing) ? "Unfollow" : "Follow";
         }
         UpdateStatus();
     }
