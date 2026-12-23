@@ -1,0 +1,16 @@
+**4X game: open questions for Jacob and Raptok (Dec 18)**
+
+**Building and testing**
+1. **Power Infrastructure (Q19):** if you build outside your Power Infrastructure, should the building still work at reduced output (how it works now), or should the game refuse to place it?
+2. **Dev "spawn every hull" button:** it counts as building those ships, so it can unlock hidden hull techs (like Monolith Armor Hull). Should the dev spawn stop counting toward those unlocks?
+3. **Load time:** loading a save takes about 11.5 seconds. Worth spending time to speed it up now, or later?
+4. **2D planet map:** freight and traffic lines jump where cube faces meet (looks only, gameplay is fine). Fix now or later?
+5. **Travel speed (Q7):** a basic ship crosses a system in about 72 seconds at x1. Is that pace right? Should propulsion techs speed it up a lot, a little, or mostly help travel between systems?
+
+**Combat as its own battle (Q10 design)**
+6. Should **Take command / Auto-resolve** be asked every time, or should a setting pick a default (for example "only ask for fights bigger than N ships")?
+7. Should a battle have a **time limit**? If so, when time runs out, do both sides stay where they are, or does the defender hold the field?
+8. **Scale:** what's the biggest fight the battle needs to handle smoothly (for example 50, 150 or 300 ships) on Raptok's PC on High?
+9. **Ground units:** designed in a designer like ships, or fixed types per race (infantry, armour, artillery)?
+10. **Boarding and capturing ships:** in the first version, or later?
+11. **Reinforcements:** can ships that arrive during a battle join it?

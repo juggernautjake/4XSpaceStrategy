@@ -1,0 +1,30 @@
+**4X update: your answers and feedback are in (on main now)**
+
+**Surface view**
+- **Jitter fixed.** Planets sat ~2,500 units from the world centre, so floats were too coarse at full zoom. The camera now renders with the planet at the centre. Tested at 5x speed: the ground and the hovered tile stay put.
+- Smoother zoom into planets (one eased glide). The cradle world no longer opens the 2D map.
+- **` key** previews the other grid type (cube vs lat/long).
+- **Wedges:** coastlines and biome edges are now one smooth line (marching squares), no saw teeth.
+
+**Build panel and HUD**
+- Building cards are back: colour square, makes (green +), takes and cost (red -), labour and build time, with resource icons and category tabs.
+- New bar under the income bar when zoomed on a settled world. Click it for each city's numbers.
+- Tutorial steps now open the 3D view on the right tab and highlight the building.
+
+**Tech**
+- FTL II-V are gold MILESTONE "Breakthrough in FTL Tech" nodes.
+- One discovery unlocks the building and the ship part (fission, sensor arrays).
+- Power ladder: Solar, Wind, Hydro, Geothermal, Fission, Fusion. Combustion and Steam are Pre-Space Age only.
+- Species-only tech, plus a Species switch in Sandbox.
+
+**Difficulty**
+- One start: a Harsh 55% / Marginal 70% / Good 85% / Paradise 100% slider. Output scales x0.80 to x1.15.
+- The second world is never your own moon. Cradle moons only around gas giants.
+- AI Economy and Aggression sliders snap to 5 nodes, plus an AI empire count and a "Resulting difficulty" label. About 60% of empires follow the sliders; the rest vary.
+
+**Fleets**
+- Combat supply (ammo/repairs) and crew supply (food/fuel). Fleets away from supply run down and must go home.
+- Clouds and effects follow the graphics setting.
+- Co-op plan written (host-authoritative). First step is a command layer.
+
+**Buildings:** every city and utility model got a distinct look, with animated turbines, steam, smoke and night lights.

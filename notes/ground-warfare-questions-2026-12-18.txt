@@ -1,0 +1,12 @@
+**Ground warfare: questions (Dec 18)**
+
+Full design is in the repo: docs/ground-warfare-design.md. Short version: invade with troop transports once you control orbit, pick landing zones on the planet map, then each battle happens on a ~770 m patch of that exact spot on the planet (same terrain, cities, farms, power plants). Cities are street fights, farms burn, power plants switch defences off. Attackers have limited supply and orbital strikes; defenders have bunkers, militia and storage depots. You win by objectives (capital, spaceport, power), by breaking the enemy (about 70% losses = rout), or when they run out of supply. Asteroid battles and boarding (fighting on a station's hull, then breaching inside) come later.
+
+1. **Battle size:** is a ~770 m square (24x24 map cells) right for one battle, or should one battle cover a whole city area (bigger, longer)?
+2. **Conquest:** take the capital region and break organised resistance, or must every city fall?
+3. **Civilians:** should population fight as militia by default, or only with a policy/tech? How harsh should penalties for civilian deaths and burned farms be?
+4. **Orbital strikes during ground battles:** allowed anywhere (with collateral damage), or only on targets your troops have spotted?
+5. **Prisoners:** keep surrender and prisoners (trade/ransom), or just rout and retreat?
+6. **Order:** planets first, then asteroid battles, then boarding last. Okay?
+7. **Aircraft:** gunships/VTOL transports in ground battles? If so, early or later?
+8. **Direct control:** third person only, or first person too?

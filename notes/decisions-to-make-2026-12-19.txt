@@ -1,0 +1,43 @@
+**4X — more calls for you to make, Raptok (part 1 of 2)**
+
+These are the big design choices that aren't locked in yet (separate from the battle/ground/theatre questions). No rush — pick the ones you have opinions on; a "don't care, your call" is a fine answer too.
+
+**1. Winning the game**
+- What counts as a win? Conquest (last empire standing), domination (hold X% of the galaxy), a tech/ascension goal, economic, or a high score at a time limit — which of these are in, and is there one "main" way?
+- When you win, does the game end, or can you keep playing in a "one more turn" sandbox?
+- Standard game size: how many rival empires and star systems feel right for a normal-length game? (presets like Small / Medium / Huge)
+
+**2. Diplomacy & rivals**
+- Is there real diplomacy — peace deals, trade, alliances, declaring war — or is contact basically always war?
+- Can you trade resources and tech with rivals? Form an alliance/federation that can win together?
+- Espionage/spies (steal tech, sabotage, see their worlds) — in at launch, later, or not at all?
+- Can a rival be absorbed without wiping them out (make them a vassal, buy them out, let them join you)?
+
+**3. Economy depth**
+- Do mineral/resource deposits run dry over time, or are they effectively infinite?
+- One spendable currency (credits/energy) on top of the raw resources, or pure resource stockpiles only?
+- Population: do unhappy or newly-conquered worlds rebel? Is there approval/unrest to manage, or do planets just produce?
+
+- - - - -
+
+**4X — part 2 of 2**
+
+**4. Exploration & surprises**
+- Random events/anomalies out in the galaxy — derelict ships, ancient tech, disasters — to reward exploring? Or keep it clean and strategic?
+- Fog of war: do you see a rival's worlds and fleets only within your sensor range, or always once you've discovered them?
+- A late-game "crisis" (a big galaxy-wide threat that forces empires to band together) — yes, no, or an optional toggle?
+
+**5. Planets & megastructures**
+- Terraforming: how far can it go — small habitability nudges, or fully turn a dead rock into a paradise over time?
+- Megastructures (Dyson sphere, ring world, big orbital habitats) as an endgame goal — in or out?
+- Can you bombard/glass a planet (wipe its cities/population)? If so, should it cost you diplomatically or morally, or just be a free tool?
+
+**6. Fleets & commanders**
+- A cap on fleet/ship count (command points), or build as many as your economy can afford?
+- Retrofit existing ships to a newer design in place, or do you scrap and rebuild?
+- Ship veterancy (ships that survive get better) and named admirals/heroes — in, or skip for now?
+
+**7. Pace & multiplayer**
+- Confirm: the macro game is real-time with a pause button (not turn-based)? And is there a hard pause key?
+- Multiplayer: co-op vs the AI only, or also player-vs-player competitive?
+- Difficulty: are the AI Economy/Aggression sliders enough, or do you also want named presets (Easy / Normal / Hard / Brutal) that set them for you?

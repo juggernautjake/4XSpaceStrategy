@@ -1,0 +1,18 @@
+**4X game: more questions and ideas (Dec 18, part 2)**
+
+**Questions**
+1. **FTL II–V techs:** these give big jumps (up to 50% shorter charge, 2x speed). The new research buffs are 5–10% each. Shrink FTL II–V to match, or keep them as the big milestone upgrades?
+2. **Sandbox unlocks:** "everything unlocked" also unlocks other species' buildings and parts. Okay, or only your own species?
+3. **Battles, what first?** Space battles (needs fleet supply + the blue/red/green bars) or ground combat (needs troops and the ground/vehicle designers first)? I'd start with space.
+4. **Fleet supply:** ships already use ammo resupplied by stations and carriers. Should battle "supply" be that ammo, or a new fleet supply stat (fuel, food, repairs)?
+5. **Building and vehicle models:** keep simple placeholder shapes for now, or start making real 3D models?
+6. **Co-op:** how soon? It changes how battles and saves need to be built.
+
+**Ideas**
+- **Autosave:** saves are small and fast now, so it can autosave every few minutes plus before each battle, keeping the last 3. There's no autosave today.
+- **AI difficulty:** there's no difficulty setting for rival empires yet. Easy/Normal/Hard (economy bonus, how aggressive they are).
+- **Fleet behaviour button now:** the "only offer battles above this ship size" button from answer 6 could go in with fleet stances (aggressive/defensive/evade) before battles exist.
+- **Belt mining:** belts now look full of rocks. Let players build mining outposts or send mining ships there.
+- **Build menu previews:** show a small 3D or icon preview of each building before placing it.
+- **Graphics settings:** cloud layers and some particle effects don't follow the graphics quality setting yet (helps slower PCs).
+- **Load time:** loading is about 3.7 s now; making the planet visuals load lazily could cut another second.

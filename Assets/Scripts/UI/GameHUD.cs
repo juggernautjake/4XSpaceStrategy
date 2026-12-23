@@ -45,6 +45,7 @@ public class GameHUD : MonoBehaviour
         // systems tree — with the ore codex below it. Same width, so the bar's budget is unchanged.
         // Hidden in Sandbox Mode (2026-12-18): everything is researched there, so there is no tree to use.
         researchBtn = BarButton(bar.transform, "Research", 84, () => ResearchWindow.Instance?.Toggle());
+        BarButton(bar.transform, "Resources", 92, () => ResourceTreeWindow.Instance?.Toggle());   // empire→system→planet→city tree
         BarButton(bar.transform, "Tiles", 54, () => TileCatalogWindow.Instance?.Toggle());
         BarButton(bar.transform, "Codex", 58, () => AncientClueWindow.Instance?.Toggle());
         BarButton(bar.transform, "Notices", 70, () => NotificationManager.Instance?.ToggleHistory());

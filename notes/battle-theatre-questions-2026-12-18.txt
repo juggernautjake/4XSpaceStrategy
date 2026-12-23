@@ -1,0 +1,11 @@
+**Battle theatres: 5 questions** (space, ground, stations, asteroids, underwater)
+
+1. **Underwater:** a full theatre (subs, sonar, seabed cities, cables to cut), or just underwater *terrain* inside ground battles (shallow crossings, amphibious landings)?
+
+2. **Water races:** should aquatic species build their cities on the seabed, so invading them *has* to go underwater?
+
+3. **Escape pods:** something real to rescue or capture (prisoners, crew experience), or just an effect?
+
+4. **Station fights:** siege, then fighting on the hull, then inside. Can you skip straight to destroying the station after the siege, or should capturing it always be offered first?
+
+5. **Gravity failure inside stations:** fully 3D fighting (walls and ceilings), or stay on the deck with floaty movement?

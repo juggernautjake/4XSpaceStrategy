@@ -1,0 +1,162 @@
+# Cities & Resource Hierarchy + Streamlined UI (design + build plan)
+
+Written 2026-12-23 (mainpc). Source request: Jacob's "Cities & Empire Resource Hierarchy + Streamlined
+UI — Design Prompt" (Discord). This doc is the per-phase review artifact. Each phase is built, then shown to
+Jacob before the next.
+
+Inspired by Star Ruler 2's export tree, but rooted at the **empire total** and drilling down to individual
+cities, with one click jumping the camera to the matching map view. At the same time the top bar is cut to
+the essentials, speed becomes discrete buttons, fleet command becomes ship-derived, and the separate
+per-building upgrade track is removed (power comes from research + good design).
+
+Do **not** re-introduce per-building upgrade tracks.
+
+---
+
+## Jacob's decisions on the open items (2026-12-23)
+
+1. **Fleet command capacity curve — Escalating by class.** Baseline ~10. Per-ship capacity cost rises sharply
+   with size: squadron/light **1**, medium **2**, destroyer **4**, cruiser **7**, battleship **12**,
+   dreadnought **20**, titan **32**. Big ships are a real commitment; swarms of small ships stay viable.
+2. **Flagship buff — +5%, instant handoff.** +5% to core systems fleet-wide. If the flagship dies the buff is
+   simply lost until another eligible ship exists; it reassigns on the next tick (no timed penalty window).
+3. **System grouping — group when 2+.** Always show the System tier; a single-colony system still shows its
+   system node with the one planet under it (consistency over flatness).
+4. **Day length at 1x — 2 seconds.** Divides cleanly at 8x (0.25 s/day) and keeps sim accumulation whole at
+   every speed.
+
+---
+
+## What already exists (from the code audit, 2026-12-23)
+
+Grounding so the build reuses, not rebuilds. Paths under `Assets/Scripts/`.
+
+- **Resource types:** `ResourceType { Metal, Energy, Water, Food }` (`Data/CelestialTypes.cs`, APPEND-ONLY).
+  Research is a separate pool (`ResearchPool { Physics, Society, Engineering }`, `Systems/ResearchManager.cs`),
+  shown alongside the four as a 5th line in the tree.
+- **Empire economy:** `PlayerEconomy` (static, `Systems/PlayerEconomy.cs`) is a facade over `CityStock` — stock =
+  `CityStock.Total(t)`, capacity = sum of `CityLogistics.WorldStorage(b)`. Income *rate* is a read model:
+  `WorldEconomy.Empire(out worlds)` sums `WorldEconomy.Of(b)` over owned worlds.
+- **Per-planet:** `WorldEconomy.Of(b)` → `Books` struct (metal, water, research, energyMade/Used, foodMade/Eaten…).
+  Stored: `CityStock.WorldTotal(b,t)`; capacity: `CityLogistics.WorldStorage(b)`.
+- **Per-city:** `CityLogistics.City` (`{ building, cells, isCapital, network, specialisation, ownStorage, Name }`),
+  one `CityStock.Ledger` per city keyed by `(body, x, y)`. `CityLogistics.CitiesOf(b)`, `DistrictOf(b, p)` (each
+  non-city building → nearest city). Per-city *production* is not summed today but is derivable by summing
+  `SurfaceOutput.*(b, p)` over the buildings whose district is that city.
+- **System grouping:** `Galaxy.systems` → `StarSystemData.bodies` (+ `.AllBodies()` adds moons). **No economic
+  aggregation at the system level exists** — this is the new layer.
+- **Navigation targets (camera):** system → `CameraController.JumpTo(worldPos, height)` /
+  `ViewSystem()`; planet/body → `FocusAndZoom(body.visualObject.transform, body.surfaceSize, follow)`; city
+  surface → `SurfaceCamera.Enter(body, towards)` (pass the city's world point so it lands focused on it).
+- **Top bar:** `UI/GameHUD.cs` `Build()`, buttons made by `BarButton(parent, label, width, onClick)`; ~25 buttons
+  today, each toggling a singleton window. Time controls docked right: Pause button + continuous `timeSlider`
+  (0..`TimeControl.Max`) + `speedReadout`. A status strip below shows empire resources + `PlanetIncomeBar`.
+- **Speed:** `Systems/TimeControl.cs` (static; `Set(v)` writes `Time.timeScale`, `Max = 5f`, `OnChanged`). UI goes
+  through `Coop/PlayerCommands.SetSpeed/TogglePause` → `CommandBus` (coop-safe). Clock: `Systems/GameCalendar.cs`,
+  `const SecondsPerDay = 1f` (1 real second @1x = 1 day), `GameClock.Update()` calls
+  `GameCalendar.Advance(Time.deltaTime)` (already timeScale-scaled).
+- **Fleet command:** `Systems/FleetLogistics.cs` — today **per-fleet**: largest `HullBalance.flagship` hull is
+  commander; `capacity = ShipDesignLibrary.SupportCapacity(leadDesign)` = base 6 + FleetLogisticsLevel×2 +
+  flagship `command`; over-capacity drops every ship's attack via `AttackFactor` (the only enforcement — nothing
+  blocks building). Hull sizes: `HullBalance.size` (Fighter 1 … Titan 60); `flagship` bool on Cruiser+.
+- **Ship components:** `Data/ShipComponents.cs`, `ComponentKind.Command` already exists with flagship-only
+  command parts (`command_bridge`, `command_net`, `command_nexus`). `ComponentDef` has `command`, `supply`,
+  `troops`, `control`. Build table in `ShipComponents.Build()`.
+- **Flagship concept:** `HullBalance.flagship` + `RoleBalance.fleetAura` + `ShipPerformance.CommandAura` +
+  `FleetLogistics.Recompute` commander pick. No admiral/officer entity — the ship is the leader.
+- **Fleet supply:** `Systems/FleetSupply.cs` fully built (per-ship crew/combat supply, carrier + station
+  resupply ranges, speed/morale penalties when Away). Tech gates in `Systems/TechContent.cs`
+  (`EN_HULL3` = Destroyer, `EN_FLEET1..N`).
+- **Designs UI:** `UI/ShipDesignerWindow.Sections.cs`, `SectionNames = { MILITARY, CIVILIAN, STATIONS }`, backed
+  by `ShipDesignLibrary`. **Ground units are fixed `DivisionTemplates` (`Ground/Division.cs`) — no designer
+  yet.** **Fleet-layout presets do not exist** (only `Systems/Fleets.cs` membership + `Visual/FleetFormation.cs`).
+- **Building upgrades (to remove):** `PlacedBuilding.level (1..3)` + `LevelMult` (1.0/1.35/1.75) +
+  `CanUpgrade`; `SurfaceBuildManager.UpgradeLevel/CanUpgradeLevel/LevelUpCost/SyncFacilityTiers`; world facility
+  tiers `CelestialBody.shipyardLevel/researchCenterLevel` (derived from structures) + `ColonyManager` yard-upgrade
+  table. `level` is read by `SurfaceBuildings3D`, `BattlefieldStructures` (ground combat), `PlanetViewWindow`,
+  and is hashed into `CapitalRange.Signature` + `CityLogistics.Signature`.
+
+---
+
+## Phase plan (build order from the prompt)
+
+### Phase 1 — Resource hierarchy data model + tree UI  *(headline; foundation)*
+- **New `Systems/EconomyTree.cs`** (static): builds a snapshot tree for the local player.
+  - `Node { Kind kind (Empire/System/Planet/City); string label; object handle; float[] income; float[] stored;
+    float[] capacity; List<Node> children; }` where the arrays are indexed by a fixed resource order
+    `[Metal, Energy, Water, Food, Research]`.
+  - Empire node = root. Children = `Galaxy.systems` the player has presence in. Each system groups its
+    `bodies`/moons the player owns (decision 3: always show the system tier, even for a lone colony).
+    Planet node children = `CityLogistics.CitiesOf(b)`. Income/stored roll **up** from cities → planet →
+    system → empire so every node's number is the sum of its children (+ any node-local amount).
+  - Income per node comes from `SurfaceOutput.*` summed per city district (reuse `WorldEconomy.Of` for the
+    planet total and split by `DistrictOf`); stored from `CityStock` ledgers; capacity from `City.Storage` /
+    `WorldStorage`. Research income from `SurfaceBuildManager.ResearchSplit` rolled the same way.
+  - Memoize ~1 s like `WorldEconomy`; rebuild on `PlayerEconomy.OnChanged` or colony/city change.
+- **New `UI/ResourceTreeWindow.cs`** (DraggableWindow singleton, matches the clean style): an expandable
+  tree. Each row shows the node label, its per-resource income rates and stored amounts (using
+  `UI/ResourceIcons.cs` icons/colours), and net contribution to its parent. **City numbers are visible in the
+  tree itself — never hidden behind extra menus or multiple clicks.**
+
+### Phase 2 — Click-to-navigate
+- Clicking a node jumps the camera using the existing transitions: System → `JumpTo`/`ViewSystem`; Planet →
+  `FocusAndZoom`; City → `SurfaceCamera.Enter(body, cityWorldPoint)` (World Surface focused on that city).
+
+### Phase 3 — Top-bar reduction + discrete speed buttons
+- **Top bar keep-list:** Research, **Resource Chain** (opens the Phase 1 tree), Designs, Dev Mode (if enabled),
+  Pause. Remove dedicated buttons for anything reachable by clicking the world object or wheel-zoom (shipyard,
+  construction, orbit, terrain, map, surface, globe, inspect…).
+  - **Flag for Jacob:** Diplomacy, Fleet, Species, Research-Notices/Codex are *not* obviously reachable by
+    clicking a world object. Default plan: keep **Diplomacy** and **Fleet** as buttons too (they have no world
+    anchor), fold Species/Notices/Codex into existing windows or the Escape menu. Confirm at the Phase 3 review.
+- **Speed buttons:** replace the slider with discrete buttons `0.25× 0.5× 1× 2× 4× 8×`, active one
+  highlighted; each calls `PlayerCommands.SetSpeed`. Raise `TimeControl.Max` to 8.
+- **Day length:** set `GameCalendar.SecondsPerDay = 2f`. Make income **per-day** explicit and derive
+  per-second = perDay / SecondsPerDay so changing day length never silently rescales the economy (verify the
+  income formulas + `PlanetIncomeBar` read per-day).
+- Art: clean style, no large black blocks (part of Phase 7, previewed here).
+
+### Phase 4 — Fleet command from ship size + Command components; Flagship role
+- Convert `FleetLogistics` from "flagship grants capacity" to **baseline + size-cost**:
+  - `capacity = baseFleetCommand (10) + Σ (Command-component contribution of every ship in the fleet)`.
+  - `used = Σ SizeCost(ship)` with the escalating curve (decision 1). Over-capacity keeps the existing
+    `AttackFactor` soft penalty (nothing blocks building).
+  - Add a **Fleet Command** component (`ComponentKind.Command`, unlocked after Cruiser `EN_HULL4`) that raises
+    the limit; **rising build cost per additional Command component on one design** (`n`-th costs more than the
+    `n-1`-th).
+- **Flagship = role, not hull:** largest `flagship`-eligible (Cruiser+) ship in a fleet auto-takes it; grants a
+  flat **+5%** to core systems fleet-wide via `FleetLogistics.Recompute`; on death the buff drops until the next
+  eligible ship assumes it next tick (decision 2).
+- **Fleet Supply** component unlocked with **Destroyer** research (`EN_HULL3`): a ship carrying it acts as a
+  supplier in `FleetSupply` (mirror the carrier path) so fleets run longer without resupply.
+
+### Phase 5 — Designs tab expansion (ground units + fleet layouts)  *(largest new build)*
+- Add **GROUND** and **FLEETS** sections to `ShipDesignerWindow.Sections.cs`.
+  - **Ground-unit designer** (new, replaces fixed `DivisionTemplates`): infantry kit (primary/secondary/support
+    weapon, armour, battle equipment/deployables) and vehicles (light AFV, heavy tank, artillery, mechs with
+    leg/arm parts; some species get spider-leg tanks). Backed by a new library parallel to `ShipDesignLibrary`.
+    Scope confirm with Jacob — this is a mini-designer; may be split across sessions.
+  - **Fleet-layout presets:** saved compositions/formations the player can reuse. New preset library.
+
+### Phase 6 — Remove deprecated building-upgrade paths
+- Neutralize, then clean (not a raw delete — `level` is in cache keys + read by visuals/ground combat):
+  1. Collapse `PlacedBuilding.LevelMult` to a constant 1.0 and remove `CanUpgrade`/upgrade actions +
+     `SurfaceBuildManager.UpgradeLevel/CanUpgradeLevel/LevelUpCost` and the upgrade UI.
+  2. Remove the world facility-tier upgrade table in `ColonyManager` (shipyard/research-centre levels); keep a
+     structure "exists → tier present" if anything still needs it, else drop.
+  3. Keep the `level` field at a fixed 1 for save-compat for one version, then remove once saves migrate; update
+     `SurfaceBuildings3D`, `BattlefieldStructures`, `PlanetViewWindow`, and the cache `Signature`s.
+  - Power comes from **research buffs + better designs** only.
+
+### Phase 7 — Art pass on the new UI
+- Match the newer clean style across the tree, top bar, and speed buttons; no large black blocks.
+
+---
+
+## Risks / open follow-ups
+- **Day-length income rescale** (Phase 3): must confirm whether income formulas are authored per-second or
+  per-day before flipping `SecondsPerDay`, or balance silently halves.
+- **Top-bar keep-list** (Phase 3): Diplomacy/Fleet/Species/Notices have no world anchor — confirm where they go.
+- **Building-upgrade removal** (Phase 6): `level` touches cache signatures + ground combat + 3D visuals; stage
+  it so saves still load.
+- **Ground-unit designer** (Phase 5) is a substantial sub-project; likely its own session(s).

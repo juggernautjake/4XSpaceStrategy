@@ -90,6 +90,7 @@ public static class GameBootstrap
         // habitable-zone toggle also lives on the Inspector's star Overview tab, so nothing is lost.)
         //   StarInfoPanel.Create(canvas.transform);
         Safe("ResearchWindow", () => ResearchWindow.Create(canvas.transform));
+        Safe("ResourceTreeWindow", () => ResourceTreeWindow.Create(canvas.transform));   // 2026-12-23: empire→system→planet→city resource chain
         Safe("SaveLoadMenu", () => SaveLoadMenu.Create(canvas.transform));
         Safe("SpeciesWindow", () => SpeciesWindow.Create(canvas.transform));
         Safe("UnitInfoPanel", () => UnitInfoPanel.Create(canvas.transform));
