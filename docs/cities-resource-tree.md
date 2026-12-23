@@ -29,7 +29,10 @@ Every commit recompiles clean (0 errors) and the HUD passes a Play-mode smoke te
 - **Phase 4 — Fleet command from ship size + flagship + components:** ✅ built (`880d2e0`). Size-cost capacity,
   +5% flagship role with instant handoff, per-additional Command-component cost escalation, new Fleet Supply
   Module (Destroyer tech) for endurance. Designer shows each ship's command cost / buff / +capacity.
-- **Phase 5 — Designs expansion (ground units + fleet presets):** ⏳ not started (largest build).
+- **Phase 5a — Fleet-layout presets:** ✅ built & pushed (`e22a7ac`). `Systems/FleetPresets.cs` (PlayerPrefs
+  store) + a "Fleet presets" section in the Shipyard: save the current build queue as a named composition,
+  rebuild the whole fleet in one click. Static API smoke-tested.
+- **Phase 5b — Ground-unit designer:** ⏳ not started (the large mini-designer half).
 - **Phase 6 — Remove building-upgrade paths:** ⛔ **BLOCKED on a design decision — see note below.**
 - **Phase 7 — Art pass:** ⏳ not started.
 
@@ -159,6 +162,8 @@ Grounding so the build reuses, not rebuilds. Paths under `Assets/Scripts/`.
     leg/arm parts; some species get spider-leg tanks). Backed by a new library parallel to `ShipDesignLibrary`.
     Scope confirm with Jacob — this is a mini-designer; may be split across sessions.
   - **Fleet-layout presets:** saved compositions/formations the player can reuse. New preset library.
+- **✅ DECIDED 2026-12-23 (Jacob): build the fleet-layout presets FIRST** (smaller, contained), then the
+  ground-unit designer in a later push.
 
 ### Phase 6 — Remove deprecated building-upgrade paths
 - Neutralize, then clean (not a raw delete — `level` is in cache keys + read by visuals/ground combat):
@@ -181,6 +186,12 @@ Grounding so the build reuses, not rebuilds. Paths under `Assets/Scripts/`.
 > Level, or does every built shipyard build anything? The surface-structure Lv1–3 `LevelMult` track (output
 > boost) can be neutralized safely on its own; the shipyard-tier half is what's blocked. Until decided, the
 > old track is left intact so ship progression keeps working for Raptok.
+>
+> **✅ DECIDED 2026-12-23 (Jacob):** bigger hull classes unlock via **hull research techs only** (`EN_HULL*`).
+> So Phase 6 becomes: (a) move catalogue ships' `minShipyardLevel` gating onto the matching hull tech, (b)
+> flatten `shipyardLevel` to "a built shipyard = can build (and its power draw), no tiers", dropping the
+> `ColonyManager` yard-upgrade table + UI, (c) neutralize the surface-structure Lv1–3 `LevelMult` output track,
+> keeping the `level` field at 1 for save-compat. Unblocked; build after Phase 5's fleet presets.
 
 ### Phase 7 — Art pass on the new UI
 - Match the newer clean style across the tree, top bar, and speed buttons; no large black blocks.
