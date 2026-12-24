@@ -220,7 +220,12 @@ public static class HomeworldOnboarding
     {
         var w = World;
         if (w == null) return;
-        if (SurfaceToolsUI.OpenBuildFor(w, Step >= OnboardingStep.PlaceCapitol && Step < OnboardingStep.Done ? Target : null)) return;
+        var focus = Step >= OnboardingStep.PlaceCapitol && Step < OnboardingStep.Done ? Target : null;
+        // While siting the capitol, land the surface camera facing where the world's resources cluster, so
+        // the player sees good ground straight away (CapitalSiting). Only on the capitol step — later steps
+        // keep wherever the player left the camera.
+        Vector3? towards = Step == OnboardingStep.PlaceCapitol ? CapitalSiting.ResourceFacing(w) : null;
+        if (SurfaceToolsUI.OpenBuildFor(w, focus, towards)) return;
         PlanetViewWindow.Instance?.ShowFor(w, PlanetViewWindow.Tab.Build);
     }
 
@@ -466,10 +471,16 @@ public static class HomeworldOnboarding
                     ? $"Choose your starting world: click one of the {Options.Count} worlds with a green ring to look it over."
                     : "Your starting world has a green ring: click it to look it over, then settle it.";
             case OnboardingStep.PlaceCapitol:
-                return World != null && SurfaceBuildManager.AquaticBuilder(World)
+            {
+                string lead = World != null && SurfaceBuildManager.AquaticBuilder(World)
                     ? $"Choose where to place your capital on {w}: click the ground with the Planet Capitol in hand ({TabOf(SurfaceBuildingType.PlanetCapitol)}). " +
                       $"The {SurfaceBuildManager.BuilderName(World)} can build on water, so open sea is fine."
                     : $"Choose where to place your capital on {w}: click the ground with the Planet Capitol in hand ({TabOf(SurfaceBuildingType.PlanetCapitol)}).";
+                // Tell the player what this world offers and what's thin, so "where do I build?" has an answer
+                // (CapitalSiting). The camera is already pointed at the resource-dense region by OpenStep.
+                string read = CapitalSiting.Assess(World);
+                return string.IsNullOrEmpty(read) ? lead : lead + "  " + read;
+            }
             case OnboardingStep.Farm:
                 return World != null && SurfaceBuildManager.AquaticBuilder(World)
                     ? $"Place a Farm ({TabOf(SurfaceBuildingType.Farm)}) — paint as many tiles as you like. On water it is a kelp bed."

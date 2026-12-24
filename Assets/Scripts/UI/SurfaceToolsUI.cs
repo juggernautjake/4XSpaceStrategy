@@ -954,10 +954,12 @@ public class SurfaceToolsUI : MonoBehaviour
     /// `focus`, and bring its card into view (it carries the tutorial's flag). The founding capitol is
     /// put straight into the player's hand, as the classic window did. False when the 3D view can't take
     /// it (the legacy switch, a world with no surface) — the caller falls back to the classic window.
-    public static bool OpenBuildFor(CelestialBody b, SurfaceBuildingType? focus)
+    public static bool OpenBuildFor(CelestialBody b, SurfaceBuildingType? focus, Vector3? towards = null)
     {
         if (b == null || UseLegacyWindow || !SurfaceCamera.CanLand(b)) return false;
-        if (!(SurfaceCamera.Active && SurfaceCamera.Body == b) && !SurfaceCamera.Enter(b)) return false;
+        // `towards` (optional): the direction to face on landing — used by the opening to point the camera
+        // at the capitol's best ground. Only honoured when first entering this world's surface.
+        if (!(SurfaceCamera.Active && SurfaceCamera.Body == b) && !SurfaceCamera.Enter(b, towards)) return false;
         if (Instance != null && Instance.body != null && Instance.body != b) { Instance.CancelHeld(); Instance.ClearSelection(); }
         Show(b);
         var ui = Instance;
