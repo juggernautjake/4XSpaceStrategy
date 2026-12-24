@@ -196,6 +196,37 @@ Grounding so the build reuses, not rebuilds. Paths under `Assets/Scripts/`.
 ### Phase 7 — Art pass on the new UI
 - Match the newer clean style across the tree, top bar, and speed buttons; no large black blocks.
 
+### Raptok feedback pass (2026-12-23, pushed → origin/main `890bf0a`)
+Raptok reviewed the shipped build. Four items acted on (verified: recompile 0 errors, Play Mode boot 0 errors,
+`EconomyTree.Get()` roll-up runs without exception):
+- **Fleet command baseline 10 → 30** (`DesignBalance.baseFleetCommand`) — small-ship fleets viable from the
+  start; larger hull classes expand it.
+- **Escort Command Deck** (`ShipComponents`) — a light, **non-flagship** Fleet Command module unlocked at
+  Destroyer tech (`EN_HULL3`), +1 command, doubles as a Control Room, so fleet command is no longer
+  cruiser-flagship-only.
+- **Resource Chain shows people + upkeep** at every level: population (+cap), net growth/day, and gross upkeep
+  per resource, rolled up city → planet → system → empire (`EconomyTree.Node` gained
+  `population`/`popGrowth`/`popCap`/`upkeep[]`; `ResourceTreeWindow` adds a third line per row).
+- **Font boxes fixed** — the "More" bar button and the tree fold toggles used triangle glyphs LiberationSans
+  SDF lacks → `+` / en-dash. (Pre-existing ★/▶ in the designer lattice are still boxed: a font-fallback job.)
+
+Still open from Raptok's notes (direction, not yet built):
+- **Formations + stances on the fleet info card** (so a player changes them on the fly in the field) — this is
+  where Phase 5's "fleet behaviour" belongs, not a build-queue preset.
+- **Ground units**: infantry with kits now; vehicles / tanks / mechs early-mid game, scaling with tech; the
+  dream is dropping a whole armoured ground force. (This is the Phase 5b ground designer, re-scoped.)
+- **Modular-station shipyards** (supersedes Phase 6's shipyard-tier removal): a station's **Shipyard**
+  components drive "Space Labor" = how many ships it builds in parallel; **Sensor** / **Construction Bay**
+  boost it (Construction Bay = orbital constructs, not only ships); **Fleet Supply** storage = a resupply
+  point; **Weapon** systems = a defensive station. Player builds role-specialised stations — agency in the
+  player's hands. Ship-class gating still moves to hull research (the decided Phase 6 (a)).
+- **Starting-capital placement** = the #1 new-player pain point: seed the capital where the species has
+  several tiles of each type it needs (Terrans: food + water **and** a path to metal/energy) plus starter
+  housing/energy buildings, so a new player has a stable base to build from.
+- **Scale**: target several hundred systems (test 400–500 first; perf/lazy-surface tuning expected — see the
+  [4x-feature-build note] "100–300 blocked on lazy-surface").
+- **Art**: clean sci-fi + stylised, semi-realistic — "looks like a cool sci-fi game", not silly or too gritty.
+
 ---
 
 ## Risks / open follow-ups
