@@ -56,7 +56,7 @@ public class GameHUD : MonoBehaviour
         BarButton(bar.transform, "Designs", 66, () => ShipDesignerWindow.Instance?.Toggle());
         BarButton(bar.transform, "Fleet", 56, () => FleetWindow.Instance?.Toggle());
         BarButton(bar.transform, "Diplomacy", 86, () => DiplomacyWindow.Instance?.Toggle());   // 2026-12-20
-        moreBtn = BarButton(bar.transform, "More \u25BE", 64, OpenMoreMenu);
+        moreBtn = BarButton(bar.transform, "More  +", 64, OpenMoreMenu);   // '+' not '\u25BE': LiberationSans SDF lacks the triangle glyph (renders as a box)
 
         // Objects: every object in the galaxy, with a hide switch and a bin. Dev Mode only — it deletes
         // things. Shown rather than greyed (toggled in UpdateContext) so a dead button doesn't eat bar width.

@@ -116,7 +116,7 @@ public class ResourceTreeWindow : MonoBehaviour
         // Fold toggle (or a spacer to keep columns aligned).
         if (hasKids)
         {
-            var fold = UIFactory.Button(panel.transform, collapsed.Contains(path) ? "▸" : "▾", () => {
+            var fold = UIFactory.Button(panel.transform, collapsed.Contains(path) ? "+" : "\u2013", () => {   // +/en-dash: LiberationSans SDF lacks the triangle glyphs (they render as boxes)
                 if (!collapsed.Remove(path)) collapsed.Add(path);
                 nextBuild = 0f;
             }, RowHeight(node.kind) - 4);
@@ -180,7 +180,48 @@ public class ResourceTreeWindow : MonoBehaviour
         if (!any) sb.Append("nothing ");
         if (node.storageCap > 0.5f) sb.Append("/ ").Append(node.storageCap.ToString("0")).Append(" cap");
         sb.Append("</color></size>");
+
+        // Third line (2026-12-23): people + their net change, then the gross upkeep the income line nets out.
+        // Cities show only their slice of the world's people; growth and upkeep live at the world and above.
+        bool city = node.kind == EconomyTree.Kind.City;
+        bool showUp = HasUpkeep(node);
+        if (node.population > 0.01f || showUp)
+        {
+            sb.Append("\n<size=85%>");
+            if (node.population > 0.01f)
+            {
+                sb.Append("<color=#C9D6E6>pop ").Append(Population.ShortF(node.population));
+                if (!city && node.popCap > 0.01f) sb.Append(" / ").Append(Population.ShortF(node.popCap));
+                sb.Append("</color>");
+                if (!city) sb.Append("  ").Append(GrowthTag(node.popGrowth));
+            }
+            if (showUp)
+            {
+                sb.Append("<color=#9FB4C8>  · upkeep ");
+                for (int t = 0; t < 4; t++)
+                {
+                    if (node.upkeep[t] < 0.05f) continue;
+                    sb.Append(ResourceIcons.Tag(ResourceIcons.Of((ResourceType)t))).Append(node.upkeep[t].ToString("0.0")).Append(' ');
+                }
+                sb.Append("</color>");
+            }
+            sb.Append("</size>");
+        }
         return sb.ToString();
+    }
+
+    static bool HasUpkeep(EconomyTree.Node n)
+    {
+        for (int t = 0; t < 4; t++) if (n.upkeep[t] > 0.05f) return true;
+        return false;
+    }
+
+    // Glyph-safe growth tag (coloured +/- per day), avoiding the triangle glyphs LiberationSans SDF lacks.
+    static string GrowthTag(float perDay)
+    {
+        if (perDay > 0.005f) return $"<color=#4DFF6E>+{Population.ShortF(perDay)}/day</color>";
+        if (perDay < -0.005f) return $"<color=#FF6659>-{Population.ShortF(-perDay)}/day</color>";
+        return "<color=#9FB4C8>steady</color>";
     }
 
     static Color RowColor(EconomyTree.Kind k) => k switch
@@ -191,7 +232,7 @@ public class ResourceTreeWindow : MonoBehaviour
         _ => new Color(0.08f, 0.11f, 0.16f, 0.80f),
     };
 
-    static float RowHeight(EconomyTree.Kind k) => k == EconomyTree.Kind.City ? 40f : 44f;
+    static float RowHeight(EconomyTree.Kind k) => k == EconomyTree.Kind.City ? 54f : 58f;   // taller: rows now carry a third (people + upkeep) line
     static int FontFor(EconomyTree.Kind k) => k == EconomyTree.Kind.Empire ? UITheme.HeaderSize : UITheme.BodySize;
 
     static string NavHint(EconomyTree.Node node) => node.kind switch

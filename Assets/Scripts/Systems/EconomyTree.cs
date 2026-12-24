@@ -52,6 +52,14 @@ public static class EconomyTree
         public readonly float[] stored = new float[Count];   // current amount held (research always 0)
         public float storageCap;                             // total storage ceiling at this node
 
+        // People (2026-12-23): population and its net change roll up like income — a city's slice sums to its
+        // planet (set directly), which sums to its system and the empire. upkeep is the gross running cost per
+        // day by resource that income already nets out, surfaced so the chain shows cost as well as take-home.
+        public float population;                             // people here, in Population units
+        public float popGrowth;                              // net change per day, in Population units
+        public float popCap;                                 // how many units this scope can hold
+        public readonly float[] upkeep = new float[Count];   // gross upkeep PER DAY by resource
+
         public readonly List<Node> children = new List<Node>();
     }
 
@@ -120,6 +128,7 @@ public static class EconomyTree
             var cn = new Node { kind = Kind.City, label = c.Name, isCapital = c.isCapital, body = b, city = c };
             cn.storageCap = c.Storage;
             for (int t = 0; t < 4; t++) cn.stored[t] = CityStock.CityAmount(b, c, (ResourceType)t);
+            cn.population = Population.OfCity(b, c);   // this city's slice of the world's people (display only; the planet holds the authoritative total)
             cityNodes[c] = cn;
         }
 
@@ -163,6 +172,16 @@ public static class EconomyTree
         for (int t = 0; t < 4; t++) planet.stored[t] = CityStock.WorldTotal(b, (ResourceType)t);
         planet.storageCap = CityLogistics.WorldStorage(b);
 
+        // People and running costs for this world (authoritative at the planet; the cities carry only a
+        // display slice of population so they never double-count against this total).
+        planet.population = b.population;
+        planet.popGrowth = Population.NetPerDay(b);
+        planet.popCap = Population.Capacity(b);
+        planet.upkeep[0] = k.metalUpkeep * perDay;
+        planet.upkeep[1] = k.energyUsed * perDay;
+        planet.upkeep[2] = k.waterUpkeep * perDay;
+        planet.upkeep[3] = k.foodEaten * perDay;
+
         foreach (var cn in cityNodes.Values) planet.children.Add(cn);
         return planet;
     }
@@ -182,12 +201,27 @@ public static class EconomyTree
             for (int t = 0; t < Count; t++) node.income[t] = 0f;
         for (int t = 0; t < 4; t++) node.stored[t] = 0f;
         node.storageCap = 0f;
+        // Population / upkeep are set directly on Planet nodes (the authority); System and Empire sum them
+        // from their children, exactly as they sum income.
+        bool sumPeople = node.kind != Kind.Planet;
+        if (sumPeople)
+        {
+            node.population = 0f; node.popGrowth = 0f; node.popCap = 0f;
+            for (int t = 0; t < Count; t++) node.upkeep[t] = 0f;
+        }
         foreach (var c in node.children)
         {
             if (node.kind != Kind.Planet)
                 for (int t = 0; t < Count; t++) node.income[t] += c.income[t];
             for (int t = 0; t < 4; t++) node.stored[t] += c.stored[t];
             node.storageCap += c.storageCap;
+            if (sumPeople)
+            {
+                node.population += c.population;
+                node.popGrowth += c.popGrowth;
+                node.popCap += c.popCap;
+                for (int t = 0; t < Count; t++) node.upkeep[t] += c.upkeep[t];
+            }
         }
     }
 }

@@ -521,6 +521,15 @@ public static class ShipComponents
             "The bridge: crew stations that run the ship's systems. Every ship but a fighter or bomber squadron needs one; each gives control capacity for its weapons, drives, shields, sensors and bays.");
         ctrl.control = 1f;
 
+        // ---- Escort command (any hull, from Destroyer research) ----
+        // 2026-12-23: fleet command should not be the sole preserve of cruiser-and-up flagships. A light
+        // command deck that fits ANY hull (not flagshipOnly) lets a destroyer-era player field a real fleet
+        // of small ships: a little command capacity each, and it doubles as the ship's Control Room. The big
+        // flagship bridges below still give far more, so command scales up with ship class as intended.
+        var cmdEscort = C("command_escort", "Escort Command Deck", ComponentKind.Command, "EN_HULL3", 14, 10, 1f,
+            "A light fleet-command deck sized for escorts and destroyers: adds a little command capacity to the fleet and serves as the ship's Control Room. Fits any hull.");
+        cmdEscort.command = 1f; cmdEscort.control = 1f; cmdEscort.mark = 2;
+
         // ---- Fleet command (flagships only) ----
         // The Command Bridge is a Control Room too (control capacity and the "needs a Control Room" rule).
         var cmd = C("command_bridge", "Command Bridge", ComponentKind.Command, "EN_HULL4", 30, 20, 1f, "A Fleet Command component: raises the fleet's command capacity. Also serves as the ship's Control Room. Each extra Command component on a design costs more than the last.");
