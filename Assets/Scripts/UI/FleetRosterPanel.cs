@@ -105,7 +105,7 @@ public class FleetRosterPanel : MonoBehaviour
             totalShips += ships.Count;
 
             bool open = openFleets.Contains(f);
-            AddRow(0, $"{(open ? "▼" : "▶")} <b>{Fleets.NameOf(f)}</b>{LowTag(ships)}", ships.Count,
+            AddRow(0, $"{(open ? "▼" : "►")} <b>{Fleets.NameOf(f)}</b>{LowTag(ships)}", ships.Count,
                    Fleets.ConditionOf(ships),
                    $"{Fleets.NameOf(f)} — {squads.Count} squadron(s), {ships.Count} ship(s).\n" +
                    FleetLogistics.Readout(f) + "\n" +
@@ -154,7 +154,7 @@ public class FleetRosterPanel : MonoBehaviour
         var st = Squadrons.StrengthOfSquadron(g);
         string range = st.range >= float.MaxValue ? "unlimited" : $"{st.range:F0}";
 
-        AddRow(indent, $"{(open ? "▼" : "▶")} <b>{g}</b> {Squadrons.NameOf(g)}{LowTag(members)}", members.Count,
+        AddRow(indent, $"{(open ? "▼" : "►")} <b>{g}</b> {Squadrons.NameOf(g)}{LowTag(members)}", members.Count,
                Fleets.ConditionOf(members),
                $"{Squadrons.NameOf(g)} — {members.Count} ship(s).\n" +
                $"Formation: {o.formation}\nProtocol: {o.protocol}\n\n" +

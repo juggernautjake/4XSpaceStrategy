@@ -124,7 +124,7 @@ public partial class ShipDesignerWindow
 
     void ApplyMore()
     {
-        if (icMoreLabel != null) icMoreLabel.text = $"{(icMoreOpen ? "▼" : "▶")}  More details <color=#9FB4C8><size=10>(every number, as the old tooltip)</size></color>";
+        if (icMoreLabel != null) icMoreLabel.text = $"{(icMoreOpen ? "▼" : "►")}  More details <color=#9FB4C8><size=10>(every number, as the old tooltip)</size></color>";
         if (icMore != null) icMore.gameObject.SetActive(icMoreOpen);
     }
 

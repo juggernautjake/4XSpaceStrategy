@@ -310,7 +310,7 @@ public partial class ShipDesignerWindow
 
     void PbHeader(string title, string count, ComponentDef iconPart, bool open, System.Action toggle, Color ink)
     {
-        var head = UIFactory.Button(paletteHolder, $"{(open ? "▼" : "▶")}  <b>{title}</b>  <color=#9FB4C8><size=10>{count}</size></color>", () => toggle(), 24);
+        var head = UIFactory.Button(paletteHolder, $"{(open ? "▼" : "►")}  <b>{title}</b>  <color=#9FB4C8><size=10>{count}</size></color>", () => toggle(), 24);
         var ht = head.GetComponentInChildren<TMP_Text>();
         ht.alignment = TextAlignmentOptions.Left; ht.margin = new Vector4(iconPart != null ? 30 : 8, 0, 4, 0);
         ht.fontSize = UITheme.SmallSize; ht.color = ink;

@@ -129,7 +129,7 @@ public partial class ShipDesignerWindow
     {
         if (ctlToolText != null) ctlToolText.text = string.IsNullOrEmpty(toolHelpText) ? "" : "<color=#57C7FF><b>Current tool</b></color>\n" + toolHelpText;
         if (ctlRefText != null) ctlRefText.text = l3Help != null ? l3Help.text : "";
-        if (ctlRefLabel != null) ctlRefLabel.text = $"{(ctlRefOpen ? "▼" : "▶")}  Quick reference <color=#9FB4C8><size=10>(the one-line summary that used to sit on the build view)</size></color>";
+        if (ctlRefLabel != null) ctlRefLabel.text = $"{(ctlRefOpen ? "▼" : "►")}  Quick reference <color=#9FB4C8><size=10>(the one-line summary that used to sit on the build view)</size></color>";
         if (ctlRefText != null) ctlRefText.gameObject.SetActive(ctlRefOpen);
         if (ctlCardsButton != null)
         {

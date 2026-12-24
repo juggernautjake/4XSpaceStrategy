@@ -115,7 +115,7 @@ public partial class ShipDesignerWindow
         bool empty = s.text != null && string.IsNullOrEmpty(s.text.text);
         bool hidden = s.hideWhenEmpty && empty;
         s.head.transform.parent.gameObject.SetActive(!hidden);   // the header button
-        s.head.text = $"{(s.open ? "▼" : "▶")}  <b>{s.title}</b>{(s.summary.Length > 0 ? $"   <color=#9FB4C8><size=11>{s.summary}</size></color>" : "")}";
+        s.head.text = $"{(s.open ? "▼" : "►")}  <b>{s.title}</b>{(s.summary.Length > 0 ? $"   <color=#9FB4C8><size=11>{s.summary}</size></color>" : "")}";
         s.body.gameObject.SetActive(s.open && !hidden);
     }
 

@@ -118,7 +118,7 @@ public partial class ShipDesignerWindow
             var hl = hr.AddComponent<HorizontalLayoutGroup>();
             hl.spacing = 3; hl.childControlWidth = true; hl.childControlHeight = true; hl.childForceExpandWidth = false; hl.childForceExpandHeight = true;
             UIFactory.AddLayout(hr, 22f, 22f);
-            var fold = UIFactory.Button(hr.transform, $"{(open ? "▼" : "▶")} <b>{SectionNames[sec]}</b>  <color=#9FB4C8><size=10>({designs.Count})</size></color>",
+            var fold = UIFactory.Button(hr.transform, $"{(open ? "▼" : "►")} <b>{SectionNames[sec]}</b>  <color=#9FB4C8><size=10>({designs.Count})</size></color>",
                 () => { if (!dsCollapsed.Add(sec)) dsCollapsed.Remove(sec); BuildList(); }, 22);
             Flex(fold.gameObject);
             fold.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.18f);
