@@ -384,7 +384,7 @@ public partial class ShipDesignerWindow
                           "Ctrl+click picks it up as your brush; right-drag erases; R / Shift+R turn it. The stats column shows its scaled numbers.\n");
             }
         }
-        else sb.Append("\n<size=11><color=#9FB4C8>Click the row to paint with it · ★ adds it to Favourites · Pin keeps this card open.</color></size>");
+        else sb.Append("\n<size=11><color=#9FB4C8>Click the row to paint with it · ● adds it to Favourites ·Pin keeps this card open.</color></size>");
 
         icBody.text = sb.ToString();
         icMore.text = ComponentTip(c);

@@ -218,7 +218,7 @@ public class GcHud : MonoBehaviour
         string[] names = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
         for (int i = 0; i < 8; i++) compassMarks[i] = Txt(compass, new Vector2(0.5f, 0.5f), c, Vector2.zero, new Vector2(40f, 24f), i % 2 == 0 ? 18 : 13, TextAlignmentOptions.Center, i % 2 == 0 ? Ink : Dim, names[i]);
         for (int i = 0; i < compassPts.Length; i++) compassPts[i] = Txt(compass, new Vector2(0.5f, 0.5f), c, new Vector2(0f, -22f), new Vector2(30f, 20f), 15, TextAlignmentOptions.Center, Ink, "");
-        compassPing = Txt(compass, new Vector2(0.5f, 0.5f), c, new Vector2(0f, -22f), new Vector2(30f, 20f), 16, TextAlignmentOptions.Center, new Color(1f, 0.85f, 0.2f), "◆");
+        compassPing = Txt(compass, new Vector2(0.5f, 0.5f), c, new Vector2(0f, -22f), new Vector2(30f, 20f), 16, TextAlignmentOptions.Center, new Color(1f, 0.85f, 0.2f), "●");
         heading = Txt(compass, new Vector2(0.5f, 1f), new Vector2(0.5f, 0f), new Vector2(0f, 0f), new Vector2(60f, 16f), 12, TextAlignmentOptions.Center, Dim, "");
         Box(compass, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), Vector2.zero, new Vector2(2f, 8f), Ink, "Centre");
 

@@ -85,7 +85,7 @@ public partial class ShipDesignerWindow
         if (icRowHoverId != null)
         {
             var hc = ShipComponents.Get(icRowHoverId);
-            if (hc != null) return string.Format(HintTag, "PARTS") + $"{hc.name}: click to paint with it · ★ to favourite it · Pin keeps its card open";
+            if (hc != null) return string.Format(HintTag, "PARTS") + $"{hc.name}: click to paint with it · ● to favourite it · Pin keeps its card open";
         }
         switch (stroke)
         {
@@ -262,6 +262,6 @@ public partial class ShipDesignerWindow
         CtlK + "Arcs" + CtlE + "show every firing arc (hover one to see just its own)\n" +
         CtlK + "Fwd" + CtlE + "the forward arrow: it points at the bow\n" +
         CtlK + "Shape row" + CtlE + "plate shapes for armour (cube, slope, half, corner...)\n" +
-        CtlK + "Parts list" + CtlE + "type to search (Esc clears), ★ favourites, Sort, hover a part for its card\n" +
+        CtlK + "Parts list" + CtlE + "type to search (Esc clears), ● favourites, Sort, hover a part for its card\n" +
         "• Drives: only drives pushing astern add thrust; sideways or vertical ones are manoeuvring thrusters (evasion ×1.5).";
 }

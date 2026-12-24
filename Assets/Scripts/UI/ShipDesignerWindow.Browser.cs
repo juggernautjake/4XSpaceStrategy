@@ -18,7 +18,7 @@ using UnityEngine.EventSystems;
 //     plain keywords per kind ("missile", "shield", "power", "engine", "cloak"...). Every word must match.
 //     Esc (while the box has focus) clears it; EscapeMenu asks BrowserSwallowsEscape so the same Esc doesn't
 //     also close the window. No new global keys.
-//   * FAVOURITES (★ on any row) and RECENT (the last few parts you picked) at the top, both remembered in
+//   * FAVOURITES (● on any row) and RECENT (the last few parts you picked) at the top, both remembered in
 //     PlayerPrefs (try/catch, as ForwardPrefKey: a locked prefs store never breaks the window).
 //   * Collapsible CATEGORIES (ShipPieces.Categories) with the art of one of their parts as an icon and
 //     available/total counts. Usable parts first; the LOCKED ones sit behind "Show locked (N)" at the bottom
@@ -127,7 +127,7 @@ public partial class ShipDesignerWindow
         // Favourites and Recent: on the All view only (a category chip narrows the list to that category).
         if (pbTab < 0)
         {
-            if (pbFavs.Count > 0) matches += PbQuickSection("★ Favourites", pbFavs, pbFavOpen, () => { pbFavOpen = !pbFavOpen; BuildPalette(); }, hull, tokens);
+            if (pbFavs.Count > 0) matches += PbQuickSection("● Favourites", pbFavs, pbFavOpen, () => { pbFavOpen = !pbFavOpen; BuildPalette(); }, hull, tokens);
             if (pbRecent.Count > 0) matches += PbQuickSection("Recent", pbRecent, pbRecentOpen, () => { pbRecentOpen = !pbRecentOpen; BuildPalette(); }, hull, tokens);
         }
         foreach (var cat in ShipPieces.Categories)
@@ -327,7 +327,7 @@ public partial class ShipDesignerWindow
         }
     }
 
-    /// One part: art, name (+ race), purpose line, stat chips, ★. Hover = its info card; click = the brush.
+    /// One part: art, name (+ race), purpose line, stat chips, ●. Hover = its info card; click = the brush.
     void PbRowFor(ComponentDef c, string lockWhy)
     {
         var cc = c;
@@ -378,9 +378,9 @@ public partial class ShipDesignerWindow
         crt.anchorMin = new Vector2(0.60f, 0f); crt.anchorMax = new Vector2(1f, 0.5f);
         crt.offsetMin = new Vector2(4f, 2f); crt.offsetMax = new Vector2(-6f, 0f);
 
-        // ★ favourite (its own button: a click on it doesn't pick the part).
+        // ● favourite (its own button: a click on it doesn't pick the part).
         bool fav = pbFavs.Contains(c.id);
-        var star = UIFactory.Button(b.transform, fav ? "<color=#FFD24D>★</color>" : "<color=#56606B>★</color>", () => TogglePbFavourite(cc.id), 18);
+        var star = UIFactory.Button(b.transform, fav ? "<color=#FFD24D>●</color>" : "<color=#56606B>●</color>", () => TogglePbFavourite(cc.id), 18);
         star.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.25f);
         var srt = star.GetComponent<RectTransform>();
         srt.anchorMin = srt.anchorMax = new Vector2(1f, 1f); srt.pivot = new Vector2(1f, 1f);
@@ -676,7 +676,7 @@ public class DesignerPartHover : MonoBehaviour, IPointerEnterHandler, IPointerEx
     bool inside;
     public void OnPointerEnter(PointerEventData e) { inside = true; onEnter?.Invoke(); }
     public void OnPointerExit(PointerEventData e) { inside = false; onExit?.Invoke(); }
-    // 2026-12-15: a row rebuilt (every search keystroke, a click, a ★) or hidden while the pointer is on it gets
+    // 2026-12-15: a row rebuilt (every search keystroke, a click, a ●) or hidden while the pointer is on it gets
     // no pointer-exit from the EventSystem, so the card kept believing that row was hovered: it stayed up after
     // the pointer had left the list, or (window closed and reopened) came back on its own. Leaving the hierarchy
     // counts as the pointer leaving.

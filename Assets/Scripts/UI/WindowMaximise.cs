@@ -6,7 +6,7 @@ using TMPro;
 // FULL-SCREEN WINDOWS (2026-12-14, Jacob: "make the ship editor a full screen interface ... it should
 // automatically take up the full screen, but also be resizable. There should be a full screen button").
 //
-// A ▢ button in a window's title bar (left of the X), and a double-click on the title bar, toggle between
+// A □ button in a window's title bar (left of the X), and a double-click on the title bar, toggle between
 // filling the whole screen and the window it was before. Filling is done by WindowFit itself (its
 // fillScreen flag), so the one component that keeps windows on screen also keeps a full-screen one
 // filling it when the resolution changes, with no second rule to fight it.
@@ -31,7 +31,7 @@ public class WindowMaximise : MonoBehaviour, IPointerClickHandler
         var m = bar.gameObject.AddComponent<WindowMaximise>();
         m.rt = root.GetComponent<RectTransform>();
         m.fit = root.GetComponent<WindowFit>();
-        var b = UIFactory.Button(bar, "▢", m.Toggle);
+        var b = UIFactory.Button(bar, "□", m.Toggle);
         var brt = b.GetComponent<RectTransform>();
         brt.anchorMin = brt.anchorMax = new Vector2(1, 0.5f);
         brt.pivot = new Vector2(1, 0.5f); brt.sizeDelta = new Vector2(30, 26);
@@ -64,7 +64,7 @@ public class WindowMaximise : MonoBehaviour, IPointerClickHandler
         SetGlyph();
     }
 
-    void SetGlyph() { if (glyph != null) glyph.text = Maximised ? "❐" : "▢"; }
+    void SetGlyph() { if (glyph != null) glyph.text = Maximised ? "■" : "□"; }
 
     public void OnPointerClick(PointerEventData e)
     {
